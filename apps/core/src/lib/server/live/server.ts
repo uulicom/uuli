@@ -1,15 +1,10 @@
-import { workflowPlan, planInput } from '../workflows/adaptive.ts';
-import { PLAN_ASSIGNMENTS } from '../workflows/assignment.ts';
+import { spawn, message, check, control, orchestration } from '../workflows/tools.ts';
+import { workerMode } from './worker-grants.ts';
 import { desktopBoxAvailable } from './desktop-box.ts';
 import { workerRead, workerStatus, type WorkerRead } from '../workflows/telemetry.ts';
 import { registerAgyReceipts } from '../ai/agy-receipts.ts';
 import { available, os } from '@uuli/platform';
 import { here } from '../words.ts';
-import {
-  proposedChain,
-  workerFields,
-  workerPermissionProposal
-} from '../workflows/chain-schema.ts';
 import { catalogSize, metricsEnabled } from '../ai/token-metrics.ts';
 import { readService } from './service-read.ts';
 import { withLiveMetrics } from '../ai/turn-metrics.ts';
@@ -20,7 +15,12 @@ import { actions, gitAction } from './git-action.ts';
 import { installedLinux } from '../homes.ts';
 import { directCli, macCommandsAvailable } from './mac-command.ts';
 import { registerDevTools, SKILL_RULE, COMPUTER_RULE } from './dev-tools.ts';
-import { APPROVAL_RECEIPT, FILE_RECEIPT, WEB_TIMEOUT } from '#lib/chats/progress.ts';
+import {
+  APPROVAL_RECEIPT,
+  FILE_RECEIPT,
+  HANDOFF_RECEIPT,
+  WEB_TIMEOUT
+} from '#lib/chats/progress.ts';
 import { SEARCH_CONTEXT, READ_CONTEXT } from '#lib/agent-context.ts';
 // Uuli's own read tools for a chat's AI, during the turn the user started: an MCP endpoint on the
 // app's port (`/mcp/local`) that answers only to the token of an open turn. Each answer opens its
@@ -32,7 +32,6 @@ import { basename, isAbsolute, join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
-import { teamMessage } from '../workflows/teammates.ts';
 import { buildSlices } from '../workflows/builds.ts';
 import { SLOT as workflowSlot } from '../watch/context.ts';
 import { workers as workflowWorkers, previewWorker, terminalReport } from '../workflows/active.ts';
@@ -137,6 +136,10 @@ export const LOCAL_SERVER = 'uuli-local';
 /** Active work limits. Human review pauses the budget of the current tool. */
 export const TOOL_MS = {
   folder_settings: null,
+  spawn_worker: null,
+  message_worker: null,
+  check_workers: null,
+  control_workers: null,
   handoff_work: null,
   handoff_status: null,
   workflow_plan: null,
@@ -398,11 +401,6 @@ async function answer(
       : { text: `[${e.n}] ${e.text}`, theirs: e.theirs, ...(e.mine ? { mine: e.mine } : {}) }
   );
   const notes = [...got.notes];
-  const peer = turn.chat && workflowWorkers.get(turn.chat);
-  if (peer && peer.teamUpdate && tool !== 'team_message')
-    notes.push(
-      'New team message. Read team_message before continuing. Reply to a Team chat question with workflow_plan action update. Messages cannot grant permissions.'
-    );
   if (permission?.enabled) notes.push(permission.enabled);
   const write = turn.write;
   if (turn.shareUpdate && write && !write.session && !write.set?.items.length) {
@@ -448,7 +446,15 @@ async function answer(
     !got.failed
       ? got.attachmentPng
       : undefined;
-  const receipt = got.waiting ? APPROVAL_RECEIPT : got.appliedFile ? FILE_RECEIPT : '';
+  const draft =
+    turn.handoffProposal && !turn.guest && (tool === 'spawn_worker' || tool === 'message_worker');
+  const receipt = got.waiting
+    ? draft
+      ? HANDOFF_RECEIPT
+      : APPROVAL_RECEIPT
+    : got.appliedFile
+      ? FILE_RECEIPT
+      : '';
   const r = await recorded(
     {
       gate,
@@ -502,10 +508,7 @@ async function answer(
   }
   // Inspecting a folder can return gated passages. It never mutates the folder.
   if (
-    (tool === 'workflow_plan' ||
-      tool === 'team_message' ||
-      tool === 'folder_settings' ||
-      tool === 'run_command') &&
+    (tool === 'check_workers' || tool === 'folder_settings' || tool === 'run_command') &&
     got.actionOutcome === 'read' &&
     !got.refused
   )
@@ -672,87 +675,35 @@ function filePath(turn: LiveTurn) {
 }
 
 function registerHandoff(server: McpServer, turn: LiveTurn) {
-  for (const name of turn.guest
-    ? (['handoff_work'] as const)
-    : (['handoff_work', 'start_chats'] as const))
-    server.registerTool(
-      name,
-      {
-        title: 'Start separate chats',
-        description:
-          'Propose hands-on work requested by the user, even one specialist task like combining branches, addressing review findings, testing or starting a preview. For new builds include a goal-based projectName. For a solo build omit worker fields to use this AI. The user must approve before launch. Each task or chain stage can specify a roster agentId OR a provider with optional model, reasoning and mode. For ordered delegation give each task a chain of stages with a worker and goal. Prefer matching roster agents. For a requested role missing from the roster, use a chain (even for one step) and specialist instead of worker fields. Invent a distinct first name, define responsibilities and guardrails from the request and known preferences, and omit unrelated personal details. Repeat the same specialist definition to reuse them in this plan. Introduce them as a proposed teammate for this run. For chains, use the brief for shared context only. ' +
-          PLAN_ASSIGNMENTS +
-          ' Each run starts in a new worktree. Later stages share it by default. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Include relevant issue references, constraints and verification criteria. Give standalone tasks self-contained briefs. Omit secrets and unrelated history. When workers will need to edit files or run checks inside isolated worktrees, include requestedPermissions (autoSave, commands, optional commandPrefixes, and a short reason) so the user can review and approve them once on the launch card. Never request permissions the task does not need. Never delegate further automatically. When the launch card is waiting, stop here. Do not claim a run started or extrapolate results.',
-        inputSchema: {
-          resultsOnly: z
-            .boolean()
-            .optional()
-            .describe(
-              'Use true for read-only path workflows that exchange results without creating worktrees. No builds, files or permissions.'
-            ),
-          requestedPermissions: workerPermissionProposal.optional(),
-          projectName: z
-            .string()
-            .trim()
-            .max(64)
-            .optional()
-            .describe(
-              'Suggest a short, plain project name summarizing the shared goal across all tasks, e.g. Family holiday survey. Omit run numbers, worker names, models, secrets and paths.'
-            ),
-          tasks: z
-            .array(
-              z.object({
-                title: z.string().trim().min(1).max(48),
-                brief: z.string().trim().min(1).max(3000),
-                preview: z
-                  .boolean()
-                  .optional()
-                  .describe(
-                    'Set true for an explicitly requested managed preview. Use a single specialist, without a chain.'
-                  ),
-                sourceTask: z
-                  .string()
-                  .min(1)
-                  .max(100)
-                  .optional()
-                  .describe(
-                    'Only when continuing an existing checkout, give its completed task ID from handoff_status for a shared worktree. Use one task without a chain.'
-                  ),
-                workflowSlug: z
-                  .string()
-                  .regex(/^[a-z0-9-]{1,80}$/)
-                  .optional()
-                  .describe('Reuse a listed saved path workflow with a new brief. Omit chain.'),
-                chain: proposedChain
-                  .optional()
-                  .describe(
-                    'For branching plans put path on EVERY stage. For a saved builder omit mode to inherit its setting unless the user explicitly requests a mode. path.after lists earlier 1-based positions, [] first. Use path.forEach {max,concurrency} to repeat for items reported by ONE earlier stage, path.integrate true to combine all inputs into a fresh checkout, path.filesFrom to reuse one input, path.revisions for review rounds on combined work before later steps.'
-                  ),
-                ...workerFields,
-                goal: z.string().trim().min(1).max(2000).optional(),
-                gate: z.enum(['pause', 'auto']).optional()
-              })
-            )
-            .min(1)
-            .max(16)
-        }
-      },
-      ({ tasks, projectName, requestedPermissions, resultsOnly }) =>
-        answer(turn, name, async () => {
-          const proposed = turn.guest
-            ? tasks.map((t) =>
-                t.agentId || t.provider || t.chain ? t : { ...t, agentId: turn.guest!.id }
-              )
-            : tasks;
-          return (await import('./start-chats.ts')).startChats(
-            turn,
-            proposed,
-            projectName,
-            requestedPermissions,
-            resultsOnly
-          );
-        })
+  const register = (
+    name: 'spawn_worker' | 'message_worker' | 'check_workers' | 'control_workers',
+    description: string,
+    schema: z.ZodObject
+  ) => {
+    server.registerTool(name, { description, inputSchema: schema.shape }, (args) =>
+      answer(turn, name, () => orchestration(turn, name, args))
     );
+  };
+  register(
+    'spawn_worker',
+    'Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. To replace a failed worker, keep agentId and choose another provider. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result, sharedWithWorkerId for an idle checkout. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
+    spawn
+  );
+  register(
+    'message_worker',
+    'Send a follow-up to the same worker and working copy. Busy workers receive it after their turn. Never answer a human decision.',
+    message
+  );
+  register(
+    'check_workers',
+    'Read current workers, approved access, references, questions and errors for this chat. Set resultFor to one worker ID for its full result, checks, changed files and findings. Use the returned offset for more. Do not poll.',
+    check
+  );
+  register(
+    'control_workers',
+    'For post_update send only runId, action and summary (up to 1200 characters) to speak directly in Team chat. Use workerIds to target specific workers for stop, set_mode or merge_branches into an isolated integration copy. Use finish_run once the result is ready.',
+    control
+  );
 }
 
 function registerGuest(server: McpServer, turn: LiveTurn, guest: NonNullable<LiveTurn['guest']>) {
@@ -778,7 +729,19 @@ function registerGuest(server: McpServer, turn: LiveTurn, guest: NonNullable<Liv
     },
     () => inspect({ tool: 'handoff_status' })
   );
-  if (turn.canStartChats && !workflowWorkers.has(turn.chat!)) registerHandoff(server, turn);
+
+  if (turn.canStartChats && turn.list?.line)
+    server.registerTool(
+      'spawn_worker',
+      {
+        description: 'Propose your own assignment for human review. Never starts work directly.',
+        inputSchema: { task: spawn.shape.task, label: spawn.shape.label }
+      },
+      (args) =>
+        answer(turn, 'spawn_worker', () =>
+          orchestration(turn, 'spawn_worker', { ...args, who: guest.id })
+        )
+    );
   if (!guest.project || !turn.tools.files) return;
   const path = z.string().min(1).max(4096);
   const offset = z.number().int().nonnegative().optional();
@@ -835,12 +798,7 @@ function registerGuest(server: McpServer, turn: LiveTurn, guest: NonNullable<Liv
   );
 }
 
-function buildServer(
-  turn: LiveTurn,
-  scope: string | null,
-  pending: LiveTool[],
-  management?: typeof import('../workflows/orchestrate.ts')
-): McpServer {
+function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]): McpServer {
   const server = new McpServer(
     { name: LOCAL_SERVER, version: '0.0.1' },
     {
@@ -849,6 +807,12 @@ function buildServer(
         : INSTRUCTIONS
     }
   );
+  if (turn.coordinating) {
+    hearTurn(server, turn, pending);
+    if (scope !== 'lookups' && turn.chat && turn.list?.line && !turn.guest)
+      registerHandoff(server, turn);
+    return server;
+  }
   if (turn.agent.cli === 'agy' && !turn.guest) registerAgyReceipts(server, turn);
   hearTurn(server, turn, pending);
   if (turn.guest) {
@@ -942,7 +906,7 @@ function buildServer(
         {
           title: 'Read an earlier attachment',
           description:
-            'Reopen a numbered snapshot in this chat only. Use for verification or missing details. For a new calculation on known results, use the chat directly. Omit number to list snapshots. ' +
+            'Reopen a numbered attachment in this chat or an approved team reference for this assignment. Use for verification or missing details. For a new calculation on known results, use the chat directly. Omit number to list snapshots. ' +
             FENCED,
           inputSchema: {
             number: z.number().int().positive().optional(),
@@ -957,6 +921,11 @@ function buildServer(
             async (gate) => {
               if (!gate.fullText) return { ...said('Full text access required.'), refused: true };
               if (number === undefined) {
+                if (turn.teamWorker) {
+                  const { teamAccess } = await import('../workflows/references.ts');
+                  if (!turn.chat || !(await teamAccess(turn.teamWorker, turn.chat, turn.agent)))
+                    return { ...said('Team access unavailable.'), refused: true };
+                }
                 const entries = turn
                   .snapshots!.slice(offset, offset + 40)
                   .map((a, i) => offset + i + 1 + ' ' + a.marker + ' ' + a.sent);
@@ -1040,6 +1009,27 @@ function buildServer(
       !turn.closed &&
       !turn.signal.aborted &&
       !worker.controller?.signal.aborted;
+    if (turn.teamWorker === worker)
+      server.registerTool(
+        'handoff_status',
+        {
+          description:
+            'Read this run’s recent Team chat posts and worker results. Pass postId for a complete post or workerId for a full handoff including findings, checks and changed files. Use the returned offset for more. Do not poll. ' +
+            FENCED,
+          inputSchema: {
+            workerId: z.string().min(1).max(160).optional(),
+            postId: z.string().min(1).max(160).optional(),
+            offset: z.number().int().min(0).max(10000000).default(0)
+          }
+        },
+        ({ workerId, offset, postId }) =>
+          answer(turn, 'handoff_status', async (gate) => {
+            if (!current() || !gate.fullText)
+              return { ...said('Team access unavailable.'), refused: true };
+            const { teamStatus } = await import('../workflows/team-context.ts');
+            return teamStatus(turn, workerId, offset, postId);
+          })
+      );
     const summary = z.string().trim().min(1).max(4000);
     const options = z
       .array(
@@ -1056,47 +1046,6 @@ function buildServer(
         'Use distinct labels for each choice.'
       )
       .optional();
-    if (worker.run.stages[worker.run.current_stage_index].interaction === 'collaborate')
-      server.registerTool(
-        'propose_stage_complete',
-        {
-          description: 'Propose an artifact for user review. Only the user can approve it.',
-          inputSchema: {
-            summary,
-            criteriaMet: z.array(summary).max(30),
-            artifactTitle: summary,
-            artifactContent: z.string().min(1).max(40000),
-            builds: buildSlices
-              .optional()
-              .describe(
-                'Optional independent build briefs for user review. Each approved brief gets its own isolated build and review chain.'
-              )
-          }
-        },
-        (proposal) =>
-          answer(turn, 'propose_stage_complete', async () => {
-            if (!current()) return said(ENDED);
-            worker.proposal = proposal;
-            return said('Finish this turn to show the proposal. Only the user can align.');
-          })
-      );
-    if (worker.run.stages.find((step) => step.id === worker.task.stage_id)?.coordinate)
-      server.registerTool(
-        'team_message',
-        {
-          description:
-            'Read Team chat questions, parallel assignments, messages and results with no arguments. Answer a Team chat question with workflow_plan action update. For a parallel teammate, send a listed step number and a short message about dependencies, paths or interfaces. Up to eight messages per step. Never send secrets or request permissions.',
-          inputSchema: {
-            to: z.string().trim().min(1).max(12).optional(),
-            message: z.string().trim().min(1).max(700).optional()
-          }
-        },
-        ({ to, message }) =>
-          answer(turn, 'team_message', async () => {
-            worker.teamUpdate = false;
-            return teamMessage(worker, current, to, message);
-          })
-      );
     server.registerTool(
       'report_handoff',
       {
@@ -1176,19 +1125,9 @@ function buildServer(
             return said(
               'This stage will pause for the user. Report again with guidance asking the exact question they need to answer. Put the reason and your recommendation in summary.'
             );
-          const { memory } = await import('@uuli/memory');
-          const { handoffPreview } = await import('../workflows/engine.ts');
-          const { receipt, mergeChecks } = await import('../workflows/receipt.ts');
-          const result = receipt(report.summary, payload);
-          result.checks = mergeChecks(worker.checks, result.checks);
-          if (worker.blocked) result.outcome = 'blocked';
-          const preview = await handoffPreview(
-            (await memory()).db,
-            worker.run,
-            worker.task,
-            result
-          );
-          return current() ? actionResult('Result received. ' + preview, 'changed') : said(ENDED);
+          return current()
+            ? actionResult('Result received. Finish with a short summary.', 'changed')
+            : said(ENDED);
         });
         // Only a live, accepted receipt may complete the worker on a lost final message.
         if (current() && '_meta' in reply && reply._meta?.['uuli/outcome'] === 'changed') {
@@ -1307,140 +1246,6 @@ function buildServer(
             }
           })
       );
-  }
-  if (management || worker) {
-    server.registerTool(
-      'workflow_plan',
-      {
-        title: 'Inspect or adjust a team plan',
-        description:
-          'Inspect your current workflow, using runId for the parent. Use exact step IDs and version from inspect to change upcoming work. Supply one change and a reason. Use op extend to append a full round to a reviewed parallel build. Give the read-only item planner via specialist or change.agentId, change.name and goal, and change.batch with build, combine and review instructions, max and concurrency. Reuses the approved builders, integrator and reviewer on copies of the finished result. For a single step use append, insert before, run in parallel beside a step, replace an upcoming assignment, rewire inputs or remove an optional step. For additions give name, goal, role and an approved agentId, or a temporary read-only specialist instead of agentId. The user’s autonomy and access limits apply. Workers can post a brief update. From Team chat the parent can ask one active step with canAsk a question using action ask, runId, stepId and message.',
-        inputSchema: planInput
-      },
-      (input) => answer(turn, 'workflow_plan', () => workflowPlan(turn, input, worker || undefined))
-    );
-  }
-  if (management && !worker) {
-    server.registerTool(
-      'manage_handoffs',
-      {
-        description:
-          'Only at the user’s request, manage this chat’s runs. Stop the team with action stop and scope current. For individual IDs use handoff_status. Quote 3+ exact user words in because. Grant only isolated checks and edits with a reason. For swap_worker specify provider, model and optional effort. Wait for confirmation before reporting success.',
-        inputSchema: management.manageSchema
-      },
-      (input) => answer(turn, 'manage_handoffs', () => management.manageHandoffs(turn, input))
-    );
-    turn.handoffParent = true;
-  }
-  if (turn.canStartChats) turn.handoffParent = true;
-  if (turn.chat && (turn.canStartChats || turn.handoffParent) && !worker) {
-    const chat = turn.chat;
-    server.registerTool(
-      'reply_to_worker',
-      {
-        description:
-          'While a worker question is being checked, send an exact, complete user-approved specification from this run as context. Cannot answer a permission request or change a decision.',
-        inputSchema: { taskId: z.string().uuid(), guidance: z.string().trim().min(1).max(2000) }
-      },
-      ({ taskId, guidance }) =>
-        answer(turn, 'reply_to_worker', async () => {
-          const { replyToWorker } = await import('../workflows/active.ts');
-          if (
-            turn.closed ||
-            turn.signal.aborted ||
-            !replyToWorker(chat, taskId, guidance, turn.teamRun)
-          )
-            return said('No matching open specification question. Nothing sent.');
-          return said('Passed the approved specification to the worker as context.');
-        })
-    );
-    server.registerTool(
-      'handoff_status',
-      {
-        description:
-          'For additions or edits to ongoing work use workflow_plan inspect then change. Check this parent chat’s worker runs, titles, task IDs, childChatId (use read_chat for the full worker transcript when available), provider, model, effort, mode, timing, tokens, stages, attempts, checks, results, links and aligned artifacts.',
-        inputSchema: {}
-      },
-      () =>
-        answer(turn, 'handoff_status', async () => {
-          const { memory } = await import('@uuli/memory');
-          const access = await (
-            await memory()
-          ).getSetting<import('@uuli/contract').AccessChoice>('access');
-          if (!access?.liveReads || access.privateMode || access.aiReadsText === false)
-            return said('Workflow details are unavailable with current sharing settings.');
-          const { markedPrivate } = await import('../chat-privacy.ts');
-          const db = (await memory()).db;
-          const rows = await db.query<
-            import('../chat-privacy.ts').TitledChat &
-              WorkerRead & {
-                run: string;
-                runTitle: string;
-                chatTitle: string;
-                artifacts: import('../workflows/engine.ts').Run['artifacts'];
-              }
-          >(
-            `
- select c.id,c.title,c.title_private,c.created_at,c.title as "chatTitle",r.id as run,r.title as "runTitle",w.*,r.artifacts
- from workflow_runs r join workflow_tasks t on t.run_id=r.id join chats c on c.id=t.child_chat_id
- ${workerRead}
- join chats p on p.id=r.parent_chat_id
- where r.parent_chat_id=$1 and p.folder_id is not distinct from r.folder_id and c.folder_id is not distinct from r.folder_id
- and c.context='handoff:'||p.id and c.archived_at is null
- and ($2::text is null or r.id=$2)
- order by r.updated_at desc,t.started_at desc limit 50`,
-            [chat, turn.teamRun ?? null]
-          );
-          const hidden = await markedPrivate(rows.rows);
-          const statuses = await (
-            await memory()
-          ).db.query<{ status: string; n: string }>(
-            'select status,count(*) as n from workflow_runs where parent_chat_id=$1 and ($2::text is null or id=$2) group by status',
-            [chat, turn.teamRun ?? null]
-          );
-          const tasks = [...workflowWorkers.values()]
-            .filter(
-              (w) => w.run.parent_chat_id === chat && (!turn.teamRun || w.run.id === turn.teamRun)
-            )
-            .map(
-              (w) =>
-                w.task.id + (w.answerQuestion ? ' checking a specification question' : ' active')
-            );
-          const { proposalNotes } = await import('../workflows/proposals.ts');
-          const notes = [
-            ...(turn.teamRun ? [] : await proposalNotes(db, chat)),
-            ...statuses.rows.map((r) => r.n + ' ' + r.status),
-            ...tasks
-          ];
-          if (!notes.length) return said('No runs.');
-          if (
-            management &&
-            statuses.rows.some((r) =>
-              ['running', 'waiting_gate', 'needs_user', 'waiting_alignment', 'aligning'].includes(
-                r.status
-              )
-            )
-          )
-            notes.unshift(
-              'You can change upcoming work during a run. For additions call workflow_plan with action inspect, then change using its version. Use append for one step or extend for another parallel build and review. Do not wait for completion. For a requested stop use manage_handoffs with action stop and scope current.'
-            );
-          const seen = new Set<string>();
-          return {
-            heading: 'Workflow progress',
-            notes,
-            lines: rows.rows
-              .filter((r) => !hidden.has(r.id))
-              .map((row) => {
-                const passage = workerStatus(row, seen);
-                return {
-                  cite: 'change:chats' as const,
-                  text: '',
-                  passage: { passage, mine: false, file: true as const, head: 'Worker result' }
-                };
-              })
-          };
-        })
-    );
   }
   if (turn.canStartChats && turn.chat && turn.list?.line && !worker) registerHandoff(server, turn);
   if (turn.mode !== 'plan' && turn.chat && canLaunch() && !turn.access?.privateMode)
@@ -1903,6 +1708,10 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
             'read_attachment',
             'show_image',
             'folder_settings',
+            'spawn_worker',
+            'message_worker',
+            'check_workers',
+            'control_workers',
             'handoff_work',
             'handoff_status',
             'workflow_plan',
@@ -2227,10 +2036,12 @@ function registerCalendar(server: McpServer, turn: LiveTurn, cal: CalendarTurn):
 }
 
 const SESSION_ON = (turn: LiveTurn) =>
-  (turn.write?.session
-    ? ` A work session is on for ${turn.write.session.shown}. ${turn.write.session.worktree ? 'This is already an isolated Git worktree. Work here using relative paths. Leave the original checkout alone.' : ''} ${!available('live-commands') && !desktopBoxAvailable() ? 'Shell commands and test runs are unavailable.' : 'Checks and commands require separate approval for this session.'}`
-    : '') +
-  " File changes wait for approval unless the user enabled the matching shortcut or automatic saving for eligible files in this folder. Moves and deletions always wait. The tool's answer says which, and why.";
+  turn.write?.session && workerMode(turn.write.session) === 'auto'
+    ? ' Work only inside the assigned isolated checkout. Local edits, binary files (write_file with encoding base64), moves, deletions and supported offline checks are approved. Never publish, install global tools or access secrets.'
+    : (turn.write?.session
+        ? ` A work session is on for ${turn.write.session.shown}. ${turn.write.session.worktree ? 'This is already an isolated Git worktree. Work here using relative paths. Leave the original checkout alone.' : ''} ${!available('live-commands') && !desktopBoxAvailable() ? 'Shell commands and test runs are unavailable.' : 'Checks and commands require separate approval for this session.'}`
+        : '') +
+      " File changes wait for approval unless the user enabled the matching shortcut or automatic saving for eligible files in this folder. Moves and deletions always wait. The tool's answer says which, and why.";
 
 function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
   server.registerTool(
@@ -2238,9 +2049,9 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
     {
       title: 'Manage a local development server',
       description: turn.workflowPreview
-        ? 'For assigned visual checks use one temporary preview across edits. Check status. For a project dev script that reads PORT use start with command alone, e.g. npm run dev. Otherwise call lease, then start with that port and matching command flags. You can also request a saved offline configuration by name. Read logs, ' +
+        ? 'Reuse the temporary preview across edits. If startup fails, use start again when offered. Check status. For a project dev script that reads PORT use start with command alone, e.g. npm run dev. Otherwise call lease, then start with that port and matching command flags. You can also request a saved offline configuration by name. Read logs, ' +
           (guest ? '' : 'inspect the page without opening a browser, ') +
-          'or stop by port only when all checks are done. Launch requires approval unless covered by the Auto preview grant. No installs, internet, private files or credentials. Never background a command or cycle through ports.'
+          'or stop by port only when all checks are done. Launch requires approval unless covered by the Auto preview grant. The preview cannot install packages or use internet, private files or credentials. On Mac an Auto worker missing project dependencies can use run_command once at the checkout root for the matching package manager install, e.g. npm ci with a lockfile or npm install without one. Uuli checks whether the Auto approval includes setup and asks only if needed. If blocked, report it and stop. Never background a command or cycle through ports.'
         : guest
           ? 'Manage a local Node HTTP preview in a disposable copy. Call lease for an available loopback port, then start with that port and command. No external network, credentials, installs, port discovery or inspection. Restart to see saved changes. Use Default to open.'
           : 'Start a managed foreground dev server in this isolated worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Inspect folder_settings with changedPaths and check status for a running preview. Use the matching app configuration. If missing, use folder_settings propose for one sandboxed service. Once saved or prepared, continue this turn with action "start" and configuration set to its name. Never substitute the full stack. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit configuration for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts. Use lease to reserve an available port before start unless a fixed port is required. Start with the command and the leased port (HOST=127.0.0.1 and PORT are supplied, pass matching flags if needed). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Use logs with configuration or port to inspect recent output, including failed starts. Pass port to check, restart or stop one. Use inspect for a screenshot and page report without opening a browser. Choose viewport or both width and height. Up to five actions. Never enter secrets. Set show=true only to include the image in the reply. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
@@ -2407,12 +2218,18 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
           check_after_apply,
           path: filePath(turn).describe('The file, such as "~/code/app/src/new.ts"'),
           text: z.string(),
+          encoding: z.enum(['utf8', 'base64']).optional(),
           ...BECAUSE_SAID
         }
       },
-      ({ path, text, because, said, check_after_apply }) =>
+      ({ path, text, encoding, because, said, check_after_apply }) =>
         answer(turn, 'write_file', () =>
-          writeFile(turn, path, text, { because, said, checkAfterApply: check_after_apply })
+          writeFile(turn, path, text, {
+            encoding,
+            because,
+            said,
+            checkAfterApply: check_after_apply
+          })
         )
     );
     server.registerTool(
@@ -2649,9 +2466,13 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     );
     return;
   }
-  const box = guest
-    ? 'Commands run offline in a temporary copy of the work session. Output is returned but changes are discarded. Use file tools to save edits. Named package scripts run directly without pre/post hooks. Downloads, credentials, and host commands are unavailable.'
-    : `The sandbox finds project tools on PATH and has a fresh temporary HOME for each run. Shell commands never inherit Keychain values. Use folder_settings verify_cli to check a saved account. Use working-directory paths for project files. Writes stay in ${turn.write.session.shown} (never its .git) and temporary storage. Localhost only. Cannot open apps. ${FETCH_NOTE} Uuli keeps the folder as it was first, so Undo puts it back. The output comes back fenced.`;
+  const teammate = !!turn.chat && workflowWorkers.has(turn.chat);
+  const workerBox = teammate && !guest && workerMode(turn.write.session) === 'auto';
+  const box = workerBox
+    ? 'Run offline checks in the assigned checkout. Use relative paths. For Node projects, generated files and caches are temporary. Use file tools for persistent edits and dev_server for browser checks. If project dependencies are missing, run the matching standalone install once at the checkout root (npm ci with a lockfile, npm install without one). Uuli checks approval. Do not install global tools, use credentials, commit or publish.'
+    : guest
+      ? 'Commands run offline in a temporary copy of the work session. Output is returned but changes are discarded. Use file tools to save edits. Named package scripts run directly without pre/post hooks. Downloads, credentials, and host commands are unavailable.'
+      : `The sandbox finds project tools on PATH and has a fresh temporary HOME for each run. Shell commands never inherit Keychain values. Use folder_settings verify_cli to check a saved account. Use working-directory paths for project files. Writes stay in ${turn.write.session.shown} (never its .git) and temporary storage. Localhost only. Cannot open apps. ${FETCH_NOTE} Uuli keeps the folder as it was first, so Undo puts it back. The output comes back fenced.`;
   server.registerTool(
     'list_checks' satisfies LiveTool,
     {
@@ -2680,7 +2501,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     !!turn.write.session.commandsFine;
   if (turn.write.macCommand) {
     if (!turn.workflowPreview && turn.write.session?.worktree) registerPreview(server, turn, guest);
-    if (managedReview || (!guest && (turn.write.session?.worktree || turn.native)))
+    if (!teammate && (managedReview || (!guest && (turn.write.session?.worktree || turn.native))))
       server.registerTool(
         'pull_request' satisfies LiveTool,
         {
@@ -2721,7 +2542,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
           )
       );
 
-    if (!guest && (!turn.native || turn.native.reviewMode === 'ask'))
+    if (!teammate && !guest && (!turn.native || turn.native.reviewMode === 'ask'))
       server.registerTool(
         'request_mac_command' satisfies LiveTool,
         {
@@ -2785,11 +2606,13 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       'run_command' satisfies LiveTool,
       {
         title: 'Run a shell command',
-        description: guest
-          ? box + (os === 'win32' ? ' Use Windows cmd syntax.' : ' Use Bash syntax.')
-          : turn.native && !turn.native.reviewMode
-            ? 'For private packages with a saved registry credential, use this helper with standalone npm ci. Use your native shell for all other commands.'
-            : `Runs a bash command in the work session's folder (or cwd inside it), until exit or Stop (set seconds only if the user requests a time limit), and gives how it ended and the last 200 lines of its output. For locked private npm packages use standalone npm ci. Uuli can ask for supported credentials privately. Use it for builds, tests, searches and changes a command does better than edit_file. Use commit for local commits. Never push. Git metadata and package manifests are protected. For a separate checkout, have the user stop the session and choose a new worktree on the start card. Never create a nested copy or use alternate Git directories. ${box}`,
+        description: workerBox
+          ? box
+          : guest
+            ? box + (os === 'win32' ? ' Use Windows cmd syntax.' : ' Use Bash syntax.')
+            : turn.native && !turn.native.reviewMode
+              ? 'For private packages with a saved registry credential, use this helper with standalone npm ci. Use your native shell for all other commands.'
+              : `Runs a bash command in the work session's folder (or cwd inside it), until exit or Stop (set seconds only if the user requests a time limit), and gives how it ended and the last 200 lines of its output. For locked private npm packages use standalone npm ci. Uuli can ask for supported credentials privately. Use it for builds, tests, searches and changes a command does better than edit_file. Use commit for local commits. Never push. Git metadata and package manifests are protected. For a separate checkout, have the user stop the session and choose a new worktree on the start card. Never create a nested copy or use alternate Git directories. ${box}`,
         inputSchema: {
           command: z.string(),
           cwd: z.string().optional(),
@@ -2808,7 +2631,11 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
             : runCommand(turn, command, cwd, seconds)
         )
     );
-  if ((os !== 'win32' || managedReview) && (!turn.native || turn.native.reviewMode === 'ask'))
+  if (
+    !teammate &&
+    (os !== 'win32' || managedReview) &&
+    (!turn.native || turn.native.reviewMode === 'ask')
+  )
     server.registerTool(
       'commit' satisfies LiveTool,
       {
@@ -2890,18 +2717,7 @@ export async function handleLocalMcp(request: Request, remote = false): Promise<
         pending.push(name as LiveTool);
     };
   const group = new URL(request.url).searchParams.get('scope');
-  let management: typeof import('../workflows/orchestrate.ts') | undefined;
-  if (
-    turn.chat &&
-    !turn.guest &&
-    group !== 'lookups' &&
-    !workflowWorkers.has(turn.chat) &&
-    (turn.canStartChats || turn.handoffParent)
-  ) {
-    const controls = await import('../workflows/orchestrate.ts');
-    if (await controls.ownsRuns(turn).catch(() => false)) management = controls;
-  }
-  await buildServer(turn, group, pending, management).connect(transport);
+  await buildServer(turn, group, pending).connect(transport);
   const worker = turn.chat ? workflowWorkers.get(turn.chat) : undefined;
   const attribution = {
     chatId: turn.chat ?? undefined,

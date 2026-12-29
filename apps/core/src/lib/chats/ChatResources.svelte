@@ -2,6 +2,7 @@
   import { reviewURL, reviewNumber } from './forge.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { onDestroy, tick, untrack } from 'svelte';
+  import { serviceView } from './app-preview.ts';
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
   import ServerLogSession from './ServerLogSession.svelte';
   import StartupLog from './StartupLog.svelte';
@@ -186,6 +187,11 @@
     return 'text-accent-label';
   }
   async function act(s: Preview, action: 'stopPreview' | 'openPreview') {
+    if (tabs && action === 'openPreview') {
+      expanded = false;
+      tabs.openView(serviceView(chat, s));
+      return;
+    }
     busy = s.token;
     try {
       await controlPreview(s, action);
@@ -285,15 +291,17 @@
         <button
           type="button"
           class="inline-flex h-7 shrink-0 items-center gap-1 rounded-8 bg-accent-surface px-2.5 text-caption font-semibold text-accent-label hover:underline disabled:opacity-60"
-          title={'Open 127.0.0.1:' +
-            server.port +
-            ' in ' +
-            (server.browser && server.browser !== 'Default' ? server.browser : 'default browser')}
+          title={tabs
+            ? 'Open in workbench'
+            : 'Open 127.0.0.1:' +
+              server.port +
+              ' in ' +
+              (server.browser && server.browser !== 'Default' ? server.browser : 'default browser')}
           aria-label={'Open ' + title + ' on port ' + server.port}
           disabled={!!busy}
           onclick={() => act(server, 'openPreview')}
         >
-          Open <Icon name="external" size={14} />
+          Open <Icon name={tabs ? 'dock-right' : 'external'} size={14} />
         </button>
       {:else if !ended}
         <span class="text-caption text-content-secondary shrink-0">
@@ -357,7 +365,7 @@
               disabled={!!busy}
               onclick={() => act(port, 'openPreview')}
             >
-              Open 127.0.0.1:{port.port} ↗
+              Open 127.0.0.1:{port.port}{tabs ? '' : ' ↗'}
             </button>
           {/each}
           {#if server.endpoints.length > sites.length}

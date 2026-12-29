@@ -2,12 +2,13 @@
 import { error } from '@sveltejs/kit';
 import { memory, type Tx } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
-import { supportsAuto, type FolderDefaults } from '../chats/models.ts';
+import { supportsAuto, type ChatChoice, type FolderDefaults } from '../chats/models.ts';
 import { projectPath, projectSlug } from '../chats/projects.ts';
 import { chatChoiceKey, idOf } from './chat-models.ts';
 import {
   APPLY_DEFAULTS,
   chatDefaults,
+  checkDefaults,
   developerIdentity,
   isolationKey,
   projectKey,
@@ -63,6 +64,17 @@ async function available(db: Tx, folder: string, chat: string | undefined, lock 
   const access = values.get('access') as AccessChoice | undefined;
   if (!access?.liveReads || !access.liveWrites || access.privateMode) return;
   if (chat === undefined) return { defaults, access };
+  const choice = values.get(chatChoiceKey(chat)) as ChatChoice | undefined;
+  // An empty chat can already have a model or an Auto preference. Neither
+  // authorizes a project. Keep the chat's model and require separate review
+  // before binding Auto to the new checkout.
+  const compatible =
+    choice &&
+    access.agent &&
+    choice.profile === idOf(access.agent) &&
+    (!defaults.choice || defaults.choice.profile === choice.profile) &&
+    !choice.autoProject &&
+    (choice.mode === 'auto' || choice.mode === defaults.choice?.mode);
   if (
     values.has(treeKey(chat)) ||
     values.has(selectionKey(chat)) ||
@@ -70,12 +82,12 @@ async function available(db: Tx, folder: string, chat: string | undefined, lock 
     terminalActive(chat) ||
     values.get(projectKey(chat)) !== defaults.project ||
     values.get(isolationKey(chat)) !== defaults.isolated ||
-    JSON.stringify(values.get(chatChoiceKey(chat))) !== JSON.stringify(defaults.choice)
+    (!compatible && JSON.stringify(choice) !== JSON.stringify(defaults.choice))
   )
     return;
   const { sessionOf, offersOf } = await import('./live/session.ts');
   if (sessionOf(chat) || offersOf(chat).length) return;
-  return { defaults, access };
+  return { defaults, access, choice };
 }
 
 async function inspect(folder: string, chat?: string) {
@@ -91,7 +103,14 @@ async function inspect(folder: string, chat?: string) {
     (!choice || choice.profile === idOf(access.agent))
       ? idOf(access.agent)
       : undefined;
-  if (!project) return { defaults, offer: { canEnable: !!profile } };
+  if (!project)
+    return {
+      defaults,
+      offer: {
+        canEnable: !!profile,
+        ...(defaults.teamLogins && { teamLogins: defaults.teamLogins })
+      }
+    };
   const root = addable(project, access);
   if (!profile || !root.ok || root.kind !== 'code') return;
   const identity = developerIdentity(folder, root.path);
@@ -132,7 +151,13 @@ export async function setupFirstChat(folder: string, input: Record<string, unkno
         chatDefaults({
           project: next.project,
           isolated: true,
-          choice: next.developer ? next.choice : undefined
+          choice:
+            next.developer && next.choice
+              ? {
+                  ...next.choice,
+                  ...(current.choice?.override && { override: current.choice.override })
+                }
+              : undefined
         })
       )
     ]);
@@ -140,6 +165,20 @@ export async function setupFirstChat(folder: string, input: Record<string, unkno
   if (input.action === 'create' && !defaults.project) {
     if (typeof input.name !== 'string' || input.name.length > 100 || !projectSlug(input.name))
       error(400);
+    const logins = (input.teamLogins ?? defaults.teamLogins) as Record<string, string> | undefined;
+    const { teamLogins, teamModels } = await checkDefaults(
+      {
+        teamLogins: logins,
+        teamModels:
+          defaults.teamModels &&
+          Object.fromEntries(
+            Object.entries(defaults.teamModels).filter(
+              ([cli]) => logins?.[cli] === defaults.teamLogins?.[cli]
+            )
+          )
+      },
+      folder
+    );
     const project = projectPath(input.name);
     const plan = await startProject(project);
     if (!('revision' in plan) || plan.kind !== 'create') error(422);
@@ -148,7 +187,7 @@ export async function setupFirstChat(folder: string, input: Record<string, unkno
     try {
       return await saveDefaults(
         folder,
-        { ...defaults, project, isolated: true },
+        { ...defaults, teamLogins, teamModels, project, isolated: true },
         defaults,
         undefined,
         apply

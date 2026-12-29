@@ -5,7 +5,7 @@ import type { HandoffFinding, SpecialistTarget } from '@uuli/contract';
 import type { Tx } from '@uuli/memory';
 import type { HandoffCardMeta, HandoffAgent, Trail } from '../../chats/progress.ts';
 import { starterFaces } from './builtins.ts';
-import type { Run, Step, Task } from './engine.ts';
+import type { Run, Step, Task } from './store-types.ts';
 
 const starters = starterFaces();
 
@@ -16,6 +16,7 @@ export async function face(
   fallback: string,
   target?: SpecialistTarget
 ): Promise<HandoffAgent> {
+  if (id === 'inline-integration') return { id, name: 'Uuli', icon: 'layers' };
   if (id?.startsWith('standin-')) {
     const identity = run.stages.flatMap((step) => step.workers).find((w) => w.id === id)?.standIn;
     if (identity) return { id, name: identity.name, icon: identity.icon };

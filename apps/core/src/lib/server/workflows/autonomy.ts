@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { defaultPolicy, levels, type Autonomy, type PlanChange } from '../../chats/autonomy.ts';
 import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
 import { record } from '../diagnostics.ts';
-import { event, locked, type Run } from './engine.ts';
+import { event, locked, orphanedReceipt, type Run } from './store-types.ts';
 import { policySchema } from './policy.ts';
 
 export async function planState(tx: Tx, id: string) {
@@ -28,8 +28,9 @@ export async function visibleRun(tx: Tx, run: Pick<Run, 'parent_chat_id' | 'fold
   const { rows } = await tx.query<TitledChat & { valid: boolean }>(
     `
     select id,title,created_at,title_private, (archived_at is null and folder_id is not distinct from $2
-    and ((id=$1 and coalesce(context,'') not like 'handoff:%') or context='handoff:'||$1)) as valid from chats where id=$1
-    or id in (select child_chat_id from workflow_tasks where run_id=$3)`,
+    and ((id=$1 and coalesce(context,'') not like 'handoff:%') or context='handoff:'||$1)) as valid from chats where (id=$1
+    or id in (select child_chat_id from workflow_tasks where run_id=$3))
+    and not exists (select 1 from workflow_tasks t where run_id=$3 and ${orphanedReceipt})`,
     [run.parent_chat_id, run.folder_id, run.id]
   );
   return (

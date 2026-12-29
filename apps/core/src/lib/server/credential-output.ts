@@ -1,3 +1,7 @@
+// Used when projecting a file or a public chat update into another local view.
+export const credentialPattern =
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|sk-|AKIA|AIza)[\w-]{12,}|(?:password|passwd|secret|token|api[-_]?key|authorization)["']?\s*[:=]\s*["']?[^\s"']{3,}|\bBearer\s+[\w.-]+|[a-z][a-z+.-]{0,15}:\/\/[^\s/:@]+:[^\s/@]+@/i;
+
 // Per invocation only. Retain enough extra input for a match crossing the display boundary.
 export function captureSize(limit: number, values: readonly string[]) {
   return limit + values.reduce((n, v) => Math.max(n, v.length), 0);

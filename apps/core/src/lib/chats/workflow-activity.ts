@@ -12,7 +12,10 @@ export type WaitReason =
   | { kind: 'quota'; provider: string; resetsAt?: number }
   | { kind: 'starting' };
 
+export type ParentState = 'coordinating' | 'busy' | 'idle';
 export type Ticket = {
+  parentAgent?: { id: string; name: string; icon: string };
+  parentState?: ParentState;
   paths?: boolean;
   pathStates?: string[];
   teamMessages?: number;
@@ -71,12 +74,38 @@ export type TeamPost = {
   id: string;
   at: string;
   role: 'you' | 'uuli';
+  delivery?: 'queued' | 'sending' | 'sent' | 'unknown' | 'answering';
+  profileReply?: boolean;
   text: string;
   failed?: boolean;
 };
+export type TeamAccess = Pick<
+  import('../server/workflows/envelope.ts').RunEnvelope,
+  'posture' | 'allowLocalPreviews' | 'allowDependencySetup' | 'maxConcurrency' | 'softBudget'
+> & { project?: boolean; canElevate?: boolean };
+export type ParentActivity = {
+  /** Turn start and current step start in milliseconds since the epoch. */
+  started: number;
+  at: number;
+  status: string;
+  updates: TeamPost[];
+};
+// Activity shown to the reader only. This is not conversational input for other agents.
+export type TeamUpdate = {
+  id: string;
+  task?: string;
+  at: string;
+  text: string;
+  action?: true;
+  attempt?: number;
+};
 export type Details = {
+  teamHistory?: TeamUpdate[];
+  parentActivity?: ParentActivity;
+  renewal?: { project?: string; base?: string; profiles: string[] };
   teamPosts?: TeamPost[];
   coordinating?: boolean;
+  parentState?: ParentState;
   autonomy?: import('./autonomy.ts').Autonomy;
   changes?: import('./autonomy.ts').PlanChange[];
   integration?: {
@@ -100,6 +129,7 @@ export type Details = {
   availableChild?: string;
   previews: { name: string; url: string }[];
   stages: (import('@uuli/contract').StageDefinition & {
+    envelope?: TeamAccess;
     standIn?: {
       id: string;
       name: string;
@@ -119,8 +149,11 @@ export type Details = {
     stage: string;
     child?: string;
     started?: string;
+    firstStarted?: string | null;
+    firstFinished?: string | null;
     finished?: string;
     status?: string;
+    errorCode?: string;
     summary?: string;
     files?: number;
     specialist?: string;
@@ -165,6 +198,7 @@ export const statusLabel = (s: string) =>
       waiting_alignment: 'Plan ready',
       waiting_user: 'Needs your input',
       waiting_orchestrator: 'Checking the approved spec',
+      waiting_parent: 'Waiting for Uuli',
       aligning: 'Preparing a proposal',
       interrupted: 'Interrupted',
       queued: 'Waiting',
@@ -174,8 +208,17 @@ export const statusLabel = (s: string) =>
       completed: 'Complete'
     }) as Record<string, string>
   )[s] ?? s.replaceAll('_', ' ');
-export const ticketState = (t: Ticket) =>
-  (t.managed || t.runstate === 'waiting_gate') && t.runstate !== 'running' ? t.runstate : t.status;
+export function ticketState(t: Ticket) {
+  // A worker can finish, fail or stop before the parent decides what to do next.
+  if (t.runstate === 'running' && ['completed', 'failed', 'cancelled'].includes(t.status)) {
+    if (t.pathStates?.some((s) => s === 'running' || s === 'aligning')) return 'running';
+    if (t.pathStates?.includes('queued')) return 'queued';
+    return 'waiting_parent';
+  }
+  return (t.managed || t.runstate === 'waiting_gate') && t.runstate !== 'running'
+    ? t.runstate
+    : t.status;
+}
 
 export function canChangeRunMode(t: Ticket) {
   return (
@@ -200,8 +243,7 @@ export function activityGroups(runs: Ticket[], pending: ReadonlySet<string>) {
     else if (t.runstate === 'completed') groups.completed.push(t);
     else if (['cancelled', 'failed'].includes(status)) groups.stopped.push(t);
     else if (
-      ['running', 'queued', 'aligning', 'waiting_orchestrator'].includes(status) ||
-      (status === 'completed' && t.runstate === 'running')
+      ['running', 'queued', 'aligning', 'waiting_orchestrator', 'waiting_parent'].includes(status)
     )
       groups.running.push(t);
     else groups.waiting.push(t);
@@ -243,6 +285,12 @@ export function workerFace(
 }
 
 export function ticketLabel(t: Ticket) {
+  if (ticketState(t) === 'waiting_parent') {
+    const who = t.parentAgent?.name ?? 'Uuli';
+    if (t.parentState === 'coordinating') return who + ' is coordinating';
+    if (t.status === 'failed') return 'Needs attention';
+    return 'Waiting for ' + who;
+  }
   return t.waitingWave && t.status === 'queued'
     ? 'Queued (waiting for Wave ' + t.waitingWave + ')'
     : statusLabel(ticketState(t));

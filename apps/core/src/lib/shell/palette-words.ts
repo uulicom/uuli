@@ -123,7 +123,8 @@ export function paletteChatHint(
 export function paletteChats(
   chats: Chat[],
   q: string,
-  snippets: ReadonlyMap<string, string | undefined>
+  snippets: ReadonlyMap<string, string | undefined>,
+  allTitles = false
 ) {
   const titles: Chat[] = [];
   const body: Chat[] = [];
@@ -152,7 +153,7 @@ export function paletteChats(
     if (score === 4) body.push(chat);
     else titles.push(chat);
   }
-  return { titles: titles.slice(0, 5), body: body.slice(0, 4) };
+  return { titles: allTitles ? titles : titles.slice(0, 5), body: body.slice(0, 4) };
 }
 
 // Reserve the first screen for useful commands and navigation. Other entries

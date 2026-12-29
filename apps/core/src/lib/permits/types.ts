@@ -1,3 +1,5 @@
+import type { RunEnvelope } from '../server/workflows/envelope.ts';
+
 // A card that asks the user before one of their AI's own tools runs, as the server makes it
 // (`lib/server/ai/permits.ts`) and the page shows it (`PermitCard.svelte`).
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
@@ -23,12 +25,23 @@ export interface WorkerPermissionProposal {
   commandPrefixes?: string[];
   reason?: string;
 }
+export type WorkerPick = import('../chats/models.ts').ModelChoice & {
+  cli: import('@uuli/contract').AgentCli;
+  profileId: string;
+};
+export type WorkerProfile = WorkerPick & {
+  label: string;
+  models: import('../chats/models.ts').ModelOption[];
+};
 export interface ChatSelection {
+  taskTargets?: (WorkerPick | null)[];
+  taskProfiles?: string[];
+  shareFiles?: number[];
+  envelope?: RunEnvelope;
   autonomy?: import('../chats/autonomy.ts').Autonomy;
   autoEdits?: boolean;
   autoCommands?: boolean;
   autoPreviews?: boolean;
-  starterPackage?: boolean;
   coordinate?: boolean;
   combine?: boolean;
   chains?: import('../server/workflows/chain-schema.ts').Reviewed[][];
@@ -52,6 +65,14 @@ export type WorkerSpec = {
 };
 
 export interface ChatBatch {
+  workerProfiles?: WorkerProfile[];
+  teamLogins?: Record<string, string>;
+  references?: { marker: string; sent: string; current: boolean; image?: string }[];
+  sharedFileCount?: number;
+  envelope?: RunEnvelope;
+  previousEnvelope?: RunEnvelope;
+  title?: string;
+  providers?: { cli: string; profileId: string; label: string }[];
   resultsOnly?: boolean;
   proposedPermissions?: WorkerPermissionProposal;
   requestedBy?: string;
@@ -80,6 +101,11 @@ export interface ChatBatch {
   }[];
   developer?: 'direct' | 'isolated';
   tasks: {
+    cli?: string;
+    profileId?: string;
+    profileChoices?: { profileId: string; model?: string; effort?: string }[];
+    reviewedProfile?: string;
+    workerChoice?: import('../chats/models.ts').ModelChoice;
     title: string;
     brief: string;
     preview?: boolean;
@@ -201,6 +227,7 @@ export interface PermitAsk {
     macCommand?: true;
     commands?: true;
     downloads?: true;
+    workerSetup?: true;
     enable?: boolean;
   };
   chats?: ChatBatch;

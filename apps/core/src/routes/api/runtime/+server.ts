@@ -6,7 +6,7 @@ import { connectedPhones } from '#lib/server/remote/service.ts';
 import { activeChats } from '#lib/server/chats.ts';
 import { permitAsks } from '#lib/server/ai/permits.ts';
 import { previewCount } from '#lib/server/live/dev-server.ts';
-import { workerCapacity } from '#lib/server/workflows/runtime.ts';
+import { workerCapacity } from '#lib/server/workflows/runner.ts';
 import type { RequestHandler } from './$types';
 const preference = 'background-on-close';
 const headers = { 'cache-control': 'no-store' };

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { projectPath, projectSlug } from './projects.ts';
+  import TeamLogins from './TeamLogins.svelte';
   import ProjectConfig from './ProjectConfig.svelte';
   import { library as projects, refreshProjects } from './projects.svelte.ts';
   import Connections from './Connections.svelte';
@@ -69,6 +70,8 @@
   let setup = $state<CheckoutSetup>(
     structuredClone($state.snapshot(initial.checkoutSetup ?? { links: [] }))
   );
+  let teamLogins = $state<Record<string, string>>({ ...initial.teamLogins });
+  let teamModels = $state<NonNullable<FolderDefaults['teamModels']>>({ ...initial.teamModels });
   let profile = $state(initial.choice?.profile ?? '');
   let model = $state(initial.choice?.override?.model ?? '');
   let effort = $state(initial.choice?.override?.effort ?? '');
@@ -140,6 +143,8 @@
   const fingerprint = () =>
     JSON.stringify([
       agentNotes,
+      teamLogins,
+      teamModels,
       defaultWorkflowId,
       maxConcurrentWorkers,
       profile,
@@ -227,6 +232,8 @@
     approveFresh = false;
     trusted = undefined;
     pickProfile('');
+    teamLogins = {};
+    teamModels = {};
     development = undefined;
     nativeFiles = [];
     setup = { links: [] };
@@ -311,6 +318,8 @@
         done?.();
       } else {
         const next: FolderDefaults = {};
+        if (Object.keys(teamLogins).length) next.teamLogins = teamLogins;
+        if (Object.keys(teamModels).length) next.teamModels = teamModels;
         const notes = Object.entries(agentNotes).filter(([, v]) => v.trim());
         if (notes.length) next.agentNotes = Object.fromEntries(notes);
         if (defaultWorkflowId) next.defaultWorkflowId = defaultWorkflowId;
@@ -927,6 +936,7 @@
                 {#if mode && active}
                   {@render scope()}
                 {/if}
+                <TeamLogins models={data} bind:value={teamLogins} bind:choices={teamModels} />
                 {#if (profile && !active) || (model && !effective)}
                   <p class="text-status-danger-label">
                     This selection is unavailable. Choose another AI or model.
@@ -962,10 +972,15 @@
                         Uuli can’t verify the previous approval. Check the project folder, then
                         enable Developer Mode again.
                       </p>
+                    {:else if !project.trim()}
+                      <p class="text-small">
+                        Off. Choose or create a project first. Auto in a chat doesn’t enable
+                        Developer Mode for the folder.
+                      </p>
                     {:else}
                       <p class="text-small">
-                        By default, commands run in Uuli’s sandbox. Enable your AI’s own tools for
-                        edits, tests and Git. Uuli manages context, worktrees and previews.
+                        Off. By default, commands run in Uuli’s sandbox. Enable your AI’s own tools
+                        for edits, tests and Git. Uuli manages context, worktrees and previews.
                       </p>
                     {/if}
                   </div>

@@ -1,7 +1,7 @@
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
-import { onWorkerGrant, workerCommandSignal } from './worker-grants.ts';
+import { onWorkerGrant, workerCommandSignal, workerMode } from './worker-grants.ts';
 import { boxMissing } from './box.ts';
 import { recheckSession, setCommandsFine, type Session } from './session.ts';
 
@@ -18,6 +18,7 @@ export async function approveCommands(
     const access = await mem.getSetting<AccessChoice>('access');
     return (
       !signal.aborted &&
+      workerMode(session) !== 'plan' &&
       access?.liveReads &&
       access.liveWrites &&
       !access.privateMode &&
@@ -31,7 +32,8 @@ export async function approveCommands(
   const off =
     command && session.worktree
       ? onWorkerGrant(session, () => {
-          if (workerCommandSignal(session, command)) covered.abort();
+          if (workerMode(session) === 'plan' || workerCommandSignal(session, command))
+            covered.abort();
         })
       : undefined;
   try {

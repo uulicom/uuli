@@ -1,8 +1,16 @@
+import { basename } from 'node:path';
+import { baseLabel, profileName } from '#lib/permits/run-access.ts';
+import { workerPermissionsCurrent } from '#lib/server/live/worker-grants.ts';
 import { usageColumns } from '#lib/server/workflows/telemetry.ts';
 import { guidanceFor } from '#lib/server/workflows/receipt.ts';
+import {
+  savedComments,
+  savedHistory,
+  withComments
+} from '#lib/server/workflows/parent-activity.ts';
 import { postedSummaries } from '#lib/server/workflows/posted.ts';
 import { planState, changePolicy, visibleRun } from '#lib/server/workflows/autonomy.ts';
-import { setRunMode } from '#lib/server/workflows/modes.ts';
+import { setRunMode, canElevate } from '#lib/server/workflows/modes.ts';
 import { AI_NAME } from '#lib/chats/progress.ts';
 import { personalityLimit } from '#lib/chats/agent-personality.ts';
 import { teamRequest } from '#lib/server/workflows/observe.ts';
@@ -19,23 +27,27 @@ import { workers } from '#lib/server/workflows/active.ts';
 import { workerSpec } from '#lib/server/workflows/spec.ts';
 import type { SpecialistTarget } from '@uuli/contract';
 import { permitAsks } from '#lib/server/ai/permits.ts';
-import { decide, type Step, type BuilderChoice } from '#lib/server/workflows/engine.ts';
+import { type Step } from '#lib/server/workflows/store-types.ts';
 import { parseBuilds, waitingWave } from '#lib/server/workflows/builds.ts';
 import { agentInstructions } from '#lib/chats/agent-personality.ts';
 import { createHash } from 'node:crypto';
 import {
   waitReason,
   sidebarRuns,
+  firstTurn,
   starterName,
   type WaitFields
 } from '#lib/server/workflows/sidebar.ts';
 import {
   drain,
+  signInFailure,
+  legacySignInColumn,
   workerCapacity,
+  canRenewRunning,
   resume,
   cancelRun,
   requestChanges
-} from '#lib/server/workflows/runtime.ts';
+} from '#lib/server/workflows/runner.ts';
 import { addable } from '#lib/server/live/write-scope.ts';
 import type { AccessChoice } from '@uuli/contract';
 import {
@@ -68,76 +80,19 @@ async function available() {
 
 // Rebuild choices from this run's own folder at approval time. Never trust a
 // submitted provider target, mode, or agent instructions from a proposal.
-async function buildChoices(id: string) {
-  const mem = await memory();
-  const run = (
-    await mem.db.query<{ stage: Step; folder_id: string }>(
-      `select stages->(current_stage_index+1) as stage,folder_id from workflow_runs
-     where id=$1 and status='waiting_alignment'`,
-      [id]
-    )
-  ).rows[0];
-  const stage = run?.stage;
-  if (
-    stage?.role !== 'build' ||
-    stage.workspace.mode !== 'new_worktree' ||
-    stage.pull ||
-    !stage.workers?.length
-  )
-    return;
-  const profiles = await available();
-  const agents = await roster(
-    mem.db,
-    run.folder_id,
-    profiles.map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
-  );
-  const defaults = run.folder_id ? await folderDefaults(run.folder_id) : {};
-  const limit = (await mem.getSetting<number>('maxConcurrentWorkers')) ?? 3;
-  const choices: BuilderChoice[] = [...stage.workers];
-  const builder = stage.workers[0];
-  const mode = builder.target.mode === 'plan' ? 'plan' : 'ask';
-  for (const a of agents) {
-    if (
-      a.role !== 'build' ||
-      choices.some((c) => c.id === a.id) ||
-      !profiles.some((p) => p.id === a.target.profileId && p.cli === a.target.cli)
-    )
-      continue;
-    const instructions = agentInstructions(a, defaults.agentNotes?.[a.id]);
-    if (!hasToken(instructions))
-      choices.push({ id: a.id, target: { ...a.target, mode }, instructions });
-  }
-  // Permit the workflow builder on another connected profile without creating
-  // a second saved agent. Do not transfer elevated permissions to that profile.
-  for (const p of profiles) {
-    if (p.id === builder.target.profileId) continue;
-    const choice = 'profile-' + createHash('sha256').update(p.id).digest('hex');
-    choices.push({ ...builder, choice, target: { cli: p.cli, profileId: p.id, mode } });
-  }
-  const options = choices.map(({ id, choice, target }) => ({
-    value: choice ?? id,
-    label: [
-      agents.find((a) => a.id === id)?.name ?? 'Builder',
-      AI_NAME[target.cli],
-      profiles.filter((p) => p.cli === target.cli).length > 1 &&
-        profiles.find((p) => p.id === target.profileId)?.label,
-      target.model
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  }));
+function publicScope(scope: Step['envelope'], allowAuto: boolean) {
+  if (!scope) return;
+  const { posture, allowLocalPreviews, maxConcurrency, softBudget, project } = scope;
   return {
-    choices,
-    plan: {
-      options,
-      limit: Math.min(limit, defaults.maxConcurrentWorkers ?? limit),
-      revision: createHash('sha256')
-        .update(JSON.stringify([choices, options]))
-        .digest('hex')
-    }
+    posture,
+    allowLocalPreviews,
+    ...(scope.allowDependencySetup && { allowDependencySetup: true as const }),
+    maxConcurrency,
+    softBudget,
+    project: !!project,
+    canElevate: allowAuto
   };
 }
-
 export async function GET({ url }) {
   const db = (await memory()).db;
   const globalLimit = async () =>
@@ -261,15 +216,38 @@ export async function GET({ url }) {
       return json({ patch: changes.patch }, { headers });
     }
     const source = (
-      await db.query<{ stages: StageDefinition[]; folder_id: string }>(
-        'select stages,folder_id from workflow_runs where id=$1',
-        [row.run_id]
+      await db.query<{ stages: StageDefinition[]; folder_id: string; status: string }>(
+        'select stages,folder_id,status from workflow_runs where id=$1 and version=$2',
+        [row.run_id, row.version]
       )
     ).rows[0];
+    if (!source) error(409);
+    const firstStage = source.stages[0] as Step | undefined;
+    let renewal;
+    if (
+      firstStage?.envelope &&
+      firstStage.permissions &&
+      firstStage.permissions.parent === row.parent_chat_id &&
+      !workerPermissionsCurrent(firstStage.permissions, row.parent_chat_id) &&
+      (['interrupted', 'paused_quota', 'needs_user'].includes(source.status) ||
+        (source.status === 'running' && (await canRenewRunning(db, row.run_id))))
+    ) {
+      const { project, approvedProviders } = firstStage.envelope;
+      const names = (await available()).map(({ cli, id, label }) => ({
+        cli,
+        profileId: id,
+        label
+      }));
+      renewal = {
+        project: project && basename(project.path),
+        base: project && baseLabel(project.baseBranch),
+        profiles: approvedProviders.map((p) => profileName(p, names))
+      };
+    }
     const profiles = [
       ...new Map(
         source.stages.flatMap((s) =>
-          ((s as import('#lib/server/workflows/engine.ts').Step).workers ?? []).map(
+          ((s as import('#lib/server/workflows/store-types.ts').Step).workers ?? []).map(
             (w) =>
               [
                 w.target.profileId,
@@ -282,14 +260,20 @@ export async function GET({ url }) {
         )
       ).values()
     ];
+    const allowAuto = await canElevate(
+      db,
+      source.folder_id,
+      (source.stages[0] as Step)?.envelope?.project?.path
+    );
     const stages = source.stages.map((s) => {
-      const first = (s as import('#lib/server/workflows/engine.ts').Step).workers?.[0];
+      const first = (s as import('#lib/server/workflows/store-types.ts').Step).workers?.[0];
       return {
         standIn: first?.standIn && {
           ...first.standIn,
           instructions: first.instructions,
           provider: AI_NAME[first.target.cli]
         },
+        envelope: publicScope((s as Step).envelope, allowAuto),
         spec: workerSpec(first?.id, first?.target),
         id: s.id,
         dependsOn: s.dependsOn,
@@ -313,18 +297,23 @@ export async function GET({ url }) {
       };
     });
     const steps = await db.query<{
+      task: string;
+      child: string | null;
       agent: string | null;
       target: SpecialistTarget;
       specialist: string | null;
+      legacySignIn: boolean;
     }>(
-      `select t.stage_id as stage,t.target,t.agent_id as agent,t.stage_attempt as attempt,t.status,
+      `select first_turn.started as "firstStarted",first_turn.finished as "firstFinished", t.stage_id as stage,t.target,t.agent_id as agent,t.stage_attempt as attempt,t.status,
+        case when t.status='failed' then t.receipt->'error'->>'code' end as "errorCode",
+        ${legacySignInColumn} as "legacySignIn",
         t.id as task,t.child_chat_id as child,coalesce(t.started_at,t.created_at) as started,t.finished_at as finished,
-        (select a.name from agents a where a.id=t.agent_id) as specialist,
-        left(t.receipt->>'summary',2000) as summary,jsonb_array_length(t.receipt->'changedFiles') as files,
-        t.receipt->'findings' as findings,t.receipt->'checks' as checks,
+        case when t.agent_id='inline-integration' then 'Uuli' else (select a.name from agents a where a.id=t.agent_id) end as specialist,
+        case when t.status not in ('queued','running') then left(t.receipt->>'summary',2000) end as summary,case when t.status not in ('queued','running') then jsonb_array_length(t.receipt->'changedFiles') end as files,
+        case when t.status not in ('queued','running') then t.receipt->'findings' end as findings,case when t.status not in ('queued','running') then t.receipt->'checks' end as checks,
         ${usageColumns}
-       from workflow_tasks t left join egress e on e.task_id=t.id and e.run_id=t.run_id
-       where t.run_id=$1 group by t.id order by t.created_at,t.stage_attempt,t.id`,
+       from workflow_tasks t ${firstTurn} left join egress e on e.task_id=t.id and e.run_id=t.run_id
+       where t.run_id=$1 group by t.id,first_turn.started,first_turn.finished order by t.created_at,t.stage_attempt,t.id`,
       [row.run_id]
     );
     const orchestrator = await db.query(
@@ -333,18 +322,21 @@ export async function GET({ url }) {
       where run_id=$1 and task_id is null having count(*)>0`,
       [row.run_id]
     );
-    const { coordinating } = await import('#lib/server/chats.ts');
+    const { coordinating, parentActivity, parentState, teamDeliveries, liveTeamHistory } =
+      await import('#lib/server/chats.ts');
     const showPosts = await visibleRun(db, {
       id: row.run_id,
       parent_chat_id: row.parent_chat_id,
       folder_id: source.folder_id
     });
-    const teamPosts = showPosts
+    const existingPosts = showPosts
       ? (
-          await db.query(
-            `select id,created_at as at,role,text,failed from chat_messages
-       where chat_id=$1 and trail->>'teamRun'=$2 and role in ('you','uuli')
-       order by created_at,id`,
+          await db.query<import('#lib/chats/workflow-activity.ts').TeamPost>(
+            `select id,created_at as at,role,text,failed, trail ? 'profileReply' as "profileReply",trail->>'teamDelivery' as delivery from chat_messages
+       where chat_id=$1 and trail->>'teamRun'=$2 and not (trail ? 'internalPrompt') and role in ('you','uuli')
+       union all select id,created_at as at,'uuli',payload->>'text',false,false,null
+       from workflow_events where run_id=$2 and kind='coordinator_update'
+       order by at,id`,
             [row.parent_chat_id, row.run_id]
           )
         ).rows
@@ -373,32 +365,53 @@ export async function GET({ url }) {
           return url ? [{ name: p.service || 'Preview', url }] : [];
         })
       : [];
-    const integration = stages.some((s) => s.integrate)
-      ? await (
-          await import('#lib/server/workflows/integration.ts')
-        )
-          .integrationReview(row.run_id, row.version)
-          .catch(() => undefined)
-      : undefined;
+    const plan = await planState(db, row.run_id);
+    const access = showPosts && (await (await memory()).getSetting<AccessChoice>('access'));
+    const shareActivity =
+      access && access.liveReads && !access.privateMode && access.aiReadsText !== false;
+    const comments = shareActivity ? await savedComments(db, row.parent_chat_id, row.run_id) : [];
+    const active = !['completed', 'failed', 'cancelled'].includes(source.status);
+    const teamHistory = shareActivity ? await savedHistory(db, row.parent_chat_id, row.run_id) : [];
+    if (shareActivity && active) {
+      teamHistory.push(...liveTeamHistory(row.parent_chat_id, row.run_id));
+      for (const { child, task } of steps.rows)
+        if (child) teamHistory.push(...liveTeamHistory(child, row.run_id, task));
+    }
+    const deliveries = teamDeliveries(row.parent_chat_id, row.run_id);
+    const team = withComments(
+      existingPosts,
+      comments,
+      shareActivity && active ? parentActivity(row.parent_chat_id, row.run_id) : undefined
+    );
     return json(
       {
         pull,
-        integration: integration?.task === task ? integration : undefined,
-        buildPlan: (await buildChoices(row.run_id))?.plan,
         previews,
         linked: Object.keys(links ?? {}).length > 0,
         availableChild: session?.worktree && !workers.has(child) ? child : undefined,
         slice: (source.stages as Step[]).find((s) => s.slice)?.slice,
         profiles: profiles.filter((p) => p.id && p.id !== row.profile),
         stages,
-        teamPosts,
+        renewal,
+        parentActivity: team.parentActivity,
+        teamHistory: [...new Map(teamHistory.map((item) => [item.id, item])).values()],
+        teamPosts: team.teamPosts.map((p) => ({
+          ...p,
+          delivery: deliveries.get(p.id) ?? p.delivery ?? undefined
+        })),
+        parentState: showPosts ? parentState(row.parent_chat_id, row.run_id) : undefined,
         coordinating: showPosts && coordinating(row.parent_chat_id, row.run_id),
-        ...(await planState(db, row.run_id)),
+        ...plan,
         template: events.rows.find((e) => e.kind === 'path_template')?.payload,
         folder: source.folder_id,
         steps: [
-          ...steps.rows.map(({ target, ...step }) => ({
+          ...steps.rows.map(({ target, legacySignIn, ...step }) => ({
             ...step,
+            // Read old attempts without modifying the receipt or exposing the chat.
+            ...(legacySignIn && {
+              errorCode: 'provider_unavailable',
+              summary: signInFailure(target.cli).userMessage
+            }),
             spec: workerSpec(step.agent, target),
             specialist:
               step.specialist ??
@@ -418,8 +431,12 @@ export async function GET({ url }) {
   const workerRun = parent ? url.searchParams.get('workerRun') : null;
   const guidance = !!parent && (url.searchParams.has('guidance') || !!workerRun);
   const slots = await capacity();
+  const { parentState } = await import('#lib/server/chats.ts');
   const rows = await db.query<
     WaitFields & {
+      coordinatorId?: string;
+      coordinatorName?: string;
+      coordinatorIcon?: string;
       target: SpecialistTarget;
       nextId?: string;
       nextName?: string;
@@ -459,11 +476,13 @@ export async function GET({ url }) {
       tokens: string;
     }
   >(
-    `select r.id,r.parent_chat_id as parent,coalesce(t.child_chat_id,r.parent_chat_id) as child,t.agent_id as agent,
+    `select case when p.context like 'agent:%' then substring(p.context from 7) end as "coordinatorId",
+     lead.name as "coordinatorName",lead.icon as "coordinatorIcon",
+     r.id,r.parent_chat_id as parent,coalesce(t.child_chat_id,r.parent_chat_id) as child,t.agent_id as agent,
       (select name from chat_folders where id=r.folder_id) as "folderName",r.folder_id as folder,(select (s.value->>'maxConcurrentWorkers')::int from settings s where s.key='folder-defaults:'||r.folder_id) as "folderLimit",
       r.stages->0 ? 'dependsOn' as paths,
-      (select count(*)::int from workflow_events where run_id=r.id and kind in ('team_message','team_update','plan_change'))
-        + (select count(*)::int from chat_messages m where m.chat_id=r.parent_chat_id and m.trail->>'teamRun'=r.id) as "teamMessages",
+      (select count(*)::int from workflow_events where run_id=r.id and kind in ('team_message','team_update','coordinator_update','plan_change'))
+        + (select count(*)::int from chat_messages m where m.chat_id=r.parent_chat_id and m.trail->>'teamRun'=r.id and not (m.trail ? 'internalPrompt')) as "teamMessages",
       case when r.stages->0 ? 'dependsOn' then array(select
         (select w.status from workflow_tasks w where w.run_id=r.id and w.stage_id=step->>'id' limit 1)
         from jsonb_array_elements(r.stages) step) end as "pathStates",
@@ -502,6 +521,7 @@ export async function GET({ url }) {
       (select coalesce(sum(e.tokens),0)::text from egress e where e.run_id=r.id) as tokens
      from workflow_runs r join workflow_tasks t on t.run_id=r.id
      join chats c on c.id=coalesce(t.child_chat_id,r.parent_chat_id) join chats p on p.id=r.parent_chat_id
+     left join agents lead on p.context='agent:'||lead.id and (lead.scope='global' or lead.folder_id=r.folder_id)
      where p.archived_at is null and c.archived_at is null
        and p.folder_id is not distinct from r.folder_id and c.folder_id is not distinct from r.folder_id
        and (t.child_chat_id is null or c.context='handoff:'||p.id)
@@ -528,64 +548,77 @@ export async function GET({ url }) {
   );
   const visible = new Set(chats.rows.filter((c) => !hidden.has(c.id)).map((c) => c.id));
   return json(
-    rows.rows.map(({ paused, siblings, target, ...r }) => {
-      const worker = workers.get(r.child);
-      if (worker?.task.id === r.task && r.status === 'running') {
-        if (questions.has(r.child)) r.status = 'waiting_user';
-        else if (worker.answerQuestion) r.status = 'waiting_orchestrator';
+    rows.rows.map(
+      ({ paused, siblings, target, coordinatorId, coordinatorName, coordinatorIcon, ...r }) => {
+        const worker = workers.get(r.child);
+        if (worker?.task.id === r.task && r.status === 'running') {
+          if (questions.has(r.child)) r.status = 'waiting_user';
+          else if (worker.answerQuestion) r.status = 'waiting_orchestrator';
+        }
+        const show =
+          visible.has(r.parent) &&
+          visible.has(r.child) &&
+          (!workerRun || !hidden.size) &&
+          (!siblings || siblings.every((id) => visible.has(id)));
+        const nextAgent =
+          show && r.nextId
+            ? (r.nextName ?? starterName(r.nextId) ?? r.chain[r.idx + 1])
+            : undefined;
+        return {
+          ...r,
+          parentState: show && r.runstate === 'running' ? parentState(r.parent, r.id) : undefined,
+          parentAgent:
+            show && coordinatorId && (coordinatorName || starterName(coordinatorId))
+              ? {
+                  id: coordinatorId,
+                  name: coordinatorName ?? starterName(coordinatorId),
+                  icon: coordinatorIcon ?? coordinatorId.replace(/^builtin-/, 'portrait:')
+                }
+              : undefined,
+          built: !r.paths && r.built,
+          teamMessages: show ? r.teamMessages : undefined,
+          pathStates: show ? r.pathStates : undefined,
+          folder: undefined,
+          folderName: show && !folder && !parent ? r.folderName : undefined,
+          folderLimit: undefined,
+          nextId: undefined,
+          nextName: undefined,
+          nextAgent,
+          guidance:
+            show && guidance && r.runstate === 'needs_user' && r.status === 'waiting_user'
+              ? guidanceFor(paused ?? null, nextAgent)
+              : undefined,
+          waitReason: show ? waitReason(r, slots) : undefined,
+          canRestart: show && !!worker?.turnSession && !sessionOf(r.child)?.preset?.native,
+          source: show ? r.source : undefined,
+          initiative: show ? r.initiative : undefined,
+          initiativeTitle: show ? r.initiativeTitle : undefined,
+          ...(!show && {
+            mode: undefined,
+            batchId: undefined,
+            hasBuilder: undefined,
+            role: undefined,
+            wave: undefined,
+            waitingWave: undefined,
+            hasDependents: undefined
+          }),
+          agent: show ? r.agent : null,
+          spec: show ? workerSpec(r.agent, target) : undefined,
+          icon: show ? r.icon : undefined,
+          specialist: show ? (r.specialist ?? starterName(r.agent)) : undefined,
+          model: show ? r.model : undefined,
+          effort: show ? r.effort : undefined,
+          stage: show ? r.stage : 'Private',
+          chain: show ? r.chain : ['Private'],
+          idx: show ? r.idx : 0,
+          title: show ? r.title : 'Private chat',
+          summary: show ? r.summary : null,
+          goal: show ? r.goal : '',
+          private: !show,
+          branch: show ? sessionOf(r.child)?.worktree?.branch : undefined
+        };
       }
-      const show =
-        visible.has(r.parent) &&
-        visible.has(r.child) &&
-        (!workerRun || !hidden.size) &&
-        (!siblings || siblings.every((id) => visible.has(id)));
-      const nextAgent =
-        show && r.nextId ? (r.nextName ?? starterName(r.nextId) ?? r.chain[r.idx + 1]) : undefined;
-      return {
-        ...r,
-        built: !r.paths && r.built,
-        teamMessages: show ? r.teamMessages : undefined,
-        pathStates: show ? r.pathStates : undefined,
-        folder: undefined,
-        folderName: show && !folder && !parent ? r.folderName : undefined,
-        folderLimit: undefined,
-        nextId: undefined,
-        nextName: undefined,
-        nextAgent,
-        guidance:
-          show && guidance && r.runstate === 'needs_user' && r.status === 'waiting_user'
-            ? guidanceFor(paused ?? null, nextAgent)
-            : undefined,
-        waitReason: show ? waitReason(r, slots) : undefined,
-        canRestart: show && !!worker?.turnSession && !sessionOf(r.child)?.preset?.native,
-        source: show ? r.source : undefined,
-        initiative: show ? r.initiative : undefined,
-        initiativeTitle: show ? r.initiativeTitle : undefined,
-        ...(!show && {
-          mode: undefined,
-          batchId: undefined,
-          hasBuilder: undefined,
-          role: undefined,
-          wave: undefined,
-          waitingWave: undefined,
-          hasDependents: undefined
-        }),
-        agent: show ? r.agent : null,
-        spec: show ? workerSpec(r.agent, target) : undefined,
-        icon: show ? r.icon : undefined,
-        specialist: show ? (r.specialist ?? starterName(r.agent)) : undefined,
-        model: show ? r.model : undefined,
-        effort: show ? r.effort : undefined,
-        stage: show ? r.stage : 'Private',
-        chain: show ? r.chain : ['Private'],
-        idx: show ? r.idx : 0,
-        title: show ? r.title : 'Private chat',
-        summary: show ? r.summary : null,
-        goal: show ? r.goal : '',
-        private: !show,
-        branch: show ? sessionOf(r.child)?.worktree?.branch : undefined
-      };
-    }),
+    ),
     { headers }
   );
 }
@@ -635,35 +668,8 @@ export async function POST({ request }) {
       return json({ ok: true });
     });
   }
-  if (body?.action === 'merge') {
-    const r = await db.query<{ child_chat_id: string; run_id: string }>(
-      `select t.child_chat_id,t.run_id from workflow_tasks t join workflow_runs r on t.run_id=r.id
-       where t.id=$1 and r.version=$2 and t.status='completed' and r.status='waiting_gate'
-       and r.current_stage_index=jsonb_array_length(r.stages)-1
-       and not exists(select 1 from workflow_tasks peer, lateral jsonb_array_elements(peer.receipt->'findings') f
-         where peer.run_id=r.id and peer.stage_id=t.stage_id and peer.stage_attempt=t.stage_attempt
-           and f->>'severity'='blocking')
-       and t.stage_id=r.stages->r.current_stage_index->>'id'
-       and not exists(select 1 from workflow_tasks x where x.run_id=r.id and x.stage_id=t.stage_id and x.stage_attempt>t.stage_attempt)`,
-      [body.task, body.version]
-    );
-    if (!r.rows.length || !body.pull) error(409);
-    const { approveReviewedPull, load } = await import('#lib/server/live/pull-watch.ts');
-    const { child_chat_id, run_id } = r.rows[0];
-    if (!(await approveReviewedPull(child_chat_id, body.pull))) error(409);
-    if (body.finishWave === true) {
-      const { finishMergedWave } = await import('#lib/server/workflows/engine.ts');
-      if (await finishMergedWave(db, run_id, body.version, body.pull, await load(child_chat_id))) {
-        void drain();
-        return json({ ok: true, finished: true });
-      }
-    }
-    return json({ ok: true });
-  }
   if (body?.action === 'decide') {
     const { id, version, decision, content } = body;
-    const builds = parseBuilds(body.builds === undefined ? [] : body.builds);
-    if (!builds || (builds.length && decision !== 'align')) error(400);
     if (
       typeof id !== 'string' ||
       !Number.isSafeInteger(version) ||
@@ -673,9 +679,6 @@ export async function POST({ request }) {
       !['align', 'advance', 'refine', 'resume', 'cancel', 'changes'].includes(decision)
     )
       error(400);
-    const choices = builds.some((b) => b.agentId) ? await buildChoices(id) : undefined;
-    if (builds.some((b) => b.agentId) && (!choices || choices.plan.revision !== body.buildRevision))
-      error(409);
     const ok =
       decision === 'cancel'
         ? await cancelRun(id, version)
@@ -685,8 +688,15 @@ export async function POST({ request }) {
               async () => (await requestChanges(id, version, content)) || error(409)
             )
           : decision === 'resume'
-            ? await resume(id, version, content, body.switchTo, undefined, body.integration)
-            : await decide(db, id, version, decision, content, builds, choices?.choices);
+            ? await resume(
+                id,
+                version,
+                content,
+                body.switchTo,
+                undefined,
+                body.renewAccess === true
+              )
+            : false;
     if (!ok) error(409);
     void drain();
     return json({ ok });
@@ -705,13 +715,7 @@ export async function POST({ request }) {
       profiles.map((p) => ({ cli: p.cli, profileId: p.id, mode: 'plan' }))
     );
     if (body.action === 'handoff') {
-      const batch = await teamRequest('handoff', () =>
-        launchHandoff(
-          body,
-          agents,
-          profiles.map((p) => p.id)
-        )
-      );
+      const batch = await teamRequest('handoff', () => launchHandoff(body, agents, profiles));
       void drain();
       return json({ batch });
     }
@@ -723,7 +727,7 @@ export async function POST({ request }) {
     }
     if (body.action === 'launch') {
       if (typeof body.revision !== 'string') error(409);
-      const batch = await launchBatch(body, agents);
+      const batch = await launchBatch(body, agents, undefined, profiles);
       void drain();
       return json({ batch });
     }

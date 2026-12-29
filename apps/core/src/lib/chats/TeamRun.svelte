@@ -1,11 +1,5 @@
 <script module lang="ts">
-  type Draft = {
-    text: string;
-    sending: boolean;
-    failure: string;
-    attempt?: { text: string; nonce: string };
-    accepted?: string;
-  };
+  import type { TeamDraft as Draft } from './team-feed.ts';
   // Keep a single round trip in this window. Never put a draft in the URL or storage.
   let visit:
     | {
@@ -30,22 +24,29 @@
   import { renderMarkdown } from '#lib/ui/markdown.ts';
   import TeamGraph from './TeamGraph.svelte';
   import TeamMap from './TeamMap.svelte';
+  import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
-  import { teamRows, teamFeed, splitUpdate, teamMentions, type TeamRow } from './team-feed.ts';
+  import {
+    teamDraftsKey,
+    teamRows,
+    teamFeed,
+    splitUpdate,
+    teamMentions,
+    type TeamRow
+  } from './team-feed.ts';
   import PlanHistory from './PlanHistory.svelte';
-  import { stepNumber, pathLayers } from './workflow-paths.ts';
+  import { pathLayers } from './workflow-paths.ts';
   import RunAlerts from './RunAlerts.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
   import { clock, dateWords } from '@uuli/contract';
-  import { tick, untrack } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
-  import { get, send, Refused } from '#lib/api.ts';
+  import { send, Refused } from '#lib/api.ts';
   import Button, { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { formatCompactTokens, formatDuration, exactTokens } from '#lib/ui/format.ts';
   import { attemptLink } from './sidebar-runs.ts';
-  import RunMode from './RunMode.svelte';
   import RunGuidance from './RunGuidance.svelte';
   import WaitInfo from './WaitInfo.svelte';
   import Advance from './Advance.svelte';
@@ -66,17 +67,19 @@
   } from './workflow-activity.ts';
 
   let {
-    ticket,
+    ticket: incoming,
+    docked = false,
     peers,
     pending,
     activity,
-    busy,
+    busy: working,
     stop,
     open,
     library,
     now
   }: {
     ticket: Ticket;
+    docked?: boolean;
     peers: Ticket[];
     pending: ReadonlySet<string>;
     activity: string;
@@ -86,13 +89,29 @@
     library?: TeamLibrary;
     now: number;
   } = $props();
-  const previous = untrack(() =>
-    visit?.run === ticket.id && !peers.some((peer) => peer.private) ? visit : undefined
+  // MissionControl keys us by run. The list and details have independent clocks.
+  // During a handoff keep the last matched pair, never new controls over old steps.
+  let snapshot = $state.raw<{ ticket: Ticket; details: Details }>();
+  let reconnecting = $state(false);
+  const hidden = $derived(peers.some((t) => t.private));
+  const stalePair = $derived(
+    !!snapshot &&
+      (snapshot.ticket.version !== incoming.version || snapshot.ticket.task !== incoming.task)
   );
-  visit = undefined;
-  const draft = $state<Draft>(previous?.draft ?? { text: '', sending: false, failure: '' });
+  const ticket = $derived(!hidden && stalePair && snapshot ? snapshot.ticket : incoming);
+  const details = $derived(hidden ? undefined : snapshot?.details);
+  const busy = $derived(working || stalePair || reconnecting);
+  const previous = untrack(() =>
+    !docked && visit?.run === ticket.id && !peers.some((peer) => peer.private) ? visit : undefined
+  );
+  if (!untrack(() => docked)) visit = undefined;
+  const drafts = getContext<Map<string, Draft> | undefined>(teamDraftsKey);
+  const dockedRun = untrack(() => (docked && !peers.some((peer) => peer.private) ? ticket.id : ''));
+  const draft = $state<Draft>(
+    drafts?.get(dockedRun) ?? previous?.draft ?? { text: '', sending: false, failure: '' }
+  );
+  if (dockedRun) drafts?.set(dockedRun, draft);
   let composer = $state<HTMLTextAreaElement>();
-  let data = $state<Details>();
   let problem = $state(false);
   let expanded = $state(false);
   let retry = $state(0);
@@ -110,22 +129,19 @@
     ticket.runstate === 'waiting_gate' && ticket.idx === ticket.chain.length - 1
   );
   const agents = $derived([...(library?.agents ?? []), ...(library?.removed ?? [])]);
-  const headline = $derived(
-    inChat ? 'Needs your input' : ticket.waitReason ? 'Waiting' : ticketLabel(ticket)
-  );
   // Refresh on team changes. Clock ticks and token counts do not affect the feed.
   const revision = $derived(
     JSON.stringify([
-      ticket.version,
-      ticket.pathStates,
-      ticket.teamMessages,
-      ticket.task,
+      incoming.version,
+      incoming.runstate,
+      incoming.parentState,
+      incoming.pathStates,
+      incoming.teamMessages,
+      incoming.task,
       peers.map((t) => [t.task, t.child, t.status, t.private])
     ])
   );
-  const task = $derived(ticket.task);
-  const hidden = $derived(peers.some((t) => t.private));
-  const details = $derived(!hidden && data?.version === ticket.version ? data : undefined);
+  const task = $derived(incoming.task);
   const current = $derived(
     details?.stages[ticket.idx]?.standIn ?? workerFace(agents, ticket.agent, ticket.specialist)
   );
@@ -140,9 +156,16 @@
     details
       ? teamFeed(
           details,
-          steps.filter((s) => !paused.has(s.taskId))
+          steps
+            .filter((s) => !paused.has(s.taskId))
+            .map((s) => (s.child && pending.has(s.child) ? { ...s, status: 'waiting_user' } : s))
         )
       : []
+  );
+  const liveRows = $derived(entries.filter((e) => e.kind === 'step' && e.live));
+  let showLive = $state(false);
+  const visiblePosts = $derived(
+    liveRows.length > 2 && !showLive ? entries.slice(0, -liveRows.length) : entries
   );
   const stages = $derived(
     details
@@ -156,6 +179,78 @@
   const byId = $derived(new Map(stages.map((row) => [row.id, row])));
   const done = $derived(stages.filter((r) => r.done).length);
   const running = $derived(stages.filter((r) => r.live).length);
+  const lead = $derived(hidden ? undefined : ticket.parentAgent);
+  const who = $derived(lead?.name ?? 'Uuli');
+  const handoff = $derived(
+    !hidden &&
+      !!details &&
+      ticket.runstate === 'running' &&
+      stages.length > 0 &&
+      done === stages.length
+  );
+  const parentState = $derived(
+    details?.parentState ?? ticket.parentState ?? (details?.coordinating ? 'coordinating' : 'idle')
+  );
+  const reviewing = $derived(
+    !hidden &&
+      !finished &&
+      pending.has(ticket.parent) &&
+      (parentState === 'coordinating' || handoff || details?.coordinating)
+  );
+  const coordinating = $derived(
+    !hidden &&
+      !!details &&
+      ticket.runstate === 'running' &&
+      !details.renewal &&
+      !reviewing &&
+      parentState === 'coordinating'
+  );
+  const liveParent = $derived(
+    ticket.runstate === 'running' && !reviewing && !details?.renewal
+      ? details?.parentActivity
+      : undefined
+  );
+  const parentBusy = $derived(
+    !hidden &&
+      !reviewing &&
+      !details?.renewal &&
+      (handoff || !!liveParent) &&
+      parentState === 'busy'
+  );
+  const activityLine = $derived(
+    details?.renewal
+      ? 'Review team access'
+      : reviewing
+        ? 'Needs your input'
+        : liveParent?.status ||
+          (coordinating
+            ? handoff
+              ? 'Coordinating next steps'
+              : 'Coordinating'
+            : parentBusy
+              ? 'Working in parent chat'
+              : handoff
+                ? 'Waiting for next steps'
+                : 'Coordinator')
+  );
+  const progressLabel = $derived(
+    handoff
+      ? done + (done === 1 ? ' step done' : ' steps done')
+      : done + ' of ' + stages.length + ' complete'
+  );
+  const headline = $derived(
+    inChat || reviewing || details?.renewal
+      ? 'Needs your input'
+      : ticket.waitReason
+        ? 'Waiting'
+        : status === 'waiting_parent' && running
+          ? 'Running'
+          : coordinating && !running
+            ? who + ' is coordinating'
+            : parentBusy
+              ? who + ' is working'
+              : ticketLabel(ticket)
+  );
   const needs = $derived(stages.find((r) => r.needs && r.step));
   const mentions = $derived(teamMentions(stages));
 
@@ -223,30 +318,60 @@
     void revision;
     void retry;
     void draft.accepted;
-    problem = false;
     if (hidden) {
-      data = undefined;
+      snapshot = undefined;
+      problem = reconnecting = false;
       return;
     }
-    let stale = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const path = '/api/agents?details=' + encodeURIComponent(task);
     let refresh: ReturnType<typeof setTimeout> | undefined;
-    get<Details>('/api/agents?details=' + encodeURIComponent(task))
-      .then((v) => {
-        if (!stale) {
-          data = v;
-          problem = v.version !== ticket.version;
-          // An interrupted turn can leave the queue without posting another line.
-          if (v.coordinating) refresh = setTimeout(() => retry++, 3000);
+    let failures = 0;
+    async function read() {
+      try {
+        const response = await fetch(path, { signal });
+        if (signal.aborted) return;
+        // The run changed between the server's versioned reads. The list
+        // refresh may also land on either side of a successful details read.
+        if (response.status === 409) {
+          refresh = setTimeout(read, 1000);
+          return;
         }
-      })
-      .catch(() => {
-        if (!stale) {
-          data = undefined;
+        if (!response.ok) {
+          if (response.status >= 500 || response.status === 429) throw new Error();
+          snapshot = undefined;
+          reconnecting = false;
           problem = true;
+          return;
         }
-      });
+        const v: Details = await response.json();
+        if (signal.aborted) return;
+        if (v.version !== incoming.version) {
+          refresh = setTimeout(read, 1000);
+          return;
+        }
+        snapshot = { ticket: incoming, details: v };
+        problem = reconnecting = false;
+        failures = 0;
+        // An interrupted turn can leave the queue without posting another line.
+        if (
+          v.parentActivity ||
+          v.coordinating ||
+          v.parentState === 'coordinating' ||
+          v.steps.some((s) => s.status === 'running' || s.status === 'aligning')
+        )
+          refresh = setTimeout(read, 2000);
+      } catch {
+        if (signal.aborted) return;
+        reconnecting = !!snapshot;
+        problem = !snapshot;
+        refresh = setTimeout(read, Math.min(1000 * 2 ** failures++, 15000));
+      }
+    }
+    void read();
     return () => {
-      stale = true;
+      controller.abort();
       clearTimeout(refresh);
     };
   });
@@ -257,6 +382,7 @@
     return n + ' changed ' + (n === 1 ? 'file' : 'files');
   }
   let feed = $state<HTMLElement>();
+  let feedHeight = $state(0);
   let rail = $state<HTMLElement>();
   let follow = $state(!previous);
   let restored = false;
@@ -273,7 +399,12 @@
     follow = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
   });
   beforeNavigate(({ to }) => {
-    if (!feed || !details || !steps.some((s) => s.child && chat(s.child) === to?.url.pathname))
+    if (
+      docked ||
+      !feed ||
+      !details ||
+      !steps.some((s) => s.child && chat(s.child) === to?.url.pathname)
+    )
       return;
     const top = feed.getBoundingClientRect().top;
     const anchor = Array.from(feed.querySelectorAll<HTMLElement>('[data-post]')).find(
@@ -295,6 +426,7 @@
     };
   });
   async function jump(id: string) {
+    if (liveRows.some((e) => e.id === id)) showLive = true;
     if (id.startsWith('task-') && paused.has(id.slice(5))) id = 'recovery';
     expanded = false;
     follow = false;
@@ -307,8 +439,13 @@
   }
   $effect(() => {
     void mapping;
+    void feedHeight;
+    void expanded;
+    void visiblePosts.length;
     void entries.length;
     void entries.at(-1)?.id;
+    void activityLine;
+    void liveParent?.at;
     void status;
     if (feed && follow)
       void tick().then(() => {
@@ -317,8 +454,24 @@
   });
   const maxText = 16_000;
   const ready = $derived(
-    !!details && !problem && !draft.sending && draft.text.length <= maxText && !!draft.text.trim()
+    !!details &&
+      !problem &&
+      !stalePair &&
+      !reconnecting &&
+      !draft.sending &&
+      draft.text.length <= maxText &&
+      !!draft.text.trim()
   );
+  async function draftRetry(message: string) {
+    if (draft.sending || !composer) return;
+    if (!draft.text.includes(message)) {
+      draft.text = [draft.text, message].filter(Boolean).join('\n\n');
+      draft.failure = '';
+    }
+    await tick();
+    composer?.focus();
+    composer?.setSelectionRange(draft.text.length, draft.text.length);
+  }
   async function postMessage() {
     if (!ready) return;
     const text = draft.text.trim();
@@ -378,90 +531,189 @@
   {/if}
 {/snippet}
 
-<div class="run min-h-full h-full min-w-0 flex flex-col">
-  <header
-    class="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-border-subtle text-body"
+{#snippet avatar(size: number, fallback = false)}
+  {#if lead && !fallback}<AgentFace agent={lead} {size} />{:else}<MarkCircle {size} label="" />{/if}
+{/snippet}
+{#snippet coordinator()}
+  <a
+    href={chat(ticket.parent)}
+    aria-label={'Open parent chat · ' + who + ' · ' + activityLine}
+    class:coordinator-active={coordinating || parentBusy}
+    class="flex min-w-0 items-center gap-2.5 rounded-10 py-2 px-2.5 hover:bg-surface-card-hover {coordinating ||
+    parentBusy
+      ? 'bg-accent-surface'
+      : reviewing || details?.renewal
+        ? 'bg-status-caution-surface'
+        : ''}"
   >
-    <a
-      href={activity}
-      class="inline-flex items-center gap-2 text-content-secondary hover:underline"
+    {@render avatar(32)}
+    <span class="grid flex-1 min-w-0">
+      <span class="text-body font-semibold truncate">{who}</span>
+      <span
+        class="flex items-center gap-1.5 text-caption {coordinating || parentBusy
+          ? 'text-accent-label'
+          : reviewing || details?.renewal
+            ? 'text-status-caution-label'
+            : 'text-content-secondary'}"
+      >
+        {#if coordinating || parentBusy}<ActivitySpinner
+          />{:else if reviewing || details?.renewal}<Icon name="pause" size={14} />{/if}
+        {activityLine}
+      </span>
+    </span>
+    <Icon name="chat" size={16} class="text-content-secondary" />
+  </a>
+{/snippet}
+
+{#snippet segments()}
+  {#if !handoff}
+    <span class="segments flex gap-0.5" aria-hidden="true">
+      {#each stages as row}
+        <span
+          class="flex-1 h-1 rounded-full {row.done
+            ? 'bg-status-success'
+            : row.live
+              ? 'bg-accent'
+              : row.needs
+                ? 'bg-status-caution'
+                : 'bg-border-control'}"
+        ></span>
+      {/each}
+    </span>
+  {/if}
+{/snippet}
+{#snippet mapToggle()}
+  {#if stages.length}
+    <button
+      type="button"
+      aria-pressed={mapping}
+      aria-label={mapping && docked ? 'Back to Team chat' : 'Work map'}
+      title={mapping ? 'Back to Team chat' : 'Show work map'}
+      class="pressable inline-flex items-center gap-1.5 rounded-8 px-2.5 py-1.5 text-small font-medium hover:bg-surface-card-hover aria-pressed:bg-accent-surface aria-pressed:text-accent-label"
+      onclick={() => {
+        expanded = false;
+        mapVisible = !mapping;
+      }}
     >
-      <Icon name="arrow-right" class="rotate-180" />Activity
-    </a>
-    <Icon name="chevron-right" size={15} />
-    <h1 class="min-w-0 flex-1 basis-32 truncate font-semibold" title={ticket.title}>
-      {ticket.title}
-    </h1>
-    {#if !hidden}
-      {#if stages.length}
+      <Icon name={mapping && docked ? 'chat' : 'flow'} size={16} />{mapping && docked
+        ? 'Chat'
+        : 'Work map'}
+    </button>
+  {/if}
+{/snippet}
+<div class="run min-h-full h-full min-w-0 flex flex-col" class:docked>
+  {#if !docked}
+    <header
+      class="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-border-subtle text-body"
+    >
+      <a
+        href={activity}
+        class="inline-flex items-center gap-2 text-content-secondary hover:underline"
+      >
+        <Icon name="arrow-right" class="rotate-180" />Activity
+      </a>
+      <Icon name="chevron-right" size={15} />
+      <h1 class="min-w-0 flex-1 basis-32 truncate font-semibold" title={ticket.title}>
+        {ticket.title}
+      </h1>
+      {#if !hidden}
+        {@render mapToggle()}
+        <span
+          class:coordinator-active={!label && (coordinating || parentBusy)}
+          class="status inline-flex items-center gap-1 rounded-full text-caption font-medium px-2.5 py-1 {label &&
+          !finished
+            ? 'bg-status-caution-surface text-status-caution-label'
+            : ticket.runstate === 'completed'
+              ? 'bg-status-success-surface text-status-success-label'
+              : coordinating || parentBusy
+                ? 'bg-accent-surface text-accent-label'
+                : 'bg-surface-inset text-content-secondary'}"
+        >
+          {#if active || coordinating || parentBusy}<ActivitySpinner />{/if}
+          {headline}
+          <WaitInfo {ticket} onSwitch={(e) => open(ticket, e)} />
+        </span>
         <button
           type="button"
-          aria-pressed={mapping}
-          title={mapping ? 'Back to Team chat' : 'Show work map'}
-          class="pressable inline-flex items-center gap-1.5 rounded-8 px-2.5 py-1.5 text-small font-medium hover:bg-surface-card-hover aria-pressed:bg-accent-surface aria-pressed:text-accent-label"
-          onclick={() => {
-            expanded = false;
-            mapVisible = !mapping;
-          }}
+          disabled={busy}
+          class="pressable inline-flex items-center gap-1.5 rounded-full border border-border-subtle px-2.5 py-1 text-caption text-content-secondary hover:bg-surface-card-hover tabular-nums"
+          title={'Time & tokens · ' + exactTokens(tokens)}
+          aria-label={'Time and tokens, ' + duration + ', ' + exactTokens(tokens)}
+          onclick={(e) => open(ticket, e, 'usage')}
         >
-          <Icon name="flow" size={16} />Work map
+          <Icon name="usage" size={14} />{duration} · {formatCompactTokens(tokens)} tokens
         </button>
       {/if}
-      <span
-        class="status inline-flex items-center gap-1 rounded-full text-caption font-medium px-2.5 py-1 {label &&
-        !finished
-          ? 'bg-status-caution-surface text-status-caution-label'
-          : ticket.runstate === 'completed'
-            ? 'bg-status-success-surface text-status-success-label'
-            : 'bg-surface-inset text-content-secondary'}"
-      >
-        {#if active}<span
-            class="rounded-full size-3 border-2 border-accent-line border-t-accent motion-safe:animate-spin"
-          ></span>{/if}
-        {headline}
-        <WaitInfo {ticket} onSwitch={(e) => open(ticket, e)} />
-      </span>
+      {#if !hidden && !finished}
+        <RunAlerts {ticket} />
+      {/if}
+    </header>
+  {/if}
+  <div class="compact hidden items-center bg-surface-window border-b border-border-subtle pe-3">
+    {#if docked}
+      {#if !mapping}
+        <button
+          type="button"
+          aria-label="Team progress"
+          aria-expanded={expanded}
+          onclick={() => (expanded = !expanded)}
+          class="dock-progress flex min-w-0 flex-1 gap-2 items-center py-2.5 ps-3 pe-1 text-start"
+        >
+          {@render avatar(28)}
+          <span class="grid flex-1 min-w-0 gap-0.5">
+            <span class="text-body font-semibold truncate">Team progress</span>
+            <span class="flex min-w-0 items-center gap-1.5 text-caption text-content-secondary">
+              {#if active || coordinating || parentBusy}<ActivitySpinner />{/if}
+              <span class="truncate">{headline}</span>
+              {#if stages.length}<span class="shrink-0 tabular-nums">· {progressLabel}</span>{/if}
+            </span>
+            {@render segments()}
+          </span>
+          <Icon name="chevron-down" size={15} class={expanded ? 'rotate-180' : ''} />
+        </button>
+      {/if}
+      {@render mapToggle()}
+      {#if !follow && details && !mapping}
+        <button
+          class="ms-auto inline-flex items-center gap-1.5 p-2 rounded-8 text-small text-content-link hover:bg-surface-card-hover"
+          type="button"
+          aria-label="Jump to latest"
+          title="Jump to latest"
+          onclick={() => (follow = true)}
+        >
+          <span class="latest-label">Jump to latest</span>
+          <Icon name="arrow-right" size={14} class="rotate-90" />
+        </button>
+      {/if}
+    {:else}
       <button
+        class="flex flex-1 min-w-0 items-center gap-3 bg-surface-window text-body py-3 px-5"
         type="button"
-        disabled={busy}
-        class="pressable inline-flex items-center gap-1.5 rounded-full border border-border-subtle px-2.5 py-1 text-caption text-content-secondary hover:bg-surface-card-hover tabular-nums"
-        title={'Time & tokens · ' + exactTokens(tokens)}
-        aria-label={'Time and tokens, ' + duration + ', ' + exactTokens(tokens)}
-        onclick={(e) => open(ticket, e, 'usage')}
+        aria-expanded={expanded}
+        onclick={() => (expanded = !expanded)}
       >
-        <Icon name="usage" size={14} />{duration} · {formatCompactTokens(tokens)} tokens
+        <span class="flex -space-x-2">
+          {#if !hidden && (handoff || coordinating)}{@render avatar(28)}{/if}
+          {#each stages.slice(0, 3) as stage}{#if stage.spec}<WorkerIdentity
+                spec={stage.spec}
+                size={28}
+                iconOnly
+              />{:else}<AgentFace agent={stage.agent} size={28} />{/if}{/each}
+        </span>
+        <span class="truncate font-semibold">
+          {#if !handoff && !coordinating}{current.name}{#if library?.removed?.some((a) => a.id === current.id)}
+              <span class="text-small font-normal text-content-secondary">Removed</span>{/if} ·
+          {/if}{headline}
+        </span>
+        <span class="ms-auto shrink-0 text-content-secondary text-small">
+          {#if handoff}{progressLabel}{:else if details?.stages[0]?.dependsOn}Step {stages[
+              ticket.idx
+            ]?.number} of {pathLayers(stages).length}{:else}Step {ticket.idx + 1} of {ticket.chain
+              .length}{/if}
+        </span>
+        <Icon name="chevron-down" size={15} class={expanded ? 'rotate-180' : ''} />
       </button>
     {/if}
-    {#if !hidden && !finished}
-      <RunAlerts {ticket} />
-      <div class="shrink-0"><RunMode {ticket} /></div>
-    {/if}
-  </header>
-  <div class="compact hidden items-center bg-surface-window border-b border-border-subtle pe-3">
-    <button
-      class="flex flex-1 min-w-0 items-center gap-3 bg-surface-window text-body py-3 px-5"
-      type="button"
-      aria-expanded={expanded}
-      onclick={() => (expanded = !expanded)}
-    >
-      <span class="flex -space-x-2">
-        {#each stages.slice(0, 3) as stage}{#if stage.spec}<WorkerIdentity
-              spec={stage.spec}
-              size={28}
-              iconOnly
-            />{:else}<AgentFace agent={stage.agent} size={28} />{/if}{/each}
-      </span>
-      <span class="truncate font-semibold">
-        {current.name}{#if library?.removed?.some((a) => a.id === current.id)}
-          <span class="text-small font-normal text-content-secondary">Removed</span>{/if} · {headline}
-      </span>
-      <span class="ms-auto shrink-0 text-content-secondary text-small">
-        {#if details?.stages[0]?.dependsOn}Step {stepNumber(details.stages, ticket.idx)} of {pathLayers(
-            details.stages
-          ).length}{:else}Step {ticket.idx + 1} of {ticket.chain.length}{/if}
-      </span>
-      <Icon name="chevron-down" size={15} class={expanded ? 'rotate-180' : ''} />
-    </button>
     {#if !hidden && !finished}<RunAlerts {ticket} />{/if}
     <WaitInfo {ticket} onSwitch={(e) => open(ticket, e)} />
   </div>
@@ -469,6 +721,8 @@
     {#if mapping}
       <TeamMap
         rows={stages}
+        {progressLabel}
+        {coordinator}
         bind:selected={mapStep}
         bind:collapsed
         current={ticket.idx}
@@ -482,7 +736,11 @@
       <div class="feed-title inset flex items-center gap-3 pt-5 pb-3">
         <h2 class="font-display text-heading font-semibold">Team chat</h2>
         {#if details}
-          {#if running}<span class="text-small text-content-secondary">{running} working</span>{/if}
+          {#if reconnecting}
+            <span role="status" class="text-small text-content-secondary">Reconnecting…</span>
+          {:else if running}<span class="text-small text-content-secondary">
+              {running} working
+            </span>{/if}
           {#if recovery && !follow}
             <button
               type="button"
@@ -505,8 +763,11 @@
       <div
         class="feed inset min-h-0 flex-1 overflow-auto wrap-anywhere pb-5 pt-2"
         bind:this={feed}
+        bind:clientHeight={feedHeight}
         onscroll={() => {
-          if (feed) follow = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+          // Resizing the dock can scroll the feed before the new height reaches us.
+          if (feed && feedHeight === feed.clientHeight)
+            follow = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
         }}
       >
         {#if ticket.alert}<p class="text-small text-status-caution-label mb-3">
@@ -524,13 +785,13 @@
             {#each details.stages.filter((s) => s.item && s.dependsOn?.includes(details?.stages[ticket.idx]?.id ?? '')) as assignment}
               <div class="mt-2 rounded-10 border border-border-subtle p-3 text-small">
                 <strong>
-                  {stepNumber(details.stages, details.stages.indexOf(assignment))}. {assignment.name}
+                  {byId.get(assignment.id)?.number}. {assignment.name}
                 </strong>
                 <p class="copyable whitespace-pre-wrap">{assignment.item?.brief}</p>
               </div>
             {/each}
           {/if}
-          {#each entries as entry (entry.id)}
+          {#each visiblePosts as entry (entry.id)}
             {#if entry.kind === 'post'}
               {@const mine = entry.post.role === 'you'}
               <article
@@ -538,10 +799,15 @@
                 class:justify-end={mine}
                 data-post={entry.id}
               >
-                {#if !mine}<MarkCircle size={36} label="" />{/if}
+                {#if !mine}{@render avatar(36, entry.post.profileReply)}{/if}
                 <div class="min-w-0 {mine ? 'max-w-[90%]' : 'flex-1'}">
                   <div class="flex items-baseline gap-2" class:justify-end={mine}>
-                    <h3 class="font-semibold text-body">{mine ? 'You' : 'Uuli'}</h3>
+                    <h3 class="font-semibold text-body">
+                      {mine ? 'You' : entry.post.profileReply ? 'Uuli' : who}
+                    </h3>
+                    {#if !mine}<span class="text-caption text-content-secondary">
+                        Coordinator
+                      </span>{/if}
                     {@render stamp(entry.at)}
                   </div>
                   <div
@@ -551,6 +817,24 @@
                   >
                     {@render words(entry.id, entry.post.text)}
                   </div>
+                  {#if mine && entry.post.delivery}
+                    {@const delivery = entry.post.delivery}
+                    <div
+                      role="status"
+                      class="mt-1.5 flex items-center justify-end gap-1.5 text-caption {delivery ===
+                      'unknown'
+                        ? 'text-status-caution-label'
+                        : 'text-content-secondary'}"
+                    >
+                      {#if delivery === 'queued'}<Icon name="clock" size={13} />Queued for {who}
+                      {:else if delivery === 'sending'}<ActivitySpinner />Sending to {who}…
+                      {:else if delivery === 'unknown'}<Icon name="alert" size={13} />Delivery
+                        unconfirmed. Check the parent chat.
+                      {:else if delivery === 'sent'}<Icon name="check" size={14} />Sent to {who} mid-turn
+                      {:else}<ActivitySpinner />{who} is responding…
+                      {/if}
+                    </div>
+                  {/if}
                   {#if entry.post.failed}
                     <p class="mt-1 text-small text-status-caution-label">
                       Couldn’t complete this request.
@@ -575,9 +859,28 @@
                 </div>
                 {@render stamp(entry.at)}
               </div>
+            {:else if entry.kind === 'action'}
+              {@const worker = entry.step}
+              {@const row = worker && byId.get(worker.stage)}
+              {@const name = worker
+                ? worker.spec
+                  ? AI_NAME[worker.spec.provider]
+                  : workerFace(agents, worker.agent, worker.specialist).name
+                : who}
+              <div
+                class="post flex items-center gap-2 ps-2 py-1 text-caption text-content-secondary"
+                data-post={entry.id}
+              >
+                <span class="w-9 flex justify-center"><Icon name="activity" size={14} /></span>
+                <span class="font-medium">{name}{row ? ' (' + row.number + ')' : ''}</span>
+                <span>
+                  {entry.text}{worker && worker.attempt > 1 ? ' · Pass ' + worker.attempt : ''}
+                </span>
+                {@render stamp(entry.at)}
+              </div>
             {:else}
-              {@const step = entry.kind === 'step' ? entry.step : undefined}
-              {@const row = byId.get(entry.kind === 'step' ? entry.step.stage : entry.from)}
+              {@const step = entry.kind === 'note' ? undefined : entry.step}
+              {@const row = byId.get(entry.kind === 'note' ? entry.from : entry.step.stage)}
               {@const to = entry.kind === 'note' && entry.to ? byId.get(entry.to) : undefined}
               {@const agent =
                 row?.stage.standIn ??
@@ -597,11 +900,15 @@
                   ? 'waiting_user'
                   : (peer?.status ?? step?.status)}
               {@const brief = row?.stage.item?.brief || row?.stage.goal || peer?.goal}
-              {@const text =
-                entry.kind === 'note' ? entry.text : step?.summary || live?.updates?.at(-1)?.text}
+              {@const text = entry.kind === 'step' ? step?.summary : entry.text}
               {@const blocked =
                 status === 'waiting_user' || status === 'needs_user' || status === 'interrupted'}
               {@const busyNow = status === 'running' || status === 'aligning'}
+              {@const unavailable =
+                !finished &&
+                status === 'failed' &&
+                step?.errorCode === 'provider_unavailable' &&
+                row?.step?.taskId === step.taskId}
               {@const href = step ? attemptLink(step, steps) : row?.href}
               {@const name = spec ? AI_NAME[spec.provider] : agent.name}
               {@const activityText =
@@ -631,9 +938,15 @@
                             : ''}"
                       >
                         <Icon
-                          name={blocked ? 'pause' : status === 'completed' ? 'check' : 'clock'}
+                          name={blocked
+                            ? 'pause'
+                            : status === 'failed'
+                              ? 'alert'
+                              : status === 'completed'
+                                ? 'check'
+                                : 'clock'}
                           size={14}
-                        />{statusLabel(status ?? '')}
+                        />{status === 'failed' ? 'Step failed' : statusLabel(status ?? '')}
                       </span>
                     {/if}
                     {#if brief}
@@ -670,6 +983,35 @@
                         agent={agent.name}
                       />{/if}
                   </div>
+                  {#if unavailable && row}
+                    <div
+                      role="group"
+                      aria-label={'Retry step ' + row.number}
+                      class="basis-full flex items-center flex-wrap gap-2 mt-3"
+                    >
+                      <a
+                        class="inline-flex items-center justify-center gap-1.5 rounded-10 px-3 h-8 text-small font-medium {LOOK.secondary}"
+                        href="/settings#primary"
+                      >
+                        <Icon name="settings" size={15} /> Check sign-in
+                      </a>
+                      {#if ticket.runstate === 'running'}
+                        <Button
+                          size="sm"
+                          variant="quiet"
+                          disabled={draft.sending}
+                          onclick={() =>
+                            draftRetry(
+                              'Please retry step ' +
+                                row.number +
+                                ' with another connected AI profile. Keep the same assignment and permissions.'
+                            )}
+                        >
+                          <Icon name="chat" size={15} />Draft a retry with another AI
+                        </Button>
+                      {/if}
+                    </div>
+                  {/if}
                   {#if shown.includes(entry.id) && brief}
                     <div
                       class="basis-full border-s-2 border-accent-line ps-3 mt-2 text-small text-content-secondary"
@@ -782,7 +1124,7 @@
                     <div class="mt-1 text-reading leading-relaxed copyable wrap-anywhere">
                       {@render words(entry.id, text, to)}
                     </div>
-                    {#if step}
+                    {#if entry.kind === 'step'}
                       <div class="mt-1.5">
                         {@render tools()}
                       </div>
@@ -792,11 +1134,80 @@
               {/if}
             {/if}
           {:else}
-            {#if !recovery}<p role="status" class="text-small text-content-secondary">
+            {#if !recovery && !liveRows.length}<p
+                role="status"
+                class="text-small text-content-secondary"
+              >
                 {finished ? 'No updates for this run.' : 'Waiting for the first update…'}
               </p>{/if}
           {/each}
-          {#if recovery && details.integration}
+          {#if liveRows.length > 2}
+            <button
+              type="button"
+              class="flex w-full gap-2 items-center rounded-10 py-2.5 px-3 my-2 bg-surface-inset hover:bg-surface-card-hover text-small text-content-secondary"
+              aria-expanded={showLive}
+              onclick={() => (showLive = !showLive)}
+            >
+              <ActivitySpinner />
+              <span class="font-medium text-content-primary">{liveRows.length} steps running</span>
+              <span class="ms-auto text-accent-label">
+                {showLive ? 'Hide' : 'Show'} live activity
+              </span>
+              <Icon name="chevron-down" class={showLive ? 'rotate-180' : ''} size={14} />
+            </button>
+          {/if}
+          {#if (coordinating || handoff || reviewing || liveParent) && !details.renewal}
+            <div
+              role="status"
+              class="flex items-center gap-2.5 flex-wrap py-2.5 px-3 my-2 rounded-10 text-small bg-surface-inset text-content-secondary"
+            >
+              {@render avatar(26)}
+              <span class="font-semibold text-content-primary">{who}</span>
+              {#if coordinating || parentBusy}<ActivitySpinner />{:else}<Icon
+                  name="clock"
+                  size={15}
+                />{/if}
+              <span class="flex-1 min-w-28">{activityLine}</span>
+              {#if liveParent}
+                <span class="text-caption tabular-nums" aria-live="off" title="Time on this action">
+                  {formatDuration(Math.max(0, now - liveParent.at))}
+                </span>
+              {/if}
+              {#if !docked}<a
+                  class="inline-flex items-center gap-1 text-content-link hover:underline"
+                  href={chat(ticket.parent)}
+                >
+                  {reviewing ? 'Review' : 'Parent chat'}
+                  <Icon name="arrow-right" size={14} />
+                </a>
+              {/if}
+            </div>
+          {/if}
+          {#if details.renewal && !finished}
+            <section
+              aria-label="Team access expired"
+              class="decision rounded-14 border border-accent-line bg-surface-card p-4 mt-4 flex items-center flex-wrap gap-4 shadow-1"
+            >
+              <div class="flex items-center gap-3 flex-1 min-w-48">
+                <span
+                  class="grid size-8 shrink-0 place-items-center rounded-10 bg-accent-surface text-accent-label"
+                >
+                  <Icon name="key" size={16} />
+                </span>
+                <div>
+                  <h3 class="font-display text-body font-semibold">Team access expired</h3>
+                  <p class="text-small text-content-secondary">
+                    {#if ticket.runstate === 'running'}The team can’t take new assignments. Review
+                      access once so {who} can continue coordinating. Finished steps stay intact.{:else}Your
+                      settings are saved. Renew access once for the whole team.{/if}
+                  </p>
+                </div>
+              </div>
+              <Button disabled={busy} onclick={(e) => open(ticket, e)}>
+                Review team access <Icon name="chevron-right" size={15} />
+              </Button>
+            </section>
+          {:else if recovery && details.integration}
             {@const blocked = !!recovery.problem || !details.integration.files.length}
             <section
               aria-label="Shared starting copy"
@@ -942,7 +1353,7 @@
           {/if}
         {/if}
       </div>
-      {#if !follow && details}
+      {#if !follow && details && (!docked || mapping)}
         <div class="flex justify-center py-1">
           <button
             type="button"
@@ -954,7 +1365,7 @@
         </div>
       {/if}
       {#if !hidden && (details || draft.text)}
-        <div class="inset pt-3 pb-5">
+        <div class="inset reply pt-3 pb-5">
           <form
             class="rounded-14 border border-border-control p-3 shadow-1 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-surface"
             onsubmit={(e) => {
@@ -981,26 +1392,21 @@
                   if (!e.repeat) void postMessage();
                 }
               }}></textarea>
-            <div class="flex items-center justify-between gap-3 mt-1">
+            <div class="reply-actions flex items-center justify-between gap-3 mt-1">
               <div
                 role="status"
                 class="flex items-center min-w-0 gap-2 text-caption text-content-secondary"
               >
-                {#if details?.coordinating && pending.has(ticket.parent)}
+                {#if reviewing}
                   <a
                     class="inline-flex items-center gap-1.5 text-content-link hover:underline"
                     href={chat(ticket.parent)}
                   >
                     Review in parent chat <Icon name="arrow-right" size={14} />
                   </a>
-                {:else if details?.coordinating}
-                  <span
-                    class="rounded-full size-3 shrink-0 border-2 border-accent-line border-t-accent motion-safe:animate-spin"
-                  ></span>
-                  Uuli is coordinating…
                 {:else}
-                  <MarkCircle size={20} label="" />
-                  Uuli coordinates with the team
+                  {@render avatar(20)}
+                  {who} coordinates with the team
                 {/if}
               </div>
               <Button
@@ -1033,22 +1439,11 @@
         <div class="flex items-baseline gap-3 justify-between">
           <h2 class="font-display text-heading font-semibold">Team progress</h2>
           {#if stages.length}<span class="text-caption tabular-nums text-content-secondary">
-              {done} of {stages.length} complete
+              {progressLabel}
             </span>{/if}
         </div>
-        <div class="mt-2.5 flex gap-0.5" aria-hidden="true">
-          {#each stages as row}
-            <span
-              class="flex-1 h-1 rounded-full {row.done
-                ? 'bg-status-success'
-                : row.live
-                  ? 'bg-accent'
-                  : row.needs
-                    ? 'bg-status-caution'
-                    : 'bg-border-control'}"
-            ></span>
-          {/each}
-        </div>
+        {@render segments()}
+        {#if details}<div class="lead mt-3">{@render coordinator()}</div>{/if}
       </div>
       {#if details}
         <PlanHistory {ticket} {details} />
@@ -1072,13 +1467,13 @@
         {/if}
       {/if}
       <div class="mt-5 pt-4 border-t border-border-subtle grid text-content-secondary text-body">
-        <a class="option" href={chat(ticket.parent)}>
-          <Icon name="chat" size={16} />Parent chat<Icon
-            name="chevron-right"
-            size={14}
-            class="ms-auto"
-          />
-        </a>
+        {#if !details}<a class="option" href={chat(ticket.parent)}>
+            <Icon name="chat" size={16} />Parent chat<Icon
+              name="chevron-right"
+              size={14}
+              class="ms-auto"
+            />
+          </a>{/if}
         {#if ticket.branch}
           <details class="group">
             <summary class="option cursor-pointer list-none">
@@ -1132,11 +1527,24 @@
 </div>
 
 <style>
+  @media (prefers-reduced-motion: no-preference) {
+    .coordinator-active:not(:hover, :focus-visible) {
+      animation: coordinator-pulse calc(var(--motion-ambient) * 2) ease-in-out infinite alternate;
+    }
+  }
+  @keyframes coordinator-pulse {
+    to {
+      background-color: color-mix(in srgb, var(--color-accent-surface) 94%, var(--color-accent));
+    }
+  }
   summary::-webkit-details-marker {
     display: none;
   }
   .run {
     container-type: inline-size;
+  }
+  .run.docked {
+    container-type: size;
   }
   .body {
     grid-template-columns: minmax(0, 1fr) clamp(20rem, 27cqi, 23rem);
@@ -1197,7 +1605,52 @@
   .mapping .feed-title {
     flex-wrap: wrap;
   }
+  .segments {
+    margin-block-start: 0.625rem;
+  }
+  .dock-progress .segments {
+    margin-block-start: 0.25rem;
+  }
+  .docked .compact {
+    display: flex;
+    padding-block: 0.5rem;
+    padding-inline-start: 0.375rem;
+  }
+  .docked .inset {
+    padding-inline: 0.875rem;
+  }
+  @container (min-width:49.01rem) {
+    .dock-progress {
+      display: none;
+    }
+  }
   @container (max-width:49rem) {
+    .latest-label {
+      display: none;
+    }
+    .docked .compact:has(.dock-progress) {
+      padding-block: 0;
+      padding-inline-start: 0;
+    }
+    .docked aside.expanded .lead {
+      margin-block-start: 0;
+    }
+    .docked .body:has(aside.expanded) {
+      grid-template-rows: minmax(0, 38%) minmax(0, 1fr);
+    }
+    .docked .body:has(aside.expanded) > section {
+      display: flex;
+      grid-area: 2/1;
+      border-block-start: 1px solid var(--color-border-subtle);
+    }
+    .docked aside.expanded > div:first-child {
+      position: static;
+      padding-block: 0.5rem;
+    }
+    .docked aside.expanded .segments,
+    .docked aside.expanded > div:first-child > div:first-child {
+      display: none;
+    }
     .body.mapping {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr) auto;
@@ -1238,6 +1691,37 @@
     }
     .inset {
       padding-inline: 1.25rem;
+    }
+  }
+  /* A short bottom dock still needs room for the team's messages. */
+  @container (max-height: 28rem) {
+    .docked .compact,
+    .docked .feed-title {
+      padding-block: 0.25rem;
+    }
+    .docked .feed,
+    .docked .reply {
+      padding-block: 0.375rem;
+    }
+    .docked form {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      padding-block: 0.375rem;
+      padding-inline-end: 0.375rem;
+    }
+    .docked textarea {
+      min-block-size: 1.5rem;
+      max-block-size: 3rem;
+    }
+    .docked .reply-actions {
+      margin-block-start: 0;
+    }
+    .docked .reply-actions [role='status']:not(:has(a)) {
+      display: none;
+    }
+    .docked form [role='alert'] {
+      grid-column: 1 / -1;
     }
   }
 </style>

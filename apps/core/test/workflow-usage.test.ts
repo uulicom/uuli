@@ -103,6 +103,7 @@ test('the board shows the latest task while usage counts every pass in a shared 
 test('Team chat shows just the posts shared with this run in its own parent', async () => {
   const { db } = await memory();
   await db.exec(`insert into chats(id,title) values('host','Garden'),('other','Elsewhere');
+    update chats set context='agent:builtin-architect' where id='host';
     insert into chats(id,title,context) values('child','Build','handoff:host');
     insert into workflow_runs(id,parent_chat_id,title,status,stages)
       values('shared','host','Garden','running','[{"id":"build","name":"Build","role":"build","workspace":{}}]');
@@ -125,7 +126,14 @@ test('Team chat shows just the posts shared with this run in its own parent', as
     ]
   );
   assert.ok(!JSON.stringify(details.teamPosts).includes('private-tag'));
-  assert.equal((await board('parent=host'))[0].teamMessages, 2);
+  const [host] = await board('parent=host');
+  assert.equal(host.teamMessages, 2);
+  assert.equal(host.parentAgent.name, 'Leo');
+  assert.equal(host.parentState, 'idle');
+  await db.exec(
+    `insert into workflow_events(id,run_id,kind,payload) values('update','shared','coordinator_update','{"text":"I am checking the result."}')`
+  );
+  assert.equal((await board('details=task')).teamPosts.at(-1).text, 'I am checking the result.');
   await db.exec("update chats set title_private=true where id='host'");
   await assert.rejects(board('details=task'), { status: 403 });
   await db.exec("update chats set title_private=false, archived_at=now() where id='host'");

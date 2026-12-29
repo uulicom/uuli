@@ -16,9 +16,9 @@ Open **Uuli** from Start. First setup needs internet for local search. Uuli down
 
 ## Team handoffs
 
-Use a local Git project with file reads and writes enabled. Uuli can also create a new project for a handoff using Git for Windows. Review the project and then select **Launch**. A project selection alone starts no workers.
+Ask the parent chat to start a research team in **Plan**, then review the providers and tasks before launching. This works even when the parent chat has a linked project. Workers get no working copy and cannot change the project. Team commits and merges require a Mac or Linux desktop.
 
-Each ordered run gets its own branch under `~/Uuli Worktrees`. Later stages can share that checkout. Choose a saved agent or a connected provider with a model, reasoning level and mode for each stage. Try Plan followed by Ask me. Check the changes in the review and use **Manage worktrees** in Settings when finished. Keep the branch if you remove the checkout.
+For project edits on Windows, use an individual chat with an isolated working copy. Review the changes and use **Manage worktrees** in Settings when finished. Keep the branch if you remove the checkout.
 
 The Windows adapter reads local Git objects without running repository hooks, filters or setup scripts. Use a standard SHA-1 repository with regular files. Sparse or split indexes, unresolved conflicts, submodules and symbolic links are unsupported. Sandboxed shell commands, previews and test runs remain unavailable on Windows.
 

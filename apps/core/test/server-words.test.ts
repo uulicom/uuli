@@ -112,6 +112,7 @@ const PROMPTS: Record<string, string[]> = {
     'Changed just now, on this Mac',
     'Approved on this Mac',
     'Proposal sent to the file card on this Mac',
+    'Changed just now, on this Mac',
     'Proposal sent to the file card on this Mac',
     'Offered just now, on this Mac',
     'Committed just now, on this Mac'

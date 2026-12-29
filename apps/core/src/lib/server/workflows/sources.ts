@@ -1,3 +1,4 @@
+import { WorkflowError } from './errors.ts';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
 import { z } from 'zod';
@@ -14,6 +15,7 @@ import { fullTextAllowed } from '../mcp-grants.ts';
 import { addable } from '../live/write-scope.ts';
 import {
   commonDir,
+  inspectProjectGit,
   checkoutFetched,
   previewHead,
   pristine,
@@ -54,7 +56,7 @@ export function githubTickets(
   pulls: boolean,
   projectId: string
 ): Ticket[] {
-  if (!Array.isArray(data)) throw Error();
+  if (!Array.isArray(data)) throw new WorkflowError('provider_failed');
   return data.slice(0, 100).flatMap((row) => {
     const number = row?.number;
     const url = 'https://github.com/' + repo + (pulls ? '/pull/' : '/issues/') + number;
@@ -115,7 +117,7 @@ async function linear(agent: AgentChoice, server: string, keychain: boolean) {
       return { ok: true, tokens: null, value: linearTickets(result) };
     }
   );
-  if (!('out' in row)) throw Error();
+  if (!('out' in row)) throw new WorkflowError('provider_failed');
   return row.out.value;
 }
 
@@ -132,19 +134,20 @@ async function scope({ folder, project, kind }: Request) {
     defaults.project !== project ||
     !(await fullTextAllowed(access))
   )
-    throw Error();
+    throw new WorkflowError('permission_denied');
   const root = addable(project, access);
-  if (!root.ok || root.kind !== 'code') throw Error();
+  if (!root.ok || root.kind !== 'code') throw new WorkflowError('permission_denied');
   const common = commonDir(root.path);
-  if (!common || !addable(dirname(common), access).ok) throw Error();
+  if (!common || !addable(dirname(common), access).ok) throw new WorkflowError('permission_denied');
   const agent = access.agent;
   if (kind === 'linear') {
     const preview = await chatPreview(agent);
-    if (agent.cli !== 'codex' || !preview?.connectors) throw Error();
+    if (agent.cli !== 'codex' || !preview?.connectors)
+      throw new WorkflowError('provider_unavailable');
     const server = Object.entries(chatServers(agent)).find(
       ([, v]) => (v as { url: string }).url === 'https://mcp.linear.app/mcp'
     )?.[0];
-    if (!server) throw Error();
+    if (!server) throw new WorkflowError('provider_unavailable');
     return {
       binding: digest(root.path, common, agent.profileDir, server, preview.keychain),
       list: () => linear(agent, server, !!preview.keychain)
@@ -202,7 +205,8 @@ function signedTicket(request: Request, binding: string, { title, pin }: Ticket)
 export async function listTickets(request: Request) {
   const source = await scope(request);
   const rows = await source.list();
-  if ((await scope(request)).binding !== source.binding) throw Error();
+  if ((await scope(request)).binding !== source.binding)
+    throw new WorkflowError('permission_denied');
   return rows
     .filter((t) => !hasToken(t.title))
     .map((t) => signedTicket(request, source.binding, t));
@@ -218,9 +222,10 @@ export async function reviewedTicket(
     selected.proof !==
     digest(folder, project, kind, source.binding, title, selected.sha, selected.number)
   )
-    throw Error();
+    throw new WorkflowError('permission_denied');
   if (kind === 'pulls') {
-    if (!source.repo || !source.projectId || !selected.sha || !selected.number) throw Error();
+    if (!source.repo || !source.projectId || !selected.sha || !selected.number)
+      throw new WorkflowError('permission_denied');
     return {
       repo: source.repo,
       projectId: source.projectId,
@@ -228,6 +233,45 @@ export async function reviewedTicket(
       sha: selected.sha
     };
   }
+}
+
+// Only the ticket picker can authorize this fetch. A worker or model can
+// reference its local commit later, but never choose a remote or a refspec.
+export async function preparePull(folder: string, project: string, pin: Pin) {
+  const request = { folder, project, kind: 'pulls' as const };
+  const source = await scope(request);
+  const allowed = async () => (await scope(request)).projectId === pin.projectId;
+  if (
+    !source.call ||
+    !source.path ||
+    !source.common ||
+    source.repo !== pin.repo ||
+    source.projectId !== pin.projectId
+  )
+    throw new WorkflowError('permission_denied');
+  const { path, common } = source;
+  await source.call(async () => {
+    if (!(await allowed()) || !(await github.verifiedPull(pin.repo, pin.number, pin.sha)))
+      throw new WorkflowError('permission_denied');
+    const local = async () =>
+      (
+        await inspectProjectGit(path, common, [
+          '--no-replace-objects',
+          'rev-parse',
+          '--verify',
+          pin.sha + '^{commit}'
+        ])
+      )?.trim() === pin.sha;
+    if (
+      !(await local()) &&
+      (!(await allowed()) || (await github.fetchPull(common, pin.repo, pin.number)) !== pin.sha)
+    )
+      throw new WorkflowError(
+        'worktree_create_failed',
+        'Select the pull request again. Its head changed or could not be fetched.'
+      );
+    if (!(await allowed()) || !(await local())) throw new WorkflowError('worktree_create_failed');
+  });
 }
 
 export async function materialize(
@@ -249,7 +293,7 @@ export async function materialize(
     (await git.origin(tree.folder)) !== repo ||
     !(await git.verifiedPull(repo, number, sha))
   )
-    throw Error();
+    throw new WorkflowError('worktree_create_failed');
   if ((await git.previewHead(tree)) !== sha) {
     if (
       !(await git.pristine(tree)) ||
@@ -257,14 +301,14 @@ export async function materialize(
       (await git.fetchPull(tree.common, repo, number)) !== sha ||
       !(await git.checkoutFetched(tree, sha, allowed))
     )
-      throw Error();
+      throw new WorkflowError('worktree_create_failed');
   }
   if (
     !(await allowed()) ||
     (await git.previewHead(tree)) !== sha ||
     !(await git.pristine({ ...tree, initial: sha }))
   )
-    throw Error();
+    throw new WorkflowError('worktree_create_failed');
 }
 export async function checkoutTicket(
   request: Request,
@@ -283,7 +327,7 @@ export async function checkoutTicket(
     );
   };
   const source = await scope(request);
-  if (!source.call || !(await allowed())) throw Error();
+  if (!source.call || !(await allowed())) throw new WorkflowError('permission_denied');
   await source.call(() => materialize(pin, tree, allowed));
 }
 
@@ -296,7 +340,7 @@ export async function waveCommits(
   current: () => Promise<boolean>
 ) {
   const source = await scope(request);
-  if (!source.call || !source.repo || !source.common) throw Error();
+  if (!source.call || !source.repo || !source.common) throw new WorkflowError('permission_denied');
   const { repo, common } = source;
   const allowed = async () =>
     (await current()) && (await scope(request)).projectId === source.projectId;
@@ -304,9 +348,10 @@ export async function waveCommits(
     const account = await github.account();
     const required: string[] = [];
     for (const m of merges) {
-      if (!account || m.repo !== repo || m.account !== account || !(await allowed())) throw Error();
+      if (!account || m.repo !== repo || m.account !== account || !(await allowed()))
+        throw new WorkflowError('permission_denied');
       if ((await github.fetchMerge(common, repo, m.sha)) !== m.sha || !(await allowed()))
-        throw Error();
+        throw new WorkflowError('worktree_create_failed');
       required.push(m.sha);
     }
     return required;

@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { useThrowawayHome } from './home.ts';
 import { axis } from './fake-embed.ts';
-import { fakeCli, type FakeAnswer } from './fake-cli.ts';
+import { fakeCli, isTitleRequest, type FakeAnswer } from './fake-cli.ts';
 
 const root = useThrowawayHome('team-send', { scan: true });
 const { useEmbedder, useReactor } = await import('@uuli/models');
@@ -28,13 +28,24 @@ await mem.setSetting('access', {
 });
 useEmbedder(async (texts) => texts.map(() => axis(0)));
 useReactor(async () => null);
-const asks: { text: string; system: string; answer: (reply: FakeAnswer) => void }[] = [];
+const asks: {
+  text: string;
+  system: string;
+  line: (event: unknown) => void;
+  answer: (reply: FakeAnswer) => void;
+}[] = [];
 useCliRunner(
   fakeCli(async (run) => {
     if (!run.args.includes('-p')) return { stdout: '' };
+    if (isTitleRequest(run)) return { value: { title: 'Team planning' } };
     const reply = Promise.withResolvers<FakeAnswer>();
     const system = run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
-    asks.push({ text: run.input, system, answer: reply.resolve });
+    asks.push({
+      text: run.input,
+      system,
+      line: (event) => run.onLine?.(JSON.stringify(event)),
+      answer: reply.resolve
+    });
     return reply.promise;
   }).runner
 );
@@ -88,7 +99,7 @@ test('a Team chat send belongs to its parent once, and separates queued runs and
   assert.equal(waiting(id).queued.length, 2);
   assert.ok(asks[start].system.includes('The user posted in Team chat for run ' + a));
   assert.ok(!asks[start].system.includes(b));
-  assert.match(asks[start].system, /workflow_plan action ask/);
+  assert.match(asks[start].system, /message_worker/);
   assert.doesNotMatch(asks[start].text, /Review the meadow|What time is it/);
   asks[start].answer({ text: 'Orchard checked.' });
   await until(() => asks.length === start + 2);
@@ -211,4 +222,161 @@ test('a queued team message rechecks privacy before asking and releases the queu
   assert.ok(rows.at(-1)?.failed);
   assert.equal(coordinating(id, a), false);
   await assert.rejects(tryAgain(id, rows.at(-1)!.id), { status: 409 });
+});
+
+test('live parent activity stays in the right team and public updates survive the turn exactly once', async () => {
+  const { id, a, b, post } = await fixture();
+  const { GET } = await import('../src/routes/api/agents/+server.ts');
+  for (const run of [a, b]) {
+    await db.query("update workflow_runs set status='running', stages=$2 where id=$1", [
+      run,
+      JSON.stringify([{ id: 'review', name: 'Review', role: 'review', workspace: {} }])
+    ]);
+    await db.query(
+      "insert into workflow_tasks(id,run_id,stage_id,stage_attempt,agent_id,title,brief,target,workspace,status) values($1,$1,'review',1,'builtin-reviewer','Review','Review','{}','{}','running')",
+      [run]
+    );
+  }
+  const details = async (run: string) => {
+    const url = new URL('http://localhost/api/agents?details=' + run);
+    return (await GET({ url } as Parameters<typeof GET>[0])).json() as Promise<
+      import('#lib/chats/workflow-activity.ts').Details
+    >;
+  };
+  const start = asks.length;
+  await post({ text: 'How is it going?', team: { run: a, nonce: randomUUID() } });
+  await until(() => asks.length === start + 1);
+  const ask = asks[start];
+  const message = (text: string) =>
+    ask.line({
+      type: 'item.completed',
+      item: { type: 'agent_message', phase: 'commentary', text }
+    });
+  try {
+    message('I’ll check the new preview.');
+    message('password=hidden123');
+    message('[private company P1-ABCD]');
+    message('<thinking>internal detail</thinking>');
+    ask.line({
+      type: 'stream_event',
+      event: {
+        type: 'content_block_start',
+        index: 1,
+        content_block: {
+          type: 'tool_use',
+          id: 'call',
+          name: 'mcp__uuli-local__dev_server',
+          input: { command: 'hidden command' }
+        }
+      }
+    });
+    const first = await details(a);
+    assert.equal(first.parentActivity?.status, 'Managing the preview');
+    assert.deepEqual(
+      first.parentActivity.updates.map((p) => p.text),
+      ['I’ll check the new preview.']
+    );
+    assert.doesNotMatch(JSON.stringify(first), /hidden123|hidden command|P1-ABCD|internal detail/);
+    const other = await details(b);
+    assert.equal(other.parentActivity, undefined);
+    assert.deepEqual(other.teamPosts, []);
+    const second = await details(a);
+    assert.deepEqual(second.parentActivity, first.parentActivity);
+    assert.deepEqual(
+      second.teamPosts?.map((p) => p.text),
+      ['How is it going?']
+    );
+    ask.line({ type: 'stream_event', event: { type: 'content_block_stop', index: 1 } });
+    ask.line({
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'call', content: 'hidden output' }] }
+    });
+    const snapshot = await details(a);
+    assert.deepEqual(
+      snapshot.teamHistory?.map((item) => item.text),
+      ['Managing the preview']
+    );
+    assert.doesNotMatch(JSON.stringify(snapshot.teamHistory), /hidden/);
+    message('I checked the preview.');
+    await db.query('update chats set title_private=true where id=$1', [id]);
+    await assert.rejects(details(a), { status: 403 });
+    await db.query('update chats set title_private=false where id=$1', [id]);
+  } finally {
+    ask.answer({ text: 'I checked the preview.' });
+  }
+  await until(() => !waiting(id).thinking);
+  const done = await details(a);
+  assert.equal(done.parentActivity, undefined);
+  assert.deepEqual(
+    done.teamHistory?.map((item) => item.text),
+    ['Managing the preview']
+  );
+  assert.deepEqual((await details(b)).teamHistory, []);
+  assert.deepEqual(
+    done.teamPosts?.map((p) => p.text),
+    ['How is it going?', 'I’ll check the new preview.', 'I checked the preview.']
+  );
+  assert.deepEqual((await details(b)).teamPosts, []);
+  await db.query('update chats set archived_at=now() where id=$1', [id]);
+  assert.deepEqual((await details(a)).teamPosts, []);
+});
+
+test('worker posts and safe actions survive refresh and completion, scoped to the publishing attempt', async () => {
+  const { id, a, b } = await fixture();
+  const child = (await createChat({})).id;
+  const task = randomUUID();
+  await db.query(
+    "insert into workflow_tasks(id,run_id,stage_id,stage_attempt,agent_id,title,brief,target,workspace,status,child_chat_id) values($1,$2,'review',1,'builtin-reviewer','Review','Review','{}','{}','running',$3)",
+    [task, a, child]
+  );
+  const { AnswerProgress } = await import('#lib/server/chat-progress.ts');
+  const { savedHistory } = await import('#lib/server/workflows/parent-activity.ts');
+  const progress = new AnswerProgress('Private brief', []);
+  progress.asking('codex', true);
+  progress.update('Before the assignment.');
+  progress.workerRole = { run: a, task, attempt: 1 };
+  progress.update('I found the missing keyboard handler.');
+  for (const id of ['check1', 'check2']) {
+    progress.line({
+      type: 'item.started',
+      item: { type: 'command_execution', id, command: 'secret' }
+    });
+    progress.line({
+      type: 'item.completed',
+      item: { type: 'command_execution', id, exit_code: 0 }
+    });
+  }
+  progress.update('I added a regression test.');
+  progress.update('I added a regression test.');
+  progress.update('password=hidden123');
+  const live = progress.teamHistory(a, task);
+  assert.deepEqual(live.map((i) => i.text).sort(), [
+    'I added a regression test.',
+    'I found the missing keyboard handler.',
+    'Running a command'
+  ]);
+  assert.deepEqual(progress.teamHistory(a, 'wrong'), []);
+  const trail = progress.finish();
+  const posts = trail.updates!.slice(0, 2);
+  trail.updates = trail.updates!.slice(2);
+  for (const part of [{ posts }, trail]) {
+    await db.query(
+      "insert into chat_messages(id,chat_id,role,text,trail) values($1,$2,'uuli','private text',$3)",
+      [randomUUID(), child, JSON.stringify(part)]
+    );
+  }
+  const saved = await savedHistory(db, id, a);
+  assert.deepEqual(saved.map((p) => p.id).sort(), live.map((p) => p.id).sort());
+  assert.deepEqual(await savedHistory(db, id, b), []);
+  const { event } = await import('#lib/server/workflows/store-types.ts');
+  await event(db, a, 'worker_started', { attempt: 1 }, task);
+  await event(db, a, 'worker_completed', { attempt: 1, summary: 'The handlers are ready.' }, task);
+  const first = await savedHistory(db, id, a);
+  assert.equal(first.filter((i) => i.text === 'Started work').length, 1);
+  assert.equal(first.filter((i) => i.text === 'The handlers are ready.').length, 0);
+  await db.query('update workflow_tasks set stage_attempt=2 where id=$1', [task]);
+  const next = await savedHistory(db, id, a);
+  assert.equal(next.filter((i) => i.text === 'The handlers are ready.').length, 1);
+  assert.ok(next.every((i) => i.task === task && i.attempt === 1));
+  assert.doesNotMatch(JSON.stringify(saved), /private|secret|hidden|Before/);
 });

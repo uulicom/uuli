@@ -1,5 +1,5 @@
-Decision (2026-12-22, owner): Show each stage’s mode before launch. Honor a saved Auto preference only in an approved Developer Mode project. Let the person change an active worker, a run or a batch, with an option to limit a group change to builders.
+Decision (2026-12-28, owner): Retain the approved team access and each worker’s chosen mode in the run history. Apply narrower access to subsequent operations immediately. A worker can use Auto only in a reviewed, isolated Developer Mode project. Changing a mode leaves the worker’s assignment and checkout intact.
 
-A person can change how much review they want without discarding the current checkout. Apply a confirmed change to subsequent Uuli tool calls for the same session and profile. Outstanding prompts still need an answer. Native Auto starts on the next turn or an explicit restart. Stop a native Auto turn before continuing with less access.
+Live grants end on Stop, Private Mode, a folder change, session end or process exit. After a restart, show the original scope in a single review and validate it again before resuming interrupted teammates together. Keep completed work and unanswered questions. Never replay a turn on boot or persist standing authority in a saved session.
 
-Code in `apps/core/src/lib/server/workflows/modes.ts` and `apps/core/src/lib/server/live/session.ts`.
+Code in `apps/core/src/lib/server/workflows/modes.ts` and `apps/core/src/lib/server/live/worker-grants.ts`.

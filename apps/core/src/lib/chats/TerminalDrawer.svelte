@@ -413,4 +413,11 @@
       {/each}
     </div>
   </section>
+{:else if shown && onvisibility}
+  <!-- Restoring a pane should never grant terminal access or launch a shell. -->
+  <div class="absolute inset-0 grid place-items-center">
+    <Button variant="secondary" onclick={show}>
+      <Icon name="terminal" size={16} />Open terminal
+    </Button>
+  </div>
 {/if}

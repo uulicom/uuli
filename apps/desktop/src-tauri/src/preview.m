@@ -17,6 +17,7 @@
 
 @interface Artifact : NSView <WKNavigationDelegate,WKUIDelegate>
 @property(strong) ArtifactWebView *page;
+@property(copy) NSString *localRoot;
 @property NSInteger desktopWidth;
 @property NSInteger viewportHeight;
 @property BOOL failed;
@@ -43,8 +44,21 @@
  decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
     NSString *url = action.request.URL.absoluteString;
     BOOL local = [url isEqualToString:@"about:blank"] || [url isEqualToString:@"about:srcdoc"];
+    if (self.localRoot) {
+        local = action.targetFrame.mainFrame && [url hasPrefix:self.localRoot];
+    }
     decision(local && action.targetFrame && !action.shouldPerformDownload ?
         WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+- (void)webView:(WKWebView *)page decidePolicyForNavigationResponse:(WKNavigationResponse *)response
+ decisionHandler:(void (^)(WKNavigationResponsePolicy))decision {
+    BOOL local = !self.localRoot || (response.isForMainFrame && response.canShowMIMEType &&
+        [response.response.URL.absoluteString hasPrefix:self.localRoot]);
+    decision(local ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+}
+- (void)webView:(WKWebView *)page didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+ completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))done {
+    done(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
 }
 - (void)webView:(WKWebView *)page didFailNavigation:(WKNavigation *)nav withError:(NSError *)err { [self stop]; }
 - (void)webView:(WKWebView *)page didFailProvisionalNavigation:(WKNavigation *)nav withError:(NSError *)err { [self stop]; }
@@ -76,6 +90,31 @@
     self.page.navigationDelegate = self;
     self.page.UIDelegate = self;
     [self addSubview:self.page];
+    // A live app has its own ephemeral view and may fetch its own assets.
+    // Load it directly, never as content of the signed-in WebView or via
+    // the offline file exchange. Deny other ports, including the dashboard.
+    if (self.localRoot) {
+        NSURL *url = [NSURL URLWithString:html];
+        NSString *pattern = [NSString stringWithFormat:@"^http://127[.]0[.]0[.]1:%@/", url.port];
+        NSMutableArray *filters = [NSMutableArray new];
+        for (NSString *filter in @[@".*", @"^data:", @"^blob:", pattern]) {
+            NSString *action = filters.count ? @"ignore-previous-rules" : @"block";
+            [filters addObject:@{@"trigger": @{@"url-filter": filter}, @"action": @{@"type": action}}];
+        }
+        NSData *encoded = [NSJSONSerialization dataWithJSONObject:filters options:0 error:nil];
+        if (!encoded) { [self stop]; return; }
+        __weak Artifact *weak = self;
+        [[WKContentRuleListStore defaultStore] compileContentRuleListForIdentifier:@"uuli-local-app-v1"
+            encodedContentRuleList:[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding]
+            completionHandler:^(WKContentRuleList *list, NSError *error){
+                Artifact *view = weak;
+                if (!view || view.failed) return;
+                if (!list || error) { [view stop]; return; }
+                [view.page.configuration.userContentController addContentRuleList:list];
+                [view.page loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15]];
+            }];
+        return;
+    }
     NSString *prefix = @"<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer>"
       "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:\">";
     NSString *source = [prefix stringByAppendingString:html];
@@ -156,11 +195,11 @@ static void checkViews(void) {
     else views = nil;
 }
 
-int artifact_place(void *parent, const char *identifier, const char *source, const double *box) {
+int artifact_place_source(void *parent, const char *identifier, const char *source, const char *live, const double *box) {
     WKWebView *main = (__bridge WKWebView *)parent;
     NSString *key = @(identifier);
     Artifact *view = views[key];
-    if (!box || source) {
+    if (!box || source || live) {
         [view stop];
         [views removeObjectForKey:key];
         if (!box) return 0;
@@ -174,7 +213,12 @@ int artifact_place(void *parent, const char *identifier, const char *source, con
         view.wantsLayer = YES;
         view.layer.masksToBounds = YES;
         view.lastResponse = NSProcessInfo.processInfo.systemUptime;
-        [view load:@(source)];
+        if (live) {
+            NSURL *url = [NSURL URLWithString:@(live)];
+            view.localRoot = [NSString stringWithFormat:@"http://127.0.0.1:%@/", url.port];
+            if (!url.port || ![@(live) hasPrefix:view.localRoot]) { [view stop]; return -1; }
+        }
+        [view load:@(live ?: source)];
         [main addSubview:view];
     }
     if (!view) return 0;
@@ -209,7 +253,7 @@ int artifact_place(void *parent, const char *identifier, const char *source, con
         if (!NSEqualRects(view.page.frame,pageFrame)) view.page.frame = pageFrame;
     }
     NSInteger height = box[10] == -1 ? -1 : (box[9] == 390 && box[10] == 844 ? 844 : 0);
-    if (view.ready && !hidden && (view.desktopWidth != (NSInteger)box[9] || view.viewportHeight != height)) {
+    if (!view.localRoot && view.ready && !hidden && (view.desktopWidth != (NSInteger)box[9] || view.viewportHeight != height)) {
         view.viewportHeight = height;
         view.desktopWidth = box[9] == 0 ? 0 : MAX(320, MIN(8192, (NSInteger)box[9]));
         [view.page evaluateJavaScript:[NSString stringWithFormat:@"fit(%ld,%ld)",(long)view.desktopWidth,(long)height] completionHandler:nil];
@@ -228,7 +272,7 @@ int artifact_place(void *parent, const char *identifier, const char *source, con
 // scrolling. It is never a screenshot of the app or the desktop.
 char *artifact_frame(const char *identifier, int capture) {
     Artifact *view = views[@(identifier)];
-    if (!view || !view.ready || view.failed) return NULL;
+    if (!view || view.localRoot || !view.ready || view.failed) return NULL;
     if (view.still) {
         char *copy = strdup(view.still.UTF8String);
         view.still = nil;
@@ -261,7 +305,7 @@ void artifact_frame_free(char *frame) { free(frame); }
 void artifact_exchange(const char *identifier, const char *script, void *context,
                        void (*finish)(void *, const char *)) {
     Artifact *view = views[@(identifier)];
-    if (!view || !view.ready) { finish(context, NULL); return; }
+    if (!view || view.localRoot || !view.ready) { finish(context, NULL); return; }
     [view.page evaluateJavaScript:@(script) completionHandler:^(id value, NSError *error) {
         finish(context, !error && [value isKindOfClass:NSString.class] ? [value UTF8String] : NULL);
     }];

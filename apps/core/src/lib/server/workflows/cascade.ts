@@ -8,7 +8,7 @@ import {
   projectKey,
   treeKey
 } from '../folder-defaults.ts';
-import { event } from './engine.ts';
+import { event } from './store-types.ts';
 import { cancelTasks } from './cancellation.ts';
 
 type Action = 'move' | 'delete' | 'archive' | 'restore';

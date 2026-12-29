@@ -3,7 +3,13 @@
   import Icon from '../ui/Icon.svelte';
   import AgentFace from './AgentFace.svelte';
   import WorkerIdentity from './WorkerIdentity.svelte';
-  import { attemptLink, handoffId, runProgress, type SidebarRun } from './sidebar-runs.ts';
+  import {
+    attemptLink,
+    handoffId,
+    runProgress,
+    workerSteps,
+    type SidebarRun
+  } from './sidebar-runs.ts';
   import { statusLabel } from './workflow-activity.ts';
   import { pathLayers, stepNumber } from './workflow-paths.ts';
 
@@ -22,14 +28,7 @@
       matches.at(-1)
     )?.taskId;
   });
-  const steps = $derived(
-    run.stages.map((stage, i) => ({
-      stage,
-      id: String(i + 1),
-      dependsOn: stage.after?.map(String),
-      i
-    }))
-  );
+  const steps = $derived(workerSteps(run));
   const groups = $derived(steps[0]?.dependsOn ? pathLayers(steps) : steps.map((s) => [s]));
   const finished = $derived(['completed', 'failed', 'cancelled'].includes(run.runstate));
   let list: HTMLElement;
@@ -68,7 +67,11 @@
 </div>
 <nav aria-label="Agent chats" bind:this={list} class="min-h-0 pb-4" class:overflow-y-auto={!drawer}>
   {#each groups as group (group[0].id)}
-    <div class="layer relative" class:branch={group.length > 1}>
+    <div
+      class="layer relative"
+      class:timed={group[0].observedLevel !== undefined}
+      class:branch={group.length > 1}
+    >
       {#if group.length > 1}
         <p
           class="flex items-center gap-1.5 py-1.5 ps-1 text-caption text-content-secondary font-medium"
@@ -179,7 +182,7 @@
 </nav>
 
 <style>
-  .layer:not(:last-child)::after {
+  .layer:not(.timed, :last-child)::after {
     position: absolute;
     content: '';
     inset-inline-start: 1.5rem;

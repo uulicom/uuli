@@ -14,7 +14,7 @@ const { answerQuestion } = await import('../src/lib/server/ask.ts');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
 const { workflowUsage } = await import('../src/lib/server/ai/ledger.ts');
 const { workers } = await import('../src/lib/server/workflows/active.ts');
-const { track, trackedWorker } = await import('../src/lib/server/workflows/store.ts');
+const { track, trackedWorker } = await import('./workflow-fixture.ts');
 const { aimedAtAi } = await import('../src/lib/server/their-words.ts');
 
 test('a managed worker receives the full multiline assignment as fenced evidence', async (t) => {

@@ -36,8 +36,15 @@
   import WorkResults from '#lib/chats/WorkResults.svelte';
   import { groupHandoffs, handoffId, runActivityLink } from '#lib/chats/sidebar-runs.ts';
   import RunAlerts from '#lib/chats/RunAlerts.svelte';
-  import { resourceChildren, runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
+  import {
+    resourceChildren,
+    runForChat,
+    runsByParent,
+    sidebar
+  } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
+  import TeamPanel from '#lib/chats/TeamPanel.svelte';
+  import { teamDraftsKey, type TeamDraft } from '#lib/chats/team-feed.ts';
   import WatchWork from '#lib/chats/WatchWork.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
   import DiffWorkbench from '#lib/chats/DiffWorkbench.svelte';
@@ -183,11 +190,47 @@
   import type { Command } from '#lib/ui/commands.ts';
   import type { DiffPage } from '#lib/chats/diff-types.ts';
   import PreviewStrip from '#lib/chats/PreviewStrip.svelte';
+  import AppPreview from '#lib/chats/AppPreview.svelte';
+  import { linkedApp } from '#lib/chats/app-preview.ts';
+  import { resources } from '#lib/chats/pulls.svelte.ts';
   import { PreviewTabs, setPreviewTabs } from '#lib/chats/preview-tabs.svelte.ts';
   const previews = new PreviewTabs();
   setPreviewTabs(previews);
+  function previewLinks(node: HTMLElement) {
+    const open = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !event.isTrusted
+      )
+        return;
+      const link =
+        event.target instanceof Element &&
+        event.target.closest<HTMLAnchorElement>('a[href]:not([data-uuli-browser]):not([download])');
+      if (!link) return;
+      const view = linkedApp(
+        link.getAttribute('href') ?? '',
+        id,
+        resources.servers,
+        resourceChildren(id)
+      );
+      if (!view) return;
+      event.preventDefault();
+      previews.openView(view);
+    };
+    node.addEventListener('click', open, true);
+    return { destroy: () => node.removeEventListener('click', open, true) };
+  }
   const id = $derived(page.params.id ?? '');
   let bench = $state<ReturnType<typeof BuilderWorkbench>>();
+  // Keep unsent team messages across workbench switches, only in this parent.
+  const teamDrafts = new Map<string, TeamDraft>();
+  setContext(teamDraftsKey, teamDrafts);
+  let missionOpen = $state(false);
   let benchWidth = $state(0),
     benchHeight = $state(0),
     expanded = $state(false),
@@ -217,6 +260,8 @@
   $effect.pre(() => {
     id;
     previews.tabs = [];
+    teamDrafts.clear();
+    missionOpen = false;
     previews.active = '';
     expanded = false;
   });
@@ -441,6 +486,32 @@
     };
   });
   const delegatedRuns = $derived(runsByParent(id));
+  const teamCount = $derived(
+    chat && !chat.private && !chat.archived_at && !chat.context?.startsWith('handoff:')
+      ? delegatedRuns.length
+      : 0
+  );
+  let teamButton = $state<HTMLButtonElement>();
+  let teamPanel = $state<HTMLElement>();
+  $effect.pre(() => {
+    const visible = new Set(teamCount ? delegatedRuns.map((run) => run.id) : []);
+    for (const run of teamDrafts.keys()) if (!visible.has(run)) teamDrafts.delete(run);
+    if (!teamCount && previews.teams) previews.active = '';
+  });
+  function closeTeams() {
+    if (!previews.teams) return;
+    previews.active = '';
+    teamButton?.focus({ preventScroll: true });
+  }
+  async function toggleTeams() {
+    if (previews.teams) return closeTeams();
+    if (!teamCount) return;
+    expanded = false;
+    missionOpen = false;
+    previews.active = 'teams';
+    await tick();
+    teamPanel?.focus({ preventScroll: true });
+  }
   const timeline = $derived(
     withCards(
       messages,
@@ -641,7 +712,7 @@
 
   let listener: Listener | null = null;
 
-  /** The answer whose Copy was just pressed: its button says so for a moment. */
+  /** Show feedback on the message that was copied. */
   let copied = $state('');
   let savingLine = $state<Record<string, boolean>>({});
   let offer = $state<{ chat: string; words: string } | null>(null);
@@ -1737,6 +1808,21 @@
 <svelte:window
   onkeydown={(e) => {
     if (e.key === 'Escape') {
+      if (
+        previews.teams &&
+        !e.defaultPrevented &&
+        !e.repeat &&
+        !e.isComposing &&
+        !palette.open &&
+        (e.target === teamButton ||
+          (e.target instanceof Node && teamPanel?.contains(e.target)) ||
+          covered) &&
+        !document.querySelector('dialog[open],[aria-modal="true"],[role="menu"]')
+      ) {
+        e.preventDefault();
+        closeTeams();
+        return;
+      }
       cancelConfirm();
       voicePrompt = false;
     }
@@ -1802,7 +1888,7 @@
   {@const mine = l.role === 'you'}
   {@const handoff = reply && invite && chat?.folder_id && !l.failed}
   {@const correct = reply && actions.includes('wrong') && !corrected.includes(l.id)}
-  {#if !mine && actions.includes('copy')}
+  {#if actions.includes('copy')}
     <button type="button" class={QUIET_ACTION} onclick={() => copy(l.id, l.text)}>
       {#if copied === l.id}
         <span class="pop-in text-status-success-label flex">
@@ -1813,10 +1899,8 @@
         <Icon name="copy" size={14} /> Copy
       {/if}
     </button>
-  {:else if mine && copied === l.id}
-    <span class="text-caption text-status-success-label" role="status">Copied</span>
   {/if}
-  {#if actions.some((a) => a !== 'wrong') || correct || handoff}
+  {#if actions.some((a) => a !== 'copy' && a !== 'wrong') || correct || handoff}
     {@const label = mine
       ? 'More for your message'
       : l.post
@@ -1841,11 +1925,6 @@
           collisionPadding={10}
           class="z-50 w-52 max-h-[var(--bits-dropdown-menu-content-available-height)] overflow-y-auto rounded-12 border border-border-control bg-surface-card p-1 text-small text-content-primary shadow-2"
         >
-          {#if mine && actions.includes('copy')}
-            <DropdownMenu.Item class={MENU_ITEM} onSelect={() => void copy(l.id, l.text)}>
-              <Icon name="copy" size={16} /> Copy
-            </DropdownMenu.Item>
-          {/if}
           {#if actions.includes('run')}
             <DropdownMenu.Item class={MENU_ITEM} onSelect={() => repeat(l)}>
               <Icon name="refresh" size={16} /> Run again
@@ -2120,6 +2199,26 @@
   {/if}
 {/snippet}
 
+{#snippet teamsToggle()}
+  <button
+    bind:this={teamButton}
+    type="button"
+    class="bench-tab"
+    aria-label="Teams"
+    aria-expanded={previews.teams}
+    aria-controls={previews.teams ? 'chat-teams' : undefined}
+    aria-describedby="chat-team-count"
+    title={previews.teams ? 'Close teams' : 'View teams in this chat'}
+    onclick={toggleTeams}
+  >
+    <Icon name="people" size={16} />
+    Teams
+    <span id="chat-team-count" class="text-caption rounded-6 bg-surface-inset px-1.5 tabular-nums">
+      {teamCount}<span class="sr-only"> {teamCount === 1 ? 'team chat' : 'team chats'}</span>
+    </span>
+  </button>
+{/snippet}
+
 {#snippet thread(navigation: import('svelte').Snippet)}
   <!-- The window's drag strip covers the top 40px, so the header's controls start below it. -->
   <header
@@ -2294,10 +2393,18 @@
                 aria-label="Project chat"
                 class="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1"
               >
+                {#if teamCount}{@render teamsToggle()}{/if}
                 {#if terminalAvailable && hostReady && (!previews.tool || covered)}
                   {#if covered}
-                    <button type="button" class="bench-tab" onclick={() => (previews.active = '')}>
-                      <Icon name="chat" size={16} /> Chat
+                    <button
+                      type="button"
+                      class="bench-tab"
+                      aria-label="Chat"
+                      title="Chat"
+                      onclick={() => (previews.active = '')}
+                    >
+                      <Icon name="chat" size={16} />
+                      <span class="hidden @min-[36rem]:block">Chat</span>
                     </button>
                   {/if}
                   <button
@@ -2306,7 +2413,7 @@
                     title="Review changes"
                     aria-label="Changes"
                     aria-current={covered && previews.reviewing ? 'page' : undefined}
-                    onclick={() => bench?.show('changes', true)}
+                    onclick={() => bench?.show('changes', !previews.teams)}
                   >
                     <Icon name="layers" size={16} />
                     <span class="hidden @min-[36rem]:block">Changes</span>
@@ -2351,7 +2458,9 @@
                       aria-label="Terminal"
                       onclick={() => terminalDrawer?.toggle()}
                     >
-                      <Icon name="terminal" size={16} /><span class="hidden @min-[36rem]:block">
+                      <Icon name="terminal" size={16} /><span
+                        class="hidden {teamCount ? '@min-[46rem]:block' : '@min-[36rem]:block'}"
+                      >
                         Terminal
                       </span>
                     </button>
@@ -2427,6 +2536,8 @@
                 onchanges={() => openReview()}
                 onrefresh={() => void work.load(id)}
               />
+            {:else if teamCount}
+              <div class="ms-auto">{@render teamsToggle()}</div>
             {/if}
           </div>
         {/if}
@@ -2485,6 +2596,8 @@
       chat={id}
       owners={resourceChildren(id)}
       project={projectId ?? ''}
+      remember={!!chat && !chat.private && !chat.archived_at}
+      teamsAvailable={teamCount ? true : sidebar.loadedFor === id ? false : undefined}
       enabled={terminalAvailable && hostReady}
       local={localProject}
       width={benchWidth}
@@ -2495,6 +2608,19 @@
       outputs={terminalDrawer?.outputs()}
       onTerminal={() => terminalDrawer?.show()}
     >
+      {#if previews.teams && teamCount}
+        {#key id}
+          <section
+            bind:this={teamPanel}
+            id="chat-teams"
+            aria-label="Teams in this chat"
+            tabindex="-1"
+            class="absolute inset-0 min-h-0 min-w-0 overflow-hidden bg-surface-page"
+          >
+            <TeamPanel parent={id} runs={delegatedRuns} close={closeTeams} />
+          </section>
+        {/key}
+      {/if}
       {#if review && review.space === reviewSpace}
         {#key review.space}
           <DiffWorkbench
@@ -2517,7 +2643,9 @@
           </div>
         {/if}
       {/each}
-      {#if previews.current && !previews.current.log}
+      {#if previews.current?.app}
+        {#key previews.current.app}<AppPreview app={previews.current.app} />{/key}
+      {:else if previews.current && !previews.current.log}
         <div class="absolute inset-0 z-10 flex flex-col overflow-auto bg-surface-page pb-2">
           {#key previews.current.id}{@render previews.current.body(true)}{/key}
         </div>
@@ -2550,25 +2678,30 @@
       class="relative flex flex-1 min-w-0 min-h-0 flex-col [container-type:size]"
       inert={covered}
       class:invisible={covered}
+      class:beside-team={previews.teams}
     >
       {#key id}
         <ChatFind bind:this={finder} view={scroller} jumped={() => tail?.jumped()} />
       {/key}
-      {#if delegated.length || delegatedRuns.length}
+      {#if delegated.length || (delegatedRuns.length && !previews.teams)}
         {#key id}
           <div class="mission-panel mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
-            <details>
+            <details bind:open={missionOpen}>
               <summary class="cursor-pointer text-content-secondary">
                 Mission Control ·
-                {#if delegatedRuns.length}{delegatedRuns.length}
+                {#if delegatedRuns.length && !previews.teams}{delegatedRuns.length}
                   {delegatedRuns.length === 1 ? 'run' : 'runs'}{/if}
-                {#if delegated.length}{delegatedRuns.length ? ' · ' : ''}{delegated.length}
+                {#if delegated.length}{delegatedRuns.length && !previews.teams
+                    ? ' · '
+                    : ''}{delegated.length}
                   {delegated.length === 1 ? 'chat' : 'chats'}{/if}
                 started here
               </summary>
-              <div class="max-h-64 overflow-auto">
-                <MissionControl parent={id} folder={chat?.folder_id ?? ''} />
-              </div>
+              {#if missionOpen && !previews.teams}
+                <div class="max-h-64 overflow-auto">
+                  <MissionControl parent={id} folder={chat?.folder_id ?? ''} />
+                </div>
+              {/if}
               <div class="flex flex-wrap gap-x-4 gap-y-2 pt-2 max-h-32 overflow-y-auto">
                 {#each delegated as child (child.id)}
                   <a
@@ -2638,6 +2771,7 @@
 
       <div
         bind:this={scroller}
+        use:previewLinks
         onscroll={readTail}
         class="chat-lines min-h-0 flex-1 overflow-y-auto px-11 py-6 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
       >
@@ -2724,6 +2858,9 @@
                   class="group ms-auto flex max-w-[85%] flex-col items-end gap-1"
                   in:land={{ duration: 200 }}
                 >
+                  {#if l.attachedImages?.length}
+                    <GeneratedImages chat={id} images={l.attachedImages} attached />
+                  {/if}
                   <div class="relative">
                     <p
                       data-find-text
@@ -3434,6 +3571,9 @@
               class="ms-auto flex max-w-[85%] flex-col items-end gap-1"
               in:land={{ duration: 200 }}
             >
+              {#if l.attachedImages?.length}
+                <GeneratedImages chat={id} images={l.attachedImages} attached />
+              {/if}
               <div class="relative">
                 <p
                   class="copyable bg-surface-inset text-reading text-content-secondary rounded-14 rounded-ee-4 px-3.5 py-2 break-words whitespace-pre-wrap"
@@ -3444,17 +3584,23 @@
               </div>
               <p class="text-content-secondary text-small flex flex-wrap items-center gap-2">
                 <Icon name="clock" size={14} />
-                <span class="queued-label">Queued</span>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  class="text-accent-label pressable rounded-4 hover:underline"
-                  aria-keyshortcuts={platform.shortcut.aria('Enter')}
-                  title="Send all queued messages now and restart the current reply"
-                  onclick={() => void sendNow(id)}
-                >
-                  Send now
-                </button>
+                {#if l.trail?.teamRun}
+                  <span>Team chat · Queued for {specialist?.name ?? 'Uuli'}’s next turn</span>
+                {:else}
+                  <span class="queued-label">Queued</span>
+                  {#if l.joinable}
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      class="text-accent-label pressable rounded-4 hover:underline"
+                      aria-keyshortcuts={platform.shortcut.aria('Enter')}
+                      title="Send all queued messages now and restart the current reply"
+                      onclick={() => void sendNow(id)}
+                    >
+                      Send now
+                    </button>
+                  {/if}
+                {/if}
               </p>
               <div class="-me-2 flex flex-wrap items-center justify-end gap-0.5">
                 <span class="me-2">{@render timestamp(l)}</span>
@@ -3801,7 +3947,10 @@
           {#if composerWarning}
             <span class="text-status-danger-label" role="status">{composerWarning}</span>
           {:else if thinking}
-            <span>Enter queues your message. {platform.shortcut.label('Enter')} sends it now.</span>
+            <span>
+              Enter queues your message.{#if !queued.some((l) => l.trail?.teamRun) && !all.find((l) => l.id === progress?.stopLine)?.trail?.teamRun}
+                {platform.shortcut.label('Enter')} sends it now.{/if}
+            </span>
           {:else if platform.sample}
             <LinkLine line={NO_AI_LINE} />
           {:else if selected?.privateMode}
@@ -3878,6 +4027,15 @@
   .bench-frame:has(> :global(.split-right)) {
     flex-direction: row-reverse;
   }
+  /* Keep room for prompt navigation at the end of a narrow parent thread. */
+  @container (max-width: 42rem) {
+    .beside-team .chat-composer {
+      padding-inline: 1rem;
+    }
+    .beside-team .chat-lines {
+      padding-inline: 1rem 2.5rem;
+    }
+  }
   .invite-row {
     border-inline-start: 1px solid var(--color-border-subtle);
     padding-inline-start: 0.5rem;
@@ -3902,7 +4060,8 @@
   .bench-tab:hover {
     background: var(--color-surface-card-hover);
   }
-  .bench-tab[aria-current] {
+  .bench-tab[aria-current],
+  .bench-tab[aria-expanded='true'] {
     color: var(--color-accent-label);
     background: var(--color-surface-page);
     box-shadow: inset 0 0 0 1px var(--color-accent-line);

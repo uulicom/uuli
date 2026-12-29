@@ -52,6 +52,9 @@ export type CheckoutSetup = {
   identity?: string;
 };
 export type FolderDefaults = {
+  /** A preferred login for unnamed teammates. This never grants team access. */
+  teamLogins?: Record<string, string>;
+  teamModels?: Record<string, ModelChoice>;
   mcp?: Record<string, 'read' | 'write' | 'off'>;
   defaultWorkflowId?: string;
   agentNotes?: Record<string, string>;

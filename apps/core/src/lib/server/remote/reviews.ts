@@ -5,6 +5,7 @@ import { proposalFor } from '../live/proposal.ts';
 import { pullSteps } from '../../chats/pull-status.ts';
 import { answerPermit, rememberPermit } from '../ai/permits.ts';
 import { reviewSelection } from '../workflows/chain-schema.ts';
+import { allows, envelopeSchema } from '../workflows/envelope.ts';
 import { answerHandoff } from '../workflows/proposals.ts';
 
 type Choice = {
@@ -16,6 +17,77 @@ type Choice = {
   remember?: true | 'chat';
 };
 type Decision = Extract<Action, { type: 'permits.decide' }>;
+
+// Both phone UIs may approve exactly the displayed Plan assignments. A
+// project, a scope change or an older card needs the desktop picker.
+export function phonePlan(ask: PermitAsk) {
+  const batch = ask.chats;
+  if (
+    !batch ||
+    !ask.id.startsWith('handoff-') ||
+    batch.references?.some((f) => f.current) ||
+    batch.needsProject ||
+    batch.requiresCopy ||
+    batch.project ||
+    batch.previousEnvelope ||
+    !batch.tasks.length
+  )
+    return;
+  const envelope = envelopeSchema.safeParse(batch.envelope).data;
+  if (
+    !envelope ||
+    envelope.posture !== 'plan' ||
+    envelope.project ||
+    envelope.allowLocalPreviews ||
+    (envelope.softBudget?.maxWorkers ?? Infinity) < batch.tasks.length
+  )
+    return;
+  const fields = [];
+  for (const task of batch.tasks) {
+    if (
+      task.sharedBranch ||
+      task.sourceTask ||
+      task.preview ||
+      task.chain ||
+      !task.cli ||
+      !task.profileId ||
+      task.cli === 'acp' ||
+      task.mode !== 'plan' ||
+      !allows(envelope, { cli: task.cli, profileId: task.profileId })
+    )
+      return;
+    const provider = batch.providers?.find(
+      (p) => p.cli === task.cli && p.profileId === task.profileId
+    );
+    const agent = batch.specialists?.find((a) => a.id === task.agentId);
+    if (!provider?.label || (task.agentId && !agent) || agent?.provider === 'ACP') return;
+    const who = [agent?.label, provider.label, agent?.spec?.model, agent?.spec?.reasoning]
+      .filter(Boolean)
+      .join(' · ');
+    fields.push({
+      name: fields.length + 1 + '. ' + task.title,
+      value: [who, task.goal, agent?.instructions, task.brief].filter(Boolean).join('\n\n')
+    });
+  }
+  if (
+    envelope.approvedProviders.some(
+      (p) => !batch.tasks.some((t) => t.cli === p.cli && t.profileId === p.profileId)
+    )
+  )
+    return;
+  const selection = reviewSelection(batch, {
+    ...(batch.references?.length && { shareFiles: [] }),
+    selected: batch.tasks.map((_, i) => i),
+    envelope: {
+      ...envelope,
+      softBudget: { ...envelope.softBudget, maxWorkers: batch.tasks.length }
+    }
+  });
+  if (!selection) return;
+  const detail =
+    'Plan only. No worktrees, changes or previews. Adding workers needs another review.';
+  return { fields, selection, detail };
+}
 
 // Only the desktop can construct a grant. The phone picks a position in
 // the reviewed list and can supply text only for an actual question.
@@ -75,91 +147,12 @@ function describe(ask: PermitAsk) {
         : 'Save the displayed folder configuration for future use? ' + detail
     });
   } else if (ask.chats) {
-    const batch = ask.chats;
-    if (
-      !ask.id.startsWith('handoff-') ||
-      batch.needsProject ||
-      batch.requiresCopy ||
-      batch.tasks.some((t) => t.sharedBranch || t.sourceTask || t.preview)
-    )
-      return;
-    // Local ACP connection labels and program details stay on the desktop.
-    const local = (id?: string) =>
-      !!id && batch.specialists?.some((a) => a.id === id && a.provider === 'ACP');
-    if (batch.tasks.some((t) => local(t.agentId) || t.chain?.some((s) => local(s.agentId)))) return;
-    const ordered = batch.tasks.some((t) => t.chain);
-    // Keep the reviewed workers and their exact briefs. A launch never opts
-    // into requested command, automatic save or developer privileges.
-    const selection = reviewSelection(batch, {
-      selected: batch.tasks.map((_, i) => i),
-      commands: false,
-      autoSave: false,
-      worktrees: ordered,
-      specialists: batch.tasks.map((t) => t.agentId ?? ''),
-      modes: batch.tasks.map((t) => (t.agentId && t.mode === 'plan' ? 'plan' : 'ask')),
-      gates: batch.tasks.map(() => 'pause'),
-      chains: ordered
-        ? batch.tasks.map((t) =>
-            (t.chain ?? []).map((step, i) => ({
-              agentId: step.agentId,
-              role: step.role ?? 'custom',
-              goal: step.goal,
-              mode: step.mode === 'plan' ? 'plan' : 'ask',
-              gate: 'pause',
-              workspace: step.workspace ?? (i ? 'shared_worktree' : 'new_worktree')
-            }))
-          )
-        : undefined
-    });
-    if (!selection) return;
-    title = batch.tasks.length === 1 ? 'Start this agent run?' : 'Start these agent runs?';
-    detail =
-      'No new command or automatic save permissions. ' +
-      (ordered ? 'Use isolated worktrees and pause between stages.' : 'No new worktrees.');
-    if (batch.project) fields.push({ name: 'Project', value: batch.project });
-    if (batch.folder) fields.push({ name: 'Folder', value: batch.folder });
-    if (ordered && batch.base) fields.push({ name: 'Base', value: batch.base });
-    const worker = (id?: string) => {
-      const a = batch.specialists?.find((s) => s.id === id);
-      return a
-        ? [a.label, a.spec?.provider, a.spec?.model, a.spec?.reasoning, a.instructions]
-            .filter(Boolean)
-            .join('\n')
-        : batch.provider;
-    };
-    batch.tasks.forEach((t, i) => {
-      const chain = selection.chains?.[i];
-      fields.push({
-        name: i + 1 + '. ' + t.title,
-        value: [
-          !chain?.length && worker(t.agentId),
-          !chain?.length && (selection.modes?.[i] === 'plan' ? 'Plan' : 'Ask me'),
-          t.goal,
-          t.brief
-        ]
-          .filter(Boolean)
-          .join('\n\n')
-      });
-      chain?.forEach((step, j) =>
-        fields.push({
-          name: 'Stage ' + (j + 1) + ' · ' + step.role,
-          value: [
-            worker(step.agentId),
-            step.mode === 'plan' ? 'Plan' : 'Ask me',
-            step.workspace === 'new_worktree' ? 'New worktree' : 'Shared worktree',
-            step.goal
-          ].join('\n\n')
-        })
-      );
-    });
-    add(batch.tasks.length === 1 ? 'Start run' : 'Start all runs', { selection });
-    if (batch.tasks.length > 1)
-      batch.tasks.forEach((t, i) =>
-        add('Start only ' + (i + 1) + '. ' + t.title, {
-          selection: { ...selection, selected: [i] },
-          confirm: 'Start this task and dismiss the other tasks in this proposal?'
-        })
-      );
+    const plan = phonePlan(ask);
+    if (!plan) return;
+    title = plan.fields.length === 1 ? 'Start this agent run?' : 'Start this team?';
+    detail = plan.detail;
+    fields.push(...plan.fields);
+    add('Start in Plan mode', { selection: plan.selection });
   } else if (local?.commit) {
     // The live tool supplies this complete selection and rechecks its
     // checkout and file versions after approval.

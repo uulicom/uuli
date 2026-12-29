@@ -7,6 +7,7 @@
   import { renderFilePreview } from '#lib/ui/markdown.ts';
   import type { WorkflowResult } from '#lib/server/workflows/results.ts';
   import { agentsLink } from './team.ts';
+  import { getPreviewTabs } from './preview-tabs.svelte.ts';
   import type { Trail } from './progress.ts';
   import type { SidebarRun } from './sidebar-runs.ts';
   import ActionCard from './ActionCard.svelte';
@@ -27,10 +28,12 @@
     live: SidebarRun[];
   } = $props();
 
+  const tabs = getPreviewTabs();
   const path = $derived('/api/chats/' + encodeURIComponent(parent) + '/results');
   const runLink = (id: string) => agentsLink(folder, 'activity') + '&run=' + encodeURIComponent(id);
   const runName = (id: string) => runs.find((r) => r.id === id)?.title ?? 'Team result';
   const ids = $derived(new Set(runs.map((r) => r.id)));
+  const receipt = $derived(JSON.stringify([...ids]));
   // Invalidate only on a relevant change, not every activity poll.
   const visibility = $derived(
     JSON.stringify(
@@ -69,32 +72,6 @@
     observer.observe(root);
     return () => observer.disconnect();
   });
-  $effect(() => {
-    if (!visible) return;
-    visibility;
-    retry;
-    const controller = new AbortController();
-    const signal = controller.signal;
-    results = [];
-    review = undefined;
-    message = '';
-    failed = false;
-    void send<WorkflowResult[]>(
-      path + '?' + new URLSearchParams({ line }),
-      'GET',
-      undefined,
-      undefined,
-      signal
-    )
-      .then((next) => {
-        if (!signal.aborted) results = next;
-      })
-      .catch(() => {
-        if (!signal.aborted) failed = true;
-      });
-    return () => controller.abort();
-  });
-
   const issues = $derived(
     runs.filter((r) => ['Failed', 'Needs input', 'Ready for review'].includes(r.status))
   );
@@ -104,7 +81,9 @@
       .sort((a, b) => Number(!!b.file.media) - Number(!!a.file.media))
   );
   const copies = $derived(results.filter((row) => row.copy));
-  const apps = $derived(copies.filter((row) => row.copy?.app || row.copy?.preview));
+  const apps = $derived(
+    copies.filter((row) => row.copy?.app || row.copy?.preview || row.copy?.starting)
+  );
   let showSource = $state(false);
   const active = $derived(
     apps.length && !showSource
@@ -134,43 +113,121 @@
       .join(' · ')
   );
 
-  let starting = $state('');
   let help = $state('');
+  const launchWindow = 120_000;
+  let generation = 0;
+  let launch = $state<{
+    run: string;
+    task: string;
+    active?: string;
+    control?: string;
+    observed: boolean;
+    since: number;
+  }>();
+  // The launch intent belongs to this exact parent, receipt and assignment.
+  // A later poll can update the card, but never open a preview on its own.
+  $effect.pre(() => {
+    path;
+    line;
+    receipt;
+    results = [];
+    selected = '';
+    showSource = false;
+    review = undefined;
+    launch = undefined;
+    help = '';
+    message = '';
+    failed = false;
+    busy = false;
+    return () => {
+      generation++;
+    };
+  });
   $effect(() => {
-    if (!results.some((r) => r.copy?.control)) return;
-    const timer = setInterval(async () => {
-      if (document.hidden || busy) return;
-      const current = results;
-      try {
-        const next = await send<WorkflowResult[]>(
-          path + '?' + new URLSearchParams({ line }),
-          'GET'
-        );
-        if (
-          !busy &&
-          current === results &&
-          (next.length !== current.length ||
-            next.some(
-              (r, i) =>
-                r.copy?.preview !== current[i]?.copy?.preview ||
-                r.copy?.control !== current[i]?.copy?.control
-            ))
-        )
-          results = next;
-      } catch {
-        /* A temporary disconnect can recover on the next poll. */
+    if (launch && launch.active !== tabs?.active) launch.active = undefined;
+  });
+
+  function openApp(row: WorkflowResult) {
+    if (!row.copy?.preview) return;
+    tabs?.openApp({ name: runName(row.run), url: row.copy.preview, parent, line, task: row.task });
+  }
+
+  function checkLaunch(next: WorkflowResult[]) {
+    if (!launch) return;
+    const target = launch;
+    const row = next.find((r) => r.task === target.task && r.run === target.run);
+    const copy = row?.copy;
+    const elapsed = Date.now() - target.since;
+    if (!copy || elapsed >= launchWindow || (target.control && target.control !== copy.control)) {
+      launch = undefined;
+      return;
+    }
+    if (copy.preview && row) {
+      launch = undefined;
+      if (target.active !== undefined && target.active === tabs?.active) openApp(row);
+    } else if (copy.starting || copy.control) {
+      target.observed = true;
+      target.control = copy.control;
+    } else if (target.observed || elapsed >= 5000) {
+      launch = undefined;
+      message = 'No preview is running for this copy. Try again.';
+    }
+  }
+
+  // Only one GET at a time. Cancel a pending read before a control action.
+  // Keep the card and its disclosure state mounted between snapshots.
+  $effect(() => {
+    if (!visible || busy) return;
+    receipt;
+    visibility;
+    retry;
+    const url = path + '?' + new URLSearchParams({ line });
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      if (document.hidden) {
+        timer = setTimeout(refresh, 5000);
+        return;
       }
-    }, 5000);
-    return () => clearInterval(timer);
+      try {
+        const next = await send<WorkflowResult[]>(url, 'GET', undefined, undefined, signal);
+        if (signal.aborted) return;
+        results = next;
+        failed = false;
+        checkLaunch(next);
+      } catch {
+        if (signal.aborted) return;
+        failed = true;
+        if (launch && Date.now() - launch.since >= launchWindow) launch = undefined;
+      }
+      if (launch || results.some((r) => r.copy?.preview || r.copy?.starting || r.copy?.control))
+        timer = setTimeout(refresh, launch ? 1000 : 5000);
+    }
+    void refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
   });
 
   async function preview(
     row: WorkflowResult,
     action: 'preview' | 'restart' | 'stop' | 'help' = 'preview'
   ) {
-    if (busy) return;
+    if (busy || !results.includes(row)) return;
+    if (action === 'preview' && row.copy?.preview) {
+      launch = undefined;
+      openApp(row);
+      return;
+    }
+    const start = action === 'preview' || action === 'restart';
+    if (start && (launch?.task === row.task || row.copy?.starting)) return;
+    const current = generation;
     busy = true;
-    starting = action === 'preview' || action === 'restart' ? row.task : '';
+    if (start)
+      launch = { run: row.run, task: row.task, active: tabs?.active, observed: false, since: 0 };
+    else if (launch?.task === row.task) launch = undefined;
     help = '';
     message = '';
     try {
@@ -180,17 +237,19 @@
         task: row.task,
         ...(action === 'restart' || action === 'stop' ? { control: row.copy?.control } : {})
       });
-      if (!results.includes(row)) return;
-      if (status === 'ready' || status === 'stopped' || status === 'busy') {
-        retry++;
+      if (current !== generation) return;
+      if (status === 'ready' || status === 'busy') {
+        if (start && launch) launch.since = Date.now();
         return;
       }
-      if (action === 'restart')
+      if (start) launch = undefined;
+      if (status === 'stopped' || action === 'restart')
         results = results.map((r) =>
           r === row && r.copy
-            ? { ...r, copy: { ...r.copy, control: undefined, preview: undefined } }
+            ? { ...r, copy: { ...r.copy, control: undefined, preview: undefined, starting: false } }
             : r
         );
+      if (status === 'stopped') return;
       if (status === 'failed' || status === 'unsupported') help = row.task;
       const messages: Record<string, string> = {
         waiting: 'Review “Troubleshoot app preview” in this chat to continue.',
@@ -203,16 +262,24 @@
       };
       message = messages[status] ?? 'This copy is busy or unavailable. Check Activity and refresh.';
     } catch {
+      if (current !== generation) return;
+      if (start) launch = undefined;
       message = 'Couldn’t prepare a preview. Refresh and try again.';
     } finally {
-      busy = false;
-      starting = '';
+      if (current === generation) busy = false;
     }
+  }
+
+  function refreshFiles() {
+    message = '';
+    help = '';
+    retry++;
   }
 
   async function inspect(row: WorkflowResult, file?: string) {
     if (busy) return;
     const current = row.task;
+    const request = generation;
     if (file && review?.task === current && review.path === file) {
       review = undefined;
       return;
@@ -236,7 +303,7 @@
       if (file) review = undefined;
       message = 'Couldn’t check the working copy. Try refreshing the files.';
     } finally {
-      busy = false;
+      if (request === generation) busy = false;
     }
   }
 </script>
@@ -257,41 +324,60 @@
 {/snippet}
 
 {#snippet copyActions(row: WorkflowResult)}
-  {#if starting === row.task}
-    <span role="status" class="text-small text-content-secondary">Starting preview…</span>
-  {:else if row.copy?.preview}
-    <a
-      class="text-small text-content-link hover:underline"
-      href={row.copy.preview}
-      target="_blank"
-      rel="noreferrer"
-    >
-      Open preview ↗
-    </a>
-    {#if row.copy.control}
-      <Button
-        variant="secondary"
-        size="sm"
-        disabled={busy}
-        onclick={() => void preview(row, 'restart')}
-      >
-        Restart
-      </Button>
+  {#if launch?.task === row.task || (!row.copy?.preview && (row.copy?.starting || row.copy?.control))}
+    <Button size="sm" variant="secondary" busy>
+      <span role="status">Starting preview…</span>
+    </Button>
+    {#if row.copy?.control && !row.copy.preview}
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void preview(row, 'stop')}>
-        Stop
+        Cancel
       </Button>
     {/if}
-  {:else if row.copy?.control}
-    <span role="status">Starting preview…</span>
-    <Button variant="quiet" size="sm" disabled={busy} onclick={() => void preview(row, 'stop')}>
-      Cancel
-    </Button>
-  {:else if row.copy?.app}
-    <Button size="sm" disabled={busy} onclick={() => void preview(row)}>
-      <Icon name="play" size={15} />Preview app
-    </Button>
+  {:else if row.copy?.preview || row.copy?.app}
+    {#if !row.copy.preview || tabs}
+      <Button
+        variant={apps[0] === row ? 'primary' : 'secondary'}
+        size="sm"
+        title={tabs ? 'Open the app in Uuli' : undefined}
+        disabled={busy}
+        onclick={() => void preview(row)}
+      >
+        <Icon name={row.copy.preview ? 'eye' : 'play'} size={15} />Preview app
+      </Button>
+    {/if}
+    {#if row.copy.preview}
+      <a
+        class="pressable inline-flex items-center gap-1.5 text-small font-medium text-content-link rounded-8 min-h-8 px-1.5 hover:underline"
+        data-uuli-browser
+        href={row.copy.preview}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Open in browser <Icon name="external" size={14} />
+      </a>
+      {#if row.copy.control}
+        <div class="action-footer">
+          <Button
+            variant="quiet"
+            size="sm"
+            disabled={busy}
+            onclick={() => void preview(row, 'restart')}
+          >
+            Restart
+          </Button>
+          <Button
+            variant="quiet"
+            size="sm"
+            disabled={busy}
+            onclick={() => void preview(row, 'stop')}
+          >
+            Stop
+          </Button>
+        </div>
+      {/if}
+    {/if}
   {/if}
-  {#if help === row.task}
+  {#if help === row.task && !row.copy?.preview}
     <Button variant="secondary" size="sm" disabled={busy} onclick={() => void preview(row, 'help')}>
       Ask Uuli for help
     </Button>
@@ -342,11 +428,16 @@
         {#each apps as app (app.task)}
           <div class="grid gap-2">
             {#if apps.length > 1}<strong class="wrap-anywhere">{runName(app.run)}</strong>{/if}
-            <p class="text-small text-content-secondary">
-              {app.copy?.preview
-                ? 'The local server is running.'
-                : 'Preview the full app locally from this working copy.'}
-            </p>
+            {#if app.copy?.preview && launch?.task !== app.task}
+              <p class="flex items-center gap-1.5 text-small text-content-secondary">
+                <span class="size-1.5 rounded-full bg-status-success"></span>
+                {app.copy.parentPreview ? 'Live preview from this chat' : 'Running locally'}
+              </p>
+            {:else if !app.copy?.starting && !app.copy?.control && launch?.task !== app.task}
+              <p class="text-small text-content-secondary">
+                Preview the full app locally from this working copy.
+              </p>
+            {/if}
             <div class="action-footer">{@render copyActions(app)}</div>
           </div>
         {/each}
@@ -368,14 +459,14 @@
             file={active.file}
             child={active.row.child}
             {actions}
-            refresh={() => retry++}
+            refresh={refreshFiles}
           />
         {/key}
       {:else if !apps.length}
         <div class="action-footer">{@render actions()}</div>
       {/if}
       {#if message}<div class="action-footer text-small" role="status">
-          {message}<Button size="sm" variant="quiet" onclick={() => retry++}>Refresh files</Button>
+          {message}<Button size="sm" variant="quiet" onclick={refreshFiles}>Refresh files</Button>
         </div>{/if}
       {#if blockers}
         <p class="text-small text-content-secondary">
@@ -470,7 +561,7 @@
       <button
         type="button"
         class="text-small text-content-link w-fit hover:underline"
-        onclick={() => retry++}
+        onclick={refreshFiles}
       >
         Try loading files again
       </button>

@@ -2,6 +2,7 @@ import type { RunStatus, TaskStatus } from '@uuli/contract';
 import type { HandoffCardMeta } from './progress.ts';
 import type { WaitReason } from './workflow-activity.ts';
 import { agentsLink } from './team.ts';
+import { displaySteps } from './workflow-paths.ts';
 
 export type StageAttempt = {
   taskId: string;
@@ -11,6 +12,8 @@ export type StageAttempt = {
   spec?: import('../permits/types.ts').WorkerSpec;
   status: TaskStatus;
   started?: number;
+  firstStarted?: number | null;
+  firstFinished?: number | null;
   finished?: number;
   lastHandoff?: string;
 };
@@ -73,6 +76,9 @@ export const attemptStatus: Record<TaskStatus, string> = {
 };
 
 export type SidebarRun = {
+  orchestrated?: boolean;
+  parentState?: import('./workflow-activity.ts').ParentState;
+  parentAgent?: { id: string; name: string; icon: string };
   id: string;
   parent: string;
   title: string;
@@ -95,6 +101,19 @@ export type SidebarRun = {
     attempts: StageAttempt[];
   }[];
 };
+
+export function workerSteps(run: SidebarRun) {
+  return displaySteps(
+    run.stages.map((stage, i) => ({
+      stage,
+      id: String(i + 1),
+      dependsOn: stage.after?.map(String),
+      i
+    })),
+    !!run.orchestrated,
+    run.stages.map((s) => s.attempts[0])
+  );
+}
 
 // A launch can create its parent and finish a step between activity polls.
 export function missingRunChat(

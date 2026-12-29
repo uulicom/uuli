@@ -36,7 +36,7 @@ export const waitingWave = `(select min(prior.build_wave) from workflow_runs pri
   where prior.initiative_id=r.initiative_id and prior.build_wave<r.build_wave
   and prior.status<>'completed')`;
 
-export function collaborationPrompt(next?: import('./engine.ts').Step) {
+export function collaborationPrompt(next?: import('./store-types.ts').Step) {
   const instruction =
     'Discuss the stage goal with me. Propose the spec with propose_stage_complete when ready.';
   if (next?.role !== 'build' || next.workspace.mode !== 'new_worktree' || next.pull)

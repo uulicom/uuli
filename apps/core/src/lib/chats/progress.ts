@@ -29,6 +29,7 @@ export function signInMessage(cli: AgentCli) {
 /** Uuli appends this text block to a local tool result when it has created an approval card.
  * Both CLI streams carry the content, including versions that drop MCP metadata. */
 export const APPROVAL_RECEIPT = 'Uuli is waiting for your approval.';
+export const HANDOFF_RECEIPT = 'Uuli shows the team approval card after you end this turn.';
 export const MAC_CONTROL = 'Using a Mac control';
 
 // Only the live permission card knows whether a control is waiting. Navigation
@@ -194,6 +195,14 @@ export interface GeneratedImage {
 }
 
 export interface Trail {
+  teamActions?: {
+    id: string;
+    run: string;
+    task?: string;
+    attempt?: number;
+    at: number;
+    label: string;
+  }[];
   /** Parent messages sent from Team chat. The nonce deduplicates the user's send. */
   teamRun?: string;
   teamNonce?: string;

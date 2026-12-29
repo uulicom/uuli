@@ -16,6 +16,11 @@ const files: Record<string, string> = {
     import Fixture from './Fixture.svelte'
     import {platform} from '#lib/platform.svelte.ts'
     import {loadChats} from '#lib/chats/store.svelte.ts'
+    import {page} from '$app/state'
+    export function switchChat(id){
+       page.params={id}
+       page.url=new URL('/chats/'+id,location.href)
+    }
     export async function start(){
        await platform.load()
        await loadChats()
@@ -31,8 +36,8 @@ const files: Record<string, string> = {
     </script>
     <Layout>{#if projects}<Projects />{:else}<Chat />{/if}</Layout>
   `,
-  'router.js': `
-    export const page={params:location.pathname === '/projects' ? {} : {id:'chat'},url:new URL(location.href),state:{}}
+  'router.svelte.js': `
+    export const page=$state({params:location.pathname === '/projects' ? {} : {id:'chat'},url:new URL(location.href),state:{}})
     export const afterNavigate=()=>{}
     export const beforeNavigate=()=>{}
     export const goto=async path=>{document.body.dataset.destination=path}
@@ -50,8 +55,8 @@ const bundle = await build({
   resolve: {
     alias: {
       '#lib': root + 'src/lib',
-      '$app/state': root + 'router.js',
-      '$app/navigation': root + 'router.js'
+      '$app/state': root + 'router.svelte.js',
+      '$app/navigation': root + 'router.svelte.js'
     }
   },
   plugins: [
@@ -113,9 +118,13 @@ try {
         project: 'garden',
         context: null
       };
+      const other = { ...row, id: 'herbs', title: 'Kitchen herbs' };
+      let twoChats = false;
       let project = true;
       let multipleFiles = false;
       let remote = false;
+      let liveApp = false;
+      let previewRequests = 0;
       let runs = 0;
       let writes = 0;
       await page.route('**/*', async (route) => {
@@ -136,6 +145,40 @@ try {
               : { body: Buffer.from(chunk.source) }
           );
         const json = (value: unknown) => route.fulfill({ json: value });
+        if (key === '/api/find') {
+          const q = url.searchParams.get('q');
+          const filter = url.searchParams.get('filter');
+          if (q !== 'watering') return json({ q, groups: [] });
+          if (filter === 'messages')
+            return json({
+              q,
+              chats: [{ id: 'chat', snippet: 'Try watering the herbs early.' }],
+              groups: [
+                {
+                  kind: 'message',
+                  hits: [{ id: 'msg', kind: 'message', title: 'Watering schedule' }]
+                }
+              ]
+            });
+          if (filter === 'tasks')
+            return json({
+              q,
+              groups: [
+                {
+                  kind: 'item',
+                  hits: [
+                    {
+                      id: 'check',
+                      kind: 'item',
+                      title: 'Check watering timer',
+                      href: '/list#item=check'
+                    }
+                  ]
+                }
+              ]
+            });
+          return json({ q, groups: [] });
+        }
         if (key === '/api/platform')
           return json({
             os,
@@ -146,8 +189,34 @@ try {
             features: {},
             sample: false
           });
+        if (key === '/api/chats/chat/preview') {
+          const { target, check } = req.postDataJSON();
+          assert.equal(target.token, 'app-launch');
+          if (!check) previewRequests++;
+          return json({
+            url: 'http://127.0.0.1:3201' + (target.path || '/'),
+            ticket: 'preview-ticket'
+          });
+        }
         if (key === '/api/chats')
-          return json({ chats: [row], active: {}, links: {}, rows: {}, servers: [] });
+          return json({
+            chats: twoChats ? [row, other] : [row],
+            active: {},
+            links: {},
+            rows: {},
+            servers: liveApp
+              ? [
+                  {
+                    chat: 'chat',
+                    session: 'app-session',
+                    configuration: 'Garden',
+                    token: 'app-launch',
+                    port: 3201,
+                    ready: true
+                  }
+                ]
+              : []
+          });
         if (key === '/api/chats/folders')
           return json({
             folders: [
@@ -160,19 +229,35 @@ try {
               }
             ]
           });
-        if (key === '/api/chats/chat')
+        if (key === '/api/chats/chat/media/upload-q-0')
+          return route.fulfill({
+            contentType: 'image/png',
+            path: root + 'static/agent-portraits.png'
+          });
+        if (key === '/api/chats/chat' || key === '/api/chats/herbs')
           return json({
-            chat: row,
+            chat: key.endsWith('/herbs') ? other : row,
             messages: [
-              { id: 'q', role: 'you', text: 'Show me the difference in my reminder schedule.' },
+              liveApp
+                ? {
+                    id: 'q',
+                    role: 'you',
+                    text: 'Use [#Image 1] for the garden avatars.',
+                    attachedImages: [
+                      { id: 'upload-q-0', mime: 'image/png', alt: 'Attached image 1' }
+                    ]
+                  }
+                : { id: 'q', role: 'you', text: 'Show me the difference in my reminder schedule.' },
               {
                 id: 'a',
                 role: 'uuli',
-                text: 'Basil now gets a reminder every two days. The other reminders are unchanged.'
+                text: liveApp
+                  ? '[Open Garden](http://localhost:3201/plants)'
+                  : 'Basil now gets a reminder every two days. The other reminders are unchanged.'
               }
             ]
           });
-        if (key === '/api/chats/chat/work') {
+        if (key === '/api/chats/chat/work' || key === '/api/chats/herbs/work') {
           if (req.method() === 'POST') {
             const body = req.postDataJSON();
             if (body.workspace)
@@ -208,7 +293,7 @@ try {
         if (key === '/api/projects')
           return json({
             projects: [{ id: 'garden', name: 'Garden', path: '~/Garden', code: true }],
-            chats: project ? [row] : [],
+            chats: project ? (twoChats ? [row, other] : [row]) : [],
             defaults: {}
           });
         if (key === '/api/chat-models')
@@ -279,13 +364,18 @@ try {
               metadata: { currentWindow: { label: string } };
               invoke: (
                 name: string,
-                args: { since: number; grant?: { task?: string } }
+                args: { ticket?: string; html?: string; since: number; grant?: { task?: string } }
               ) => Promise<unknown>;
             };
           };
           fake.__TAURI_INTERNALS__ = {
             metadata: { currentWindow: { label: 'fixture' } },
             invoke: async (name, args) => {
+              if (name === 'artifact') {
+                if (args.html || (args.ticket && args.ticket !== 'preview-ticket'))
+                  throw Error('Unexpected preview');
+                return [2, null];
+              }
               if (name === 'pty_list') return { tabs: [], shells: ['bash'] };
               if (name === 'pty_create')
                 return {
@@ -362,8 +452,58 @@ try {
           assert.equal(runs, 0);
         };
         await checkNavigation();
-        await page.keyboard.press('Escape');
+        const filters = page.getByRole('radiogroup', { name: 'Search filters' });
+        const selected = async (name: string) => {
+          const tab = filters.getByRole('radio', { name, checked: true, exact: true });
+          assert(await tab.evaluate((el) => el === document.activeElement), name);
+        };
+        const choices = page.getByRole('listbox').getByRole('option');
+        const press = (key: string) => page.keyboard.press(key);
+        await box.fill('watering');
+        await press('ArrowDown');
+        await selected('All');
+        await press('ArrowRight');
+        await selected('Chats');
+        assert.equal(await choices.count(), 1);
+        await press('ArrowRight');
+        await selected('Messages');
+        await choices.filter({ hasText: 'Try watering the herbs early.' }).waitFor();
+        assert.equal(await choices.count(), 2);
+        await capture('search-filters');
+        await press('ArrowDown');
+        assert.equal(await box.getAttribute('aria-activedescendant'), 'palette-chat-chat');
+        await press('ArrowDown');
+        assert.equal(await box.getAttribute('aria-activedescendant'), 'palette-message-msg');
+        await press('Enter');
+        await button('Back').click();
+        await press('ArrowDown');
+        await selected('Messages');
+        await press('ArrowRight');
+        await selected('Folders');
+        assert.equal(await choices.count(), 0);
+        await press('ArrowUp');
+        assert(await box.evaluate((el) => el === document.activeElement));
+        await box.fill('');
+        await choices.filter({ hasText: 'Plants' }).waitFor();
+        await press('ArrowDown');
+        await press('ArrowRight');
+        await selected('Projects');
+        await choices.filter({ hasText: 'Garden' }).first().waitFor();
+        await press('ArrowRight');
+        await selected('Tasks');
+        await page.keyboard.type('watering');
+        assert.equal(await box.inputValue(), 'watering');
+        await choices.filter({ hasText: 'Check watering timer' }).waitFor();
+        await press('ArrowDown');
+        await press('ArrowDown');
+        assert.equal(await box.getAttribute('aria-activedescendant'), 'palette-item-check');
+        await press('ArrowUp');
+        await selected('Tasks');
+        await press('ArrowLeft');
+        await selected('Projects');
+        await press('Escape');
         await page.keyboard.press(mod + '+k');
+        await filters.getByRole('radio', { name: 'All', checked: true }).waitFor();
         await box.fill('x');
         await page.keyboard.press('Backspace');
         await button('Chats & projects').waitFor();
@@ -378,6 +518,12 @@ try {
         await page.keyboard.press(mod + '+j');
         await page.locator('.xterm').waitFor();
         await capture('terminal');
+        // A layout is not permission to start another shell.
+        await load();
+        const restoredTerminal = page.getByRole('region', { name: 'Workbench', exact: true });
+        await restoredTerminal.getByRole('button', { name: 'Open terminal', exact: true }).click();
+        await page.locator('.xterm').waitFor();
+        await button('Dock at bottom').click();
         await page.keyboard.press(mod + '+k');
         await box.fill('checks');
         await page.keyboard.press('Enter');
@@ -420,11 +566,15 @@ try {
         await page.getByLabel('Filter files').waitFor();
         assert.equal(await splitter.count(), 0);
         await button('Files').click();
+        const initialWidth = await page
+          .locator('[aria-label=Workbench]')
+          .evaluate((el) => el.clientWidth);
         const resize = button('Resize workbench');
         await resize.focus();
         await page.keyboard.press('ArrowLeft');
         await page.waitForFunction(
-          () => document.querySelector('[aria-label=Workbench]')?.clientWidth === 477
+          (expected) => document.querySelector('[aria-label=Workbench]')?.clientWidth === expected,
+          initialWidth + 24
         );
         const bounds = await resize.boundingBox();
         assert(bounds);
@@ -433,7 +583,8 @@ try {
         await page.mouse.move(bounds.x + 28, bounds.y + 20);
         await page.mouse.up();
         await page.waitForFunction(
-          () => document.querySelector('[aria-label=Workbench]')?.clientWidth === 453
+          (expected) => document.querySelector('[aria-label=Workbench]')?.clientWidth === expected,
+          initialWidth
         );
         // Widen the right dock after using the narrow file picker. Restore the saved
         // file width, then check that the inner divider leaves the outer one alone.
@@ -457,7 +608,7 @@ try {
         assert.equal(await fileWidth(), initial + 64);
         assert.equal(
           await page.locator('[aria-label=Workbench]').evaluate((el) => el.clientWidth),
-          853
+          initialWidth + 400
         );
         await capture('right-files');
         await resize.dblclick();
@@ -556,7 +707,9 @@ try {
         await capture('palette');
         await page.keyboard.press('Escape');
         await box.waitFor({ state: 'hidden' });
+        await button('Show beside chat').waitFor();
         await load();
+        await button('Show beside chat').click();
         await button('Dock at bottom').waitFor();
         remote = true;
         await load();
@@ -584,11 +737,317 @@ try {
           false
         );
         remote = false;
+        if (mac) {
+          liveApp = true;
+          await page.setViewportSize({ width: 1440, height: 900 });
+          await load();
+          const app = page.getByRole('region', { name: 'App preview' });
+          const gardenLink = page.getByRole('link', { name: 'Open Garden', exact: true });
+          await page.getByRole('button', { name: /Previews · 1 ready/ }).waitFor();
+          await gardenLink.click();
+          await app.getByRole('img', { name: 'Live' }).waitFor();
+          const external = app.getByRole('link', { name: 'Open in browser' });
+          assert.equal(await external.getAttribute('href'), 'http://127.0.0.1:3201/plants');
+          assert.equal(await external.getAttribute('target'), '_blank');
+          const pane = await app.boundingBox();
+          const link = await gardenLink.boundingBox();
+          assert(
+            pane && link && pane.width > 400 && pane.x >= link.x + link.width && pane.height > 450
+          );
+          await capture('app-preview');
+          await button('Reload app preview').click();
+          await app.getByRole('img', { name: 'Live' }).waitFor();
+          assert.equal(previewRequests, 2);
+          await button('Close workbench').click();
+          await app.waitFor({ state: 'hidden' });
+          await page.getByRole('button', { name: /Previews · 1 ready/ }).click();
+          await button('Open Garden on port 3201').click();
+          await app.getByRole('img', { name: 'Live' }).waitFor();
+          assert.equal(await external.getAttribute('href'), 'http://127.0.0.1:3201/');
+          assert.equal(previewRequests, 3);
+          await button('Close workbench').click();
+          const thumbnail = button('Open attached image 1');
+          for (let i = 0; i < 2; i++) {
+            if (i) await load();
+            await thumbnail.locator('img').evaluate((img: HTMLImageElement) => img.decode());
+            await thumbnail.click();
+            const pane = page.getByRole('region', { name: 'Workbench', exact: true });
+            await pane.getByRole('img', { name: 'Attached image 1' }).waitFor();
+            await pane.getByRole('button', { name: '100%' }).click();
+            await pane.getByRole('button', { name: 'Fit', exact: true }).click();
+            await capture('attached-image');
+            await button('Close workbench').click();
+          }
+          liveApp = false;
+        }
         project = false;
         await load();
         await page.getByText('Show me the difference in my reminder schedule.').waitFor();
         assert.equal(await page.locator('[aria-label=Workbench]').count(), 0);
         if (mac) {
+          // Parent teams use the workbench even in chats without a checkout.
+          await page.route('**/agent-portraits.png', (r) =>
+            r.fulfill({ path: root + 'static/agent-portraits.png' })
+          );
+          const teams = button('Teams');
+          assert.equal(await teams.count(), 0);
+          const garden = {
+            id: 'watering',
+            parent: row.id,
+            title: 'Review the watering schedule',
+            folder: row.folder_id,
+            idx: 1,
+            runstate: 'running',
+            status: 'running',
+            started: Date.now() - 120000,
+            stages: ['Choose a schedule', 'Check the reminders'].map((name, i) => ({
+              name,
+              agent: i ? 'Scout' : 'Mira',
+              children: [],
+              attempts: [
+                {
+                  taskId: 'task' + i,
+                  attempt: 1,
+                  agent: i ? 'Scout' : 'Mira',
+                  status: i ? 'running' : 'completed'
+                }
+              ]
+            }))
+          };
+          const companion = { ...garden, id: 'soil', title: 'Plan the soil checks' };
+          let parentRuns = [garden, companion];
+          let legacyPolls = 0;
+          await page.route('**/api/agents?*', (r) => {
+            const query = new URL(r.request().url()).searchParams;
+            if (query.has('sidebar'))
+              return r.fulfill({ json: { runs: parentRuns, summaries: [], waiting: [] } });
+            if (query.has('library'))
+              return r.fulfill({
+                json: {
+                  agents: [
+                    { id: 'Mira', name: 'Mira', icon: 'portrait:pm' },
+                    { id: 'Scout', name: 'Scout', icon: 'portrait:reviewer' }
+                  ],
+                  removed: [],
+                  profiles: []
+                }
+              });
+            if (query.has('details'))
+              return r.fulfill({
+                json: {
+                  version: 1,
+                  events: [],
+                  profiles: [],
+                  previews: [],
+                  linked: true,
+                  stages: garden.stages.map((s, i) => ({
+                    id: 's' + i,
+                    name: s.name,
+                    agentId: s.agent
+                  })),
+                  steps: garden.stages.map((s, i) => ({
+                    ...s.attempts[0],
+                    stage: 's' + i,
+                    task: s.attempts[0].taskId,
+                    summary: i ? undefined : 'Basil needs water every other day.',
+                    tokens: 100,
+                    ms: 1000
+                  }))
+                }
+              });
+            if (query.get('parent') === row.id) {
+              const run = parentRuns.find((team) => team.id === query.get('workerRun'));
+              if (!query.has('workerRun')) legacyPolls++;
+              return r.fulfill({
+                json: run
+                  ? [
+                      {
+                        ...run,
+                        started: new Date(run.started).toISOString(),
+                        tokens: '200',
+                        chain: run.stages.map((s) => s.name),
+                        stage: run.stages[1].name,
+                        task: 'task1',
+                        child: 'gardener',
+                        version: 1,
+                        agent: 'Scout',
+                        goal: 'Check reminders',
+                        cli: 'codex',
+                        managed: true,
+                        built: true
+                      }
+                    ]
+                  : []
+              });
+            }
+            return r.fallback();
+          });
+          const panel = page.getByRole('region', { name: 'Teams in this chat' });
+          const parentBox = page.getByRole('textbox', { name: 'Message Uuli', exact: true });
+          await page.setViewportSize({ width: 1440, height: 928 });
+          await load();
+          await teams.waitFor();
+          assert.match(await teams.innerText(), /2/);
+          await parentBox.fill('Remember the mint too.');
+          await teams.click();
+          await panel.getByRole('heading', { name: 'Team activity' }).waitFor();
+          await capture('teams-list');
+          assert.equal(await teams.getAttribute('aria-expanded'), 'true');
+          await button('Open team chat · ' + garden.title).click();
+          await panel.getByText('Basil needs water every other day.', { exact: true }).waitFor();
+          await panel.getByRole('button', { name: 'Team progress' }).waitFor();
+          await capture('teams-parent');
+          assert.equal(await parentBox.inputValue(), 'Remember the mint too.');
+          const panelGrip = button('Resize teams panel');
+          const panelWidth = () => panel.evaluate((el) => el.clientWidth);
+          const first = await panelWidth();
+          await panelGrip.press('ArrowLeft');
+          assert.equal(await panelWidth(), first + 24);
+          // The chosen team and width also survive a restart without a linked project.
+          await load();
+          await panel.getByRole('heading', { name: garden.title }).waitFor();
+          await panelGrip.waitFor();
+          assert.equal(await panelWidth(), first + 24);
+          await panelGrip.dblclick();
+          assert.equal(await panelWidth(), first);
+          await button('Back to team activity').click();
+          await load();
+          await panel.getByRole('heading', { name: 'Team activity' }).waitFor();
+          await button('Close teams').click();
+          assert.ok(await teams.evaluate((b) => b === document.activeElement));
+          await teams.press('Enter');
+          await panel.waitFor();
+          await page.keyboard.press('Escape');
+          await panel.waitFor({ state: 'hidden' });
+          assert.ok(await teams.evaluate((b) => b === document.activeElement));
+          assert.equal(legacyPolls, 0);
+
+          project = true;
+          twoChats = true;
+          parentRuns = [garden];
+          await load();
+          await teams.waitFor();
+          assert.equal(await teams.getAttribute('aria-expanded'), 'false');
+          await teams.click();
+          await panel.getByRole('heading', { name: garden.title }).waitFor();
+          await panel.getByText('Basil needs water every other day.', { exact: true }).waitFor();
+          await panelGrip.press('ArrowLeft');
+          const preferred = await panelWidth();
+          // Same project, different chats. Change routes without remounting the page.
+          const switchChat = (id: string) =>
+            page.evaluate(async (target) => {
+              const entry = '/entry.js';
+              (await import(entry)).switchChat(target);
+            }, id);
+          await switchChat('herbs');
+          await panel.waitFor({ state: 'hidden' });
+          await button('Tools').waitFor();
+          await page.keyboard.press(mod + '+Shift+p');
+          await button('Dock at bottom').click();
+          await button('Dock on right').waitFor();
+          await switchChat('chat');
+          await panel.getByRole('heading', { name: garden.title }).waitFor();
+          await button('Dock at bottom').waitFor();
+          assert.equal(await panelWidth(), preferred);
+          await switchChat('herbs');
+          await button('Dock on right').waitFor();
+          assert.equal(await panel.count(), 0);
+          await switchChat('chat');
+          await panelGrip.waitFor();
+          assert.equal(await panelWidth(), preferred);
+          await load();
+          await panel.getByRole('heading', { name: garden.title }).waitFor();
+          await panelGrip.waitFor();
+          assert.equal(await panelWidth(), preferred);
+          await page.evaluate(() => document.documentElement.classList.add('dark'));
+          await capture('teams-project-dark');
+          const teamBox = panel.getByRole('textbox', { name: 'Message the team' });
+          const note = 'Please check the weekend reminders too.';
+          await teamBox.fill(note);
+          const workbench = page.getByRole('region', { name: 'Workbench', exact: true });
+          const bounds = () => workbench.boundingBox();
+          await button('Dock at bottom').click();
+          await button('Dock on right').waitFor();
+          const bottomBounds = await bounds();
+          await capture('teams-bottom');
+          const feed = panel.locator('.feed');
+          assert((await feed.evaluate((el) => el.clientHeight)) >= 140);
+          // A saved bottom dock from before Teams could be just 240px tall.
+          for (let i = 0; i < 5; i++) await panelGrip.press('ArrowDown');
+          assert((await feed.evaluate((el) => el.clientHeight)) >= 48);
+          await capture('teams-short');
+          await panelGrip.dblclick();
+          await page.locator('.chat-header').getByRole('button', { name: 'Changes' }).click();
+          await panel.waitFor({ state: 'hidden' });
+          await page.getByRole('region', { name: 'Review changes' }).waitFor();
+          await button('Dock on right').waitFor();
+          assert.deepEqual(await bounds(), bottomBounds);
+          await teams.click();
+          assert.equal(await teamBox.inputValue(), note);
+          await button('Dock on right').click();
+          await button('Dock at bottom').waitFor();
+          const rightBounds = await bounds();
+          assert.notDeepEqual(rightBounds, bottomBounds);
+          await page.keyboard.press(mod + '+j');
+          await page.locator('.xterm').waitFor();
+          await panel.waitFor({ state: 'hidden' });
+          await button('Dock at bottom').waitFor();
+          assert.deepEqual(await bounds(), rightBounds);
+          await teams.click();
+          assert.equal(await teamBox.inputValue(), note);
+          await page.setViewportSize({ width: 1100, height: 740 });
+          await page.waitForFunction(
+            () => (document.getElementById('chat-teams')?.clientWidth ?? 0) < 380
+          );
+          await panelGrip.waitFor();
+          await parentBox.waitFor();
+          const overflow = await page.evaluate(() =>
+            [
+              ...document.querySelectorAll<HTMLElement>(
+                '.bench-frame,.chat-header,#chat-teams,.chat-composer,.chat-lines'
+              )
+            ]
+              .filter((el) => el.scrollWidth > el.clientWidth + 1)
+              .map((el) => el.id || el.className)
+          );
+          assert.deepEqual(overflow, []);
+          await capture('teams-small-split');
+          await page.setViewportSize({ width: 1440, height: 928 });
+          await page.waitForFunction(
+            (width) => document.getElementById('chat-teams')?.clientWidth === width,
+            preferred
+          );
+          await page.setViewportSize({ width: 820, height: 740 });
+          await panelGrip.waitFor({ state: 'hidden' });
+          await page
+            .getByRole('navigation', { name: 'Project chat' })
+            .getByRole('button', { name: 'Chat', exact: true })
+            .waitFor();
+          await capture('teams-narrow');
+          const narrowBounds = await bounds();
+          await page.keyboard.press(mod + '+j');
+          await page.locator('.xterm').waitFor();
+          await panel.waitFor({ state: 'hidden' });
+          assert.deepEqual(await bounds(), narrowBounds);
+          await teams.click();
+          await button('Close teams').click();
+          await parentBox.waitFor();
+          await page.setViewportSize({ width: 1280, height: 800 });
+          await teams.click();
+          await panel.waitFor();
+          parentRuns = [];
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await teams.waitFor({ state: 'hidden' });
+          await panel.waitFor({ state: 'hidden' });
+          await parentBox.waitFor();
+          parentRuns = [garden];
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await teams.click();
+          assert.equal(await teamBox.inputValue(), '');
+          await teams.click();
+          await panel.waitFor({ state: 'hidden' });
+          project = false;
+
           // Temporary identities belong to the run, even with no agent library available.
           const art = { id: 'standin-designer', name: 'Art', icon: 'portrait:guest-24' };
           const worker = {
@@ -629,9 +1088,6 @@ try {
           };
           await page.route('**/api/agents?sidebar*', (r) =>
             r.fulfill({ json: { runs: [run], summaries: [], waiting: [] } })
-          );
-          await page.route('**/agent-portraits.png', (r) =>
-            r.fulfill({ path: root + 'static/agent-portraits.png' })
           );
           await page.route('**/stand-ins.png', (r) =>
             r.fulfill({ path: root + 'static/stand-ins.png' })
@@ -674,7 +1130,8 @@ try {
                     id: 'a',
                     role: 'uuli',
                     text: 'I recommend a high-contrast card for every plant.'
-                  }
+                  },
+                  { id: 'follow-up', role: 'you', text: 'Show me a sample card.' }
                 ]
               }
             })
@@ -691,6 +1148,30 @@ try {
           assert.doesNotMatch(await heading.innerText(), /unavailable|Loading agent/);
           await page.getByRole('link', { name: 'Back to team chat' }).waitFor();
           await capture('temporary-worker');
+          // Keep the test out of the system clipboard.
+          await page.evaluate(() => {
+            Object.defineProperty(navigator, 'clipboard', {
+              value: {
+                writeText: async (text: string) => {
+                  document.body.dataset.copied = text;
+                }
+              }
+            });
+          });
+          const prompt = page
+            .locator('[data-prompt]')
+            .filter({ hasText: 'Show me a sample card.' });
+          await prompt.getByRole('button', { name: 'Copy', exact: true }).click();
+          await prompt.getByRole('button', { name: 'Copied', exact: true }).waitFor();
+          assert.equal(
+            await page.locator('body').getAttribute('data-copied'),
+            'Show me a sample card.'
+          );
+          await reply.getByRole('button', { name: 'Copy', exact: true }).waitFor();
+          await prompt.getByRole('button', { name: 'More for your message' }).click();
+          await page.getByRole('menuitem', { name: 'Run again' }).waitFor();
+          assert.equal(await page.getByRole('menuitem', { name: 'Copy', exact: true }).count(), 0);
+          await page.keyboard.press('Escape');
           worker.private = true;
           await load();
           await page.getByRole('article', { name: "Uuli's answer" }).waitFor();

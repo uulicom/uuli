@@ -1,20 +1,23 @@
+import { available } from '@uuli/platform';
 import { pathProblem } from '../../chats/workflow-paths.ts';
 import { agentInstructions } from '../../chats/agent-personality.ts';
-import { approvedProject } from './modes.ts';
-import { faster } from '../../chats/models.ts';
+import type { ChatProfile } from '../../chats/models.ts';
+import { branchChoices } from '../live/worktree.ts';
+import { addable } from '../live/write-scope.ts';
+import { envelopePermissions } from '../live/worker-grants.ts';
+import { reviewEnvelope, allows, ceiling, envelopeSchema, type RunEnvelope } from './envelope.ts';
 import { handoffStages } from '../../chats/handoff-plan.ts';
 import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
-import { selection, reviewedTicket } from './sources.ts';
+import { selection, reviewedTicket, preparePull } from './sources.ts';
 import { chatChoiceKey } from '../chat-models.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { error } from '@sveltejs/kit';
 import { memory, type Db } from '@uuli/memory';
-import type { AccessChoice, AgentDefinition, StageDefinition } from '@uuli/contract';
-import { policySchema } from './policy.ts';
-import { event, enqueue, locked, type Step } from './engine.ts';
+import type { AccessChoice, AgentDefinition, StageDefinition, RunSourceRef } from '@uuli/contract';
+import type { Step } from './store-types.ts';
 import { hasToken } from '../gate/stand-ins.ts';
-import { resolvedFolder, folderDefaults } from '../folder-defaults.ts';
+import { developerIdentityMatches, resolvedFolder, folderDefaults } from '../folder-defaults.ts';
 
 const key = z.string().regex(/^[a-z0-9-]{1,80}$/);
 const words = z.string().trim().min(1).max(100);
@@ -342,7 +345,7 @@ export function compile(
   });
 }
 
-export function sourceFor(title: string, id: string, task?: string) {
+export function sourceFor(title: string, id: string, task?: string): RunSourceRef {
   if (task) return { kind: 'uuli_task', label: title.slice(0, 80), id: task };
   const issue =
     /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(issues|pull)\/(\d+)(?:[/?#\s]|$)/i.exec(title);
@@ -384,10 +387,80 @@ export function launchRevision(
     )
     .digest('hex');
 }
+// A preset supplies suggestions to the parent, never extra authority. Re-check
+// the folder grant, profile bindings, and signed local base at admission.
+export async function presetScope(
+  raw: RunEnvelope,
+  folder: string,
+  project: string,
+  baseBranch: string,
+  providers: RunEnvelope['approvedProviders'],
+  access: AccessChoice
+) {
+  const { defaults, id, path } = await resolvedFolder((await memory()).db, folder);
+  if (defaults.project !== project) error(409);
+  const root = addable(project, access);
+  if (!root.ok || root.kind !== 'code') error(409, 'Choose a Git project for this team.');
+  const dev = defaults.developer;
+  const auto = !!(
+    defaults.isolated &&
+    dev?.scope === 'folder' &&
+    dev.identity &&
+    developerIdentityMatches(dev.identity, id, root.path)
+  );
+  try {
+    const envelope = reviewEnvelope(
+      raw,
+      { ...raw, version: 1, project: { path: project, baseBranch } },
+      providers,
+      auto
+    );
+    envelope.project!.path = root.path;
+    return { envelope, folders: path };
+  } catch {
+    error(409, 'Review the project, team access and AI profiles again.');
+  }
+}
+
+export const approvedProfiles = (profiles: ChatProfile[]) =>
+  profiles
+    .filter((p) => !p.limited && !p.textLimit && !p.chatOnly && !p.signInId)
+    .map((p) => ({ profileId: p.id, cli: p.cli }));
+
+export async function checkBases(project: string, bases: (string | undefined)[]) {
+  const selected = bases.filter(Boolean);
+  if (!selected.length) return;
+  const choices = await branchChoices(project);
+  if (selected.some((base) => !choices.some((b) => b.ref + '@' + b.sha === base)))
+    error(409, 'Choose the starting branch again. Its history changed.');
+}
+
+export function playbook(name: string, steps: Step[], parallel = false) {
+  return JSON.stringify({
+    name,
+    assignment: parallel
+      ? 'Start the independent assignments in parallel.'
+      : 'Use this playbook to organize the work. Honor checkpoints and adapt to results.',
+    assignments: steps.map((s) => ({
+      id: s.id,
+      name: s.name,
+      role: s.role,
+      goal: s.goal,
+      brief: s.briefTemplate,
+      agents: s.workers.map((w) => ({ id: w.id, mode: w.target.mode })),
+      after: s.dependsOn,
+      filesFrom: s.workspace.fromStageId,
+      integrate: s.integrate,
+      interaction: s.interaction,
+      checkpoint: s.gate === 'pause',
+      repeat: s.loop,
+      parallelism: s.parallelism
+    }))
+  });
+}
+
 const launch = z.object({
-  autonomy: policySchema.optional(),
-  coordinate: z.boolean().optional(),
-  combine: z.boolean().optional(),
+  envelope: envelopeSchema,
   controls: z
     .array(
       z.object({
@@ -421,6 +494,7 @@ const launch = z.object({
 });
 
 const handoff = z.object({
+  envelope: envelopeSchema,
   parent: key,
   folder: key,
   project: z.string().min(1),
@@ -439,7 +513,12 @@ const handoff = z.object({
 });
 
 // Keep launch choices out of saved workflows. The server picks the workspace and final pause.
-export async function launchHandoff(input: unknown, agents: AgentDefinition[], profiles: string[]) {
+export async function launchHandoff(
+  input: unknown,
+  agents: AgentDefinition[],
+  available: string[] | ChatProfile[]
+) {
+  const profiles = available.map((p) => (typeof p === 'string' ? p : p.id));
   const checked = handoff.safeParse(input);
   if (!checked.success) error(400);
   const { parent, folder, project, revision, title, tasks } = checked.data;
@@ -459,6 +538,7 @@ export async function launchHandoff(input: unknown, agents: AgentDefinition[], p
       project,
       revision,
       workflowId: 'chat-plan',
+      envelope: checked.data.envelope,
       controls: stages.map(({ id, gate, interaction, role }, i) => ({
         id,
         gate,
@@ -469,15 +549,19 @@ export async function launchHandoff(input: unknown, agents: AgentDefinition[], p
       agents: agents.map((a) => ({ id: a.id, profile: a.target.profileId ?? '' }))
     },
     agents,
-    { parent, stages }
+    { parent, stages, profiles },
+    available.length && typeof available[0] !== 'string' ? (available as ChatProfile[]) : undefined
   );
 }
 
 export async function launchBatch(
   input: unknown,
   agents: AgentDefinition[],
-  plan?: { parent: string; stages: StageDefinition[] }
+  plan?: { parent: string; stages: StageDefinition[]; profiles: string[] },
+  profiles?: ChatProfile[]
 ) {
+  if (!available('team-git'))
+    error(409, 'This computer supports Plan teams without project changes.');
   const parsed = launch.safeParse(input);
   if (!parsed.success) error(400);
   const { folder, workflowId, items, project, branch } = parsed.data;
@@ -512,12 +596,6 @@ export async function launchBatch(
   const reviewedStages = flow.stages.map((s, i) =>
     controls ? { ...s, gate: controls[i].gate, interaction: controls[i].interaction } : s
   );
-  if (
-    reviewedStages.some(
-      (s, i) => s.integrate && (!parsed.data.combine || !controls || controls[i].mode === 'plan')
-    )
-  )
-    error(400, 'Review the integration and choose an editing mode.');
   const steps = compile(reviewedStages, agents, notes);
   if (steps.some((s) => s.workers.some((w) => !w.target.profileId))) error(409);
   for (const stage of steps)
@@ -553,8 +631,30 @@ export async function launchBatch(
     if (flow.slug === 'pr-review' && !pins.has(item) && !branch)
       error(400, 'Choose a pull request or local branch.');
   }
+  const providers = profiles
+    ? approvedProfiles(profiles)
+    : agents.flatMap(({ target: t }) =>
+        t.profileId && (!plan || plan.profiles.includes(t.profileId))
+          ? [{ cli: t.cli, profileId: t.profileId }]
+          : []
+      );
+  const { envelope, folders } = await presetScope(
+    parsed.data.envelope,
+    folder,
+    project,
+    branch || 'HEAD',
+    providers,
+    access
+  );
+  await checkBases(project, [branch, ...items.map((i) => i.base)]);
+  for (const pin of pins.values())
+    await preparePull(folder, project, pin).catch(() =>
+      error(409, 'Select the pull request again. Its reviewed commit is unavailable.')
+    );
+  const { seedPreset, startPreset } = await import('./tools.ts');
   const batch = randomUUID();
-  return db.transaction(async (tx) => {
+  const launches: string[] = [];
+  await db.transaction(async (tx) => {
     if (workflowId.startsWith('builtin-'))
       await tx.query(
         "insert into workflows(id,name,slug,scope,builtin,stages) values($1,$2,$3,'global',true,$4) on conflict(id) do nothing",
@@ -563,7 +663,7 @@ export async function launchBatch(
     for (const item of items) {
       const { title, start, task, agentId, base } = item;
       const pin = pins.get(item);
-      const parent = randomUUID(),
+      const parent = plan?.parent ?? randomUUID(),
         id = randomUUID();
       const snapshot = structuredClone(steps);
       if (agentId) {
@@ -584,77 +684,66 @@ export async function launchBatch(
           error(409);
         snapshot[start] = replacement;
       }
-      for (const [i, step] of snapshot.entries()) {
-        if (parsed.data.coordinate && step.dependsOn) step.coordinate = true;
-        step.project = project;
+      const active = snapshot.slice(start);
+      for (const [i, step] of active.entries()) {
+        step.project = envelope.project!.path;
         if (pin) step.pull = pin;
-        if (controls) {
-          if ((plan || step.dependsOn) && faster(controls[i].mode))
-            await approvedProject(tx, folder, step, access);
-          for (const worker of step.workers) worker.target.mode = controls[i].mode;
+        for (const worker of step.workers) {
+          if (!allows(envelope, worker.target)) error(409);
+          const preferred = controls?.[start + i].mode ?? worker.target.mode;
+          const max = ceiling(envelope);
+          worker.target.mode =
+            max === 'plan' || preferred === 'plan'
+              ? 'plan'
+              : max === 'auto' && preferred === 'auto'
+                ? 'auto'
+                : 'ask';
         }
       }
-      if (pin) snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: pin.sha };
-      else {
-        for (const step of snapshot)
-          if (step.workspace.mode === 'attach_pr_or_branch') {
-            if (!branch) error(400);
-            step.workspace.targetRef = branch;
-          }
-        if (branch && flow.slug === 'pr-review')
-          snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: branch };
-        else if (snapshot[start].workspace.mode === 'shared_worktree')
-          snapshot[start].workspace = { mode: 'new_worktree' };
-        if (base) snapshot[start].workspace = { mode: 'attach_pr_or_branch', targetRef: base };
-      }
+      const selected: RunEnvelope = {
+        ...envelope,
+        project: {
+          path: envelope.project!.path,
+          baseBranch: pin?.sha ?? base ?? envelope.project!.baseBranch
+        }
+      };
       if (plan) {
         const chats = await tx.query<TitledChat>(
           'select id,title,created_at,title_private from chats where id=$1 and folder_id=$2 and archived_at is null for update',
           [plan.parent, folder]
         );
         if (!chats.rows.length || (await markedPrivate(chats.rows, tx)).size) error(409);
-        await tx.query(
-          "insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,title,status,stages) values($1,$2,$3,$4,$5,'draft',$6)",
-          [id, batch, folder, plan.parent, title, JSON.stringify(snapshot)]
-        );
-        if (parsed.data.autonomy) await event(tx, id, 'autonomy', parsed.data.autonomy);
-        await enqueue(tx, (await locked(tx, id))!, start);
-        continue;
-      }
-      await tx.query('insert into chats(id,title,folder_id) values($1,$2,$3)', [
-        parent,
-        title.slice(0, 80),
-        folder
-      ]);
-      await tx.query(
-        "insert into chat_messages(id,chat_id,role,text,others_read) values($1,$2,'uuli',$3,true)",
-        [randomUUID(), parent, flow.name + ' · ' + title]
-      );
-      const lead = snapshot[0].workers[0].target;
-      await tx.query('insert into settings(key,value) values($1,$2)', [
-        chatChoiceKey(parent),
-        JSON.stringify({
-          profile: lead.profileId,
-          override: { model: lead.model ?? '', effort: lead.effort ?? '' }
-        })
-      ]);
-      await tx.query(
-        `insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,workflow_id,title,status,stages,source_ref,soft_token_alert)
-         select $1,$2,$3,$4,id,$5,'draft',$6,$7,soft_token_alert from workflows where id=$8`,
-        [
-          id,
-          batch,
-          folder,
+      } else {
+        await tx.query('insert into chats(id,title,folder_id) values($1,$2,$3)', [
           parent,
-          title,
-          JSON.stringify(snapshot),
-          JSON.stringify({ ...sourceFor(title, id, task), sha: pin?.sha }),
-          workflowId
-        ]
-      );
-      if (parsed.data.autonomy) await event(tx, id, 'autonomy', parsed.data.autonomy);
-      await enqueue(tx, (await locked(tx, id))!, start);
+          title.slice(0, 80),
+          folder
+        ]);
+        const lead = active[0].workers[0].target;
+        await tx.query('insert into settings(key,value) values($1,$2)', [
+          chatChoiceKey(parent),
+          JSON.stringify({
+            profile: lead.profileId,
+            override: { model: lead.model ?? '', effort: lead.effort ?? '' }
+          })
+        ]);
+      }
+      await seedPreset(tx, {
+        id,
+        batch,
+        parent,
+        folder,
+        title,
+        steps: active,
+        envelope: selected,
+        permissions: envelopePermissions(parent, folders, selected),
+        playbook: playbook(flow.name + ' · ' + title, active),
+        workflowId: plan ? undefined : workflowId,
+        sourceRef: { ...sourceFor(title, id, task), sha: pin?.sha }
+      });
+      launches.push(id);
     }
-    return batch;
   });
+  for (const id of launches) void startPreset(id);
+  return batch;
 }

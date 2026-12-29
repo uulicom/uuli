@@ -163,6 +163,34 @@ before(async () => {
 });
 
 describe('what the box finds', () => {
+  test('filters match only open tasks or actual message text, including a title match', async () => {
+    const { db } = await memory();
+    await db.query(
+      "insert into chats(id,title,title_private) values ('fruit','Quince trees',false),('trees','Quince labels',false),('hidden','Family',true)"
+    );
+    await db.query(`insert into chat_messages(id,chat_id,role,text,trail) values
+      ('q1','fruit','you','Prune the quince trees',null),
+      ('q2','trees','you','Quince internal handoff','{"internalPrompt":true}'),
+      ('q3','hidden','you','Quince secret address',null)`);
+    const messages = await quickFind('quince', { filter: 'messages', vector: far });
+    assert.deepEqual(
+      messages.groups.map((g) => g.kind),
+      ['message']
+    );
+    assert.equal(messages.chats?.find((c) => c.id === 'fruit')?.snippet, 'Prune the quince trees');
+    assert.ok(!messages.chats?.some((c) => c.id === 'trees'));
+    assert.doesNotMatch(JSON.stringify(messages), /secret address|internal handoff/);
+    assert.deepEqual(
+      messages.groups,
+      (await quickFind('quince', { vector: far })).groups.filter((g) => g.kind === 'message')
+    );
+    const tasks = await quickFind('quince', { filter: 'tasks', vector: far });
+    assert.deepEqual(
+      tasks.groups.flatMap((g) => g.hits.map((h) => h.id)),
+      ['k-quince']
+    );
+    assert.equal(tasks.chats, undefined);
+  });
   test('every kind, grouped in order, each hit with its place', async () => {
     const a = await quickFind('quince', { vector: far });
     const kinds = a.groups.map((g) => g.kind);

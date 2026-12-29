@@ -10,6 +10,8 @@ import { run } from '@uuli/platform';
 import { recorded } from '../ai/ledger.ts';
 import { openGate } from '../gate/index.ts';
 import type { Fetching } from './box.ts';
+import { dependencyCommands } from '../../chats/development.ts';
+import { activeWorkerGrant, workerCommandSignal, workerMode } from './worker-grants.ts';
 import { installsOn } from './installs.ts';
 import { recheckSession, setFetchesFine, type Session } from './session.ts';
 import { memory } from '@uuli/memory';
@@ -336,9 +338,17 @@ export async function fetchGate(
   }
   if (!installsOn(access)) return { refused: FETCHES_OFF };
   if (!session.fetchesFine) return { refused: FETCH_WAITS };
+  return recordDownload(f, session.folder, typed);
+}
+
+async function recordDownload(
+  f: Fetch,
+  folder: string,
+  typed: string
+): Promise<{ net: Fetching } | { refused: string }> {
   let hosts = f.hosts;
   if (f.registry === 'git') {
-    const g = await gitHosts(f, session.folder, typed);
+    const g = await gitHosts(f, folder, typed);
     if (!Array.isArray(g)) return g;
     hosts = g;
   }
@@ -376,10 +386,25 @@ export async function approveDownloads(
   signal: AbortSignal,
   expired?: () => void
 ) {
+  return reviewDownload(chat, session, command, signal, expired);
+}
+
+async function reviewDownload(
+  chat: string,
+  session: Session,
+  command: string,
+  signal: AbortSignal,
+  expired?: () => void,
+  setup?: AbortSignal
+) {
   const mem = await memory();
   const current = () => {
     const s = recheckSession(chat, session);
-    return !signal.aborted && s?.id === session.id && s.commandsFine === true;
+    return (
+      !signal.aborted &&
+      s?.id === session.id &&
+      (setup ? workerCommandSignal(s, command) === setup : s.commandsFine === true)
+    );
   };
   const access = await mem.getSetting<AccessChoice>('access');
   if (
@@ -399,7 +424,10 @@ export async function approveDownloads(
       {
         downloads: true,
         enable,
-        title: 'Allow package downloads for this session?',
+        ...(setup ? { workerSetup: true as const } : {}),
+        title: setup
+          ? 'Install this team’s dependencies once?'
+          : 'Allow package downloads for this session?',
         detail: session.shown
       },
       { Command: command },
@@ -417,13 +445,61 @@ export async function approveDownloads(
       if (!enable) return false;
       await mem.mergeSetting('access', { liveInstalls: true });
     }
-    if (!current() || !setFetchesFine(chat, true)) return false;
+    if (!current() || (!setup && !setFetchesFine(chat, true))) return false;
     outcome = 'allowed';
     return true;
   } finally {
     record('chat.packagePermission', { outcome });
     closePermitCall(call);
   }
+}
+
+// Approval covers one root dependency install per Auto grant, never session downloads.
+// Older approvals and disabled install requests still need a separate decision.
+const requested = new WeakSet<AbortSignal>();
+export async function workerSetup(session: Session, command: string, signal: AbortSignal) {
+  const f = fetchOf(command);
+  const grant = workerCommandSignal(session, command);
+  if (
+    process.platform !== 'darwin' ||
+    workerMode(session) !== 'auto' ||
+    !grant ||
+    !dependencyCommands.some((c) => c === command) ||
+    f?.kind !== 'packages'
+  )
+    return {
+      refused:
+        'No download ran. An Auto worker can only install project dependencies at the checkout root. No approval card was shown.'
+    };
+  if (requested.has(grant))
+    return {
+      refused:
+        'Setup was already requested for this step. Check the result. Do not repeat it or start another worker.'
+    };
+  requested.add(grant);
+  const stop = AbortSignal.any([signal, grant]);
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const current = recheckSession(session.chat, session);
+  if (
+    stop.aborted ||
+    current?.id !== session.id ||
+    workerCommandSignal(current, command) !== grant ||
+    !access?.liveReads ||
+    !access.liveWrites ||
+    access.privateMode
+  )
+    return { refused: 'The team step or access changed. No download ran.' };
+  if (installsOn(access) && activeWorkerGrant(current)?.permissions.envelope?.allowDependencySetup)
+    record('chat.packagePermission', { outcome: 'allowed' });
+  else if (!(await reviewDownload(session.chat, session, command, stop, undefined, grant)))
+    return {
+      refused:
+        'The team dependency install was not approved or the step ended. No download ran. Stop and report this to the parent. Do not retry.'
+    };
+  const result = await recordDownload(f, session.folder, '');
+  if ('refused' in result) return result;
+  if (stop.aborted) return { refused: 'The team step ended before setup. No download ran.' };
+  return { net: result.net, grant };
 }
 
 export async function commandNet(

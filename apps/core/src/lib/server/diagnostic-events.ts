@@ -155,6 +155,12 @@ export const events = {
     outcome: z.enum(['saved', 'removed', 'already', 'held', 'changed', 'failed'])
   }),
   'chat.attachments': z.strictObject({ files: count, images: count }),
+  'chat.teamReferences': z.strictObject({
+    outcome: z.enum(['ready', 'partial', 'unavailable']),
+    files: count,
+    images: count
+  }),
+  'chat.title': z.strictObject({ outcome: z.enum(['named', 'skipped', 'failed']) }),
   'chat.failed': z.strictObject({ reason: z.enum(['exception', 'incomplete']) }),
   'chat.context': z.strictObject({
     outcome: z.enum(['fresh', 'stale', 'undo', 'shortened', 'compacted'])

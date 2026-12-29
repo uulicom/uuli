@@ -1,6 +1,6 @@
 import { review, restartJobs } from '#lib/server/restart.ts';
 import { previewsRunning } from '#lib/server/live/dev-server.ts';
-import { queueIdle } from '#lib/server/workflows/runtime.ts';
+import { queueIdle } from '#lib/server/workflows/runner.ts';
 import { liveDecisionsPending } from '#lib/server/ai/permits.ts';
 import { supervisedWork } from '#lib/server/live/session-supervisor.ts';
 import { record } from '#lib/server/diagnostics.ts';

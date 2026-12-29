@@ -197,7 +197,7 @@
 {:else if ask.questions}
   {#key ask.id}<QuestionCard {ask} questions={ask.questions} />{/key}
 {:else if ask.chats}
-  {#key ask.id}<HandoffCard {ask} batch={ask.chats} />{/key}
+  {#key ask.code}<HandoffCard {ask} batch={ask.chats} />{/key}
 {:else if ask.launch}
   <ActionCard {busy} icon="app" label="App permission" title={'Open ' + ask.launch.app + '?'}>
     {#if ask.launch.choices.length > 1}
@@ -558,7 +558,13 @@
       {ask.fields[0]?.value}
     </code>
     <p class="text-small text-content-secondary">
-      Run this command and allow package and Git downloads in this checkout until the session ends.
+      {#if ask.local.workerSetup}
+        Install dependencies in this working copy with package scripts off. Only this command can
+        download packages.
+      {:else}
+        Run this command and allow package and Git downloads in this checkout until the session
+        ends.
+      {/if}
     </p>
     {#if ask.local.enable}
       <p class="text-small text-content-secondary">
@@ -567,7 +573,13 @@
     {/if}
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
-        {ask.local.enable ? 'Enable requests and allow downloads' : 'Allow downloads and continue'}
+        {ask.local.workerSetup
+          ? ask.local.enable
+            ? 'Enable requests and install once'
+            : 'Install once'
+          : ask.local.enable
+            ? 'Enable requests and allow downloads'
+            : 'Allow downloads and continue'}
       </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
         Not now

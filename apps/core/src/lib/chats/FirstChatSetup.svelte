@@ -4,6 +4,7 @@
   import Button from '#lib/ui/Button.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Icon from '#lib/ui/Icon.svelte';
+  import TeamLogins from './TeamLogins.svelte';
   import DeveloperReview from './DeveloperReview.svelte';
   import { projectPath, projectSlug } from './projects.ts';
   import type { firstChatSetup } from '#lib/server/first-chat.ts';
@@ -24,6 +25,7 @@
   const path = $derived('/api/chats/folders/' + encodeURIComponent(folder.id));
   type Offer = Awaited<ReturnType<typeof firstChatSetup>>;
   let offer = $state<Offer>();
+  let teamLogins = $state<Record<string, string>>({});
   let name = $state(untrack(() => folder.name.slice(0, 100)));
   let dialog = $state<'create' | 'enable'>();
   let enableNext = $state(false);
@@ -45,6 +47,7 @@
   function review(enable: boolean) {
     problem = '';
     enableNext = enable;
+    teamLogins = { ...(offer && 'teamLogins' in offer ? offer.teamLogins : {}) };
     dialog = project ? 'enable' : 'create';
   }
   function cancel() {
@@ -53,6 +56,7 @@
     problem = '';
   }
   async function dismiss() {
+    problem = '';
     offer = null;
     await tick();
     if (active) finish();
@@ -68,7 +72,7 @@
         'PUT',
         enable
           ? { setupChat: chat, action: 'enable', ...offer }
-          : { setupChat: chat, action: 'create', name }
+          : { setupChat: chat, action: 'create', name, teamLogins }
       );
       changed(chat, enable);
       dialog = undefined;
@@ -85,7 +89,9 @@
           problem = 'Uuli created the project but couldn’t link it. Choose it in Folder settings.';
         } else if (e instanceof Refused && e.status === 409) {
           offer = await load().catch(() => null);
-          problem = 'Setup changed. Review the folder again before continuing.';
+          problem = offer
+            ? 'Setup changed. Review the folder again before continuing.'
+            : 'Setup changed. Check the project and Developer Mode in Folder settings.';
         } else
           problem = 'Couldn’t finish setup. Check file access and the project in Folder settings.';
       }
@@ -195,6 +201,7 @@
           Uuli will create a local Git project with an empty first commit. This chat and new chats
           in this folder will each use a separate working copy.
         </p>
+        <TeamLogins compact bind:value={teamLogins} />
         {#if enableNext}<p>Next, review Developer Mode permissions.</p>{/if}
         {#if problem}<p role="alert" class="text-status-danger-label">{problem}</p>{/if}
       </div>
@@ -209,6 +216,11 @@
       oncancel={cancel}
     />
   {/if}
+{:else if problem}
+  <section class="m-auto grid max-w-[27rem] justify-items-center gap-3 py-6 text-center">
+    <p role="alert" class="text-status-danger-label text-small">{problem}</p>
+    <Button variant="quiet" size="sm" onclick={dismiss}>Just chat</Button>
+  </section>
 {:else}
   {@render children?.()}
 {/if}

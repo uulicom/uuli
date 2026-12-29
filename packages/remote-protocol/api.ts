@@ -125,6 +125,7 @@ export type PhoneRun = {
   total?: number;
   taskStatus?: string;
   agentId?: string;
+  agentIcon?: string;
   chatId: string;
   title: string;
   status: string;
@@ -136,6 +137,7 @@ export type TeamStep = {
   stage: string;
   agent: string;
   agentId?: string;
+  agentIcon?: string;
   attempt: number;
   status: string;
   chatId?: string;

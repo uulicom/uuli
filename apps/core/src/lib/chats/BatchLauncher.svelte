@@ -1,9 +1,20 @@
 <script lang="ts">
   import { platform } from '#lib/platform.svelte.ts';
+  import type { RunEnvelope } from '../server/workflows/envelope.ts';
+  import RunAccess from '../permits/RunAccess.svelte';
+  import {
+    baseLabel,
+    reviewedScope,
+    reviewIssue,
+    sameProfile,
+    initialAccess,
+    teamProfiles,
+    teamMode
+  } from '../permits/run-access.ts';
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
   import { agentInstructions } from './agent-personality.ts';
   import { AI_NAME } from './progress.ts';
-  import { pathLabel, stepNumber, pathOptions } from './workflow-paths.ts';
+  import { stepNumber } from './workflow-paths.ts';
   import WorkflowDialog from './WorkflowDialog.svelte';
   import { goto } from '$app/navigation';
   import { agentsLink, missingAgents } from './team.ts';
@@ -12,9 +23,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { reviewedMode } from './workflow-ui.ts';
-  import { modes, supportsAuto } from './models.ts';
-  import TeamAccess from './TeamAccess.svelte';
-  import AutoModes from './AutoModes.svelte';
+  import { supportsAuto } from './models.ts';
   import { tick, untrack } from 'svelte';
   import { kept } from '#lib/keepers/store.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -39,6 +48,7 @@
       profiles: ChatProfile[];
       workflows: WorkflowDefinition[];
       project?: string;
+      maxWorkers?: number;
       canElevate?: boolean;
       notes?: Record<string, string>;
       defaultWorkflowId?: string;
@@ -77,28 +87,24 @@
   let branches = $state<{ ref: string; sha: string }[]>([]);
   let busy = $state(false);
   let problem = $state('');
-  let reviewed = $state(false);
-  import AutonomyPicker from './AutonomyPicker.svelte';
-  import { defaultPolicy } from './autonomy.ts';
-  let autonomy = $state(defaultPolicy());
-  let coordinate = $state(true);
-  let combine = $state(true);
+  let access = $state<RunEnvelope>();
   let reviewing = $state(false);
   let heading = $state<HTMLHeadingElement>();
   async function step(review: boolean) {
-    reviewed = false;
-    if (review) frozen = drafts;
-    else if (JSON.stringify(drafts) !== JSON.stringify(frozen)) resetItems();
+    if (review) {
+      frozen = drafts;
+      access = initialAccess(
+        library,
+        assignments.map((a) => a.mode),
+        branch || 'HEAD'
+      );
+    } else if (JSON.stringify(drafts) !== JSON.stringify(frozen)) resetItems();
     reviewing = review;
-    patches = {};
     problem = '';
     await tick();
     heading?.focus({ preventScroll: true });
     heading?.closest('section')?.scrollIntoView({ block: 'start' });
   }
-  type Stage = WorkflowDefinition['stages'][number];
-  type Patch = Partial<Pick<Stage, 'gate' | 'interaction'> & { mode: SpecialistTarget['mode'] }>;
-  let patches = $state<Record<number, Patch>>({});
   const assignments = $derived(
     (flow?.stages ?? []).map((s, i) => {
       const active = items.filter((item) => item.start <= i);
@@ -115,9 +121,7 @@
       const elevated = native && !!library.canElevate;
       return {
         targets,
-        native,
         skipped: !active.length,
-        elevated,
         mode: reviewedMode(
           targets.map((a) => a.target.mode),
           elevated
@@ -130,14 +134,9 @@
       id: s.id,
       gate: s.gate,
       interaction: s.interaction,
-      mode: s.integrate && assignments[i].mode === 'plan' ? ('ask' as const) : assignments[i].mode,
-      ...patches[i]
+      mode: access ? teamMode(access) : assignments[i].mode
     }))
   );
-  function adjust(index: number, patch: Patch) {
-    patches[index] = { ...patches[index], ...patch };
-    reviewed = false;
-  }
   const titles = $derived(
     !multiple
       ? text.trim()
@@ -165,7 +164,6 @@
     starts = [];
     overrides = [];
     bases = [];
-    reviewed = false;
   }
   async function readTickets(kind: Source) {
     if (loading || busy) return;
@@ -226,6 +224,18 @@
     ) ?? []
   );
   const agents = $derived(library.agents.filter((a) => ids.has(a.id)));
+  const profiles = $derived(teamProfiles(library.profiles));
+  const required = $derived(
+    profiles.filter((p) =>
+      [...agents, ...inline].some((a) =>
+        sameProfile(p, { cli: a.target.cli, profileId: a.target.profileId ?? '' })
+      )
+    )
+  );
+  const scope = $derived(access && reviewedScope(access, required, platform.macDesktop));
+  const basesInUse = $derived([
+    ...new Set(items.map((item) => item.selection?.sha ?? item.base ?? (branch || 'HEAD')))
+  ]);
   const recipients = $derived([
     ...new Set([...agents, ...inline].map((a) => AI_NAME[a.target.cli]))
   ]);
@@ -238,30 +248,31 @@
       .map((a) => library.profiles.find((p) => p.id === a.target.profileId)?.textLimit)
       .find(Boolean)
   );
+  const accessIssue = $derived(
+    (library.project && platform.teamProjectIssue) || (reviewing && scope ? reviewIssue(scope) : '')
+  );
   const blocked = $derived(
     !flow
       ? 'Choose a workflow.'
-      : reviewing && !combine && flow.stages.some((s) => s.integrate)
-        ? 'Enable Combine edits in Access and files, or edit this workflow.'
-        : reviewing && flow.stages.some((s, i) => s.integrate && controls[i]?.mode === 'plan')
-          ? 'Choose an editing mode to combine worktrees.'
-          : flow.stages.some((s) => missingAgents(s, library.agents).length)
-            ? 'This workflow needs an agent. Assign one in Workflows first.'
-            : items.some((item) => item.title.length > 3000)
-              ? 'Shorten each task to 3,000 characters or fewer.'
-              : items.length > 16
-                ? 'Choose up to 16 tasks.'
-                : needsBranch && !branch && items.some((item) => !item.selection?.sha)
-                  ? 'Choose a local branch for tasks without a PR.'
-                  : agents.length !== ids.size ||
-                      [...agents, ...inline].some(
-                        (a) =>
-                          !library.profiles.some(
-                            (p) => p.id === a.target.profileId && p.cli === a.target.cli
-                          )
-                      )
-                    ? 'Check the workflow’s agents and provider profiles.'
-                    : ''
+      : accessIssue
+        ? accessIssue
+        : flow.stages.some((s) => missingAgents(s, library.agents).length)
+          ? 'This workflow needs an agent. Assign one in Workflows first.'
+          : items.some((item) => item.title.length > 3000)
+            ? 'Shorten each task to 3,000 characters or fewer.'
+            : items.length > 16
+              ? 'Choose up to 16 tasks.'
+              : needsBranch && !branch && items.some((item) => !item.selection?.sha)
+                ? 'Choose a local branch for tasks without a PR.'
+                : agents.length !== ids.size ||
+                    [...agents, ...inline].some(
+                      (a) =>
+                        !profiles.some(
+                          (p) => p.profileId === a.target.profileId && p.cli === a.target.cli
+                        ) && !limited
+                    )
+                  ? 'Check the workflow’s agents and provider profiles.'
+                  : ''
   );
   $effect(() => {
     if (needsBranch || loadBranches)
@@ -272,7 +283,7 @@
         .catch(() => (problem = 'Couldn’t read local branches.'));
   });
   async function launch() {
-    if (busy || !reviewed || blocked || limited || !reviewing || !items.length) return;
+    if (busy || !scope || blocked || limited || !reviewing || !items.length) return;
     busy = true;
     try {
       await send('/api/agents', 'POST', {
@@ -282,9 +293,7 @@
         folder,
         items,
         controls,
-        autonomy,
-        ...(flow?.stages[0]?.dependsOn && { coordinate }),
-        combine: combine && flow?.stages.some((s) => s.integrate),
+        envelope: scope,
         project: library.project,
         branch: needsBranch ? branch : undefined,
         agents: [...agents, ...inline].map((a) => ({ id: a.id, profile: a.target.profileId }))
@@ -314,13 +323,11 @@
             value={workflowId}
             onchange={(v) => {
               workflowId = v;
-              patches = {};
               picked = [];
               branch = '';
               starts = [];
               overrides = [];
               bases = [];
-              reviewed = false;
             }}
             options={library.workflows.map((w) => ({
               value: w.id,
@@ -346,7 +353,6 @@
             value={branch}
             onchange={(v) => {
               branch = v;
-              reviewed = false;
             }}
             options={[
               { value: '', label: 'Local branch for briefs without a PR' },
@@ -472,7 +478,6 @@
                         starts = [];
                         overrides = [];
                         bases = [];
-                        reviewed = false;
                       }}
                     />
                     {task.title}
@@ -506,43 +511,45 @@
                 {/each}
               {/if}
               <span class="text-content-secondary">{s.name}</span>
-              {#if flow && s.dependsOn}<span class="text-accent-label">
-                  {pathLabel(flow.stages, s)}
-                </span>{/if}
-              {#if s.gate === 'pause' || s.interaction === 'collaborate'}
-                <span
-                  class="ms-auto inline-flex items-center gap-1 rounded-full bg-accent-surface px-2 py-1 text-caption text-accent-label"
-                >
-                  <Icon name="pause" size={14} />Wait for me
-                </span>
-              {/if}
             </div>
           {/each}
         </div>
       {:else}
         <h3 class="font-display text-heading font-semibold">{flow?.name}</h3>
-        <p class="copyable text-small text-content-secondary">{library.project}</p>
-        <p class="text-small">
-          {items.length}
-          {items.length === 1 ? 'task' : 'tasks'}{branch ? ' · ' + branch : ''}
+        <p class="text-small text-content-secondary">
+          {items.length > 1
+            ? 'Uuli will coordinate each task in its own parent chat. Access and limits apply to each run.'
+            : 'Uuli will coordinate the team in a new parent chat and adjust the steps as work progresses.'}
         </p>
+        {#if items.length > 1}<p class="text-small font-medium">{items.length} tasks</p>{/if}
         {#each items as item, i}
           {@const first = flow?.stages[item.start]}
           <details
-            class="border-b border-border-subtle pb-2"
+            class="group/task border-b border-border-subtle pb-2"
             ontoggle={(e) => {
               if (e.currentTarget.open) loadBranches = true;
             }}
           >
-            <summary class="cursor-pointer">
-              {item.title.split('\n')[0].slice(0, 90)}{item.title.length > 90 ? '…' : ''}
-              <span class="block text-small text-content-secondary">
-                Start at {first?.name}
-                {item.agentId
-                  ? ' · ' + library.agents.find((a) => a.id === item.agentId)?.name
-                  : ''}
-                {item.base ?? ''}
+            <summary class="cursor-pointer list-none flex gap-2 items-center">
+              <span class="grid min-w-0 flex-1 text-small">
+                <span class="font-medium">
+                  {item.title.split('\n')[0].slice(0, 90)}{item.title.length > 90 ? '…' : ''}
+                </span>
+                <span class="text-caption text-content-secondary">
+                  First step · {first?.name}
+                  {item.agentId
+                    ? ' · ' + library.agents.find((a) => a.id === item.agentId)?.name
+                    : ''}
+                  {item.base || basesInUse.length > 1
+                    ? ' · ' + baseLabel(item.selection?.sha ?? item.base ?? (branch || 'HEAD'))
+                    : ''}
+                </span>
               </span>
+              <Icon
+                name="chevron-right"
+                size={16}
+                class="shrink-0 text-content-secondary group-open/task:rotate-90"
+              />
             </summary>
             <div class="grid gap-2 py-2">
               <span class="wrap-anywhere whitespace-pre-wrap min-w-0">{item.title}</span>
@@ -558,10 +565,8 @@
                 value={item.start}
                 onchange={(e) => {
                   starts[i] = Number(e);
-                  patches = {};
                   overrides[i] = '';
                   bases[i] = '';
-                  reviewed = false;
                 }}
                 options={(flow?.stages ?? []).map((s, j) => ({
                   value: j,
@@ -576,8 +581,6 @@
                     value={item.agentId ?? ''}
                     onchange={(e) => {
                       overrides[i] = e;
-                      patches = {};
-                      reviewed = false;
                     }}
                     options={[
                       { value: '', label: 'Workflow agent' },
@@ -594,7 +597,6 @@
                     value={item.base ?? ''}
                     onchange={(e) => {
                       bases[i] = e;
-                      reviewed = false;
                     }}
                     options={[
                       {
@@ -618,123 +620,58 @@
               Fetch PR head {item.selection.sha.slice(0, 10)} into an isolated worktree.
             </p>{/if}
         {/each}
-        {#if flow?.stages[0]?.dependsOn || flow?.stages.some((s) => s.integrate)}
-          <details class="text-small">
-            <summary class="cursor-pointer font-medium text-accent-label">Access and files</summary>
-            <div class="grid gap-3 mt-3">
-              <TeamAccess
-                graph={!!flow?.stages[0]?.dependsOn}
-                needsCombine={!!flow?.stages.some((s) => s.integrate)}
-                {busy}
-                bind:coordinate
-                bind:combine
-              />
-            </div>
-          </details>
+        {#if access}
+          <RunAccess
+            bind:value={access}
+            baseBranch={basesInUse.length > 1 ? 'Per task' : basesInUse[0]}
+            {required}
+            providers={profiles}
+            auto={!!library.canElevate}
+          />
         {/if}
-        <AutonomyPicker bind:value={autonomy} />
-        <h3 class="font-semibold">Steps and permissions</h3>
-        <AutoModes
-          steps={controls.flatMap((step, i) =>
-            assignments[i].skipped
-              ? []
-              : [
-                  {
-                    key: JSON.stringify([step.id, assignments[i].targets.map((a) => a.target)]),
-                    mode: step.mode,
-                    eligible: assignments[i].elevated,
-                    set: (mode) => adjust(i, { mode })
-                  }
-                ]
-          )}
-        />
-        <p class="text-small text-content-secondary">
-          Open a step to change its mode or when it pauses. Check each agent’s mode before starting.{!platform.projectCommands
-            ? ' Workflows here support Plan and Ask me. Shell commands and test runs are unavailable.'
-            : !library.canElevate
-              ? ' Higher modes need Developer Mode for this isolated folder.'
-              : ''}
-        </p>
-        {#each flow?.stages ?? [] as s, i (s.id)}
-          {@const assignment = assignments[i]}
-          <details class="border-b border-border-subtle pb-2">
-            <summary class="cursor-pointer">
-              {stepNumber(flow?.stages ?? [], i)}. {s.name}{assignment.skipped ? ' (skipped)' : ''} ·
-              <strong>
-                {assignment.targets.some((a) => supportsAuto(a.target.cli))
-                  ? (modes.find((m) => m.value === controls[i].mode)?.label ?? '') +
-                    (assignment.native ? '' : ' · other providers use their defaults')
-                  : 'Provider defaults'}
-              </strong>
-              {#if flow && s.dependsOn}
-                <span class="block text-small text-accent-label">
-                  {pathLabel(flow.stages, s)} · {s.integrate
-                    ? 'New integration worktree'
-                    : s.workspace.fromStageId
-                      ? 'Files from ' +
-                        flow.stages.find((p) => p.id === s.workspace.fromStageId)?.name
-                      : 'Separate worktree'}
+        <h3 class="font-semibold">Suggested steps</h3>
+        <div class="grid min-w-0 divide-y divide-border-subtle rounded-12 bg-surface-inset">
+          {#each flow?.stages ?? [] as s, i (s.id)}
+            {@const assignment = assignments[i]}
+            {@const agent = library.agents.find((a) => a.id === s.agentId)}
+            <details class="group/step min-w-0">
+              <summary
+                class="flex cursor-pointer items-center gap-3 list-none py-2 px-3 rounded-10 hover:bg-surface-sunken"
+              >
+                {#if agent && !s.targetOverride}
+                  <AgentFace {agent} size={32} />
+                {:else}
+                  <Icon name="people" size={22} class="mx-1" />
+                {/if}
+                <span class="min-w-0 flex-1 grid text-small">
+                  <span class="font-medium">
+                    {stepNumber(flow?.stages ?? [], i)}. {s.name}{assignment.skipped
+                      ? ' (skipped)'
+                      : ''}
+                  </span>
+                  <span class="text-caption text-content-secondary">
+                    {assignment.targets
+                      .map((a) =>
+                        [a.name, AI_NAME[a.target.cli], a.target.model, a.target.effort]
+                          .filter(Boolean)
+                          .join(' · ')
+                      )
+                      .join(' + ')}
+                  </span>
                 </span>
-              {/if}
-              <span class="block text-small text-content-secondary">
-                {pathOptions(s)}
-                {assignment.targets
-                  .map((a) =>
-                    [
-                      a.name,
-                      a.target.cli,
-                      library.profiles.find((p) => p.id === a.target.profileId)?.label ??
-                        'Unavailable',
-                      a.target.model,
-                      a.target.effort
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
-                  )
-                  .join(' + ')}
-              </span><span class="text-small">
-                {controls[i].interaction === 'collaborate' ? 'Align with me' : 'Run on its own'} · {controls[
-                  i
-                ].gate === 'auto'
-                  ? 'Auto-advance'
-                  : 'Pause for me'}
-              </span>
-            </summary>
-            <div class="flex flex-wrap gap-2">
-              <Dropdown
-                label={'Gate for ' + s.name}
-                value={controls[i].gate}
-                options={[
-                  { value: 'pause', label: 'Pause for me' },
-                  { value: 'auto', label: 'Auto-advance' }
-                ] as const}
-                onchange={(gate) => adjust(i, { gate })}
-              />
-              <Dropdown
-                label={'Interaction for ' + s.name}
-                value={controls[i].interaction}
-                options={[
-                  {
-                    value: 'collaborate',
-                    label: 'Collaborate until aligned',
-                    disabled: !!s.dependsOn || (s.agentIds?.length ?? 0) > 1
-                  },
-                  { value: 'autonomous', label: 'Run autonomously' }
-                ] as const}
-                onchange={(interaction) => adjust(i, { interaction })}
-              />
-              {#if assignment.targets.some((a) => supportsAuto(a.target.cli))}<Dropdown
-                  label={'Mode for ' + s.name}
-                  value={controls[i].mode}
-                  options={modes.filter(
-                    (m) => assignment.elevated || m.value === 'plan' || m.value === 'ask'
-                  )}
-                  onchange={(mode) => adjust(i, { mode })}
-                />{/if}
-            </div>
-            <p class="copyable whitespace-pre-wrap">{s.goal} {s.briefTemplate}</p>
-          </details>
-        {/each}
+                <Icon
+                  name="chevron-right"
+                  class="text-content-secondary group-open/step:rotate-90"
+                  size={16}
+                />
+              </summary>
+              <p class="copyable whitespace-pre-wrap text-small pb-3 px-3">
+                {s.goal}
+                {s.briefTemplate}
+              </p>
+            </details>
+          {/each}
+        </div>
         <details>
           <summary class="cursor-pointer text-small">Agent instructions and profiles</summary>
           {#each inline as a}
@@ -763,16 +700,7 @@
     <div
       class="grid shrink-0 gap-3 border-t border-border-subtle bg-surface-card px-6 py-4 wrap-anywhere"
     >
-      {#if reviewing}
-        <label class="flex items-start gap-2 text-small">
-          <input type="checkbox" class="mt-1 shrink-0" bind:checked={reviewed} disabled={busy} />
-          <span>
-            Share briefs and results with the listed profiles. Let the first agent compare reviews
-            and check questions against approved specs. Use the modes and working copies shown
-            above.
-          </span>
-        </label>
-      {:else}
+      {#if !reviewing}
         <div class="flex items-start gap-2 text-small text-content-secondary">
           <Icon name="shield" size={16} class="mt-0.5 shrink-0" />
           <p>
@@ -797,10 +725,10 @@
           <Button variant="secondary" disabled={busy} onclick={() => step(false)}>Back</Button>
           <Button
             {busy}
-            disabled={!reviewed || !!blocked || !!limited || !items.length}
+            disabled={!scope || !!blocked || !!limited || !items.length}
             onclick={launch}
           >
-            {items.length > 1 ? 'Start ' + items.length + ' runs' : 'Start workflow'}
+            {items.length > 1 ? 'Approve & start ' + items.length + ' runs' : 'Approve & start'}
             <Icon name="arrow-right" size={16} />
           </Button>
         {:else}

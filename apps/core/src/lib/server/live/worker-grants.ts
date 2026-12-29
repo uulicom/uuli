@@ -2,7 +2,9 @@ import { desktopBoxAvailable } from '../live/desktop-box.ts';
 import { available } from '@uuli/platform';
 import { record } from '../diagnostics.ts';
 import { randomUUID } from 'node:crypto';
-import { z } from 'zod';
+import { isAbsolute } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import type { Mode, RunEnvelope } from '../workflows/envelope.ts';
 import type { ChatSelection } from '../../permits/types.ts';
 import type { Session } from './session.ts';
 import { matchesWorkerCommand } from './worker-commands.ts';
@@ -11,14 +13,14 @@ import { matchesWorkerCommand } from './worker-commands.ts';
 // in sessions.json. Process restart also leaves interrupted workers asking.
 export type WorkerPermissions = Pick<
   ChatSelection,
-  | 'autoSave'
-  | 'commands'
-  | 'commandPrefixes'
-  | 'autoCommands'
-  | 'autoPreviews'
-  | 'autoEdits'
-  | 'starterPackage'
+  'autoSave' | 'commands' | 'commandPrefixes' | 'autoCommands' | 'autoPreviews' | 'autoEdits'
 > & {
+  envelope?: {
+    posture: RunEnvelope['posture'];
+    project?: string;
+    allowLocalPreviews: boolean;
+    allowDependencySetup?: true;
+  };
   generation: string;
   revision: number;
   parent: string;
@@ -29,6 +31,10 @@ let revision = 0;
 const revoked = new Map<string, number>();
 type Active = {
   auto: boolean;
+  mode: Mode;
+  reviewed: WorkerPermissions;
+  lifetime: AbortController;
+  end: AbortSignal;
   permissions: WorkerPermissions;
   session: Session;
   controller: AbortController;
@@ -60,8 +66,7 @@ export function reviewWorkerPermissions(
     autoCommands,
     autoPreviews,
     autoEdits,
-    developer,
-    starterPackage
+    developer
   }: ChatSelection,
   reviewed = false
 ): WorkerPermissions | undefined {
@@ -83,12 +88,40 @@ export function reviewWorkerPermissions(
     commandPrefixes,
     ...(developer && autoEdits && { autoEdits: true }),
     ...(developer && autoCommands && { autoCommands: true }),
-    ...(developer && autoCommands && autoPreviews === true && { autoPreviews: true }),
-    ...(developer && (autoSave || autoEdits) && starterPackage && { starterPackage: true })
+    ...(developer && autoCommands && autoPreviews === true && { autoPreviews: true })
   };
 }
 
-function current(p: WorkerPermissions, chat: string) {
+// Issue once on human approval. Reusing the same object keeps queued turns
+// subject to revocations that happened after launch.
+export function envelopePermissions(
+  parent: string,
+  folders: string[],
+  envelope: RunEnvelope
+): WorkerPermissions {
+  const project = envelope.project?.path;
+  const auto = envelope.posture === 'auto_worktree' && !!project;
+  const commands = auto && (available('live-commands') || desktopBoxAvailable());
+  return {
+    parent,
+    folders: [...folders],
+    generation,
+    revision,
+    envelope: {
+      posture: envelope.posture,
+      project,
+      ...(auto && envelope.allowDependencySetup && { allowDependencySetup: true as const }),
+      allowLocalPreviews: envelope.allowLocalPreviews
+    },
+    autoSave: false,
+    commands: false,
+    autoEdits: auto,
+    autoCommands: commands,
+    autoPreviews: commands && envelope.allowLocalPreviews
+  };
+}
+
+export function workerPermissionsCurrent(p: WorkerPermissions, chat: string) {
   return (
     p.generation === generation &&
     [p.parent, chat, ...p.folders].every((key) => (revoked.get(key) ?? 0) <= p.revision)
@@ -104,49 +137,107 @@ export function revokeWorkerPermissions(keys?: string[]) {
     revoked.clear();
   }
   for (const { session, permissions, controller } of active.values())
-    if (!current(permissions, session.chat)) {
+    if (!workerPermissionsCurrent(permissions, session.chat)) {
       record('chat.workerReview', { outcome: 'revoked' });
       controller.abort();
     }
+}
+
+function accepts(session: Session, p: WorkerPermissions, mode: Mode) {
+  const tree = session.worktree;
+  if (!tree || tree.folder !== session.folder || !workerPermissionsCurrent(p, session.chat))
+    return false;
+  if (!p.envelope) return true;
+  return (
+    tree.source === p.envelope.project &&
+    isAbsolute(tree.source) &&
+    isAbsolute(tree.folder) &&
+    tree.folder !== tree.source &&
+    tree.branch.startsWith('uuli/') &&
+    (mode === 'plan' ||
+      (mode === 'ask' && p.envelope.posture !== 'plan') ||
+      (mode === 'auto' && p.envelope.posture === 'auto_worktree'))
+  );
+}
+
+// Each mode has a new cancellation signal, but the same turn lifetime. A
+// stale command, preview approval or file check cannot span a mode change.
+function install(
+  session: Session,
+  reviewed: WorkerPermissions,
+  mode: Mode,
+  lifetime: AbortController,
+  end: AbortSignal
+) {
+  const controller = new AbortController();
+  const signal = AbortSignal.any([end, controller.signal]);
+  const auto = mode === 'auto';
+  const slot: Active = {
+    session,
+    reviewed,
+    mode,
+    auto,
+    controller,
+    signal,
+    lifetime,
+    end,
+    permissions: auto && reviewed.autoEdits ? { ...reviewed, autoSave: true } : reviewed
+  };
+  const prior = active.get(session.id);
+  active.set(session.id, slot);
+  prior?.controller.abort();
+  pending.get(session.id)?.forEach((wake) => wake());
 }
 
 export function activateWorkerPermissions(
   session: Session,
   permissions: WorkerPermissions,
   stop: AbortSignal,
-  auto = false
+  posture: boolean | Mode = false
 ) {
-  const tree = session.worktree;
-  if (
-    !tree ||
-    tree.folder !== session.folder ||
-    !current(permissions, session.chat) ||
-    stop.aborted
-  ) {
+  const mode = typeof posture === 'boolean' ? (posture ? 'auto' : 'ask') : posture;
+  if (stop.aborted || !accepts(session, permissions, mode)) {
     record('chat.workerReview', { outcome: 'expired' });
     return;
   }
   record('chat.workerReview', { outcome: 'activated' });
-  const controller = new AbortController();
-  const signal = AbortSignal.any([stop, controller.signal]);
-  const slot = {
-    session,
-    permissions: auto && permissions.autoEdits ? { ...permissions, autoSave: true } : permissions,
-    controller,
-    signal,
-    auto
-  };
-  active.get(session.id)?.controller.abort();
-  active.set(session.id, slot);
-  signal.addEventListener(
+  const lifetime = new AbortController();
+  const end = AbortSignal.any([stop, lifetime.signal]);
+  active.get(session.id)?.lifetime.abort();
+  end.addEventListener(
     'abort',
     () => {
-      if (active.get(session.id) === slot) active.delete(session.id);
+      if (active.get(session.id)?.end === end) active.delete(session.id);
     },
     { once: true }
   );
-  pending.get(session.id)?.forEach((wake) => wake());
-  return () => controller.abort();
+  install(session, permissions, mode, lifetime, end);
+  return () => lifetime.abort();
+}
+
+export function updateWorkerMode(
+  chat: string,
+  mode: Mode,
+  permissions?: WorkerPermissions
+): boolean {
+  for (const slot of active.values()) {
+    if (slot.session.chat !== chat || !slot.reviewed.envelope) continue;
+    const p = permissions ?? slot.reviewed;
+    if (
+      !p.envelope ||
+      slot.signal.aborted ||
+      slot.end.aborted ||
+      slot.reviewed.parent !== p.parent ||
+      !accepts(slot.session, p, mode)
+    )
+      return false;
+    // Loading the same permissions from a newer run snapshot does not change
+    // the grant. Steering another worker must not abort a running check.
+    if (mode !== slot.mode || !isDeepStrictEqual(p, slot.reviewed))
+      install(slot.session, p, mode, slot.lifetime, slot.end);
+    return true;
+  }
+  return false;
 }
 
 // Call only with a freshly rechecked, linked session.
@@ -159,9 +250,22 @@ export function activeWorkerGrant(session: Session) {
     session.folder === slot.session.folder &&
     session.worktree?.folder === session.folder &&
     session.worktree.branch === slot.session.worktree?.branch &&
+    session.worktree.common === slot.session.worktree?.common &&
     session.worktree.source === slot.session.worktree?.source
   )
     return slot;
+}
+
+export function workerMode(session: Session): Mode | undefined {
+  if (active.get(session.id)?.reviewed.envelope) return activeWorkerGrant(session)?.mode ?? 'plan';
+}
+
+export function workerPreviewsAllowed(session: Session) {
+  const mode = workerMode(session);
+  if (!mode) return true;
+  return (
+    mode !== 'plan' && activeWorkerGrant(session)?.permissions.envelope?.allowLocalPreviews === true
+  );
 }
 
 export function workerPreviewSignal(session: Session) {
@@ -170,58 +274,21 @@ export function workerPreviewSignal(session: Session) {
     return slot.signal;
 }
 
-export function workerCommandSignal(session: Session, command: string) {
-  const slot = activeWorkerGrant(session);
-  // The caller only passes local sandbox commands. The signal also enforces
-  // the delegated read-only checkout and cancels the command on revocation.
-  if (slot?.auto && slot.permissions.autoCommands) return slot.signal;
-  if (slot?.permissions.commands && matchesWorkerCommand(command, slot.permissions.commandPrefixes))
-    return slot.signal;
+// Reject direct requests early with an actionable error. The sandbox, not
+// shell parsing, prevents checkout writes and network access by subprocesses.
+export function workerPublishCommand(command: string) {
+  return /(?:^|[\s;|&/])(?:git(?:\.exe)?\s+(?:-c\s+\S+\s+|--\S+\s+)*(?:push|commit)|gh(?:\.exe)?\s+pr\s+(?:create|merge))(?=$|[\s;|&])/i.test(
+    command
+  );
 }
 
-const starter = z.strictObject({
-  name: z
-    .string()
-    .regex(/^[a-z0-9][a-z0-9._-]{0,213}$/)
-    .optional(),
-  version: z
-    .string()
-    .regex(/^\d+\.\d+\.\d+$/)
-    .optional(),
-  private: z.literal(true),
-  type: z.literal('module'),
-  scripts: z.strictObject({
-    test: z.literal('node --test'),
-    dev: z.literal('node scripts/dev.mjs').optional()
-  })
-});
-
-// Match the scripts displayed at launch, both on first write and on integration.
-export function approvedStarter(
-  grant: WorkerPermissions | undefined,
-  chat: string,
-  name: string,
-  before: string | null,
-  text: string | null
-) {
-  if (
-    !grant?.starterPackage ||
-    !(grant.autoSave || grant.autoEdits) ||
-    !current(grant, chat) ||
-    name !== 'package.json' ||
-    before !== null ||
-    !text ||
-    text.length > 2048
-  )
-    return false;
-  try {
-    const value = JSON.parse(text);
-    // No duplicate keys or alternate spellings hidden by JSON.parse.
-    return (
-      starter.safeParse(value).success &&
-      text.replace(/\s/g, '') === JSON.stringify(value).replace(/\s/g, '')
-    );
-  } catch {
-    return false;
-  }
+export function workerCommandSignal(session: Session, command: string) {
+  const slot = activeWorkerGrant(session);
+  if (!slot || slot.mode === 'plan' || (slot.reviewed.envelope && workerPublishCommand(command)))
+    return;
+  // The caller only passes local sandbox commands. The signal also enforces
+  // the delegated read-only checkout and cancels the command on revocation.
+  if (slot.auto && slot.permissions.autoCommands) return slot.signal;
+  if (slot.permissions.commands && matchesWorkerCommand(command, slot.permissions.commandPrefixes))
+    return slot.signal;
 }

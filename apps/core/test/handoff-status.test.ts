@@ -6,6 +6,7 @@ import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('handoff-status', { scan: true, closeMemory: true });
 const { memory } = await import('@uuli/memory');
+const { ownWords } = await import('#lib/server/chat/own-words.ts');
 const { openTurn, closeTurn } = await import('#lib/server/live/turn.ts');
 const { handleLocalMcp } = await import('#lib/server/live/server.ts');
 const { receipt } = await import('#lib/server/workflows/receipt.ts');
@@ -26,8 +27,9 @@ const usage = {
   cacheWriteTokens: 4
 };
 await db.exec(`insert into chats(id,title) values('host','Orchard');
+insert into chat_messages(id,chat_id,role,text) values('inspect','host','you','Check the workers.');
 insert into workflow_runs(id,parent_chat_id,status,title,stages,current_stage_index,artifacts)
-values('chain','host','completed','Autumn','[{"id":"plan"},{"id":"build"},{"id":"review"}]',2,'{"plan":{"content":"Pear orchard"}}');`);
+values('chain','host','completed','Autumn','[{"workers":[{}],"id":"plan","name":"Plan","envelope":{"version":1,"posture":"plan","maxConcurrency":3,"approvedProviders":[{"cli":"claude","profileId":"hidden-profile"}],"allowLocalPreviews":false}},{"workers":[{}],"id":"build","name":"Build"},{"workers":[{}],"id":"review","name":"Review"}]',2,'{"plan":{"content":"Pear orchard"}}');`);
 for (const [index, stage] of stages.entries()) {
   const cli = providers[index];
   const model = cli + '-example';
@@ -86,8 +88,15 @@ for (const [index, stage] of stages.entries()) {
   }
 }
 async function progress() {
-  const turn = openTurn({ agent, access, chat: 'host', firstLine: 1, now: new Date() })!;
-  turn.handoffParent = true;
+  const turn = openTurn({
+    agent,
+    access,
+    chat: 'host',
+    list: { line: 'inspect', chat: 'host', own: ownWords('Check the workers.'), done: [] },
+    firstLine: 1,
+    now: new Date()
+  })!;
+  turn.canStartChats = true;
   try {
     const result = await handleLocalMcp(
       new Request('http://127.0.0.1/mcp/local?scope=other', {
@@ -102,7 +111,7 @@ async function progress() {
           jsonrpc: '2.0',
           id: 1,
           method: 'tools/call',
-          params: { name: 'handoff_status', arguments: {} }
+          params: { name: 'check_workers', arguments: { runId: 'chain' } }
         })
       })
     );
@@ -115,30 +124,25 @@ async function progress() {
   }
 }
 const fenced = /<(their_words_[a-f0-9]{24})>(\{.*?)<\/\1>/gs;
-test('the parent reads complete JSON with measured task usage and one copy of aligned artifacts', async () => {
+test('the parent receives fenced worker summaries without private profile, checkout or transcript data', async () => {
   const result = await progress();
   assert.doesNotMatch(
     result,
     /hidden-token|hidden-profile|Never share|\/tmp\/private|\/Users\/secret/
   );
   const rows = [...result.matchAll(fenced)].map((m) => JSON.parse(m[2]));
-  assert.equal(rows.length, 3, result.slice(0, 700));
-  assert.equal(rows.filter((r) => r.artifacts?.plan.content === 'Pear orchard').length, 1);
+  assert.equal(rows.length, 1, result.slice(0, 700));
+  assert.equal(rows[0].runId, 'chain');
+  assert.equal(rows[0].workers.length, 3);
   for (const [i, stage] of stages.entries()) {
-    const r = rows.find((r) => r.stage === stage);
-    assert.equal(r.runTitle, 'Autumn');
-    assert.equal(r.chatTitle, 'Orchard ' + stage);
-    assert.equal(r.childChatId, 'child-' + stage);
-    assert.equal(r.provider, providers[i]);
-    assert.equal(r.model, providers[i] + '-example');
-    assert.equal(r.effort, 'high');
-    assert.equal(r.mode, 'ask');
-    assert.equal(r.durationMs, 2234);
-    assert.equal(r.branch, 'feature/' + stage);
-    assert.deepEqual(r.usage, usage);
-    assert.equal(r.summary.length, 2000);
-    assert.equal(r.guidance.length, 600);
-    assert.equal(r.checks[0].detail.length, 300);
+    const worker = rows[0].workers.find(
+      (w: { workerId: string }) => w.workerId === stage + '-task'
+    );
+    assert.ok(worker.who.includes(providers[i] + '-example'));
+    assert.equal(worker.mode, 'ask');
+    assert.equal(worker.status, 'completed');
+    assert.ok(worker.lastMessage.startsWith(stage + ' '));
+    assert.ok(worker.lastMessage.length <= 3000);
   }
 });
 const fake = fakeCli(() => ({ text: 'Reviewed.' }));
@@ -153,7 +157,9 @@ async function summarize(id: string) {
   for (let i = 0; i < 300 && !summariesIdle(); i++) await delay(10);
   assert.ok(summariesIdle());
 }
-test('one parent summary contains all stages in order beyond 4000 characters', async () => {
+test('one legacy parent summary contains all stages in order beyond 4000 characters', async () => {
+  // Historical runs have no orchestrating parent to write a finish_run summary.
+  await db.query("update workflow_runs set stages=stages #- '{0,envelope}' where id='chain'");
   await summarize('notice');
   assert.equal(fake.runs.length, 1);
   const prompt = fake.runs[0].input;
@@ -182,7 +188,7 @@ test('a private middle stage is absent from status and blocks automatic delivery
   await db.exec("update chats set title_private=true where id='child-build'");
   const result = await progress();
   assert.doesNotMatch(result, /child-build|build-task|claude-example/);
-  assert.match(result, /child-review/);
+  assert.doesNotMatch(result, /review-task|agy-example/);
   const before = fake.runs.length;
   await summarize('private-notice');
   assert.equal(fake.runs.length, before);

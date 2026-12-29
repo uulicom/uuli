@@ -6,7 +6,7 @@ import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
 
 import { macCommandsAvailable, reviewableFields } from './mac-command.ts';
 import { previewSession, workerPreview } from './preview-session.ts';
-import { workerPreviewSignal } from './worker-grants.ts';
+import { workerMode, workerPreviewSignal, workerPreviewsAllowed } from './worker-grants.ts';
 import { workers } from '../workflows/active.ts';
 import type { Session } from './session.ts';
 import { idOf, chatChoiceKey } from '../chat-models.ts';
@@ -128,7 +128,12 @@ export async function previewAllowed(turn: LiveTurn, automatic?: Action['kind'])
   const active: Session | null = await previewSession(s);
   if (workerPreview(s)) {
     const worker = workers.get(s.chat);
-    if (automatic || worker?.turnSession !== s.id || worker.controller?.signal.aborted)
+    if (
+      !workerPreviewsAllowed(s) ||
+      automatic ||
+      worker?.turnSession !== s.id ||
+      worker.controller?.signal.aborted
+    )
       return false;
   }
   if (
@@ -181,7 +186,7 @@ export async function approvePreview(
       workerPreviewSignal(w.session!) === action.workerGrant;
     if (
       !workerPreview(w.session) ||
-      turn.mode !== 'auto' ||
+      (workerMode(w.session) ?? turn.mode) !== 'auto' ||
       !valid() ||
       action.configuration ||
       action.restart ||

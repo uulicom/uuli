@@ -4,47 +4,57 @@
   import Confirm from '#lib/ui/Confirm.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
-  import { modes, faster, type ChatMode } from './models.ts';
   import { refreshRuns } from './sidebar-runs.svelte.ts';
-  import { canChangeRunMode, type Ticket } from './workflow-activity.ts';
+  import { canChangeRunMode, type Ticket, type TeamAccess } from './workflow-activity.ts';
+  import type { Mode } from '../server/workflows/envelope.ts';
 
-  let { ticket, batch = false }: { ticket: Ticket; batch?: boolean } = $props();
-  let pending = $state<{ mode: ChatMode; ticket: Ticket }>();
-  let builders = $state(true);
-  let restart = $state(false);
+  let { ticket, scope }: { ticket: Ticket; scope?: TeamAccess } = $props();
+  let pending = $state<{ mode: Mode; ticket: Ticket }>();
   let busy = $state(false);
-  const current = $derived(modes.find((m) => m.value === ticket.mode)?.label);
-  const label = $derived(batch ? 'Batch mode' : 'Mode · ' + (current ?? 'Ask me'));
-  function choose(mode: ChatMode | '') {
-    if (!mode) return;
-    builders = !!ticket.hasBuilder && (batch || ticket.role === 'build');
-    restart = false;
-    pending = { mode, ticket };
+  const current = $derived(
+    scope ? (scope.posture === 'auto_worktree' ? 'auto' : scope.posture) : ticket.mode
+  );
+  const mutable = $derived(
+    scope
+      ? scope.project &&
+          ticket.managed &&
+          !ticket.private &&
+          ['running', 'needs_user', 'paused_quota'].includes(ticket.runstate)
+      : canChangeRunMode(ticket)
+  );
+  const labels = { plan: 'Plan', ask: 'Ask', auto: 'Auto in worktree' };
+  const options = $derived(
+    (['plan', 'ask', 'auto'] as const).map((value) => ({
+      value,
+      label: labels[value],
+      disabled: value === 'auto' && !(scope?.canElevate ?? platform.can('live-commands'))
+    }))
+  );
+  const selected = $derived(current === 'plan' || current === 'auto' ? current : 'ask');
+  function choose(mode: Mode) {
+    if (busy || mode === selected) return;
+    const change = { mode, ticket };
+    if (mode === 'plan' || selected === 'auto') void apply(change);
+    else pending = change;
   }
-  async function apply() {
-    if (busy || !pending) return;
+  async function apply({ ticket: t, mode }: { ticket: Ticket; mode: Mode }) {
+    if (busy) return;
     busy = true;
-    const { ticket: t, mode } = pending;
     try {
-      const { count } = await send<{ count: number }>('/api/agents', 'POST', {
+      await send('/api/agents', 'POST', {
         action: 'set_mode',
-        ...(batch ? { batchId: t.batchId } : { runId: t.id, version: t.version }),
-        stageRole: builders ? 'build' : 'all',
+        runId: t.id,
+        version: t.version,
+        stageRole: 'all',
+        ...(mode === 'auto' && platform.macDesktop && { allowDependencySetup: true }),
         mode,
-        restart
+        restart: false
       });
       window.dispatchEvent(new Event('uuli-chat-models'));
       window.dispatchEvent(new Event('uuli-download-access'));
-      toast(
-        restart
-          ? 'Restarting this turn in Auto.'
-          : 'Updated ' +
-              count +
-              (count === 1 ? ' run.' : ' runs.') +
-              ' Existing prompts still need a response.'
-      );
+      toast('Team access updated.');
     } catch {
-      toast('Couldn’t switch modes. Check the latest step and Developer Mode for this folder.');
+      toast('Couldn’t change team access. Check the latest activity and folder permissions.');
     } finally {
       busy = false;
       pending = undefined;
@@ -53,77 +63,44 @@
   }
 </script>
 
-{#if canChangeRunMode(ticket) && (!batch || ticket.batchId)}
+{#if mutable}
   <Dropdown
     size="sm"
-    label={batch ? 'Change mode for this batch' : label}
-    value=""
-    options={[
-      { value: '', label, disabled: true },
-      ...modes.filter((m) => platform.can('live-commands') || !faster(m.value))
-    ]}
+    label={'Team access · ' + labels[selected]}
+    value={selected}
+    {options}
     onchange={choose}
     disabled={busy}
   />
+{:else if scope}
+  <span class="font-medium text-content-secondary">{labels[selected]}</span>
 {/if}
 {#if pending}
-  {@const t = pending.ticket}
-  {@const mode = pending.mode}
-  {@const name = modes.find((m) => m.value === mode)?.label}
   <Confirm
-    title={'Use ' + name + (batch ? ' in this batch?' : ' in this run?')}
-    confirm="Change mode"
+    title={'Use ' + labels[pending.mode] + ' for this team?'}
+    confirm="Change access"
     danger={false}
     {busy}
     oncancel={() => {
       if (!busy) pending = undefined;
     }}
-    onconfirm={apply}
+    onconfirm={() => pending && apply(pending)}
   >
-    <p class="font-medium text-content-primary wrap-anywhere">
-      {t.title}{batch ? ' and the other runs in this batch' : ''}
-    </p>
-    {#if t.hasBuilder}
-      <label class="inline-flex gap-2 items-center">
-        <input
-          type="checkbox"
-          bind:checked={builders}
-          disabled={busy}
-          onchange={() => (restart = false)}
-        />Builders only
-      </label>
-    {/if}
-    <p>
-      {builders ? 'Builders' : 'All agents'} in current and remaining steps will use {name}.
-      Existing prompts still need a response.
-    </p>
-    {#if faster(mode)}
+    <p class="font-medium text-content-primary wrap-anywhere">{pending.ticket.title}</p>
+    {#if pending.mode === 'auto'}
       <p>
-        Requires Developer Mode. Allow ordinary edits without asking, even after reading outside
-        sources.{#if mode !== 'edits'}
-          Also allow commands in the checkout sandbox.{/if}
+        Teammates can create, change or delete files and run offline checks in isolated copies. Uuli
+        saves local Git snapshots.
+        {#if platform.macDesktop}
+          Auto includes one project dependency install per step with package scripts off when
+          install requests are enabled. Other downloads, publishing and external changes still need
+          approval.
+        {:else}
+          Downloads, publishing and external changes still need approval.
+        {/if}
       </p>
-    {/if}
-    {#if mode === 'auto'}
-      <p>
-        Allow public page reads and enabled downloads. Starting next turn, native tools may edit
-        files and run commands with your account access without asking.
-      </p>
-      {#if !batch && t.canRestart && (!builders || t.role === 'build')}
-        <label class="inline-flex gap-2 items-center">
-          <input type="checkbox" bind:checked={restart} disabled={busy} />Restart this turn in Auto
-        </label>
-        {#if restart}<p>
-            The current turn stops. The same agent starts again in this chat and checkout. Changes
-            already made stay in place.
-          </p>{/if}
-      {/if}
     {:else}
-      <p>
-        Switching away from Auto pauses active native turns. {mode === 'plan'
-          ? 'Running workers pause before continuing in Plan.'
-          : 'Uuli tools use the new permissions on the next call.'}
-      </p>
+      <p>Teammates ask before editing files or running commands.</p>
     {/if}
   </Confirm>
 {/if}

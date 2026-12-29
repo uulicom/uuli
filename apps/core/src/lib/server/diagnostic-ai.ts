@@ -1,3 +1,4 @@
+import { errorCodes } from './workflows/errors.ts';
 import { claudeRecovery, type ClaudeStop } from '../chats/claude-recovery.ts';
 import { localStops } from './ai/local-stop.ts';
 import { issueKinds } from './live/preview-issues.ts';
@@ -371,6 +372,7 @@ export const aiEvents = {
   'chat.recovery': z.strictObject({
     outcome: z.enum(['restored', 'answered', 'dismissed'])
   }),
+  'chat.workerError': z.strictObject({ code: z.enum(errorCodes) }),
   'chat.workerReview': z.strictObject({
     outcome: z.enum(['activated', 'expired', 'revoked', 'answered', 'cancelled', 'changed'])
   }),

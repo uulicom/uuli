@@ -6,7 +6,7 @@ import {
   portReserved,
   releasePreviewPort
 } from './preview-ports.ts';
-import { workerPreviewSignal } from './worker-grants.ts';
+import { workerMode, workerPreviewSignal } from './worker-grants.ts';
 import { workers, type Worker } from '../workflows/active.ts';
 import { request as httpRequest } from 'node:http';
 import { captureSize, credentialOutput } from '../credential-output.ts';
@@ -26,11 +26,11 @@ import {
 import { privateAccess, allowSession, allowAlways, forgetSession } from './preview-access.ts';
 import { runTrustedPreview } from './trusted-preview.ts';
 import { cleanPreview, previewHead } from './worktree.ts';
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { record } from '../diagnostics.ts';
 import {
   developmentFor,
+  needsSetup,
   currentBindings,
   serverVariables,
   needsReview,
@@ -54,7 +54,10 @@ import {
   type Launch,
   type PreviewService
 } from '../../chats/development.ts';
+// Host-side provenance only. Never trust a run ID or a URL in a tool argument.
+type PreviewOrigin = { branch: string; run?: string; at: number };
 type Spec = Pick<PreviewService, 'readinessPath' | 'acceptedStatuses' | 'launchUrl'> & {
+  origin?: PreviewOrigin;
   command: string;
   port: number;
   configuration?: string;
@@ -87,6 +90,7 @@ type Input = Partial<Pick<Spec, 'port' | 'command' | 'configuration'>> & {
   action: 'start' | 'restart' | 'status' | 'stop' | 'logs' | 'lease';
 };
 type LaunchJob = {
+  origin: PreviewOrigin;
   chat: string;
   folder: string;
   commands: string[];
@@ -431,6 +435,40 @@ export function previewRows() {
       })
     );
 }
+// Include reservations awaiting approval, before a process or port even exists.
+// A configured target takes precedence. Never select a random sibling service.
+export function resultLaunch(session: Session, belongs?: (origin: PreviewOrigin) => boolean) {
+  const matches = (s: { chat: string; folder: string; origin?: PreviewOrigin }) =>
+    s.chat === session.chat &&
+    s.folder === session.folder &&
+    (!s.origin || s.origin.branch === session.worktree?.branch) &&
+    (!belongs || (!!s.origin && belongs(s.origin)));
+  const job = jobs.get(session.id);
+  const starting = !!job && !job.cancel.signal.aborted && matches(job);
+  const rows = previewRows().filter((row) => {
+    const s = servers.get(row.port);
+    return row.session === session.id && s && matches(s);
+  });
+  const targets = rows.some((r) => r.target);
+  const ready = rows.filter((r) => r.ready && (!targets || r.primary));
+  const row = ready.length === 1 ? ready[0] : undefined;
+  if (row || starting) return { row, starting };
+}
+
+// The rendering path must still have the exact launch that supplied the
+// address. A listener owning the same port after a restart is not sufficient.
+export async function resultUrl(row: ReturnType<typeof previewRows>[number], verify: boolean) {
+  const { session, port, token } = row;
+  const url = row.ready && localPreviewUrl(port, row.launchUrl);
+  if (
+    !url ||
+    previewToken(session, port) !== token ||
+    (verify && (await readyUrl(session, port)) !== url)
+  )
+    return;
+  if (previewToken(session, port) === token) return url;
+}
+
 export function workerPreviewPort(id: string, port: number, token: string) {
   const server = servers.get(port);
   return (
@@ -980,6 +1018,8 @@ async function launchFields(
 // port after Stop must not turn an inspection loop into a queue of approvals.
 type PreviewAttempt = { starts: number; finished: boolean; launches: WeakSet<AbortController> };
 const previewAttempts = new WeakMap<Worker, PreviewAttempt>();
+const retryWorkerStart =
+  'One Auto correction is available. Fix the error, then use start with the project dev script and omit port if it reads PORT. Otherwise lease a fresh port for the corrected command. Do not use restart.';
 const finishedNote =
   'This step already used its temporary preview. Do not start another or ask for approval again. Finish other checks and report any unverified work to the parent.';
 
@@ -1211,14 +1251,22 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         (!input.port || input.port === one.port)))
       ? profile
       : undefined;
-  if (
-    (workerPreview(session) || resultOnly(session)) &&
-    env &&
-    (env.launch.trusted ||
-      env.launch.install ||
-      env.launch.services.some((s) => s.credentials.length || s.files.length || s.internet))
-  )
-    return precondition('Review this configuration in a work session.');
+  const previewOnly = workerPreview(session) || resultOnly(session);
+  if (previewOnly && env) {
+    if (
+      env.launch.trusted ||
+      env.launch.services.some((s) => s.credentials.length || s.files.length || s.internet)
+    )
+      return precondition('Review this configuration in a work session.');
+    if (needsSetup(session.folder, env.launch))
+      return precondition(
+        worker && workerMode(session) === 'auto' && process.platform === 'darwin'
+          ? 'This configuration needs dependencies. Request separate approval with run_command for ' +
+              env.launch.install +
+              ' at the checkout root. Start by name after success. If blocked, stop and report it. Do not retry or replace the configuration.'
+          : 'This checkout needs dependency setup in a work session before it can preview.'
+      );
+  }
   if (app && profile && !env)
     return precondition('Start the matching configuration by name alone.');
   if (named && !env) return precondition('Check the configuration name.');
@@ -1296,6 +1344,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   }
   const cancel = new AbortController();
   const currentJob = {
+    origin: { branch: session.worktree.branch, run: turn.teamRun, at: Date.now() },
     chat: session.chat,
     folder: session.folder,
     commands,
@@ -1349,9 +1398,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       stage = 'bindings';
     }
     const install =
-      env?.launch.install && !existsSync(join(session.folder, 'node_modules'))
-        ? env.launch.install
-        : '';
+      !previewOnly && env && needsSetup(session.folder, env.launch) ? env.launch.install : '';
     const fields = await launchFields(turn, env, services, install);
     if (!fields) return precondition('Enable connected tools to use Keychain variables.');
     if (retry?.omit) fields['Skipped this launch'] = retry.omit.join('\n');
@@ -1411,7 +1458,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     // offline project command on a leased port can use it, never a saved service.
     const grant =
       worker &&
-      turn.mode === 'auto' &&
+      (workerMode(session) ?? turn.mode) === 'auto' &&
       !env &&
       !restart &&
       first.port &&
@@ -1430,7 +1477,13 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         launches: new WeakSet<AbortController>()
       });
     if (worker && attempt) {
-      if (attempt.finished || (attempt.starts && !grant)) return said(finishedNote);
+      if (attempt.finished) return said(finishedNote);
+      if (attempt.starts && !grant)
+        return said(
+          workerPreviewSignal(session)
+            ? 'This command is outside the approved preview. ' + retryWorkerStart
+            : 'The preview approval ended. Check team access.'
+        );
       attempt.starts++;
       attempt.finished = !grant || attempt.starts >= 2;
       previewAttempts.set(worker, attempt);
@@ -1654,6 +1707,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     const developer = live.preset?.native ? live.preset.native.developer : undefined;
     for (const [index, service] of services.entries()) {
       const spec = {
+        origin: currentJob.origin,
         readinessPath: service.readinessPath,
         acceptedStatuses: service.acceptedStatuses,
         launchUrl: service.launchUrl,
@@ -1742,7 +1796,10 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
               : '') +
               (failed.service ?? 'Server') +
               ' stopped. ' +
-              (failed.exit ?? 'Check the session permissions.')
+              (failed.exit ?? 'Check the session permissions.') +
+              (attempt && !attempt.finished && grant && !grant.aborted
+                ? ' ' + retryWorkerStart
+                : '')
           ),
           [failed.evidence.read()]
         );

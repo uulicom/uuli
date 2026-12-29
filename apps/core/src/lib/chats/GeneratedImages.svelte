@@ -7,7 +7,11 @@
   import type { GeneratedImage } from './progress.ts';
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
 
-  let { chat, images }: { chat: string; images: GeneratedImage[] } = $props();
+  let {
+    chat,
+    images,
+    attached = false
+  }: { chat: string; images: GeneratedImage[]; attached?: boolean } = $props();
   const tabs = getPreviewTabs();
   const missing = new SvelteSet<string>();
   const actual = new SvelteSet<string>();
@@ -27,12 +31,20 @@
   </p>
 {/snippet}
 
-<div class="@container">
-  <div class="grid gap-3 {images.length > 1 ? '@lg:grid-cols-2' : ''}">
+<div class={attached ? 'max-w-full' : '@container'}>
+  <div
+    class={attached
+      ? 'flex flex-wrap justify-end gap-2'
+      : 'grid gap-3 ' + (images.length > 1 ? '@lg:grid-cols-2' : '')}
+  >
     {#each images as image, i (image.id)}
       {@const url =
         '/api/chats/' + encodeURIComponent(chat) + '/media/' + encodeURIComponent(image.id)}
-      {@const label = images.length > 1 ? 'Generated image ' + (i + 1) : 'Generated image'}
+      {@const label = attached
+        ? image.alt || 'Attached image'
+        : images.length > 1
+          ? 'Generated image ' + (i + 1)
+          : 'Generated image'}
       {@const size =
         image.width && image.height
           ? image.width + ' × ' + image.height
@@ -97,7 +109,9 @@
             aria-label={'Open ' + label.toLowerCase()}
           >
             <img
-              class="max-h-[28rem] w-full object-contain"
+              class={attached
+                ? 'object-contain max-w-full ' + (images.length > 1 ? 'size-28' : 'w-56 h-40')
+                : 'max-h-[28rem] w-full object-contain'}
               width={image.width}
               height={image.height}
               src={url}
@@ -106,20 +120,22 @@
               onerror={() => missing.add(image.id)}
             />
           </button>
-          <div
-            class="flex flex-wrap items-center gap-1 px-2 py-1.5 text-caption text-content-secondary"
-          >
-            <span class="me-auto ps-1.5">{size}</span>
-            <Button
-              size="sm"
-              variant="quiet"
-              onclick={expand}
-              aria-label={'Expand ' + label.toLowerCase()}
+          {#if !attached}
+            <div
+              class="flex flex-wrap items-center gap-1 px-2 py-1.5 text-caption text-content-secondary"
             >
-              Expand
-            </Button>
-            {@render save()}
-          </div>
+              <span class="me-auto ps-1.5">{size}</span>
+              <Button
+                size="sm"
+                variant="quiet"
+                onclick={expand}
+                aria-label={'Expand ' + label.toLowerCase()}
+              >
+                Expand
+              </Button>
+              {@render save()}
+            </div>
+          {/if}
         {/if}
       </div>
     {/each}

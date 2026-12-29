@@ -143,7 +143,7 @@ if (!g.uuliPruneClock) {
 startupStep('requests');
 try {
   await (await memory()).finishOpenEgress();
-  const { recover } = await import('#lib/server/workflows/engine.ts');
+  const { recover } = await import('#lib/server/workflows/runner.ts');
   const { activeChats, pruneEmptyChats } = await import('#lib/server/chats.ts');
   void beginReporting?.(() => !Object.keys(activeChats()).length).catch(() => {});
   await recover((await memory()).db, Object.keys(activeChats()));
@@ -157,7 +157,7 @@ try {
       }, 5 * 60_000).unref();
     }
   }
-  const { drain } = await import('#lib/server/workflows/runtime.ts');
+  const { drain } = await import('#lib/server/workflows/runner.ts');
   void drain();
 } catch (e) {
   record('startup.failed', {}, 'error', framesOf(e));
@@ -345,7 +345,7 @@ export const handle: Handle = async ({ event, resolve }) => {
       const { chatsRunning } = await import('#lib/server/chats.ts');
       const { previewsRunning } = await import('#lib/server/live/dev-server.ts');
       const { liveDecisionsPending } = await import('#lib/server/ai/permits.ts');
-      const { queueIdle } = await import('#lib/server/workflows/runtime.ts');
+      const { queueIdle } = await import('#lib/server/workflows/runner.ts');
       const { revealBusy } = await import('#lib/server/pipeline.ts');
       const busy =
         revealBusy() ||

@@ -4,7 +4,7 @@ import { get } from '#lib/api.ts';
 import { chats, loadChats, workflowReviews, showSummaries } from './store.svelte.ts';
 import { groupRuns, missingRunChat, type SidebarRun } from './sidebar-runs.ts';
 
-export const sidebar = $state<{ runs: SidebarRun[] }>({ runs: [] });
+export const sidebar = $state<{ runs: SidebarRun[]; loadedFor?: string }>({ runs: [] });
 // Reflect a privacy change immediately, even if the previous snapshot is still in flight.
 const index = $derived.by(() => {
   const hidden = new Set(chats.list.filter((c) => c.private || c.archived_at).map((c) => c.id));
@@ -38,6 +38,7 @@ export async function refreshRuns() {
     sidebar.runs = data.runs;
     if (missingRunChat(data.runs, chats.list)) void loadChats().catch(() => {});
   }
+  sidebar.loadedFor = selected;
   if (JSON.stringify(workflowReviews.parents) !== JSON.stringify(data.waiting))
     workflowReviews.parents = data.waiting;
   showSummaries(data.summaries);
@@ -57,6 +58,7 @@ export async function refreshRuns() {
 
 export function watchRuns(child: string) {
   selected = child;
+  sidebar.loadedFor = undefined;
   let stale = false;
   let timer: ReturnType<typeof setTimeout>;
   async function poll() {

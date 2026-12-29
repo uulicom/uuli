@@ -22,9 +22,22 @@ thread_local! {
     static VIEWS: RefCell<HashMap<String,Rc<View>>> = RefCell::new(HashMap::new());
 }
 
+// The ticket names the initial document. Native request URLs can also
+// contain query strings, fragments and escaped asset names.
+fn at_origin(origin: &str, uri: &str) -> bool {
+    uri.strip_prefix(origin)
+        .is_some_and(|path| path.starts_with('/'))
+}
+
+enum Source {
+    Document(String),
+    App(String),
+}
+
 // All COM objects and HWNDs live and die on Tauri's UI thread. Callbacks
 // keep only weak references, so a late completion cannot revive a card.
 struct View {
+    app: Option<String>,
     clip: HWND,
     profile: PathBuf,
     controller: RefCell<Option<ICoreWebView2Controller>>,
@@ -79,7 +92,15 @@ fn required<T>(value: Option<T>) -> WinResult<T> {
 }
 
 impl View {
-    unsafe fn create(parent: HWND, source: String) -> WinResult<Rc<Self>> {
+    unsafe fn create(parent: HWND, source: Source) -> WinResult<Rc<Self>> {
+        let (app, html) = match source {
+            Source::Document(html) => (None, Some(html)),
+            Source::App(url) => (Some(url), None),
+        };
+        let origin = app
+            .as_deref()
+            .map(|url| required(crate::app_preview::origin(url)))
+            .transpose()?;
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).map_err(|_| Error::from(E_FAIL))?;
         let profile =
@@ -105,6 +126,7 @@ impl View {
             return Err(Error::from_thread());
         }
         let view = Rc::new(Self {
+            app,
             clip,
             profile,
             controller: RefCell::default(),
@@ -118,7 +140,16 @@ impl View {
         }
         let options: ICoreWebView2EnvironmentOptions =
             CoreWebView2EnvironmentOptions::default().into();
-        options.SetAdditionalBrowserArguments(w!("--disable-background-networking --dns-prefetch-disable --host-resolver-rules=\"MAP * ~NOTFOUND\" --force-webrtc-ip-handling-policy=disable_non_proxied_udp"))?;
+        if let Some(origin) = origin {
+            // Also fence requests below the WebView callbacks, including
+            // redirected subresources. Even other loopback ports hit the
+            // unresolvable proxy. Only this HTTP origin gets a direct route.
+            options.SetAdditionalBrowserArguments(&HSTRING::from(format!(
+                r#"--disable-background-networking --disable-quic --dns-prefetch-disable --host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" --proxy-server="http://blocked.invalid:9" --proxy-bypass-list="<-loopback>;{origin}" --force-webrtc-ip-handling-policy=disable_non_proxied_udp"#
+            )))?;
+        } else {
+            options.SetAdditionalBrowserArguments(w!("--disable-background-networking --dns-prefetch-disable --host-resolver-rules=\"MAP * ~NOTFOUND\" --force-webrtc-ip-handling-policy=disable_non_proxied_udp"))?;
+        }
         let weak = Rc::downgrade(&view);
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
@@ -126,10 +157,7 @@ impl View {
             &options,
             &CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |hr, env| {
                 if let Some(view) = weak.upgrade() {
-                    if hr
-                        .and_then(|_| view.attach(required(env)?, source))
-                        .is_err()
-                    {
+                    if hr.and_then(|_| view.attach(required(env)?, html)).is_err() {
                         view.state.set(-1);
                     }
                 }
@@ -142,7 +170,7 @@ impl View {
     unsafe fn attach(
         self: &Rc<Self>,
         env: ICoreWebView2Environment,
-        source: String,
+        source: Option<String>,
     ) -> WinResult<()> {
         let factory = env.cast::<ICoreWebView2Environment10>()?;
         let options = factory.CreateCoreWebView2ControllerOptions()?;
@@ -171,7 +199,7 @@ impl View {
         self: &Rc<Self>,
         c: ICoreWebView2Controller,
         env: ICoreWebView2Environment,
-        source: String,
+        source: Option<String>,
     ) -> WinResult<()> {
         self.controller.replace(Some(c.clone()));
         c.SetIsVisible(false)?;
@@ -220,6 +248,26 @@ impl View {
             })),
             &mut token,
         )?;
+        let origin = self
+            .app
+            .as_deref()
+            .map(|url| required(crate::app_preview::origin(url)))
+            .transpose()?;
+        if origin.is_some() {
+            web.add_BasicAuthenticationRequested(
+                &BasicAuthenticationRequestedEventHandler::create(Box::new(|_, args| {
+                    required(args)?.SetCancel(true)
+                })),
+                &mut token,
+            )?;
+            web.add_ClientCertificateRequested(
+                &ClientCertificateRequestedEventHandler::create(Box::new(|_, args| {
+                    required(args)?.SetCancel(true)
+                })),
+                &mut token,
+            )?;
+        }
+        let allowed = origin.clone();
         web.AddWebResourceRequestedFilterWithRequestSourceKinds(
             w!("*"),
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
@@ -227,7 +275,19 @@ impl View {
         )?;
         web.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
-                required(args)?.SetResponse(&env.CreateWebResourceResponse(
+                let args = required(args)?;
+                if let Some(origin) = allowed.as_deref() {
+                    let mut uri = PWSTR::null();
+                    if args
+                        .Request()
+                        .and_then(|request| request.Uri(&mut uri))
+                        .is_ok()
+                        && at_origin(origin, &take_pwstr(uri))
+                    {
+                        return Ok(());
+                    }
+                }
+                args.SetResponse(&env.CreateWebResourceResponse(
                     None,
                     403,
                     w!("Offline"),
@@ -238,9 +298,18 @@ impl View {
         )?;
         for frame in [false, true] {
             let mut initial = !frame;
+            let allowed = origin.clone();
             let navigation = NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 let args = required(args)?;
                 let mut uri = PWSTR::null();
+                if let Some(origin) = allowed.as_deref() {
+                    let mut redirected = BOOL::default();
+                    let ok = args.IsRedirected(&mut redirected).is_ok()
+                        && !redirected.as_bool()
+                        && args.Uri(&mut uri).is_ok()
+                        && at_origin(origin, &take_pwstr(uri));
+                    return args.SetCancel(!ok);
+                }
                 let allowed = args.Uri(&mut uri).is_ok()
                     && (match take_pwstr(uri).as_str() {
                         "about:blank" | "about:srcdoc" => frame,
@@ -271,12 +340,23 @@ impl View {
             &mut token,
         )?;
         let weak = Rc::downgrade(self);
-        let mut source = Some(source);
+        let mut source = source;
         page.add_NavigationCompleted(
             &NavigationCompletedEventHandler::create(Box::new(move |page, args| {
                 let Some(view) = weak.upgrade() else {
                     return Ok(());
                 };
+                if view.app.is_some() {
+                    if view.state.get() == 1 {
+                        let mut success = BOOL::default();
+                        view.state.set(-1);
+                        required(args)?.IsSuccess(&mut success)?;
+                        if success.as_bool() {
+                            view.state.set(2);
+                        }
+                    }
+                    return Ok(());
+                }
                 let Some(html) = source.take() else {
                     return Ok(());
                 };
@@ -317,13 +397,27 @@ impl View {
                 w!("Page.setInterceptFileChooserDialog"),
                 w!(r#"{"enabled":true,"cancel":true}"#),
             ),
-            (
-                w!("Network.emulateNetworkConditions"),
-                w!(r#"{"offline":true,"latency":0,"downloadThroughput":0,"uploadThroughput":0}"#),
-            ),
+            if self.app.is_some() {
+                (
+                    w!("Page.addScriptToEvaluateOnNewDocument"),
+                    w!(
+                        r#"{"source":"for(const k of ['open','RTCPeerConnection','webkitRTCPeerConnection','RTCIceGatherer','WebTransport','WebSocket','Worker','SharedWorker','showOpenFilePicker','showSaveFilePicker','showDirectoryPicker'])Object.defineProperty(window,k,{value:undefined});for(const k of ['clipboard','mediaDevices','geolocation','share','credentials','sendBeacon','serviceWorker'])Object.defineProperty(navigator,k,{value:undefined});for(const k of ['copy','paste','cut','dragstart','drop'])addEventListener(k,e=>{e.preventDefault();e.stopImmediatePropagation()},true)"}"#
+                    ),
+                )
+            } else {
+                (
+                    w!("Network.emulateNetworkConditions"),
+                    w!(
+                        r#"{"offline":true,"latency":0,"downloadThroughput":0,"uploadThroughput":0}"#
+                    ),
+                )
+            },
         ];
         let page = required(self.controller.borrow().as_ref())?.CoreWebView2()?;
         let Some(&(method, args)) = rules.get(index) else {
+            if let Some(url) = &self.app {
+                return page.Navigate(&HSTRING::from(url.as_str()));
+            }
             return page.NavigateToString(&HSTRING::from(HOST));
         };
         let weak = Rc::downgrade(self);
@@ -422,7 +516,7 @@ impl View {
         } else {
             0
         };
-        if self.size.get() != Some((width, height)) {
+        if self.app.is_none() && self.size.get() != Some((width, height)) {
             c.CoreWebView2()?
                 .ExecuteScript(&HSTRING::from(format!("fit({width},{height})")), None)?;
             self.size.set(Some((width, height)));
@@ -447,17 +541,22 @@ impl View {
 unsafe fn place(
     host: ICoreWebView2Controller,
     id: String,
-    html: Option<String>,
+    source: Option<Source>,
     bounds: Option<[f64; 12]>,
 ) -> WinResult<i32> {
     VIEWS.with_borrow_mut(|views| {
-        if html.is_some() || bounds.is_none() {
+        if let (Some(new), Some(existing)) = (&source, views.get(&id)) {
+            if matches!(new, Source::App(_)) || existing.app.is_some() {
+                return Ok(-1);
+            }
+        }
+        if source.is_some() || bounds.is_none() {
             views.remove(&id);
         }
         let Some(b) = bounds else {
             return Ok(0);
         };
-        if let Some(source) = html {
+        if let Some(source) = source {
             if views.len() >= 6 {
                 return Ok(-1);
             }
@@ -487,11 +586,11 @@ pub async fn artifact(
     window: tauri::WebviewWindow,
     id: String,
     html: Option<String>,
+    ticket: Option<String>,
     packet: Option<String>,
     capture: Option<bool>,
     bounds: Option<[f64; 12]>,
 ) -> std::result::Result<(i32, Option<String>), ()> {
-    let _ = capture;
     if window.label() != super::MAIN
         || id.len() != 36
         || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
@@ -500,6 +599,18 @@ pub async fn artifact(
     {
         return Err(());
     }
+    let source = match ticket {
+        Some(_)
+            if html.is_some()
+                || packet.is_some()
+                || capture.unwrap_or(false)
+                || bounds.is_none() =>
+        {
+            return Err(())
+        }
+        Some(ticket) => Some(Source::App(crate::app_preview::redeem(&window, ticket)?)),
+        None => html.map(Source::Document),
+    };
     let script = packet
         .as_deref()
         .map(super::artifact_store::exchange)
@@ -510,7 +621,9 @@ pub async fn artifact(
             if let Some(script) = script {
                 // SAFETY: this runs on the controller's STA and the handler owns tx.
                 VIEWS.with_borrow(|views| unsafe {
-                    let Some(view) = views.get(&id) else { return };
+                    let Some(view) = views.get(&id).filter(|view| view.app.is_none()) else {
+                        return;
+                    };
                     let controller = view.controller.borrow();
                     let Some(c) = controller.as_ref() else { return };
                     if let Ok(page) = c.CoreWebView2() {
@@ -529,7 +642,7 @@ pub async fn artifact(
                 return;
             }
             // SAFETY: Tauri invokes this on the controller's STA.
-            let result = unsafe { place(host.controller().clone(), id, html, bounds) };
+            let result = unsafe { place(host.controller().clone(), id, source, bounds) };
             let _ = tx.try_send((result.unwrap_or(-1), None));
         })
         .map_err(|_| ())?;
@@ -539,6 +652,24 @@ pub async fn artifact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_requests_keep_the_verified_http_origin() {
+        let app = "http://127.0.0.1:3100";
+        assert!(at_origin(app, "http://127.0.0.1:3100/src/a%20b.js?v=1"));
+        for uri in [
+            "http://127.0.0.1:31001/module.js",
+            "http://127.0.0.1:3100@example.org/",
+            "http://localhost:3100/",
+            "https://127.0.0.1:3100/",
+            "http://127.0.0.1:4610/",
+            "file:///tmp/page.html",
+            "data:text/html,foo",
+            "javascript:alert(1)",
+        ] {
+            assert!(!at_origin(app, uri), "{uri}");
+        }
+    }
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
     // Requires an interactive Windows session and the Evergreen runtime.
@@ -571,7 +702,7 @@ mod tests {
             try{parent.document.body}catch(e){blocked=e.name==='SecurityError'}
             fetch('https://test.invalid/').catch(()=>{})
             </script>"#;
-            let view = View::create(parent, source.into()).unwrap();
+            let view = View::create(parent, Source::Document(source.into())).unwrap();
             let until = Instant::now() + Duration::from_secs(18);
             let pump = || {
                 let mut msg = MSG::default();

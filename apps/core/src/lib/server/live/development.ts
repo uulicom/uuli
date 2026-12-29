@@ -298,7 +298,8 @@ export async function projectOptions(
   folder: string,
   project: string,
   suggest = false,
-  developer = false
+  developer = false,
+  checkout?: Session
 ): Promise<ProjectOptions | null> {
   if (!macCommandsAvailable() || typeof project !== 'string' || !project) return null;
   const access = await (await memory()).getSetting<AccessChoice>('access');
@@ -313,9 +314,16 @@ export async function projectOptions(
       !!r.target &&
       privateVariable(r.target)
   );
+  // Inspect the code the team will actually launch. Keep bindings and
+  // private file discovery tied to the folder's saved source.
+  const tree = checkout?.worktree;
+  const scriptsAt =
+    tree && tree.source === root.path && tree.folder === checkout?.folder && linked(tree)
+      ? tree.folder
+      : root.path;
   return {
     ...discover(root.path),
-    ...(suggest ? { scripts: [...projectScripts(root.path), ...workspaceScripts(root.path)] } : {}),
+    ...(suggest ? { scripts: [...projectScripts(scriptsAt), ...workspaceScripts(scriptsAt)] } : {}),
     credentials: rows.map((r) => ({ id: r.id, label: r.label, variable: r.target! }))
   };
 }
@@ -327,16 +335,20 @@ export async function developmentFor(session: Session, name?: string, draft?: La
   const guest = desktopBoxAvailable();
   if (!tree || (!macCommandsAvailable() && !guest) || (guest && draft)) return;
   const mem = await memory();
-  const project = await mem.getSetting<string>(projectKey(session.chat));
-  if (!project) return;
+  const selected = await mem.getSetting<string>(projectKey(session.chat));
+  if (!selected) return;
   let ctx = await context(session.chat);
   if (!ctx) return;
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access?.liveReads || !access.liveWrites || access.privateMode) return;
-  const root = addable(project, access);
+  const root = addable(selected, access);
   if (!root.ok || root.kind !== 'code' || root.path !== tree.source) return;
   const folder = ctx.path[0]?.id;
   let defaults = folder ? await mem.getSetting<FolderDefaults>(folderKey(folder)) : undefined;
+  // Worker grants bind the absolute source. Folder settings store the same
+  // root in display form. Only accept this pair after validating the checkout.
+  const project =
+    selected === root.path && defaults?.project === root.shown ? root.shown : selected;
   // Project defaults have their own identity and no credential grants. Never let a
   // draft or a stale sidebar folder adopt the project's saved permission scope.
   if (
@@ -397,6 +409,12 @@ export async function developmentFor(session: Session, name?: string, draft?: La
     ])
   };
 }
+// A saved setup command is only needed on a fresh checkout. A preview-only
+// capability never installs packages, even if the directory disappears later.
+export function needsSetup(folder: string, launch: Launch) {
+  return !!launch.install && !existsSync(join(folder, 'node_modules'));
+}
+
 export type Environment = NonNullable<Awaited<ReturnType<typeof developmentFor>>>;
 export const needsReview = (d: Pick<PreviewService, 'files' | 'credentials'>) =>
   d.credentials.length > 0 || d.files.some((f) => !examplePath(f));

@@ -4,10 +4,9 @@ import { localPreviewUrl } from '../../chats/development.ts';
 import { chatAgent, idOf } from '../chat-models.ts';
 import { developerFolder, projectKey } from '../folder-defaults.ts';
 import { sharingSignal, fullTextAllowed } from '../mcp-grants.ts';
-import { shareableCheckout } from '../workflows/handoff.ts';
-import { previewTarget, workflowResults } from '../workflows/results.ts';
-import { developmentFor, projectScripts } from './development.ts';
-import { manageServer, previewRows, stopPreview } from './dev-server.ts';
+import { shareableCheckout, previewTarget, workflowResults } from '../workflows/results.ts';
+import { developmentFor, needsSetup, projectScripts } from './development.ts';
+import { manageServer, resultLaunch, resultUrl, stopPreview } from './dev-server.ts';
 import { previewSession, resultSession } from './preview-session.ts';
 import { sessionOf, type Session } from './session.ts';
 import { addable } from './write-scope.ts';
@@ -27,9 +26,7 @@ const busy = new Set<string>();
 
 function address(p: Preview) {
   if (p.site) return p.site.url;
-  const rows = previewRows().filter((r) => r.session === p.session.id);
-  const ready = rows.filter((r) => r.ready);
-  const primary = rows.find((r) => r.primary) ?? (ready.length === 1 ? ready[0] : undefined);
+  const primary = resultLaunch(p.session)?.row;
   return primary?.ready ? localPreviewUrl(primary.port, primary.launchUrl) : undefined;
 }
 
@@ -42,15 +39,23 @@ async function stop(task: string, p: Preview) {
   else await stopPreview(p.session.id);
 }
 
-export async function currentPreview(parent: string, line: string, task: string, folder: string) {
+export async function currentPreview(
+  parent: string,
+  line: string,
+  task: string,
+  folder: string,
+  verify = false
+) {
   const p = previews.get(task);
   if (!p || p.session.chat !== parent || p.line !== line || p.session.folder !== folder) return;
-  const url = p.ready ? address(p) : undefined;
-  if (p.ready && (!url || !(await previewSession(p.session)))) {
+  const row = p.ready && !p.site ? resultLaunch(p.session)?.row : undefined;
+  if (p.ready && ((!p.site && !row) || !(await previewSession(p.session)))) {
     await stop(task, p);
     return;
   }
-  if (previews.get(task) === p) return { id: p.session.id, url };
+  const url = p.ready && p.site ? p.site.url : row ? await resultUrl(row, verify) : undefined;
+  if (previews.get(task) === p)
+    return { id: p.session.id, url, staticPreview: p.site && url ? (true as const) : undefined };
 }
 
 export async function controlPreview(
@@ -73,12 +78,13 @@ export async function controlPreview(
   if (busy.has(task)) return 'busy';
   busy.add(task);
   try {
-    const result = (await workflowResults(parent, line)).find((r) => r.task === task);
+    const result = (await workflowResults(parent, line, true)).find((r) => r.task === task);
     if (!result?.copy?.app) return 'unavailable';
     if (action === 'preview' && result.copy.preview) return 'ready';
+    if (result.copy.starting) return 'busy';
     const target = await previewTarget(parent, line, task);
     if (!target) return 'unavailable';
-    const { tree, paths, access } = target;
+    const { tree, paths, access, commit } = target;
     const owner = await chatAgent(parent);
     if (!owner) return 'profile';
     const profile = idOf(owner.agent);
@@ -88,17 +94,29 @@ export async function controlPreview(
     const signal = sharingSignal();
     const cancel = new AbortController();
     let runningCommand = false;
+    let launching = true;
+    let reuse: 'ready' | 'busy' | undefined;
     const valid = async () => {
       if (cancel.signal.aborted || signal.aborted) return false;
       const current = await previewTarget(parent, line, task);
       if (
         !current ||
+        current.commit !== commit ||
         current.tree.folder !== tree.folder ||
         current.tree.branch !== tree.branch ||
         current.tree.source !== tree.source ||
         paths.some((path) => !current.paths.includes(path))
       )
         return false;
+      // A parent launch can win while we check the project or wait for
+      // approval. Only release our own lease, never the running app.
+      if (launching && action === 'preview') {
+        const existing = await current.existing();
+        if (existing) {
+          reuse = existing.preview ? 'ready' : 'busy';
+          return false;
+        }
+      }
       const agent = await chatAgent(parent);
       if (
         !agent ||
@@ -123,7 +141,7 @@ export async function controlPreview(
         shared?.folder === tree.folder && shared.branch === tree.branch && !cancel.signal.aborted
       );
     };
-    if (!(await valid())) return 'unavailable';
+    if (!(await valid())) return reuse ?? 'unavailable';
     if (action === 'restart' && old) {
       if (previews.get(task) !== old) return 'unavailable';
       await stop(task, old);
@@ -142,7 +160,7 @@ export async function controlPreview(
       if (!config && !command) {
         if (scripts.length) return 'unsupported';
         p.site = await staticPreview(tree.folder, paths, valid);
-        if (!p.site) return 'unsupported';
+        if (!p.site) return reuse ?? 'unsupported';
         if (cancel.signal.aborted) {
           p.site.close();
           return 'stopped';
@@ -153,7 +171,7 @@ export async function controlPreview(
         if (
           config &&
           (config.launch.trusted ||
-            config.launch.install ||
+            needsSetup(tree.folder, config.launch) ||
             config.launch.services.some(
               (s) => s.credentials.length || s.files.length || s.internet
             ))
@@ -186,13 +204,15 @@ export async function controlPreview(
                 }
           );
           if (cancel.signal.aborted) return 'stopped';
+          if (reuse) return reuse;
           if (turn.write.previewIntent?.declined) return 'declined';
           if (result.actionOutcome !== 'changed') return 'failed';
         } finally {
           closeTurn(turn);
         }
       }
-      if (!address(p) || !(await previewSession(session))) return 'failed';
+      if (!address(p) || !(await previewSession(session))) return reuse ?? 'failed';
+      launching = false;
       p.ready = true;
       p.timer = setInterval(() => {
         if (!address(p)) void stop(task, p);

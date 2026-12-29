@@ -1,5 +1,6 @@
 // Project a paused stage onto the same stream as a live worker question. No new
 // queue or saved response token, and restoring the stream never launches work.
+import { workerPermissionsCurrent } from '../live/worker-grants.ts';
 import { setsOf } from '../live/changes.ts';
 import { record } from '../diagnostics.ts';
 import { randomUUID } from 'node:crypto';
@@ -11,7 +12,7 @@ import { hasToken } from '../gate/stand-ins.ts';
 import { validReplies } from '../ai/questions.ts';
 import { syncWorkflowInputs, workflowInputCard } from '../ai/permits.ts';
 import { face } from './cards.ts';
-import type { Run, Task } from './engine.ts';
+import type { Run, Task } from './store-types.ts';
 import { guidanceFor } from './receipt.ts';
 
 type Paused = Run &
@@ -90,7 +91,7 @@ async function project(db: Db, id?: string) {
      from workflow_runs r join workflow_tasks t on t.run_id=r.id
      join chats p on p.id=r.parent_chat_id join chats c on c.id=coalesce(t.child_chat_id,p.id)
      where r.status='needs_user' and t.status='waiting_user' and ($1::text is null or r.id=$1)
-       and t.stage_id=r.stages->r.current_stage_index->>'id'
+       and (r.stages->0 ? 'envelope' or t.stage_id=r.stages->r.current_stage_index->>'id')
        and t.stage_attempt=(select max(stage_attempt) from workflow_tasks where run_id=r.id and stage_id=t.stage_id)
        and p.archived_at is null and c.archived_at is null
        and p.folder_id is not distinct from r.folder_id and c.folder_id is not distinct from r.folder_id
@@ -100,8 +101,20 @@ async function project(db: Db, id?: string) {
   );
   const views: Omit<PermitAsk, 'code'>[] = [];
   for (const run of rows) {
+    const first = run.stages[0];
+    if (first?.envelope) {
+      // Only the team review can renew an expired grant. Project this question
+      // back onto the HUD after renewal, when its answer can actually be used.
+      if (
+        !first.permissions ||
+        first.permissions.parent !== run.parent_chat_id ||
+        !workerPermissionsCurrent(first.permissions, run.parent_chat_id)
+      )
+        continue;
+      run.current_stage_index = run.stages.findIndex((s) => s.id === run.task);
+    }
     const stage = run.stages[run.current_stage_index];
-    if (!stage.workers?.length || !(await visible(db, run))) continue;
+    if (!stage?.workers?.length || !(await visible(db, run))) continue;
     // Show the actual approval first. Offer a retry only after review.
     if (await currentFileInput(run.child_chat_id, run.task)) continue;
     const worker = await face(db, run, run.agent_id, 'Worker', run.target);
@@ -223,7 +236,7 @@ export async function answerWorkflowInput(
   const input = card?.local?.workflowInput;
   if (!card?.questions || !card.chat || !input) return false;
   const { runId, version, taskId } = input;
-  const { cancelRun, resume, requestChanges, drain } = await import('./runtime.ts');
+  const { cancelRun, resume, requestChanges, drain } = await import('./runner.ts');
   let ok = false;
   // Only explicit controls select an action. Worker-provided labels and typed
   // replies (including "Cancel run") can only ever be feedback.

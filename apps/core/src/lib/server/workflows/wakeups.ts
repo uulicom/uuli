@@ -1,0 +1,175 @@
+import { randomUUID } from 'node:crypto';
+import { memory } from '@uuli/memory';
+import type { AccessChoice } from '@uuli/contract';
+import { say, waiting } from '../chats.ts';
+import { visibleRun } from './autonomy.ts';
+import type { Run, Task } from './store-types.ts';
+import { workerPermissionsCurrent } from '../live/worker-grants.ts';
+
+type Notice = {
+  controller: AbortController;
+  parent: string;
+  run: string;
+  items: Map<string, string>;
+  timer?: NodeJS.Timeout;
+  busy?: boolean;
+};
+type Packet = { parent: string; run: string; entries: string[] };
+const packets = new Map<string, Packet>();
+export function coordinationPacket(parent: string, line?: string) {
+  const packet = line && packets.get(line);
+  return packet && packet.parent === parent ? packet : undefined;
+}
+export function createWakeQueue(
+  thinking: (parent: string) => boolean,
+  send: (packet: Packet, signal: AbortSignal, accepted: () => void) => Promise<void>
+) {
+  const notices = new Map<string, Notice>();
+  function parentIdle(parent: string) {
+    for (const notice of notices.values())
+      if (notice.parent === parent && !notice.busy && !notice.timer) void deliver(notice);
+  }
+  function cancelWake(run: string, abort = false) {
+    const item = notices.get(run);
+    if (item) clearTimeout(item.timer);
+    notices.delete(run);
+    if (abort) item?.controller.abort();
+  }
+  function cancelParentWakes(chats: readonly string[]) {
+    for (const item of notices.values())
+      if (chats.includes(item.parent)) cancelWake(item.run, true);
+  }
+  function clearQuestion(run: string, id: string) {
+    const notice = notices.get(run);
+    if (!notice) return;
+    notice.items.delete(id);
+    if (!notice.busy && !notice.items.size) cancelWake(run);
+  }
+  function enqueueNotice(parent: string, run: string, id: string, body: string, delay = 1500) {
+    const notice: Notice = notices.get(run) ?? {
+      parent,
+      run,
+      items: new Map(),
+      controller: new AbortController()
+    };
+    notices.set(run, notice);
+    notice.items.set(id, body);
+    clearTimeout(notice.timer);
+    notice.timer = setTimeout(() => {
+      notice.timer = undefined;
+      void deliver(notice);
+    }, delay);
+  }
+  async function deliver(notice: Notice) {
+    const { parent, run } = notice;
+    if (notice.busy || thinking(parent) || notices.get(run) !== notice) return;
+    notice.busy = true;
+    const pending = new Map(notice.items);
+    let sent = false;
+    try {
+      await send({ parent, run, entries: [...pending.values()] }, notice.controller.signal, () => {
+        sent = true;
+        for (const [id, value] of pending)
+          if (notice.items.get(id) === value) notice.items.delete(id);
+      });
+    } catch {
+      // An archived parent or revoked scope must never retry a send.
+      cancelWake(run);
+    } finally {
+      notice.busy = false;
+      if (notices.get(run) === notice) {
+        if (!notice.items.size) cancelWake(run);
+        else if (!notice.timer && !thinking(parent)) {
+          notice.timer = setTimeout(
+            () => {
+              notice.timer = undefined;
+              void deliver(notice);
+            },
+            sent ? 0 : 1500
+          );
+        }
+      }
+    }
+  }
+  return {
+    enqueueNotice,
+    clearQuestion,
+    cancelWake,
+    cancelParentWakes,
+    parentIdle,
+    wakesIdle: () => notices.size === 0
+  };
+}
+export const {
+  enqueueNotice,
+  clearQuestion,
+  cancelWake,
+  cancelParentWakes,
+  parentIdle,
+  wakesIdle
+} = createWakeQueue(
+  (parent) => waiting(parent).thinking,
+  async (packet, signal, accepted) => {
+    const { parent, run } = packet;
+    const mem = await memory();
+    const access = await mem.getSetting<AccessChoice>('access');
+    const row = (
+      await mem.db.query<Run>(
+        "select * from workflow_runs where id=$1 and parent_chat_id=$2 and status not in ('completed','failed','cancelled','interrupted')",
+        [run, parent]
+      )
+    ).rows[0];
+    const permissions = row?.stages[0]?.permissions;
+    if (
+      !row ||
+      !access?.liveReads ||
+      access.privateMode ||
+      access.aiReadsText === false ||
+      !permissions ||
+      !workerPermissionsCurrent(permissions, parent) ||
+      !(await visibleRun(mem.db, row)) ||
+      signal.aborted
+    ) {
+      cancelWake(run);
+      return;
+    }
+    let sent: string | undefined;
+    try {
+      await say(parent, 'Review team updates and coordinate the next action.', {
+        team: { run, nonce: randomUUID() },
+        internalPrompt: true,
+        signal,
+        onAccepted(line) {
+          sent = line;
+          packets.set(line, packet);
+          accepted();
+        }
+      });
+    } finally {
+      if (sent) packets.delete(sent);
+    }
+  }
+);
+export function workerNotice(run: Run, task: Task) {
+  const stage = run.stages.find((s) => s.id === task.stage_id);
+  const r = task.receipt;
+  return JSON.stringify({
+    runId: run.id,
+    workerId: task.id,
+    who: stage?.workers[0].standIn?.name ?? stage?.workers[0].label ?? task.agent_id,
+    label: stage?.name,
+    status: task.status,
+    branch: r?.branch,
+    diff: r?.diff && { ...r.diff, files: r.diff.files.slice(0, 20), binary: r.diff.binary.length },
+    summary: r?.summary.slice(0, 1500),
+    ...(r &&
+      r.summary.length > 1500 && {
+        readMore: 'Call check_workers with resultFor ' + task.id + '.'
+      }),
+    error: r?.error,
+    question: r?.guidance
+  });
+}
+export function notifyParent(run: Run, task: Task) {
+  enqueueNotice(run.parent_chat_id, run.id, task.id, workerNotice(run, task));
+}

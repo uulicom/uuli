@@ -4,14 +4,14 @@
 // without the cookie is refused, except the MCP endpoints (each has its own token) and the build's
 // immutable files.
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('sign-in');
 
-const { fromShell, keyFrom, lock, onThisServer, startSignIn } =
+const { appPreviewGrant, fromShell, keyFrom, lock, onThisServer, startSignIn } =
   await import('../src/lib/server/sign-in.ts');
 
 // This file's process is the app: the shell's key arrives on a stdin of the test's own.
@@ -223,4 +223,19 @@ test('Dev reopens a single active chat, groups its services and leaves unrelated
   assert.equal(resumePage([], ['b', 'b']), '/chats/b');
   assert.equal(resumePage(['a', 'b'], []), '/home');
   assert.equal(resumePage([], ['../bad']), '/home');
+});
+
+test('desktop app preview grants are short lived and scoped separately from terminals', () => {
+  const url = 'http://127.0.0.1:3000/test';
+  const start = Date.now();
+  const ticket = appPreviewGrant('garden', url);
+  assert.ok(ticket);
+  const { payload, signature, expires } = JSON.parse(ticket);
+  assert.deepEqual(JSON.parse(payload), { chat: 'garden', url, expires });
+  assert.ok(expires >= start + 10_000 && expires <= Date.now() + 10_000);
+  assert.equal(
+    signature,
+    createHmac('sha256', KEY).update('uuli-preview-v1\0').update(payload).digest('base64')
+  );
+  assert.ok(!ticket.includes(KEY));
 });

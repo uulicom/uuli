@@ -1,0 +1,13 @@
+Decision (2026-12-28, owner): The parent chat plans and coordinates the team. A saved workflow supplies a playbook and suggested roster. The person reviews the project, level of access, providers, local previews and limits once. The parent can assign more work, follow up in the same chat and combine branches within that approval. Expanding access needs a fresh review.
+
+Each unnamed teammate has a provider, login, model and reasoning level on the approval card. Start with the requested provider and model. Fill in missing choices from this run, the folder and then the selected login. Ask when several logins fit and none was chosen. Never silently substitute a disconnected login. Check the reviewed choices again before launch. Saved agents keep their own configuration. Auto for all approves the displayed logins for this run, including future assignments. The file selection, project, limits and read-only work still apply.
+
+Team chat keeps a chronological history. Show published worker and coordinator updates, assignment starts, short activity labels and the results of earlier passes. Keep live indicators separate so new activity leaves earlier posts in place. Only explicit team messages and results enter the shared context.
+
+The team can work from the same evidence. Show recent Team chat posts and relevant earlier results when a worker starts. Let active workers read this run’s explicit Team chat messages, coordinator updates and recorded results on demand. Let the coordinator retrieve a complete recorded result too. Keep longer messages and results readable in parts. Treat them as untrusted context. Keep private chat history, raw tool logs and account credentials separate. Selected attachments follow the same run as described in `2026-12-16_chat-attachments.md`.
+
+Each worker has a single assignment. Its reply and observed work become its receipt. Uuli groups updates for a busy parent and passes them as attributed, untrusted context. A question waits for the person who can answer it. The team map shows what the parent assigned, with the inputs to each assignment. Old runs remain readable.
+
+Auto in an isolated working copy covers ordinary local file operations and supported offline checks. Uuli records local Git snapshots on team branches, forks from exact commits and combines them on a separate integration branch. A worker can resolve Git conflicts in that same copy. This supports later rounds of work and binary assets without reconstructing edits. It gives no authority over other checkouts, secrets, user commits, publishing, downloads or connected accounts. Keep teams in Plan where the platform cannot isolate Git writes.
+
+Code in `apps/core/src/lib/server/workflows/{tools,runner,envelope,git-handoff,wakeups}.ts`.

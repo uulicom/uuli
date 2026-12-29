@@ -2,6 +2,8 @@
 
 Decision (2026-12-20, owner): Paste, choose or drop files on Home or in a chat. Dropping files adds them to the draft and preserves selected text. Show them above the message and put a numbered reference at the cursor. The attachment row controls what goes. Send the files with that message. Keep the checked representation on this Mac for follow-up questions in that chat until it is deleted.
 
+When the person approves a team, show the attachments from this request selected and recent earlier attachments unselected. Only the chosen references follow this run, including later assignments. Ask again before adding files to a running team. Each worker can inspect the checked images its profile supports and read extracted document text in full, in parts when needed. Check the assignment, approved profile, source message and current access for each read. Keep one copy in the parent chat. Sharing grants no access to the original path, other messages, other runs or service uploads.
+
 A reference makes it possible to compare two pictures or point to a file in the middle of a question. Claude, Codex and Grok receive the pictures separately, so the prompt maps the references to the images in order. Documents contribute extracted text. All attached material is untrusted context. It confers no permission to act.
 
 Limit attachments to 48 MiB per message before and after image conversion. Check image sizes and counts for the selected AI. Estimate space again once the conversation and recalled context are included. The CLI can select a model at launch, so this estimate cannot guarantee the provider will accept a batch. Ask for fewer files when it is too large.

@@ -110,6 +110,78 @@ export function pathLabel(
       : 'Start';
 }
 
+type Turn = {
+  attempt: number;
+  status?: string;
+  started?: string | number;
+  finished?: string | number;
+  firstStarted?: string | number | null;
+  firstFinished?: string | number | null;
+};
+
+function time(value?: string | number) {
+  return typeof value === 'number' ? value : value ? Date.parse(value) : NaN;
+}
+
+// A coordinator can assign successive workers without passing files between them.
+// Keep the original indexes and inputs. Only the display order uses first turns.
+export function displaySteps<T extends Pick<StageDefinition, 'id' | 'dependsOn'>>(
+  stages: T[],
+  orchestrated: boolean,
+  firstTurns: (Turn | undefined)[]
+) {
+  // Older, fully declared plans have no event history. Keep their path layout.
+  const observed =
+    orchestrated &&
+    (firstTurns.some((t) => t && ('firstStarted' in t || 'firstFinished' in t)) ||
+      stages.some((s, i) => i > 0 && !s.dependsOn?.length));
+  const rows = stages.map((stage) => ({
+    ...stage,
+    dependsOn: stage.dependsOn ?? (observed ? [] : undefined),
+    observedLevel: undefined as number | undefined
+  }));
+  if (!observed) return rows;
+
+  const waiting = rows
+    .map((row, i) => {
+      const turn = firstTurns[i];
+      const original = turn && turn.attempt <= 1 && turn.status !== 'queued' ? turn : undefined;
+      const start = time(turn?.firstStarted ?? original?.started);
+      const finish = time(turn?.firstFinished ?? original?.finished);
+      const active = original?.status === 'running' || original?.status === 'aligning';
+      return {
+        row,
+        start: Number.isFinite(start) ? start : Infinity,
+        end: Number.isFinite(finish) ? finish : active ? Infinity : -Infinity
+      };
+    })
+    .sort((a, b) => a.start - b.start);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  let level = -1;
+  let start = -Infinity;
+  let end = -Infinity;
+  while (waiting.length) {
+    // Preserve explicit inputs even if event timestamps are incomplete or tied.
+    const ready = waiting.findIndex(({ row }) =>
+      row.dependsOn?.every((id) => !byId.has(id) || byId.get(id)!.observedLevel !== undefined)
+    );
+    const [next] = waiting.splice(Math.max(0, ready), 1);
+    const usesPeer = next.row.dependsOn?.some((id) => byId.get(id)?.observedLevel === level);
+    // A whole parallel group must share an instant. Touching endpoints,
+    // pending starts and unknown completion times do not prove overlap.
+    if (usesPeer || Math.max(start, next.start) >= Math.min(end, next.end)) {
+      level++;
+      start = next.start;
+      end = next.end;
+    } else {
+      start = Math.max(start, next.start);
+      end = Math.min(end, next.end);
+    }
+    next.row.observedLevel = level;
+  }
+  return rows;
+}
+
 export function stepNumber(
   stages: Pick<StageDefinition, 'id' | 'dependsOn' | 'forEach'>[],
   index: number
@@ -138,11 +210,15 @@ export function pathOptions(step: Pick<StageDefinition, 'forEach' | 'integrate' 
 }
 
 // Group independent steps for display. Scheduling always follows the actual edges.
-export function pathLayers<T extends Pick<StageDefinition, 'id' | 'dependsOn'>>(stages: T[]) {
+export function pathLayers<
+  T extends Pick<StageDefinition, 'id' | 'dependsOn'> & { observedLevel?: number }
+>(stages: T[]) {
   const depth = new Map<string, number>();
   const layers: T[][] = [];
   for (const stage of stages) {
-    const level = Math.max(0, ...(stage.dependsOn ?? []).map((id) => (depth.get(id) ?? -1) + 1));
+    const level =
+      stage.observedLevel ??
+      Math.max(0, ...(stage.dependsOn ?? []).map((id) => (depth.get(id) ?? -1) + 1));
     depth.set(stage.id, level);
     (layers[level] ??= []).push(stage);
   }

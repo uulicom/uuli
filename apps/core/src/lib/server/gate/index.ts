@@ -190,6 +190,10 @@ export const EXITS = {
   'live:remove_event': ASKED,
   // The steps after a scam: the AI's answer is Uuli's own line, the policy the other chat tools have.
   'live:folder_settings': ASKED,
+  'live:spawn_worker': ASKED,
+  'live:message_worker': ASKED,
+  'live:control_workers': ASKED,
+  'live:check_workers': ASKED,
   'live:handoff_work': ASKED,
   'live:handoff_status': ASKED,
   'live:workflow_plan': ASKED,

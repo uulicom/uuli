@@ -25,7 +25,7 @@ const { memory } = await import('@uuli/memory');
 const models = await import('@uuli/models');
 const { useCliRunner } = await import('#lib/server/ai/run.ts');
 const { createChat, getChat } = await import('#lib/server/chats.ts');
-const { POST } = await import('../src/routes/api/chats/[id]/+server.ts');
+const { POST, GET } = await import('../src/routes/api/chats/[id]/+server.ts');
 
 test('file drags preserve order, reject folders and leave text drags alone', () => {
   const note = new File(['brief'], 'brief.txt');
@@ -219,6 +219,12 @@ test('current files reach the selected provider, with no filename, local path or
     }
     assert.match(got.input, /Review \[#Image 2\] against \[#File 1\]/);
     assert.match(got.input, /\[#Image 2\] is attached image 1/);
+    const instructions = [got.chatInput?.system, got.input, ...got.args].join('\n');
+    assert.match(instructions, /spawn_worker/);
+    assert.match(
+      instructions,
+      /Each worker receives the approved images and extracted document text directly/
+    );
     if (cli === 'codex') {
       assert.ok(got.driver);
       assert.equal(got.images?.length, 1);
@@ -229,6 +235,38 @@ test('current files reach the selected provider, with no filename, local path or
       assert.equal(existsSync(got.images![0]), false);
     }
   }
+  const { GET: media } = await import('../src/routes/api/chats/[id]/media/[image]/+server.ts');
+  const { deleteChat } = await import('#lib/server/chats.ts');
+  const gallery = await createChat({ title: 'Examples' });
+  const body = picture();
+  body.set('text', 'Compare [#Image 2] and [#Image 5] with [#File 1].');
+  const second = PNG.sync.write(new PNG({ width: 48, height: 36 }));
+  body.append('[#Image 5]', new Blob([new Uint8Array(second)]), 'item.png');
+  await post(gallery.id, body);
+  const history = await (
+    await GET({ params: { id: gallery.id } } as Parameters<typeof GET>[0])
+  ).json();
+  assert.doesNotMatch(JSON.stringify(history), /item\.png|iVBOR|Garden plant list/);
+  const [prompt, answer] = history.messages;
+  assert.equal(answer.attachedImages, undefined);
+  assert.deepEqual(
+    prompt.attachedImages.map((i: { alt: string }) => i.alt),
+    ['Attached image 2', 'Attached image 5']
+  );
+  const key = prompt.attachedImages[1].id;
+  const read = (chat: string, image = key) =>
+    media({
+      params: { id: chat, image },
+      url: new URL('http://localhost/api/chats/' + chat + '/media/' + image)
+    } as Parameters<typeof media>[0]);
+  const photo = await read(gallery.id);
+  assert.equal(photo.headers.get('content-type'), 'image/png');
+  assert.equal(photo.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(Buffer.from(await photo.arrayBuffer()), second);
+  assert.equal((await read(id)).status, 404);
+  assert.equal((await read(gallery.id, 'upload-' + prompt.id + '-0')).status, 404);
+  await deleteChat(gallery.id);
+  assert.equal((await read(gallery.id)).status, 404);
   await set('grok');
   const profile = join(process.env.HOME!, '.grok');
   mkdirSync(profile, { recursive: true });

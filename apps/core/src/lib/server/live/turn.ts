@@ -121,11 +121,15 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  /** A server-originated parent wakeup can only use the team coordination tools. */
+  coordinating?: boolean;
   connections?: import('../connections/gateway.ts').Scope[];
   capabilityHelp?: ReadonlyMap<string, string>;
   localCoding?: boolean;
   guide?: import('../ai/chat-instructions.ts').ChatGuide;
   snapshots?: import('../chat-files.ts').ChatFile[];
+  attachmentLines?: string[];
+  teamWorker?: import('../workflows/active.ts').Worker;
   native?: import('../ai/native-work.ts').NativeWork;
   connectedOutput?: (command: string, tail: string) => void;
   ask?: import('../ai/questions.ts').QuestionHandler;
@@ -147,7 +151,7 @@ export interface LiveTurn {
   };
   canStartChats?: boolean;
   handoffProposal?: string;
-  handoffParent?: boolean;
+  onTeam?: (run: string) => void;
   teamRun?: string;
   devTools?: import('./dev-tools.ts').DevTools;
   pagePermit?: import('../ai/permits.ts').PermitCall;
@@ -167,7 +171,7 @@ export interface LiveTurn {
   /** The list tools' turn: the chat, the user's line, their own words and what changed. */
   readonly list?: ListTurn;
   /** The calendar tools' turn: the chat, the user's line, what they asked, what changed. */
-  readonly calendar?: CalendarTurn;
+  calendar?: CalendarTurn;
   /** The chat this turn answers in, when it is a chat's; null otherwise. */
   readonly chat: string | null;
   /** What the user typed this turn, as they typed it: a page they gave by its address is read. */

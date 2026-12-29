@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { linkedApp } from '#lib/chats/app-preview.ts';
 import test from 'node:test';
-import { dimension, filePane, dockKey, readDock } from '#lib/chats/workbench.ts';
+import { dimension, filePane, dockKey, readDock, teamPane } from '#lib/chats/workbench.ts';
 import { chatGroups, commandMatches } from '#lib/shell/palette-words.ts';
 import { backToSearch, matchScore, ranked, type Command } from '#lib/ui/commands.ts';
 
@@ -42,6 +43,31 @@ test('Dock layout restores only recognized choices and remains bounded by availa
   assert.equal(dimension(999, 650, false), 314);
   assert.equal(dimension(500, 166, false), 0);
 });
+test('Teams and project tools share position and restore the previous team width', () => {
+  assert.deepEqual(teamPane(1200), { size: 468, full: false });
+  assert.deepEqual(teamPane(714, 900), { size: 340, full: false });
+  assert.equal(teamPane(713).full, true);
+  assert.equal(teamPane(1200, 100).size, 340);
+  const saved = readDock('{"open":"teams","teamWidth":574,"width":402,"side":"bottom"}');
+  assert.equal(saved.open, '');
+  const personal = JSON.stringify({
+    ...saved,
+    open: 'teams',
+    team: 'garden',
+    expanded: true,
+    url: 'ignored'
+  });
+  assert.deepEqual(readDock(personal, 'chat'), { ...saved, open: 'teams', team: 'garden' });
+  assert.deepEqual(readDock(personal), saved);
+  assert.equal(readDock('{"open":"teams","team":12}', 'chat').team, undefined);
+  assert.equal(readDock('{"open":"changes","expanded":true}', 'chat').expanded, true);
+  assert.equal(readDock().side, 'right');
+  assert.equal(saved.width, 574);
+  assert.equal(saved.side, 'bottom');
+  assert.equal(teamPane(1200, saved.width).size, 574);
+  assert.equal(readDock('{"teamWidth":"500"}').width, readDock().width);
+});
+
 test('Ranking favors exact commands over fuzzy keywords, with stable ties', () => {
   const list = [
     { label: 'Check', words: 'terminal' },
@@ -122,4 +148,25 @@ test('A task with a built-in name cannot take over Changes or Project actions', 
     assert.equal(commandMatches(commands, q)[0].id, 'open-diffs');
   assert.equal(commandMatches(commands, 'Project actions')[0].id, 'project-actions');
   assert.equal(commandMatches(commands, 'move changes')[0].id, 'project-move');
+});
+
+test('only managed links for the chat or visible handoffs open in its workbench', () => {
+  const row = { chat: 'c', session: 's', token: 't', port: 3100, ready: true };
+  const servers = [{ ...row, endpoints: [{ ...row, token: 'endpoint', port: 3101 }] }];
+  const link = 'http://127.0.0.1:3100/';
+  for (const raw of [
+    'http://example.org:3100/',
+    'http://localhost:3100@other/',
+    'http://localhost:3100/../',
+    'http://localhost:3100/?key=abc',
+    'http://localhost:3100//external',
+    'http://localhost:3102/'
+  ])
+    assert.equal(linkedApp(raw, 'c', servers), undefined);
+  assert.equal(linkedApp(link, 'other', servers), undefined);
+  assert.equal(linkedApp(link, 'c', [{ ...row, ready: false }]), undefined);
+  assert.deepEqual(
+    linkedApp('http://localhost:3101/path', 'parent', servers, new Map([['c', 'child']]))?.target,
+    { chat: 'c', session: 's', token: 'endpoint', port: 3101, path: '/path' }
+  );
 });

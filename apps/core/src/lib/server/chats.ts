@@ -1,4 +1,5 @@
 import { SessionSupervisor } from './live/session-supervisor.ts';
+import { nameFirstMessage } from './chat-title.ts';
 import { chatUpdated } from './watch/list-events.ts';
 import { deleteFamily } from './workflows/cascade.ts';
 import { revokeWorkerPermissions } from './live/worker-grants.ts';
@@ -438,6 +439,7 @@ export interface Said {
  */
 interface Waiting {
   teamRun?: string;
+  delivery?: 'sending' | 'sent' | 'unknown';
   retryOf?: string;
   /** A grant is anchored to an existing answer. Keep it and its request in history. */
   continuation?: true;
@@ -495,6 +497,7 @@ export const chatsRunning = () => live.size > 0;
 export async function stopChatWork(ids: readonly string[]) {
   if (!ids.length) return;
   revokeWorkerPermissions([...ids]);
+  (await import('./workflows/wakeups.ts')).cancelParentWakes(ids);
   for (const id of ids) {
     const l = live.get(id);
     if (l) {
@@ -533,6 +536,33 @@ export function activeChats() {
   );
 }
 
+// Do not publish another team's messages or claim a busy parent is working for this run.
+export function parentState(parent: string, run: string) {
+  const turn = live.get(parent);
+  if (!turn?.stop || turn.stop.signal.aborted) return 'idle';
+  const id = turn.asking[0]?.teamRun ?? turn.progress?.leadRun;
+  return id === run ? 'coordinating' : 'busy';
+}
+
+export function parentActivity(parent: string, run: string) {
+  if (parentState(parent, run) !== 'coordinating') return;
+  return live.get(parent)?.progress?.teamActivity(run);
+}
+
+export function liveTeamHistory(chat: string, run: string, task?: string) {
+  return live.get(chat)?.progress?.teamHistory(run, task) ?? [];
+}
+
+export function teamDeliveries(parent: string, run: string) {
+  const turn = live.get(parent);
+  const lines = new Map<string, string>();
+  for (const w of turn?.queued ?? [])
+    if (w.teamRun === run) lines.set(w.line, w.delivery ?? 'queued');
+  for (const w of turn?.asking ?? [])
+    if (w.teamRun === run) lines.set(w.line, w.delivery ?? 'answering');
+  return lines;
+}
+
 export function coordinating(parent: string, run: string): boolean {
   const turn = live.get(parent);
   const matches = (w: Waiting) => w.teamRun === run;
@@ -540,9 +570,22 @@ export function coordinating(parent: string, run: string): boolean {
 }
 
 /** Which lines are being answered and which wait their turn, for a chat opened meanwhile. */
-export function waiting(id: string): { thinking: boolean; queued: string[] } {
+export function waiting(id: string) {
   const l = live.get(id);
-  return { thinking: !!l, queued: l?.queued.map((w) => w.line) ?? [] };
+  const queued = l?.queued.map((w) => w.line) ?? [];
+  const joinable: string[] = [];
+  if (
+    l?.asking.length &&
+    l.stop &&
+    !l.stop.signal.aborted &&
+    (!l.progress?.workTurn || l.progress.steer)
+  ) {
+    for (const w of l.queued) {
+      if (!sameTarget(l.asking[0], w)) break;
+      joinable.push(w.line);
+    }
+  }
+  return { thinking: !!l, queued, ...(queued.length && { joinable }) };
 }
 
 /**
@@ -595,13 +638,13 @@ export async function withIdleChat<T>(id: string, work: () => Promise<T>) {
   }
 }
 
-async function checkTeam(tx: Tx, parent: string, id: string) {
+async function checkTeam(tx: Tx, parent: string, id: string, liveOnly = false) {
   const { visibleRun } = await import('./workflows/autonomy.ts');
-  const { rows } = await tx.query<import('./workflows/engine.ts').Run>(
+  const { rows } = await tx.query<import('./workflows/store-types.ts').Run>(
     'select * from workflow_runs where id=$1 and parent_chat_id=$2',
     [id, parent]
   );
-  if (!rows[0] || !(await visibleRun(tx, rows[0])))
+  if (!rows[0] || (liveOnly && rows[0].status !== 'running') || !(await visibleRun(tx, rows[0])))
     error(409, 'Check that this team is still available in the parent chat.');
   return { chatId: parent, runId: id, workflowId: rows[0].workflow_id ?? undefined };
 }
@@ -616,6 +659,7 @@ export async function say(
   text: string,
   opts: {
     target?: ChatTarget;
+    autoTitle?: boolean;
     onAccepted?: (line: string) => void;
     team?: { run: string; nonce: string };
     internalPrompt?: boolean;
@@ -701,16 +745,28 @@ export async function say(
         .then(({ answerIdea }) => answerIdea(idea, 'started'))
         .catch(() => console.error('uuli: could not mark the Make idea as started'));
     }
-    // A chat named "New chat" takes its first line as its name.
-    if (!messages.length && (chat.title === 'New chat' || !chat.title))
-      await db.query(`update chats set title = $2 where id = $1 and not title_renamed`, [
-        id,
-        titleOf(
-          files?.length
-            ? text.replace(/\[#(?:File|Image) \d+\]/g, ' ').trim() || 'Attachments'
-            : text
-        )
-      ]);
+    // Save a usable label before the answer starts, even if naming is unavailable.
+    if (!messages.length && !chat.title_renamed && (chat.title === 'New chat' || !chat.title)) {
+      const opening = files?.length ? text.replace(/\[#(?:File|Image) \d+\]/g, ' ').trim() : text;
+      const fallback = titleOf(opening || 'Attachments');
+      const saved = await db.query<{ title_private: boolean | null }>(
+        `update chats set title=$2 where id=$1 and title=$3 and not title_renamed returning title_private`,
+        [id, fallback, chat.title]
+      );
+      if (
+        opts.autoTitle &&
+        opening &&
+        target &&
+        saved.rows[0] &&
+        !saved.rows[0].title_private &&
+        !chat.context?.startsWith('handoff:')
+      ) {
+        void nameFirstMessage(target, id, line, opening, fallback, () => {
+          chatListChanged();
+          chatUpdated();
+        });
+      }
+    }
     if (!messages.length) chatListChanged();
     // Uuli's reaction, picked on the Mac; the page picks it up on its next look.
     void reactToLine(id, line, text);
@@ -733,6 +789,9 @@ export async function say(
       if (!l) {
         live.set(id, { asking: [w], queued: [], stop: null, progress: null, watching: new Set() });
         void answerTurns(id, chat.context);
+      } else if (team) {
+        l.queued.push(w);
+        joinTeam(id, l);
       } else if (opts.now && l.stop && l.stop.signal.reason !== STOP_ANSWER) {
         l.queued.push(w);
         joinNow(l);
@@ -753,7 +812,12 @@ export async function say(
 export function sendNow(id: string): boolean {
   const l = live.get(id);
   if (!l?.queued.length || !l.stop || l.stop.signal.reason === STOP_ANSWER) return false;
-  if (l.asking[0].teamRun || l.queued[0].teamRun) return false;
+  if (
+    !l.asking.length ||
+    !sameTarget(l.asking[0], l.queued[0]) ||
+    (l.progress?.workTurn && !l.progress.steer)
+  )
+    return false;
   joinNow(l);
   return true;
 }
@@ -765,6 +829,67 @@ function sameTarget(a: Waiting, b: Waiting) {
   if (a.reviewContext || b.reviewContext || a.previousQuestions || b.previousQuestions)
     return a === b;
   return JSON.stringify(a.target) === JSON.stringify(b.target);
+}
+
+// Same-team text can join a live provider turn. Never abort the parent, skip the
+// front of the queue, replay an uncertain send or make another team's answer public.
+function joinTeam(id: string, l: Live) {
+  const progress = l.progress;
+  const send = progress?.steer;
+  const current = l.asking[0];
+  if (!progress || !send || !current || l.steering || !l.queued[0]?.teamRun) return;
+  const eligible = (w: Waiting) =>
+    !l.deleted &&
+    !!l.stop &&
+    !l.stop.signal.aborted &&
+    l.asking[0] === current &&
+    progress.steer === send &&
+    !!w.teamRun &&
+    w.teamRun === (current.teamRun ?? progress.leadRun) &&
+    !w.signal &&
+    !w.attachments?.length &&
+    !current.reviewContext &&
+    !current.continuation &&
+    !!w.target &&
+    JSON.stringify(w.target) === JSON.stringify(current.target);
+  if (!eligible(l.queued[0])) return;
+  l.steering = (async () => {
+    while (l.queued.length && eligible(l.queued[0])) {
+      const w = l.queued[0];
+      const run = w.teamRun!;
+      const db = (await memory()).db;
+      const team = await db.transaction((tx) => checkTeam(tx, id, run, true)).catch(() => null);
+      if (!team || !eligible(w)) break;
+      progress.beginFollowUp();
+      w.delivery = 'sending';
+      const delivery = await withChatTarget(w.target!, () =>
+        workflowUsage.run(team, () =>
+          send(
+            'Team chat for run ' +
+              run +
+              '. Consider this update now and reply in Team chat. This does not change approved access.\n' +
+              w.text
+          )
+        )
+      ).catch(() => 'unknown' as const);
+      w.delivery = delivery === 'queue' ? undefined : delivery;
+      if (delivery !== 'queue') {
+        l.queued.shift();
+        l.asking.push(w);
+      }
+      progress.finishFollowUp(w.line, delivery);
+      if (delivery === 'queue') break;
+      await db
+        .query(
+          `update chat_messages set trail=trail || $2::jsonb where id=$1 and chat_id=$3 and trail->>'teamRun'=$4`,
+          [w.line, JSON.stringify({ teamDelivery: delivery }), id, run]
+        )
+        .catch(() => {});
+      if (delivery !== 'sent') break;
+    }
+  })().finally(() => {
+    l.steering = undefined;
+  });
 }
 
 function joinNow(l: Live) {
@@ -896,7 +1021,9 @@ async function claimRetry(id: string, answer: string) {
     lines.unshift(m);
     if (teamRun) break;
   }
-  if (!lines.length) return null;
+  // An automatic wake has no human request or capability outside the
+  // original packet. Never replay it as a regular parent turn.
+  if (!lines.length || (teamRun && lines.some((m) => m.trail?.internalPrompt))) return null;
   const target = await chatTarget(id);
   const db = (await memory()).db;
   {
@@ -1194,6 +1321,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           );
           progress = l.progress = made;
         }
+        if (teamRun) progress.lead(teamRun);
+        progress.onTeamReady = () => joinTeam(id, l);
         // Capture the line for this attempt. A later Send now must not move existing posts.
         const anchor = found.messages.findLast(
           (m) => !waitingLines.has(m.id) && (asking.has(m.id) || m.role === 'uuli')
@@ -1254,6 +1383,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                   return true;
                 },
                 snapshots,
+                attachmentLines: l.asking.filter((w) => w.attachments?.length).map((w) => w.line),
                 attachments,
                 restarted,
                 spoken: l.asking.some((w) => w.spoken),
@@ -1301,6 +1431,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           signal?.removeEventListener('abort', cancel);
         }
         progress.steer = undefined;
+        progress.onTeamReady = undefined;
         await l.steering;
         if (l.deleted) return false;
         // Send now added more: ask again with all of it, keeping nothing.
@@ -1525,9 +1656,14 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         l.asking = l.queued.splice(0, split < 0 ? l.queued.length : split);
         // Restamped one by one after the answer, keeping their order.
         for (const w of l.asking)
-          await db.query(`update chat_messages set created_at = clock_timestamp() where id = $1`, [
-            w.line
-          ]);
+          // A fast retry and its queued follow-up can share a clock tick.
+          // Keep the queued message strictly after the answer on reload.
+          await db.query(
+            `update chat_messages set created_at = greatest(clock_timestamp(),
+               (select max(created_at) + interval '1 microsecond' from chat_messages where chat_id=$2))
+             where id=$1`,
+            [w.line, id]
+          );
         return true;
       });
       if (!foundTurn) break;
@@ -1538,6 +1674,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
     if (l.deleted) record('chat.stopped', { ms: l.progress?.view().ms ?? 0 });
     void l.supervisor?.finish();
     live.delete(id);
+    void import('./workflows/wakeups.ts').then(({ parentIdle }) => parentIdle(id));
     l.progress?.finish();
     tell(l, null);
     l.watching.clear();

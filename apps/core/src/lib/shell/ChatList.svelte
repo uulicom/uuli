@@ -1,5 +1,6 @@
 <script lang="ts">
   import { watch } from './watch.svelte.ts';
+  import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
   import { chatSetupAction } from '#lib/no-ai.ts';
   const setup = $derived(chatSetupAction(watch.view?.chatSetup));
   import SearchButton from './SearchButton.svelte';
@@ -1031,12 +1032,7 @@
       ?
     </span>
   {:else if group === 'Running'}
-    <span
-      title={label}
-      role="img"
-      aria-label={label}
-      class="size-3.5 shrink-0 rounded-full border-2 border-accent border-e-transparent motion-safe:animate-spin"
-    ></span>
+    <ActivitySpinner {label} />
   {:else}
     <span class="sr-only">{label}</span>
   {/if}

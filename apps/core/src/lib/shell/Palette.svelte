@@ -39,7 +39,19 @@
   let { pair }: { pair: () => void } = $props();
   let local = $state(false);
   let branches = $state.raw<ReturningChat[]>([]);
-  const scope = $derived(local ? palette.context : undefined);
+  const filters = ['All', 'Chats', 'Messages', 'Folders', 'Projects', 'Tasks'] as const;
+  type Filter = (typeof filters)[number];
+  let filter = $state<Filter>('All');
+  let filterRow = $state<HTMLElement>();
+  let zone = $state<'input' | 'filters' | 'list'>('input');
+  const scope = $derived(local && filter === 'All' ? palette.context : undefined);
+  const source = $derived(
+    filter === 'Messages' || filter === 'Tasks'
+      ? filter.toLowerCase()
+      : filter === 'All' && !scope
+        ? 'all'
+        : ''
+  );
   const common = $derived.by<Command[]>(() => {
     const commands: Command[] = [
       {
@@ -62,6 +74,8 @@
   });
   function allChats() {
     local = false;
+    filter = 'All';
+    zone = 'input';
     highlighted = undefined;
     preview = null;
     void tick().then(() => input?.focus());
@@ -154,17 +168,15 @@
 
   // Search as you type, after a short rest; an answer that arrives after newer words is dropped.
   $effect(() => {
-    const q = text.trim();
+    const q = text.trim().slice(0, 200);
     searchFailed = false;
-    if (!palette.open || scope || !findable(q)) {
-      found = null;
-      return;
-    }
+    found = null;
+    if (!palette.open || !source || !findable(q)) return;
+    const params = new URLSearchParams({ q });
+    if (source !== 'all') params.set('filter', source);
     const ctl = new AbortController();
     const wait = setTimeout(async () => {
-      const r = await fetch(`/api/find?q=${encodeURIComponent(q)}`, { signal: ctl.signal }).catch(
-        () => null
-      );
+      const r = await fetch(`/api/find?${params}`, { signal: ctl.signal }).catch(() => null);
       const answer = r?.ok ? ((await r.json().catch(() => null)) as FindAnswer | null) : null;
       if (ctl.signal.aborted) return;
       found = answer;
@@ -236,6 +248,38 @@
     const has = (s: string) => !q || s.toLowerCase().includes(q);
     const out: Result[] = [];
     if (!palette.open) return out;
+    const answered = found?.q === text.trim().slice(0, 200) ? found : null;
+    if (filter !== 'All') {
+      if (filter === 'Chats') {
+        const rows = q
+          ? paletteChats(chats.list, q, new Map(), true).titles
+          : chats.list.filter((c) => !c.archived_at);
+        showChats(rows, 'Chats');
+      } else if (filter === 'Folders') showFolders();
+      else if (filter === 'Projects') showProjects();
+      else if (answered) {
+        if (filter === 'Messages') {
+          const byId = new Map(chats.list.map((c) => [c.id, c]));
+          for (const hit of answered.chats ?? []) {
+            const chat = byId.get(hit.id);
+            if (!chat) continue;
+            out.push({
+              id: 'chat-' + chat.id,
+              icon: 'chat-bubble',
+              label: !chat.private && hit.snippet ? hit.snippet : chat.title,
+              hint: !chat.private && hit.snippet ? chat.title : undefined,
+              heading: out.length ? undefined : 'In chats',
+              run: () => goto('/chats/' + encodeURIComponent(chat.id))
+            });
+          }
+        }
+        const kind = filter === 'Tasks' ? 'item' : 'message';
+        answered.groups
+          .find((group) => group.kind === kind)
+          ?.hits.forEach((h, i) => out.push(hitRow(h, i ? undefined : FIND_HEADING[kind])));
+      }
+      return out;
+    }
     const nav = destinations(q);
     if (scope) {
       if (!q) {
@@ -309,7 +353,6 @@
         palette.context?.rows.filter((r) => ['project-actions', 'open-diffs'].includes(r.id)) ?? [];
       out.push(...ranked([...nav, ...context, ...common], q));
     }
-    const answered = q && found?.q.trim().toLowerCase() === q ? found : null;
     const saidIn = new Map((answered?.chats ?? []).map((c) => [c.id, c.snippet]));
     const matching = q ? paletteChats(chats.list, q, saidIn) : undefined;
     function showChats(
@@ -331,7 +374,7 @@
     function showProjects() {
       projects.projects
         .filter((p) => has(p.name) || has(p.path) || Number.isFinite(matchScore(p.name, q)))
-        .slice(0, 5)
+        .slice(0, filter === 'Projects' ? undefined : 5)
         .forEach((p, i) =>
           out.push({
             id: 'project-' + p.id,
@@ -344,12 +387,10 @@
           })
         );
     }
-    if (matching) {
-      showProjects();
-      showChats(matching.titles, 'Chats', saidIn);
+    function showFolders() {
       tree
         .filter(({ f }) => has(f.name))
-        .slice(0, 5)
+        .slice(0, filter === 'Folders' ? undefined : 5)
         .forEach(({ f }, i) =>
           out.push({
             id: 'folder-' + f.id,
@@ -360,6 +401,11 @@
             run: () => reveal(f.id)
           })
         );
+    }
+    if (matching) {
+      showProjects();
+      showChats(matching.titles, 'Chats', saidIn);
+      showFolders();
       agents
         .filter((a) => has(a.role) || Number.isFinite(matchScore(a.name, q)))
         .slice(0, 5)
@@ -433,8 +479,21 @@
   });
 
   const restAt = $derived(paletteDefault(text, results));
+  const loading = $derived(!!source && findable(text) && !searchFailed && !found);
+  const emptyMessage = $derived(
+    source && !findable(text)
+      ? 'Type at least two characters to search.'
+      : searchFailed
+        ? 'Search is unavailable. Try again.'
+        : loading
+          ? 'Searching…'
+          : filter === 'All'
+            ? 'No matches on this computer.'
+            : 'No matching ' + filter.toLowerCase() + '.'
+  );
 
   const at = $derived.by(() => {
+    if (zone === 'filters') return -1;
     const index = highlighted ? results.findIndex((r) => r.id === highlighted) : -1;
     return index < 0 ? restAt : index;
   });
@@ -448,6 +507,8 @@
   // Reset the prior query before rendering the newly opened search scope.
   $effect.pre(() => {
     if (palette.open) {
+      filter = 'All';
+      zone = 'input';
       highlighted = undefined;
       void refreshProjects();
       local = palette.query === undefined && untrack(() => !!palette.context);
@@ -511,6 +572,16 @@
     void startChat(findQuestion(h));
   }
 
+  function chooseFilter(next: Filter) {
+    filter = next;
+    zone = 'filters';
+    highlighted = undefined;
+    if (listBox) listBox.scrollTop = 0;
+    const button = filterRow?.querySelectorAll('button')[filters.indexOf(next)];
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
   function key(e: KeyboardEvent) {
     if (!palette.open) return;
     e.stopPropagation();
@@ -519,6 +590,26 @@
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement ||
       (e.target instanceof HTMLElement && e.target.isContentEditable);
+    const inFilters = filterRow?.contains(e.target as Node);
+    if (!preview && inFilters) {
+      if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+        e.preventDefault();
+        const rtl = getComputedStyle(filterRow!).direction === 'rtl';
+        const step = (e.key === 'ArrowRight') !== rtl ? 1 : -1;
+        const index =
+          e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? filters.length - 1
+              : (filters.indexOf(filter) + step + filters.length) % filters.length;
+        chooseFilter(filters[index]);
+        return;
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key.length === 1 || e.key === 'Backspace')) {
+        input?.focus();
+        return;
+      }
+    }
     if (scope && !preview && backToSearch(e, text)) {
       e.preventDefault();
       allChats();
@@ -553,11 +644,23 @@
     if (preview) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      const n = results.length;
-      if (!n) return;
       const down = e.key === 'ArrowDown';
-      const next = at < 0 ? (down ? 0 : n - 1) : (at + (down ? 1 : -1) + n) % n;
-      highlighted = results[next].id;
+      const inList = zone === 'list';
+      if ((down && !inFilters && !inList) || (!down && inList && at <= 0)) {
+        chooseFilter(filter);
+        return;
+      }
+      if ((!down && inFilters) || (down && inList && at === results.length - 1)) {
+        highlighted = undefined;
+        input?.focus();
+        zone = 'input';
+        return;
+      }
+      const next = inList ? at + (down ? 1 : -1) : down ? 0 : results.length - 1;
+      if (!results[next] && !loading) return;
+      input?.focus();
+      zone = 'list';
+      highlighted = results[next]?.id;
     } else if (e.key === 'Enter' && e.target === input) {
       e.preventDefault();
       pick(results[at]);
@@ -589,8 +692,8 @@
       out:scale={{ start: 0.98, duration: ms(90) }}
       onkeydown={key}
     >
-      {#if scope}
-        <CommandPalette label={scope.label} back={allChats} />
+      {#if local && palette.context}
+        <CommandPalette label={palette.context.label} back={allChats} />
       {/if}
       <div class="border-border-subtle flex items-center gap-3 border-b px-4">
         <Icon name="search" class="text-content-muted" />
@@ -604,13 +707,18 @@
           aria-label={searchOnly
             ? 'Find something or jump to a screen'
             : 'Ask Uuli, find something, or jump to a screen'}
-          placeholder={scope
-            ? 'Find a command, chat, project or setting'
-            : searchOnly
-              ? 'Search on this computer'
-              : 'Find a chat, project or command'}
+          placeholder={filter !== 'All'
+            ? 'Search ' + filter.toLowerCase()
+            : scope
+              ? 'Find a command, chat, project or setting'
+              : searchOnly
+                ? 'Search on this computer'
+                : 'Find a chat, project or command'}
           class="text-reading placeholder:text-content-muted h-13 min-w-0 flex-1 bg-transparent outline-none"
+          onfocus={() => (zone = 'input')}
+          onpointerdown={() => (zone = 'input')}
           oninput={() => {
+            zone = 'input';
             highlighted = undefined;
             preview = null;
           }}
@@ -673,6 +781,31 @@
           </div>
         </div>
       {:else}
+        <div
+          bind:this={filterRow}
+          role="radiogroup"
+          aria-label="Search filters"
+          aria-orientation="horizontal"
+          class="border-border-subtle flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-2"
+        >
+          {#each filters as name}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={filter === name}
+              aria-controls="palette-results"
+              tabindex={filter === name ? 0 : -1}
+              class="text-small h-8 shrink-0 rounded-8 px-3 font-medium focus-visible:outline-2 focus-visible:outline-focus-ring {filter ===
+              name
+                ? 'bg-accent-surface text-accent-label'
+                : 'text-content-secondary hover:bg-accent-surface hover:text-content-link'}"
+              onfocus={() => (zone = 'filters')}
+              onclick={() => chooseFilter(name)}
+            >
+              {name}
+            </button>
+          {/each}
+        </div>
         <ul
           id="palette-results"
           role="listbox"
@@ -689,19 +822,13 @@
               aria-hidden="true"
             ></li>
           {/if}
-          {#if restAt < 0 && text.trim()}
+          {#if restAt < 0}
             <li
               role="presentation"
               class="text-content-muted text-small px-3 py-2"
               aria-live="polite"
             >
-              {!findable(text)
-                ? 'Type at least two characters to search.'
-                : searchFailed
-                  ? 'Search is unavailable. Try again.'
-                  : found?.q.trim().toLowerCase() === text.trim().toLowerCase()
-                    ? 'No matches on this computer.'
-                    : 'Searching…'}
+              {emptyMessage}
             </li>
           {/if}
           {#each results as r, i (r.id)}
@@ -762,16 +889,12 @@
                 <span class="text-content-muted text-caption shrink-0 tabular-nums">{r.when}</span>
               {/if}
             </li>
-          {:else}
-            {#if !searchOnly || !text.trim()}<li class="text-content-muted text-small px-2.5 py-3">
-                Nothing by that name.
-              </li>{/if}
           {/each}
         </ul>
         <div
           class="flex items-center gap-2 px-4 py-2 text-caption text-content-muted border-t border-border-subtle"
         >
-          <span>↑ ↓ Navigate</span><span>↵ Select</span>
+          <span>↑ ↓ Navigate</span><span>← → Filter</span><span>↵ Select</span>
           <span class="ms-auto">Esc Close</span>
         </div>
       {/if}

@@ -30,7 +30,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[derive(Deserialize)]
 pub struct Grant {
-    payload: String,
+    pub(crate) payload: String,
     signature: String,
 }
 
@@ -107,7 +107,7 @@ struct Ticket {
 }
 
 impl Grant {
-    fn authenticate(&self, key: &str, domain: &[u8]) -> Result<()> {
+    pub(crate) fn authenticate(&self, key: &str, domain: &[u8]) -> Result<()> {
         if self.payload.len() > 32768 || self.signature.len() != 44 {
             return Err(DENIED);
         }
@@ -160,13 +160,13 @@ impl Grant {
         )
     }
 }
-fn now_ms() -> Result<u64> {
+pub(crate) fn now_ms() -> Result<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| DENIED)?
         .as_millis() as u64)
 }
-fn dashboard(window: &WebviewWindow) -> Result<tauri::Url> {
+pub(crate) fn dashboard(window: &WebviewWindow) -> Result<tauri::Url> {
     let url = window.url().map_err(|_| DENIED)?;
     if window.label() != crate::MAIN
         || url.scheme() != "http"

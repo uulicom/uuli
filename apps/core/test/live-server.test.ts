@@ -765,7 +765,10 @@ test('Plan only registers inspection tools even with writes enabled', async () =
     assert.equal(turn.calendar, undefined);
     for (const name of [
       'open_application',
-      'start_chats',
+      'spawn_worker',
+      'message_worker',
+      'check_workers',
+      'control_workers',
       'write_file',
       'draft',
       'add_item',

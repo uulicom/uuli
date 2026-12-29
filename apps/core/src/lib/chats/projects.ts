@@ -41,6 +41,9 @@ export function projectSlug(s: string) {
 export function projectPath(name: string) {
   return '~/Uuli/Projects/' + projectSlug(name);
 }
+export function projectBaseBranch(base: 'main' | 'local' | 'head') {
+  return { main: 'origin/main', local: 'main', head: 'HEAD' }[base];
+}
 export function matchesProject(q: string, ...parts: string[]) {
   const haystack = parts.join(' ').toLowerCase();
   return q

@@ -1,8 +1,8 @@
 import type { AgentDefinition, SpecialistTarget } from '@uuli/contract';
-import type { ChatProfile } from '../../chats/models.ts';
-import { faster, reasoningOf, supportsAuto } from '../../chats/models.ts';
+import type { ChatProfile, ModelChoice } from '../../chats/models.ts';
+import { defaultEfforts, faster, reasoningOf, supportsAuto } from '../../chats/models.ts';
 import { AI_NAME } from '../../chats/progress.ts';
-import type { WorkerSpec } from '../../permits/types.ts';
+import type { WorkerSpec, WorkerProfile } from '../../permits/types.ts';
 import { validChoice, workerEffort } from '../chat-models.ts';
 import type { Proposed } from './chain-schema.ts';
 
@@ -11,7 +11,7 @@ export function workerSpec(
   id: string | null | undefined,
   target?: SpecialistTarget
 ): WorkerSpec | undefined {
-  if ((id && !id.startsWith('inline-')) || !target?.cli) return;
+  if (id === 'inline-integration' || (id && !id.startsWith('inline-')) || !target?.cli) return;
   return {
     provider: target.cli,
     model: target.model || undefined,
@@ -43,6 +43,78 @@ export type RequestedWorker = Pick<
   'agentId' | 'provider' | 'model' | 'reasoning' | 'mode'
 >;
 
+// Resolve the same explicit model or each login's own defaults for review.
+export function workerTargets(
+  { provider, model, reasoning, mode }: RequestedWorker,
+  profiles: ChatProfile[],
+  defaults?: Record<string, ModelChoice>
+) {
+  const targets: SpecialistTarget[] = [];
+  if (!provider) return targets;
+  const local = provider !== 'acp' && !supportsAuto(provider);
+  for (const profile of profiles) {
+    if (
+      profile.cli !== provider ||
+      profile.chatOnly ||
+      profile.signInId ||
+      profile.limited ||
+      profile.textLimit
+    )
+      continue;
+    if (local && !profile.models.length) continue;
+    const folder = defaults?.[profile.id];
+    const preferred = folder?.model || profile.saved.model;
+    const level = reasoning ?? (!model || model === preferred ? folder?.effort : undefined);
+    const choice = validChoice(profile, {
+      model: model ?? preferred,
+      effort: level || (model || folder?.model ? '' : profile.saved.effort)
+    });
+    if (!choice || choice.effort === 'persistent') continue;
+    const target: SpecialistTarget = {
+      cli: provider,
+      profileId: profile.id,
+      model: choice.model || profile.inherited.model,
+      effort: level || workerEffort(profile, choice) || reasoningOf(profile, choice),
+      mode: mode ?? 'ask'
+    };
+    if (!validChoice(profile, { model: target.model, effort: target.effort })) continue;
+    targets.push(target);
+  }
+  return targets;
+}
+
+// Share one catalog per review. Only send public options, with worker defaults
+// resolved on this Mac. Usage, sign-in details and grants stay out of the card.
+export function workerCatalog(
+  profiles: ChatProfile[],
+  defaults?: Record<string, ModelChoice>
+): WorkerProfile[] {
+  return profiles.flatMap((p) => {
+    const [base] = workerTargets({ provider: p.cli }, [p], defaults);
+    if (!base) return [];
+    return [
+      {
+        cli: p.cli,
+        profileId: p.id,
+        label: p.label,
+        model: base.model ?? '',
+        effort: base.effort ?? '',
+        models: p.models.map((m) => {
+          const choice = { model: m.id, effort: '' };
+          const efforts = defaultEfforts(m);
+          const preferred = workerEffort(p, choice) || reasoningOf(p, choice);
+          return {
+            id: m.id,
+            label: m.label,
+            efforts,
+            defaultEffort: efforts.includes(preferred) ? preferred : ''
+          };
+        })
+      }
+    ];
+  });
+}
+
 const modeProblem =
   'This mode needs Developer Mode for the project. Choose Ask or Plan, or enable Developer Mode in folder settings.';
 
@@ -50,7 +122,8 @@ export function resolveWorker(
   requested: RequestedWorker,
   profiles: ChatProfile[],
   agents: AgentDefinition[],
-  developer: boolean
+  developer: boolean,
+  defaults?: Record<string, ModelChoice>
 ): { agentId?: string; problem?: string } {
   const { agentId, provider, model, reasoning, mode } = requested;
 
@@ -93,21 +166,7 @@ export function resolveWorker(
   const local = provider !== 'acp' && !supportsAuto(provider);
   if (local && mode && mode !== 'ask')
     return { problem: `${name} uses its default mode. Omit mode for this worker.` };
-  for (const profile of connected) {
-    if (local && !profile.models.length) continue;
-    const choice = validChoice(profile, {
-      model: model ?? profile.saved.model,
-      effort: reasoning ?? (model ? '' : profile.saved.effort)
-    });
-    if (!choice || choice.effort === 'persistent') continue;
-    const target: SpecialistTarget = {
-      cli: provider,
-      profileId: profile.id,
-      model: choice.model || profile.inherited.model,
-      effort: reasoning || workerEffort(profile, choice) || reasoningOf(profile, choice),
-      mode: mode ?? 'ask'
-    };
-    if (!validChoice(profile, { model: target.model, effort: target.effort })) continue;
+  for (const target of workerTargets(requested, connected, defaults)) {
     const match = agents.find(
       (a) =>
         a.id.startsWith('inline-') &&

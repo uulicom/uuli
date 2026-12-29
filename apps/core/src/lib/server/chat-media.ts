@@ -127,6 +127,49 @@ export async function deleteChatMedia(chat: string) {
   }
 }
 
+// History only needs references. Read the checked PNG on demand, scoped to
+// its original user message. Never reopen a file on the user's computer.
+const uploads = `
+ from chat_messages m join chat_attachments a on a.message_id=m.id
+ where m.chat_id=$1 and m.role='you' and not m.failed and a.png is not null
+ and m.trail->>'hasFiles'='true' and m.trail->>'reviewed' is distinct from 'true'`;
+
+export async function attachedImages(chat: string) {
+  const { db } = await memory();
+  const { rows } = await db.query<{ id: string; slot: number; marker: string }>(
+    'select m.id,a.position_in_message as slot,a.marker' +
+      uploads +
+      ' order by m.id,a.position_in_message',
+    [chat]
+  );
+  const images = new Map<string, GeneratedImage[]>();
+  for (const { id, slot, marker } of rows) {
+    const number = /^\[#Image ([1-9]\d{0,4})\]$/.exec(marker)?.[1];
+    if (!number || !UUID.test(id)) continue;
+    const line = images.get(id) ?? [];
+    line.push({
+      id: 'upload-' + id + '-' + slot,
+      mime: 'image/png',
+      alt: 'Attached image ' + number
+    });
+    images.set(id, line);
+  }
+  return images;
+}
+
+export async function readChatUpload(chat: string, id: string) {
+  const match = /^upload-([a-f0-9-]{36})-(0|[1-9]\d{0,4})$/i.exec(id);
+  if (!match || !UUID.test(chat) || !UUID.test(match[1])) return;
+  const { db } = await memory();
+  const { rows } = await db.query<{ png: Uint8Array }>(
+    'select a.png' + uploads + ' and m.id=$2 and a.position_in_message=$3',
+    [chat, match[1], Number(match[2])]
+  );
+  if (!rows.length) return;
+  const bytes = Buffer.from(rows[0].png);
+  if (identify(bytes)?.mime === 'image/png') return { bytes, mime: 'image/png', ext: 'png' };
+}
+
 export async function readChatImage(chat: string, id: string) {
   if (!UUID.test(chat) || !UUID.test(id)) return;
   const { db } = await memory();

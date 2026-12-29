@@ -20,6 +20,7 @@
     type activityGroups,
     type Review,
     ticketLabel,
+    ticketState,
     type Ticket,
     workerFace
   } from './workflow-activity.ts';
@@ -98,7 +99,7 @@
             ? 'completed'
             : !active.has(t.id)
               ? 'stopped'
-              : t.status === 'queued'
+              : ['waiting_parent', 'queued'].includes(ticketState(t))
                 ? 'waiting'
                 : 'running';
         counts.set(status, (counts.get(status) ?? 0) + 1);
@@ -117,6 +118,8 @@
     if (t.runstate === 'waiting_gate') return name + ' is ready for your review.';
     if (t.runstate === 'needs_user') return name + ' needs your guidance.';
     if (t.runstate === 'paused_quota') return name + ' reached a usage limit.';
+    if (t.runstate === 'running' && t.status === 'failed')
+      return name + ' couldn’t finish “' + t.stage + '”. Open Team chat to review the step.';
     if (t.runstate === 'running' && t.status === 'running')
       return t.goal && t.goal !== t.title
         ? name + ' · ' + t.goal
@@ -132,7 +135,11 @@
     {#each items as t (t.id)}
       {@const needs = waitingIds.has(t.id)}
       {@const live = active.has(t.id)}
-      {@const working = live && !needs && t.status === 'running' && !t.waitReason}
+      {@const working =
+        live &&
+        !needs &&
+        (t.status === 'running' || t.parentState === 'coordinating') &&
+        !t.waitReason}
       {@const complete = !live && t.runstate === 'completed'}
       {@const agent = workerFace(roster, t.agent, t.specialist)}
       {@const action = needs && actionLabel(t, pending)}
@@ -154,7 +161,12 @@
       {@const variant = needs && t === groups.waiting[0] ? 'primary' : 'secondary'}
       <li class="task grid items-center gap-x-4 gap-y-3 px-5 py-4 hover:bg-surface-card-hover">
         <span class="relative self-start inline-flex mt-0.5">
-          {#if t.spec && !t.private}<WorkerIdentity spec={t.spec} size={40} iconOnly />{:else}
+          {#if ticketState(t) === 'waiting_parent' && !t.private}
+            {#if t.parentAgent}<AgentFace agent={t.parentAgent} size={40} />{:else}<MarkCircle
+                size={40}
+                label=""
+              />{/if}
+          {:else if t.spec && !t.private}<WorkerIdentity spec={t.spec} size={40} iconOnly />{:else}
             <AgentFace
               agent={{
                 ...agent,
@@ -340,7 +352,6 @@
                     <strong>{set.control.initiativeTitle ?? 'Batch'} · {set.count} tasks</strong>
                     <span class="text-content-secondary">{set.summary}</span>
                   </div>
-                  <RunMode ticket={set.control} batch />
                 </div>
               {/if}
               {@render tasks(set.items)}
