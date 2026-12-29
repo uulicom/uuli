@@ -291,5 +291,13 @@ test('one incoming card per attempt retains resumed prompts and independent hand
     ['resume', 'resume2']
   );
   assert.deepEqual(grouped.spec, spec);
+  const art = { id: 'standin-designer', name: 'Art', icon: 'portrait:guest-24' };
+  const worker = groupHandoffs([
+    line('design', { toAgent: art }),
+    line('next', { direction: 'outgoing' }),
+    { ...line('blocked'), blocked: true }
+  ]);
+  assert.deepEqual(worker.recipient, art);
+  assert.equal(worker.spec, undefined);
   assert.equal(groupHandoffs([{ ...line('hidden'), blocked: true }]).spec, undefined);
 });

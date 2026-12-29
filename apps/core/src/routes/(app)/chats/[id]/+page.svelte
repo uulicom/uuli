@@ -471,6 +471,32 @@
   /** The chat whose answer was showing as it was written: that answer is already there, so it does not rise in. */
   const written = { chat: '' };
 
+  const workerRun = $derived(
+    chat?.context?.startsWith('handoff:') && !chat.private ? runForChat(id) : undefined
+  );
+  // A run-only identity is for display. It is never a saved participant or a grant.
+  const temporaryId = $derived(
+    chat?.context?.startsWith('handoff:') && chat.agentId?.startsWith('standin-')
+      ? chat.agentId
+      : undefined
+  );
+  const temporary = $derived.by(() => {
+    if (!temporaryId || !chat || chat.private || chat.archived_at) return;
+    const parent = chats.list.find((c) => 'handoff:' + c.id === chat.context);
+    if (parent?.private || parent?.archived_at || (!parent && !workerRun)) return;
+    const face = handoffs.recipient;
+    if (face) return face.id === temporaryId ? face : undefined;
+    // The sidebar can arrive before the first incoming handoff.
+    const stage = workerRun?.stages.find((s) => s.children.includes(id));
+    if (
+      stage &&
+      !stage.spec &&
+      stage.icon &&
+      stage.attempts.some((a) => a.child === id && a.agent === stage.agent)
+    )
+      return { id: temporaryId, name: stage.agent, icon: stage.icon };
+  });
+
   let invite = $state<AgentInvite>();
   const roomContext = $derived(
     chat?.agentId && !chat.agentId.startsWith('inline-') ? 'agent:' + chat.agentId : chat?.context
@@ -481,7 +507,7 @@
   );
   $effect(() => {
     const current = room;
-    if (!current) return;
+    if (!current || temporaryId) return;
     const reload = () => void current.load();
     reload();
     window.addEventListener('uuli-chat-models', reload);
@@ -491,7 +517,8 @@
   const specialist = $derived(room?.host);
   const members = $derived(room?.members ?? []);
   const guest = $derived(members.find((a) => a.id === room?.selected && a.id !== specialist?.id));
-  const identity = $derived(specialist ?? room?.inactive);
+  const presenter = $derived(temporary ?? specialist);
+  const identity = $derived(presenter ?? room?.inactive);
   const recipient = $derived(guest ?? identity);
   const invitation = $derived(room?.invitation);
   function visibleDraft(draft: string) {
@@ -526,9 +553,6 @@
     }
     box?.focus();
   });
-  const workerRun = $derived(
-    chat?.context?.startsWith('handoff:') && !chat.private ? runForChat(id) : undefined
-  );
   type WorkerContext = {
     id: string;
     spec?: import('#lib/permits/types.ts').WorkerSpec;
@@ -2096,13 +2120,13 @@
   {/if}
 {/snippet}
 
-<main class="flex h-full flex-col" class:linux-chat={platform.os === 'linux'}>
+{#snippet thread(navigation: import('svelte').Snippet)}
   <!-- The window's drag strip covers the top 40px, so the header's controls start below it. -->
   <header
     class="chat-header border-border-subtle border-b px-4 pt-10 pb-3 md:px-6 text-content-secondary"
   >
     {#if workerRun}
-      <StageStrip run={workerRun} {id} />
+      {@render navigation()}
     {:else if chat?.context?.startsWith('handoff:')}
       {@const context = workerContext?.child === id && !chat.private ? workerContext : undefined}
       <nav
@@ -2142,7 +2166,19 @@
         <h1
           class="text-heading text-content-primary font-display flex min-w-0 items-center gap-2 font-semibold"
         >
-          {#if workerSpec}
+          {#if temporary}
+            <span
+              class="flex min-w-0 max-w-[50%] items-center gap-2 border-e border-border-subtle pe-2 font-sans font-normal"
+            >
+              <AgentFace agent={temporary} size={38} />
+              <span class="min-w-0">
+                <strong class="block truncate text-reading font-semibold">{temporary.name}</strong>
+                <span class="block truncate text-caption text-content-secondary">
+                  Temporary teammate
+                </span>
+              </span>
+            </span>
+          {:else if workerSpec}
             <span
               class="flex min-w-0 max-w-[50%] border-e border-border-subtle pe-2 font-sans font-normal"
             >
@@ -2179,7 +2215,7 @@
             <span class="flex items-center gap-2 text-small text-content-secondary">
               <AgentFace agent={room.retired} size={32} />{room.retired.name} · Removed
             </span>
-          {:else if room}
+          {:else if room && !temporaryId}
             <span class="truncate text-small text-content-secondary">
               {room.unavailable ? 'Agent unavailable' : 'Loading agent…'}
             </span>
@@ -2650,7 +2686,7 @@
                   <PermitCard ask={l.permit} />
                 </div>
               {:else if l.post}
-                {@const author = specialist?.name ?? activityName(l.post.provider, l.post.acpName)}
+                {@const author = presenter?.name ?? activityName(l.post.provider, l.post.acpName)}
                 <article
                   data-chat-update={l.id}
                   class="flex min-w-0 scroll-mt-4 flex-col gap-1.5"
@@ -2659,7 +2695,7 @@
                   <header
                     class="text-caption text-content-muted flex flex-wrap items-center gap-1.5"
                   >
-                    {#if specialist}<AgentFace agent={specialist} size={22} />{/if}
+                    {#if presenter}<AgentFace agent={presenter} size={22} />{/if}
                     <span class="text-accent-label font-semibold">
                       {author}
                     </span>
@@ -2770,7 +2806,9 @@
                     l.trail?.decisions?.filter((d) => typeof d === 'string')
                 )}
                 {@const known = specialist ?? room?.retired}
-                {@const author = l.trail?.profileReply ? undefined : (known ?? room?.inactive)}
+                {@const author = l.trail?.profileReply
+                  ? undefined
+                  : (temporary ?? known ?? room?.inactive)}
                 {@const speaker = l.trail?.guest}
                 {@const claudeStop =
                   l.failed && !speaker && !l.trail?.stopped ? l.trail?.claudeStop : undefined}
@@ -2791,7 +2829,12 @@
                   aria-label={(speaker?.name ?? author?.name ?? 'Uuli') + "'s answer"}
                   in:land={{ duration: landFor(l) }}
                 >
-                  {#if workerSpec && !speaker}
+                  {#if temporary && author && !speaker}
+                    <div class="flex min-w-0 items-center gap-2 text-body">
+                      <AgentFace agent={temporary} size={32} />
+                      <strong class="truncate">{temporary.name}</strong>
+                    </div>
+                  {:else if workerSpec && !speaker}
                     <WorkerIdentity spec={workerSpec} size={32} />
                   {:else if speaker || author}
                     <a
@@ -3251,10 +3294,12 @@
                           ? AI_NAME[currentAI]
                           : 'your AI'} can read the selected session.
                       </p>
-                    {:else if specialist}
-                      <AgentFace agent={specialist} size={74} />
-                      <h2 class="text-heading mt-3 font-semibold">Chat with {specialist.name}</h2>
-                      <p class="text-content-secondary mt-1">{roleLabel(specialist)}</p>
+                    {:else if presenter}
+                      <AgentFace agent={presenter} size={74} />
+                      <h2 class="text-heading mt-3 font-semibold">Chat with {presenter.name}</h2>
+                      <p class="text-content-secondary mt-1">
+                        {specialist ? roleLabel(specialist) : 'Temporary teammate'}
+                      </p>
                     {:else}
                       <h2 class="text-heading font-semibold">What's on your mind?</h2>
                       <p class="text-content-muted text-body mt-1">
@@ -3325,9 +3370,9 @@
             </div>
           {/if}
           <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
-          {#if thinking && specialist}
+          {#if thinking && presenter}
             <div class="flex items-center gap-2 text-body" role="status">
-              <AgentFace agent={specialist} size={30} /><strong>{specialist.name}</strong>
+              <AgentFace agent={presenter} size={30} /><strong>{presenter.name}</strong>
               <span class="text-content-secondary">
                 {progress?.draft ? 'is replying…' : 'is thinking…'}
               </span>
@@ -3380,7 +3425,7 @@
                     ></span>
                   {/each}
                 </span>
-                {#if !specialist}Uuli is thinking. You can open another chat meanwhile.{/if}
+                {#if !presenter}Uuli is thinking. You can open another chat meanwhile.{/if}
               </div>
             {/if}
           {/if}
@@ -3793,6 +3838,10 @@
       </div>
     </div>
   </div>
+{/snippet}
+
+<main class="h-full" class:linux-chat={platform.os === 'linux'}>
+  <StageStrip run={workerRun} {id} {thread} />
 </main>
 {#if content}
   {#key id}

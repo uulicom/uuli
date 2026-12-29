@@ -67,10 +67,15 @@ async function settled(parent: string) {
     assert.ok(task.receipt);
   }
 }
-async function cancelPausedWorker(parent: string) {
+async function cancelPausedWorker(parent: string, openQuestion?: string) {
   const { answerWorkflowInput } = await import('#lib/server/workflows/input.ts');
   const card = permitAsks().find((a) => a.local?.workflowInput?.parent === parent);
-  assert.ok(card?.questions?.[0].choices.length);
+  assert.ok(card?.questions?.[0]);
+  const question = card.questions[0];
+  if (openQuestion) {
+    assert.equal(question.question, openQuestion);
+    assert.deepEqual(question.choices, []);
+  } else assert.ok(question.choices.length);
   assert.ok(await answerWorkflowInput(card.id, card.code, false, undefined));
   await until((await import('#lib/server/workflows/runtime.ts')).queueIdle);
 }
@@ -288,7 +293,11 @@ test('a lost final message preserves completed and findings receipts and still h
       assert.equal(reply.text, summary);
       assert.ok(!reply.failed);
     }
-    if (row.status === 'waiting_user') await cancelPausedWorker(id);
+    if (row.status === 'waiting_user')
+      await cancelPausedWorker(
+        id,
+        outcome === 'blocked' ? 'Which row should I plant first?' : undefined
+      );
   }
 });
 test('Launch survives the end of a turn and a new session. Old codes and duplicate replies cannot run it', async () => {

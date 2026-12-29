@@ -51,7 +51,13 @@ async function until(check: () => boolean) {
   assert.fail('Expected worker state was never reached');
 }
 
-async function pause(reason: 'question' | 'check' | 'timeout') {
+const binary = 'Should the reviewer continue?';
+const answers = [
+  { label: 'Yes', description: 'Send the result for review.', recommended: true },
+  { label: 'No', description: 'Hold the handoff.' }
+];
+
+async function pause(reason: 'question' | 'check' | 'timeout' | 'decision' | 'open') {
   const { id } = await createChat({});
   const attempts: string[] = [];
   let first = true;
@@ -81,7 +87,14 @@ async function pause(reason: 'question' | 'check' | 'timeout') {
               summary,
               options
             }
-          : { outcome: 'completed', summary, checks: [{ name: 'Types', passed: false }] }
+          : reason === 'open'
+            ? { outcome: 'blocked', summary, guidance }
+            : {
+                outcome: 'completed',
+                summary,
+                checks: [{ name: 'Types', passed: false }],
+                ...(reason === 'decision' && { guidance: binary, options: answers })
+              }
       );
       return { text: summary };
     }).runner
@@ -179,6 +192,30 @@ test('a blocked handoff survives turn end and restart, one option resumes once a
     await chat.cancel();
     await hud.cancel();
   }
+});
+
+test('a check can pause a completed report without losing its question and answers', async () => {
+  const { card, attempts } = await pause('decision');
+  const q = card.questions![0];
+  assert.equal(q.question, binary);
+  assert.deepEqual(q.choices, answers);
+  await post(card, [['Yes']]);
+  await until(() => attempts.length === 2);
+  await until(queueIdle);
+  assert.ok(attempts[1].includes('Yes'));
+  assert.deepEqual(permitAsks(), []);
+});
+
+test('a worker question without options never recommends a retry instead of an answer', async () => {
+  const { card, attempts } = await pause('open');
+  const q = card.questions![0];
+  assert.equal(q.question, guidance);
+  assert.deepEqual(q.choices, []);
+  await post(card, [['Pear trees only']]);
+  await until(() => attempts.length === 2);
+  await until(queueIdle);
+  assert.ok(attempts[1].includes('Pear trees only'));
+  assert.deepEqual(permitAsks(), []);
 });
 
 test('failed checks offer retry and custom replies are feedback, never action names', async () => {

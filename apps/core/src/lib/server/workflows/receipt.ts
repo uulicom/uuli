@@ -96,8 +96,9 @@ export function receipt(
     summary: report?.summary || summary,
     ...(report?.items && { items: report.items }),
     ...(report?.guidance && { guidance: report.guidance }),
-    ...((report?.outcome === 'blocked' || report?.outcome === 'failed') &&
-      report.options?.length && { options: report.options }),
+    // A completed report can still pause on an observed check or a blocking finding.
+    // Keep the choices that belong to its question through settlement and recovery.
+    ...(report?.options?.length && { options: report.options }),
     checks: report?.checks ?? [],
     findings: report?.findings ?? [],
     commits: [],

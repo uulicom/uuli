@@ -1101,7 +1101,7 @@ function buildServer(
       'report_handoff',
       {
         description:
-          'Use completed when the stage goal is met. Include checks. Use suggestion for merge order, cross-branch reminders and caveats. Reserve blocking for defects requiring rework or a stop. Report fixable review defects with outcome findings. For blocked or failed work, put one short, plain-language question in guidance. Name the decision and give 2 to 4 options with the recommended one first. Put what you tried, why it matters and your recommendation in summary.',
+          'Use completed when the stage goal is met. Include checks. Use suggestion for merge order, cross-branch reminders and caveats. Reserve blocking for defects requiring rework or a stop. Report fixable review defects with outcome findings. For blocked or failed work, put one short, plain-language question in guidance. Whenever you supply guidance, give 2 to 4 options that directly answer it, with the recommended one first. For yes or no, include both answers and explain what each does. Leave options out only for free text. Put what you tried, why it matters and your recommendation in summary.',
         inputSchema: {
           summary,
           items: z
