@@ -1,3 +1,4 @@
+import { addStandIn, standInSchema } from '../workflows/stand-in.ts';
 import { agentInstructions } from '../../chats/agent-personality.ts';
 import { randomUUID } from 'node:crypto';
 import { track, roster } from '../workflows/store.ts';
@@ -254,7 +255,19 @@ export async function handoffRoster(chat: string, question = '') {
     ({ id, name, slug, role }) => ({ id, name, slug, role })
   );
   const roster = safe
-    .map((a) => a.name.replace(/\s+/g, ' ') + ' (' + a.id + ', ' + a.role + ')')
+    .map((a) => {
+      const specialty =
+        a.role === 'custom' &&
+        a.summary &&
+        a.summary !== a.instructions &&
+        a.summary.length <= 100 &&
+        !aimedAtAi(a.summary) &&
+        !hasToken(a.summary) &&
+        /^[\p{L}\p{M} .’'-]+$/u.test(a.summary)
+          ? a.summary
+          : a.role;
+      return a.name.replace(/\s+/g, ' ') + ' (' + a.id + ', ' + specialty + ')';
+    })
     .join(', ');
   const flows = await availablePlans(rows[0].folder_id ?? undefined);
   const list = flows
@@ -503,7 +516,42 @@ export async function startChats(
     if (chain) {
       const stages: NonNullable<ChatBatch['tasks'][number]['chain']> = [];
       for (const stage of chain) {
-        const worker = resolveWorker(stage, profiles, agents, !!where.developer?.isolated);
+        let requested = stage;
+        if (stage.specialist) {
+          if (stage.agentId || stage.provider || stage.model || stage.reasoning)
+            return refuse(
+              'A temporary specialist uses this chat’s AI. Omit agentId, provider, model and reasoning.'
+            );
+          const profile = profiles.find(
+            (p) => p.id === where.choice.profile && !p.limited && p.cli === where.target.agent.cli
+          );
+          const { model, effort } = where.target;
+          if (
+            !profile ||
+            effort === 'persistent' ||
+            !validChoice(profile, { model: model ?? '', effort: effort ?? '' })
+          )
+            return refuse('Choose an available worker profile in this chat first.');
+          const specialist = standInSchema.safeParse(stage.specialist);
+          if (!specialist.success)
+            return refuse('Check the proposed specialist’s name, responsibilities and guardrails.');
+          const id = addStandIn(
+            agents,
+            specialist.data,
+            {
+              profileId: profile.id,
+              cli: profile.cli,
+              model,
+              effort,
+              mode: 'plan'
+            },
+            stage.role ?? 'custom'
+          );
+          if (!id)
+            return refuse('That name is taken. Use the saved agent ID or choose another name.');
+          requested = { ...stage, agentId: id };
+        }
+        const worker = resolveWorker(requested, profiles, agents, !!where.developer?.isolated);
         if (!worker.agentId)
           return {
             ...said(worker.problem ?? 'Choose a worker for every stage.'),
@@ -516,7 +564,9 @@ export async function startChats(
         // Snapshot the saved mode for the launch review. The planner cannot grant
         // elevated access. The selected card mode is revalidated at dispatch.
         const target =
-          path && stage.agentId ? agents.find((a) => a.id === worker.agentId)?.target : undefined;
+          (path && stage.agentId) || stage.specialist
+            ? agents.find((a) => a.id === worker.agentId)?.target
+            : undefined;
         const savedMode =
           target && supportsAuto(target.cli) && where.developer?.isolated ? target.mode : undefined;
         const defaultMode =
@@ -527,7 +577,9 @@ export async function startChats(
           goal,
           workspace: path ? (path.filesFrom ? 'shared_worktree' : 'new_worktree') : workspace,
           gate,
-          mode: resultsOnly ? 'plan' : (stage.mode ?? defaultMode),
+          mode: resultsOnly
+            ? 'plan'
+            : (stage.mode ?? defaultMode ?? (stage.specialist ? 'plan' : undefined)),
           ...(path && { path })
         });
       }
@@ -683,6 +735,7 @@ export async function startChats(
               id: a.id,
               role: a.role,
               icon: a.id.startsWith('inline-') ? undefined : a.icon,
+              ...(a.id.startsWith('standin-') && { specialty: a.summary }),
               spec: workerSpec(a.id, a.target),
               provider: AI_NAME[profile.cli],
               ...(profile.cli === 'acp' && { managedOnly: true }),
@@ -704,11 +757,13 @@ export async function startChats(
                 .filter(Boolean)
                 .join(' · '),
               profile: a.id.startsWith('inline-'),
-              instructions: a.id.startsWith('inline-')
-                ? ''
-                : [a.name + ' (' + a.role + ')', agentInstructions(a, notes?.[a.id])]
-                    .filter(Boolean)
-                    .join('\n')
+              instructions: a.id.startsWith('standin-')
+                ? a.instructions
+                : a.id.startsWith('inline-')
+                  ? ''
+                  : [a.name + ' (' + a.role + ')', agentInstructions(a, notes?.[a.id])]
+                      .filter(Boolean)
+                      .join('\n')
             }
           ]
         : [];
@@ -768,7 +823,13 @@ export async function validWorkers(
   }
   for (const id of ids) {
     const agent = agents.find((a) => a.id === id);
-    if (!agent || (!id.startsWith('inline-') && !available.agents.some((a) => a.id === id)))
+    if (
+      !agent ||
+      (id.startsWith('standin-')
+        ? agent.target.profileId !== where.choice.profile ||
+          agent.target.cli !== where.target.agent.cli
+        : !id.startsWith('inline-') && !available.agents.some((a) => a.id === id))
+    )
       return false;
     const t = agent.target;
     const profile = available.profiles.find(
@@ -835,7 +896,8 @@ export async function prepareLaunch(
         signal,
         !batch.resultsOnly && (!where.folder || where.project!.shown !== where.folderProject),
         permissions,
-        choice.coordinate
+        choice.coordinate,
+        choice.autonomy
       );
       accepted += indices.length;
     }

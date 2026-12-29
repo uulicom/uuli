@@ -5,7 +5,8 @@ import { appCommand, previewCommand } from './preview-intent.ts';
 import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
 
 import { macCommandsAvailable, reviewableFields } from './mac-command.ts';
-import { previewSession } from './preview-session.ts';
+import { previewSession, workerPreview } from './preview-session.ts';
+import { workers } from '../workflows/active.ts';
 import type { Session } from './session.ts';
 import { idOf, chatChoiceKey } from '../chat-models.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
@@ -123,6 +124,11 @@ export async function previewAllowed(turn: LiveTurn, automatic?: Action['kind'])
   const choice = await (await memory()).getSetting<{ profile: string }>(chatChoiceKey(w.chat));
   if (!access.agent || (choice?.profile ?? idOf(access.agent)) !== idOf(turn.agent)) return false;
   const active: Session | null = await previewSession(s);
+  if (workerPreview(s)) {
+    const worker = workers.get(s.chat);
+    if (automatic || worker?.turnSession !== s.id || worker.controller?.signal.aborted)
+      return false;
+  }
   if (
     automatic &&
     (turn.mode !== 'auto' ||

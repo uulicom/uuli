@@ -124,7 +124,31 @@
   }
 </script>
 
-{#if ask.local?.orchestration}
+{#if ask.local?.planChange}
+  <ActionCard
+    {busy}
+    icon="branch"
+    approval
+    label="Plan change"
+    title={ask.local.title}
+    meta={ask.local.detail}
+  >
+    <dl class="grid gap-2.5 text-small wrap-anywhere">
+      {#each fields as field (field.name)}
+        <div>
+          <dt class="text-caption text-content-muted">{field.name}</dt>
+          <dd class="whitespace-pre-wrap">{field.value}</dd>
+        </div>
+      {/each}
+    </dl>
+    <div class="flex items-center justify-end gap-2">
+      <Button size="sm" variant="quiet" disabled={busy} onclick={() => reply(false)}>
+        Keep plan
+      </Button>
+      <Button size="sm" disabled={busy} onclick={() => reply(true)}>Apply change</Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.orchestration}
   <OrchestrationCard
     review={ask.local.orchestration}
     title={ask.local.title}

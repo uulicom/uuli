@@ -16,6 +16,10 @@ export async function face(
   fallback: string,
   target?: SpecialistTarget
 ): Promise<HandoffAgent> {
+  if (id?.startsWith('standin-')) {
+    const identity = run.stages.flatMap((step) => step.workers).find((w) => w.id === id)?.standIn;
+    if (identity) return { id, name: identity.name, icon: identity.icon };
+  }
   const spec = workerSpec(id, target);
   if (spec) return { id: id ?? '', name: AI_NAME[spec.provider], icon: '', spec };
   if (id) {

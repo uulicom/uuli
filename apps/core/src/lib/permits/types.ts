@@ -24,6 +24,7 @@ export interface WorkerPermissionProposal {
   reason?: string;
 }
 export interface ChatSelection {
+  autonomy?: import('../chats/autonomy.ts').Autonomy;
   autoEdits?: boolean;
   autoCommands?: boolean;
   starterPackage?: boolean;
@@ -72,6 +73,7 @@ export interface ChatBatch {
     icon?: string;
     spec?: WorkerSpec;
     role?: import('@uuli/contract').StageDefinition['role'];
+    specialty?: string;
     managedOnly?: boolean;
     preferred?: import('../chats/models.ts').ChatMode;
   }[];
@@ -145,6 +147,7 @@ export interface PermitAsk {
   connection?: { label: string; host: string; provider: 'Codex' | 'Claude' };
   setup?: ChatSetup;
   local?: {
+    planChange?: boolean;
     orchestration?: OrchestrationReview;
     title: string;
     detail: string;

@@ -55,7 +55,8 @@ export function identityPrompt(input: z.infer<typeof identityRequest>) {
 }
 
 export const avatarIcon = /^avatar:[a-f0-9]{64}$/;
-export const agentIcon = /^(?:initials|portrait:(?:pm|architect|builder|reviewer))$/;
+export const agentIcon =
+  /^(?:initials|portrait:(?:pm|architect|builder|reviewer|guest-(?:[1-9]|[1-3][0-9]|40)))$/;
 
 // Only accept a small, already cropped canvas PNG. Re-encode to strip metadata and trailing data.
 export function normalizeAvatar(value: unknown) {

@@ -15,6 +15,7 @@
     cropAvatar,
     generateAvatar
   } from './avatar-image.ts';
+  import PortraitGallery from './PortraitGallery.svelte';
   import AgentFace from './AgentFace.svelte';
   import WorkflowDialog from './WorkflowDialog.svelte';
   import { defaultEfforts, modelOf, type ChatProfile } from './models.ts';
@@ -42,6 +43,7 @@
   const endpoint = '/api/agents/identity';
   import { defaultRule, directory, serviceName } from '../connections.ts';
   const initial = untrack(() => agent);
+  const temporary = initial?.id.startsWith('standin-');
   const editing = initial && !untrack(() => copy);
   const modes = $derived([
     { value: 'plan', label: 'Plan' },
@@ -52,7 +54,9 @@
         ? [{ value: 'auto', label: 'Auto (saved)', disabled: true }]
         : [])
   ]);
-  let name = $state(initial ? (editing ? initial.name : initial.name.slice(0, 59) + ' copy') : '');
+  let name = $state(
+    initial ? (editing || temporary ? initial.name : initial.name.slice(0, 59) + ' copy') : ''
+  );
   let summary = $state(initial ? roleLabel(initial) : '');
   const defaultTone = defaultPersonality(initial?.id);
   const rules = [
@@ -86,6 +90,7 @@
   );
   let description = $state('');
   let style = $state('uuli');
+  let picking = $state(false);
   let generating = $state(false);
   let generated = $state(false);
   let portrait = $state('');
@@ -209,7 +214,13 @@
 </script>
 
 <WorkflowDialog
-  title={editing ? 'Edit agent' : initial ? 'Duplicate agent' : 'New agent'}
+  title={editing
+    ? 'Edit agent'
+    : temporary
+      ? 'Keep in My agents'
+      : initial
+        ? 'Duplicate agent'
+        : 'New agent'}
   {close}
   locked={busy === 'save'}
 >
@@ -262,6 +273,18 @@
     </div>
     <div class="grid gap-3">
       <div class="flex flex-wrap items-center gap-2">
+        <Button
+          variant="secondary"
+          disabled={!!busy}
+          aria-expanded={picking}
+          class={picking ? 'bg-accent-surface border-accent-line text-accent-label' : ''}
+          onclick={() => {
+            picking = !picking;
+            generating = false;
+          }}
+        >
+          Gallery <Icon name="chevron-down" size={14} />
+        </Button>
         <input
           hidden
           type="file"
@@ -273,7 +296,10 @@
           variant="secondary"
           disabled={!!busy}
           busy={busy === 'upload'}
-          onclick={() => picker.click()}
+          onclick={() => {
+            picking = false;
+            picker.click();
+          }}
         >
           <Icon name="image" size={16} /> Upload image
         </Button>
@@ -283,6 +309,7 @@
           disabled={!!busy}
           class={generating ? 'bg-accent-surface border-accent-line text-accent-label' : ''}
           onclick={() => {
+            picking = false;
             generating = !generating;
             problem = '';
           }}
@@ -297,12 +324,22 @@
           onclick={() => {
             icon = 'initials';
             portrait = problem = '';
-            generating = generated = false;
+            picking = generating = generated = false;
           }}
         >
           Use initials
         </Button>
       </div>
+      {#if picking}
+        <PortraitGallery
+          current={portrait ? '' : icon}
+          choose={(value) => {
+            icon = value;
+            portrait = problem = '';
+            generated = false;
+          }}
+        />
+      {/if}
       {#if generating}
         <div class="grid gap-3 rounded-12 border border-border-subtle bg-surface-inset p-4">
           {#if codex.length}
@@ -539,9 +576,9 @@
     {#if problem}<p class="text-small text-status-danger-label" role="alert">{problem}</p>{/if}
   </div>
   <div
-    class="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-border-subtle bg-surface-card px-6 py-4"
+    class="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle bg-surface-card px-6 py-4"
   >
-    <p class="text-small text-content-secondary me-auto min-w-0 flex-1 truncate">
+    <p class="text-small text-content-secondary me-auto min-w-0 flex-1 max-[440px]:basis-full">
       {local
         ? 'Only in this folder'
         : editing

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { useThrowawayHome } from './home.ts';
 import { ownAxes } from './fake-embed.ts';
@@ -12,6 +12,8 @@ import type { HandoffReceipt } from '@uuli/contract';
 const dir = useThrowawayHome('team-plan', { scan: true });
 const home = realpathSync(join(dir, 'home'));
 process.env.UULI_SCAN_HOME = home;
+const homes = await import('#lib/server/homes.ts');
+mock.module('#lib/server/homes.ts', { exports: { ...homes, macDesktop: () => true } });
 const { siblings } = await import('#lib/server/workflows/teammates.ts');
 const { combine } = await import('#lib/server/workflows/integration.ts');
 const { chainStages } = await import('#lib/chats/handoff-plan.ts');
@@ -392,6 +394,11 @@ test(
           }
         }
         if (stage.role === 'review') {
+          assert.match(calls.at(-1)!.prompt, /dev_server stop/);
+          assert.match(
+            await toolThrough(run, 'dev_server', { action: 'status' }),
+            /No managed servers/
+          );
           if (!reviews++) {
             result.outcome = 'findings';
             result.findings = [
@@ -577,6 +584,14 @@ test(
         gate: 'auto' as const,
         path: i === 2 ? { after: [2] } : s.path
       }));
+    const specialist = {
+      name: 'Art',
+      specialty: 'Designer',
+      responsibilities: 'Audit the color choices.',
+      guardrails: 'Give feedback only.',
+      portrait: 1
+    };
+    let sawSpecialist = false;
     let researchProposal = '',
       withSession = false;
     const callsOnly: string[] = [];
@@ -587,11 +602,28 @@ test(
           if (!researchProposal)
             researchProposal = await toolThrough(run, 'handoff_work', {
               resultsOnly: true,
-              tasks: [{ title: 'Research', brief: 'Compare features', chain: readChain }]
+              tasks: [
+                {
+                  title: 'Research',
+                  brief: 'Compare features',
+                  chain: readChain.map((step, i) =>
+                    i === 1 ? { ...step, agentId: undefined, specialist } : step
+                  )
+                }
+              ]
             });
           return { text: 'Read only.' };
         }
         callsOnly.push(usage.stageId);
+        if (usage.stageId.startsWith('item-')) {
+          const worker = workers.get(usage.chatId)!;
+          const assigned = worker.run.stages.find((s) => s.id === usage.stageId)!.workers[0];
+          assert.equal(assigned.standIn?.name, 'Art');
+          assert.equal(assigned.target.mode, 'plan');
+          assert.match(worker.task.brief, /Audit the color choices/);
+          assert.match(worker.task.brief, /Give feedback only/);
+          sawSpecialist = true;
+        }
         if (sessionOf(usage.chatId)) withSession = true;
         await toolThrough(run, 'report_handoff', {
           outcome: 'completed',
@@ -604,6 +636,11 @@ test(
     await say(research.id, 'Run a parallel research team without changing files.');
     const researchCard = permitAsks().find((a) => a.chats);
     assert.ok(researchCard?.chats?.resultsOnly, researchProposal);
+    const guest = researchCard.chats.specialists?.find((a) => a.specialty === 'Designer');
+    assert.equal(guest?.icon, 'portrait:guest-1');
+    assert.match(guest!.id, /^standin-/);
+    assert.equal(researchCard.chats.tasks[0].chain?.[1].agentId, guest!.id);
+    readChain[1].agentId = guest!.id;
     const choose = (selected: unknown) =>
       answerHandoff(researchCard.id, researchCard.code, true, {
         selected: [0],
@@ -619,6 +656,11 @@ test(
       if (callsOnly.length && queueIdle()) break;
     }
     assert.equal(callsOnly.length, 5);
+    assert.ok(sawSpecialist);
+    assert.equal(
+      (await mem.db.query('select id from agents where id=$1', [guest!.id])).rows.length,
+      0
+    );
     assert.equal(withSession, false);
     assert.equal(
       (

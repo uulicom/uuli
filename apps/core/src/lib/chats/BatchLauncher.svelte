@@ -78,6 +78,9 @@
   let busy = $state(false);
   let problem = $state('');
   let reviewed = $state(false);
+  import AutonomyPicker from './AutonomyPicker.svelte';
+  import { defaultPolicy } from './autonomy.ts';
+  let autonomy = $state(defaultPolicy());
   let coordinate = $state(true);
   let combine = $state(true);
   let reviewing = $state(false);
@@ -279,6 +282,7 @@
         folder,
         items,
         controls,
+        autonomy,
         ...(flow?.stages[0]?.dependsOn && { coordinate }),
         combine: combine && flow?.stages.some((s) => s.integrate),
         project: library.project,
@@ -628,6 +632,7 @@
             </div>
           </details>
         {/if}
+        <AutonomyPicker bind:value={autonomy} />
         <h3 class="font-semibold">Steps and permissions</h3>
         <AutoModes
           steps={controls.flatMap((step, i) =>

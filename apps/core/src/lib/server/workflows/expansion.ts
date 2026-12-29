@@ -94,13 +94,22 @@ export function revise(run: Run, review: Step, result: HandoffReceipt) {
     return fix.id;
   });
   const combined = { ...join, id: 'combine-' + randomUUID(), dependsOn: ids };
-  run.stages.push(...next, combined, {
+  const followUp: Step = {
     ...review,
     id: 'review-' + randomUUID(),
     revisions: review.revisions! - 1,
     workspace: { mode: 'shared_worktree', fromStageId: combined.id },
     dependsOn: review.dependsOn!.map((id) => (id === join.id ? combined.id : id))
-  });
+  };
+  // Keep downstream steps on the latest review, including its actual checkout.
+  const position = run.stages.indexOf(review) + 1;
+  for (const stage of run.stages.slice(position)) {
+    if (!stage.dependsOn?.includes(review.id)) continue;
+    stage.dependsOn = stage.dependsOn.map((id) => (id === review.id ? followUp.id : id));
+    if (stage.workspace.fromStageId === review.id)
+      stage.workspace = { ...stage.workspace, fromStageId: followUp.id };
+  }
+  run.stages.splice(position, 0, ...next, combined, followUp);
 }
 export async function persistStages(tx: Tx, run: Run, outcome: 'expanded' | 'revising') {
   await tx.query('update workflow_runs set stages=$2 where id=$1', [

@@ -338,6 +338,9 @@ export const aiEvents = {
   }),
   'chat.excerpt': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
   'chat.rename': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
+  'team.adaptive': z.strictObject({
+    outcome: z.enum(['policy', 'applied', 'declined', 'stale', 'refused', 'failed', 'posted'])
+  }),
   'team.paths': z.strictObject({
     outcome: z.enum([
       'joined',

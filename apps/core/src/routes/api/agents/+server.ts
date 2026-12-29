@@ -1,6 +1,7 @@
 import { usageColumns } from '#lib/server/workflows/telemetry.ts';
 import { guidanceFor } from '#lib/server/workflows/receipt.ts';
 import { postedSummaries } from '#lib/server/workflows/posted.ts';
+import { planState, changePolicy } from '#lib/server/workflows/autonomy.ts';
 import { setRunMode } from '#lib/server/workflows/modes.ts';
 import { AI_NAME } from '#lib/chats/progress.ts';
 import { personalityLimit } from '#lib/chats/agent-personality.ts';
@@ -284,6 +285,11 @@ export async function GET({ url }) {
     const stages = source.stages.map((s) => {
       const first = (s as import('#lib/server/workflows/engine.ts').Step).workers?.[0];
       return {
+        standIn: first?.standIn && {
+          ...first.standIn,
+          instructions: first.instructions,
+          provider: AI_NAME[first.target.cli]
+        },
         spec: workerSpec(first?.id, first?.target),
         id: s.id,
         dependsOn: s.dependsOn,
@@ -328,8 +334,8 @@ export async function GET({ url }) {
       [row.run_id]
     );
     const events = await db.query(
-      `select kind,payload from workflow_events where run_id=$1 and
-      (kind in ('review','orchestrator_answer','path_template','team_message') or
+      `select id,created_at as at,kind,payload from workflow_events where run_id=$1 and
+      (kind in ('review','orchestrator_answer','path_template','team_message','team_update') or
        (kind='proposal' and task_id=$2 and created_at >=
           (select coalesce(started_at,created_at) from workflow_tasks where id=$2)))
        order by created_at,id`,
@@ -369,13 +375,17 @@ export async function GET({ url }) {
         slice: (source.stages as Step[]).find((s) => s.slice)?.slice,
         profiles: profiles.filter((p) => p.id && p.id !== row.profile),
         stages,
+        ...(await planState(db, row.run_id)),
         template: events.rows.find((e) => e.kind === 'path_template')?.payload,
         folder: source.folder_id,
         steps: [
           ...steps.rows.map(({ target, ...step }) => ({
             ...step,
             spec: workerSpec(step.agent, target),
-            specialist: step.specialist ?? starterName(step.agent)
+            specialist:
+              step.specialist ??
+              starterName(step.agent) ??
+              stages.find((s) => s.standIn?.id === step.agent)?.standIn?.name
           })),
           ...orchestrator.rows
         ],
@@ -434,13 +444,14 @@ export async function GET({ url }) {
     `select r.id,r.parent_chat_id as parent,coalesce(t.child_chat_id,r.parent_chat_id) as child,t.agent_id as agent,
       (select name from chat_folders where id=r.folder_id) as "folderName",r.folder_id as folder,(select (s.value->>'maxConcurrentWorkers')::int from settings s where s.key='folder-defaults:'||r.folder_id) as "folderLimit",
       r.stages->0 ? 'dependsOn' as paths,
-      case when r.stages->0 ? 'coordinate' then (select count(*)::int from workflow_events where run_id=r.id and kind='team_message') end as "teamMessages",
+      (select count(*)::int from workflow_events where run_id=r.id and kind in ('team_message','team_update','plan_change')) as "teamMessages",
       case when r.stages->0 ? 'dependsOn' then array(select
         (select w.status from workflow_tasks w where w.run_id=r.id and w.stage_id=step->>'id' limit 1)
         from jsonb_array_elements(r.stages) step) end as "pathStates",
       case when not (r.stages->0 ? 'dependsOn') and r.stages->r.current_stage_index->>'interaction'<>'collaborate' then
         r.stages->(r.current_stage_index+1)->'workers'->0->>'id' end as "nextId",
-      (select name from agents where id=r.stages->(r.current_stage_index+1)->'workers'->0->>'id') as "nextName",
+      coalesce((select name from agents where id=r.stages->(r.current_stage_index+1)->'workers'->0->>'id'),
+        r.stages->(r.current_stage_index+1)->'workers'->0->'standIn'->>'name') as "nextName",
       r.batch_id as "batchId", t.target,t.target->>'mode' as mode,
       exists(select 1 from jsonb_array_elements(r.stages) with ordinality s(step,n)
         where n>r.current_stage_index and step->>'role'='build') as "hasBuilder",
@@ -467,8 +478,8 @@ export async function GET({ url }) {
       r.soft_token_alert is not null and
         (select coalesce(sum(e.tokens),0) from egress e where e.run_id=r.id)>=r.soft_token_alert as alert,
       t.target->>'cli' as cli,t.target->>'model' as model,t.target->>'effort' as effort,
-      (select a.icon from agents a where a.id=t.agent_id) as icon,
-      (select a.name from agents a where a.id=t.agent_id) as specialist,t.title,t.status,r.created_at as started,r.updated_at as updated,case when r.status in ('completed','failed','cancelled','waiting_gate') then r.updated_at end as finished,
+      coalesce((select a.icon from agents a where a.id=t.agent_id),r.stages->r.current_stage_index->'workers'->0->'standIn'->>'icon') as icon,
+      coalesce((select a.name from agents a where a.id=t.agent_id),r.stages->r.current_stage_index->'workers'->0->'standIn'->>'name') as specialist,t.title,t.status,r.created_at as started,r.updated_at as updated,case when r.status in ('completed','failed','cancelled','waiting_gate') then r.updated_at end as finished,
       (select coalesce(sum(e.tokens),0)::text from egress e where e.run_id=r.id) as tokens
      from workflow_runs r join workflow_tasks t on t.run_id=r.id
      join chats c on c.id=coalesce(t.child_chat_id,r.parent_chat_id) join chats p on p.id=r.parent_chat_id
@@ -563,6 +574,7 @@ export async function GET({ url }) {
 export async function POST({ request }) {
   const db = (await memory()).db;
   const body = await request.json();
+  if (body?.action === 'autonomy') return json(await changePolicy(body));
   if (body?.action === 'set_mode') return json(await teamRequest('mode', () => setRunMode(body)));
   if (['delete', 'undo-delete', 'restore-starters'].includes(body?.action)) {
     const profiles = body.action === 'delete' ? await available() : [];

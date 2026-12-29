@@ -40,7 +40,12 @@ export interface Step extends StageDefinition {
   handoff?: import('./store.ts').Handoff;
   permissions?: import('../live/worker-grants.ts').WorkerPermissions;
   pull?: import('./sources.ts').Pin;
-  workers: { id: string; target: SpecialistTarget; instructions: string }[];
+  workers: {
+    id: string;
+    target: SpecialistTarget;
+    instructions: string;
+    standIn?: import('./stand-in.ts').StandIn;
+  }[];
 }
 export interface Run {
   id: string;
@@ -281,7 +286,7 @@ async function queueStep(
 
 // The run lock serializes completion, approval and admission. A task row is a
 // durable claim on a stage. Retrying changes that row, never its siblings.
-async function schedulePaths(tx: Tx, run: Run) {
+export async function schedulePaths(tx: Tx, run: Run) {
   const { rows } = await tx.query<Task & { approved: boolean }>(
     `select t.*,exists(select 1 from workflow_events e where e.run_id=t.run_id
       and e.task_id=t.id and e.kind='path_approved') as approved

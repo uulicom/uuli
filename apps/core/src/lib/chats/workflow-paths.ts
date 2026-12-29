@@ -1,8 +1,19 @@
 import type { StageDefinition } from '@uuli/contract';
 
 // Require topological order, a single start and one final result. Only a
-// direct dependency can lend its checkout, and only along a single path.
+// direct dependency can lend its checkout. Live runs can also have locked
+// read-only siblings and completed integrations with later rework.
 export function pathProblem(stages: StageDefinition[]) {
+  return livePathProblem(stages);
+}
+
+export function livePathProblem(
+  stages: StageDefinition[],
+  live?: {
+    readers: Set<string>;
+    integrated: Set<string>;
+  }
+) {
   if (!stages.some((s) => s.dependsOn !== undefined))
     return stages.some((s) => s.forEach || s.integrate || s.revisions)
       ? 'Enable parallel paths for this plan.'
@@ -11,7 +22,7 @@ export function pathProblem(stages: StageDefinition[]) {
     return 'Limit the expanded plan to 64 steps.';
   const seen = new Set<string>();
   const ends = new Set<string>();
-  const shared = new Set<string>();
+  const shared = new Map<string, string>();
   for (const [i, stage] of stages.entries()) {
     const { id, dependsOn: inputs, workspace } = stage;
     if (
@@ -58,24 +69,24 @@ export function pathProblem(stages: StageDefinition[]) {
       stage.integrate &&
       (!inputs.length ||
         workspace.mode !== 'new_worktree' ||
-        parents.some((s) => stages.some((next) => next.workspace.fromStageId === s.id)))
+        (!live?.integrated.has(id) &&
+          parents.some((s) => stages.some((next) => next.workspace.fromStageId === s.id))))
     )
       return 'Combine files in a new worktree. Each input must have its own finished checkout.';
     if (
       stage.revisions &&
       (stage.role !== 'review' ||
-        i !== stages.length - 1 ||
         !parents.some((s) => s.integrate && workspace.fromStageId === s.id))
     )
-      return 'Revision rounds need a final review using the combined worktree.';
+      return 'Revision rounds need a review using the combined worktree.';
     if (workspace.mode === 'shared_worktree') {
       if (parents.some((s) => s.forEach && s.id === workspace.fromStageId))
         return 'Combine the item worktrees or choose a fresh copy.';
       const from = workspace.fromStageId;
       if (!from || !inputs.includes(from)) return 'Choose which input supplies the worktree.';
-      if (shared.has(from))
+      if (shared.has(from) && !(live?.readers.has(id) && live.readers.has(shared.get(from)!)))
         return 'Only one step can continue in each worktree. Choose a new worktree for the other path.';
-      shared.add(from);
+      shared.set(from, id);
     } else if (workspace.fromStageId)
       return 'A separate worktree cannot reuse another step’s files.';
     for (const key of inputs) ends.delete(key);
@@ -136,4 +147,25 @@ export function pathLayers<T extends Pick<StageDefinition, 'id' | 'dependsOn'>>(
     (layers[level] ??= []).push(stage);
   }
   return layers;
+}
+
+// Siblings may read the same checkout only if every later writer waits for
+// both readers. Follow the whole checkout lineage, including nested forks.
+export function concurrentReaders(stages: StageDefinition[]) {
+  const roots = new Map<string, string>();
+  const ancestors = new Map<string, Set<string>>();
+  const readers = new Set<string>();
+  for (const s of stages) {
+    const prior = new Set(s.dependsOn ?? []);
+    for (const id of s.dependsOn ?? []) for (const dep of ancestors.get(id) ?? []) prior.add(dep);
+    ancestors.set(s.id, prior);
+    const root = roots.get(s.workspace.fromStageId ?? '') ?? s.id;
+    for (const [id, origin] of roots)
+      if (origin === root && !prior.has(id)) {
+        readers.add(s.id);
+        readers.add(id);
+      }
+    roots.set(s.id, root);
+  }
+  return readers;
 }

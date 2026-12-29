@@ -192,6 +192,7 @@ export const EXITS = {
   'live:folder_settings': ASKED,
   'live:handoff_work': ASKED,
   'live:handoff_status': ASKED,
+  'live:workflow_plan': ASKED,
   'live:team_message': ASKED,
   'live:report_handoff': ASKED,
   'live:report_blocker': ASKED,

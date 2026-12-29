@@ -11,7 +11,8 @@ import { z } from 'zod';
 import { error } from '@sveltejs/kit';
 import { memory, type Db } from '@uuli/memory';
 import type { AccessChoice, AgentDefinition, StageDefinition } from '@uuli/contract';
-import { enqueue, locked, type Step } from './engine.ts';
+import { policySchema } from './policy.ts';
+import { event, enqueue, locked, type Step } from './engine.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import { resolvedFolder, folderDefaults } from '../folder-defaults.ts';
 
@@ -331,7 +332,10 @@ export function compile(
         return {
           id,
           target: { ...agent.target, mode },
-          instructions: agentInstructions(agent, notes[id])
+          instructions: agentInstructions(agent, notes[id]),
+          ...(id.startsWith('standin-') && {
+            standIn: { id, name: agent.name, icon: agent.icon, specialty: agent.summary }
+          })
         };
       })
     };
@@ -381,6 +385,7 @@ export function launchRevision(
     .digest('hex');
 }
 const launch = z.object({
+  autonomy: policySchema.optional(),
   coordinate: z.boolean().optional(),
   combine: z.boolean().optional(),
   controls: z
@@ -612,6 +617,7 @@ export async function launchBatch(
           "insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,title,status,stages) values($1,$2,$3,$4,$5,'draft',$6)",
           [id, batch, folder, plan.parent, title, JSON.stringify(snapshot)]
         );
+        if (parsed.data.autonomy) await event(tx, id, 'autonomy', parsed.data.autonomy);
         await enqueue(tx, (await locked(tx, id))!, start);
         continue;
       }
@@ -646,6 +652,7 @@ export async function launchBatch(
           workflowId
         ]
       );
+      if (parsed.data.autonomy) await event(tx, id, 'autonomy', parsed.data.autonomy);
       await enqueue(tx, (await locked(tx, id))!, start);
     }
     return batch;

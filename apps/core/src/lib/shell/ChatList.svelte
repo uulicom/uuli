@@ -26,7 +26,12 @@
     runBadge,
     type SidebarRun
   } from '#lib/chats/sidebar-runs.ts';
-  import { runForChat, sidebar, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
+  import {
+    resourceChildren,
+    runForChat,
+    sidebar,
+    runsByParent
+  } from '#lib/chats/sidebar-runs.svelte.ts';
   import { terminalActivity, terminalSummary } from '#lib/chats/terminal-activity.svelte.ts';
   import { pulls, resources } from '#lib/chats/pulls.svelte.ts';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
@@ -1051,8 +1056,11 @@
       ? 'Running'
       : undefined}
   {@const status = statuses.get(c.id)}
-  {@const terminals = terminalActivity.counts.get(c.id) ?? 0}
-  {@const count = resources.servers.filter((s) => s.chat === c.id).length}
+  {@const children = resourceChildren(c.id)}
+  {@const terminals = terminalActivity.rows.filter(
+    (t) => t.chat === c.id || children?.has(t.chat)
+  ).length}
+  {@const count = resources.servers.filter((s) => s.chat === c.id || children?.has(s.chat)).length}
   {@const active = chats.thinking[c.id] ? chats.active[c.id] : undefined}
   {@const sel = picked.has(c.id)}
   {@const agents = chatFaces(c, faces)}

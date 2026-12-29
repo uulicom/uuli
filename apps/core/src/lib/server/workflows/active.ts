@@ -38,7 +38,7 @@ export function terminalReport(worker: Worker) {
 
 export const workers = new Map<string, Worker>();
 
-// Only the worker named in a reviewed preview handoff may request a managed start.
+// An explicit preview handoff can use the session's reviewed launch settings.
 export function previewWorker(worker: Worker) {
   return worker.run.stages[worker.run.current_stage_index]?.handoff?.preview === true;
 }

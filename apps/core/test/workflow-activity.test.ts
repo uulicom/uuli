@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { teamFeed, splitUpdate } from '../src/lib/chats/team-feed.ts';
 import {
   actionLabel,
   activityGroups,
@@ -206,4 +207,74 @@ test('the builder card uses only blockers from the current review and the latest
     })?.blockers.length,
     2
   );
+});
+
+test('Team chat shows actual replies, handoffs and applied changes in delivery order', () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 1, 2, 10, minute)).toISOString();
+  const change = {
+    id: 'join',
+    who: 'Uuli',
+    summary: 'Added design review',
+    reason: 'Check contrast',
+    at: at(3)
+  };
+  const step = {
+    agent: 'member',
+    attempt: 1,
+    ms: 0,
+    tokens: 0,
+    status: 'completed',
+    started: at(0)
+  };
+  const feed = teamFeed(
+    {
+      events: [
+        {
+          id: 'update',
+          kind: 'team_update',
+          payload: { from: 'right', message: 'Checking the contrast.' },
+          at: at(4)
+        },
+        {
+          id: 'ask',
+          kind: 'team_message',
+          payload: { from: 'left', to: 'right', text: 'Can you check the labels?' },
+          at: at(1)
+        },
+        {
+          id: 'hidden',
+          kind: 'proposal',
+          payload: { from: 'left', text: 'Internal instructions' },
+          at: at(1)
+        }
+      ],
+      changes: [
+        { ...change, outcome: 'applied' },
+        { ...change, id: 'no', outcome: 'declined' }
+      ]
+    },
+    [
+      { ...step, taskId: 'first', stage: 'left', finished: at(5) },
+      { ...step, taskId: 'other', stage: 'right', finished: at(2) },
+      { ...step, taskId: 'later', stage: 'checks', status: 'queued' }
+    ]
+  );
+  assert.deepEqual(
+    feed.map((item) => item.id),
+    ['event-ask', 'task-other', 'change-join', 'event-update', 'task-first']
+  );
+  assert.equal(feed[0].kind === 'note' && feed[0].to, 'right');
+});
+
+test('The timeline keeps the lead readable and tucks long reports into the full handoff', () => {
+  assert.deepEqual(splitUpdate('The review passed.'), {
+    preview: 'The review passed.',
+    more: false
+  });
+  const details = 'A check passed.\n'.repeat(25);
+  assert.deepEqual(splitUpdate('The review passed.\n\n' + details), {
+    preview: 'The review passed.',
+    more: true
+  });
+  assert.equal(splitUpdate('🌱'.repeat(300)).preview, '🌱'.repeat(260) + '…');
 });

@@ -47,6 +47,7 @@ test('handoff tools seal file passages and record only the gated result', async 
   for (const name of [
     'handoff_work',
     'handoff_status',
+    'workflow_plan',
     'team_message',
     'report_handoff',
     'report_blocker',

@@ -3,9 +3,9 @@
   import AgentFace from './AgentFace.svelte';
   import WorkerIdentity from './WorkerIdentity.svelte';
   import { AI_NAME } from './progress.ts';
-  import { statusLabel, workerFace, type Details, type Ticket } from './workflow-activity.ts';
-  import { pathLayers, stepNumber } from './workflow-paths.ts';
-  import { attemptLink } from './sidebar-runs.ts';
+  import type { Details, Ticket } from './workflow-activity.ts';
+  import { teamRows } from './team-feed.ts';
+  import { pathLayers } from './workflow-paths.ts';
   import type { TeamLibrary } from './team.ts';
 
   let {
@@ -20,69 +20,7 @@
     pending: ReadonlySet<string>;
   } = $props();
   const roster = $derived([...(library?.agents ?? []), ...(library?.removed ?? [])]);
-  const attempts = $derived(
-    details.steps.flatMap((s) => (s.task ? [{ ...s, taskId: s.task }] : []))
-  );
-  const rows = $derived(
-    details.stages.map((stage, i) => {
-      const history = attempts.filter((s) => s.stage === stage.id);
-      const latest = history.filter((s) => s.attempt === history.at(-1)?.attempt);
-      const step =
-        latest.find((s) => s.child && pending.has(s.child)) ??
-        latest.find((s) => s.status !== 'completed') ??
-        latest[0];
-      const spec = step?.spec ?? stage.spec;
-      const agent = workerFace(
-        roster,
-        step?.agent ?? stage.agentId ?? stage.agentIds?.[0],
-        step?.specialist
-      );
-      const current = i === ticket.idx;
-      let state = step?.status ?? ticket.pathStates?.[i];
-      if (step?.child && pending.has(step.child)) state = 'waiting_user';
-      else if (current && ticket.runstate !== 'running') state = ticket.runstate;
-      else if (!state)
-        state = ['completed', 'failed', 'cancelled'].includes(ticket.runstate)
-          ? 'skipped'
-          : 'upcoming';
-      const done = state === 'completed';
-      const stopped = state === 'failed' || state === 'cancelled';
-      const live = state === 'running' || state === 'aligning';
-      const needs = [
-        'waiting_user',
-        'waiting_alignment',
-        'waiting_gate',
-        'needs_user',
-        'interrupted'
-      ].includes(state);
-      const tone = done
-        ? 'text-status-success-label'
-        : needs
-          ? 'text-status-caution-label'
-          : stopped
-            ? 'text-status-danger-label'
-            : live
-              ? 'text-accent-label'
-              : 'text-content-secondary';
-      const count = latest.length || stage.agentIds?.length || 1;
-      return {
-        id: stage.id,
-        dependsOn: stage.dependsOn,
-        title: stage.item?.title ?? stage.name,
-        number: stepNumber(details.stages, i),
-        agent,
-        spec,
-        count,
-        done,
-        live,
-        needs,
-        tone,
-        status:
-          state === 'upcoming' ? 'Upcoming' : state === 'skipped' ? 'Skipped' : statusLabel(state),
-        href: step ? attemptLink(step, attempts) : undefined
-      };
-    })
-  );
+  const rows = $derived(teamRows(details, ticket, pending, roster));
   const groups = $derived(rows[0]?.dependsOn ? pathLayers(rows) : rows.map((row) => [row]));
   const completed = $derived(rows.filter((r) => r.done).length);
 </script>

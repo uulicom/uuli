@@ -4,7 +4,7 @@ import type { AgentDefinition } from '@uuli/contract';
 import { chainStages } from '../../chats/handoff-plan.ts';
 import { markedPrivate, type TitledChat } from '../chat-privacy.ts';
 import { resolvedFolder } from '../folder-defaults.ts';
-import { enqueue, locked } from './engine.ts';
+import { event, enqueue, locked } from './engine.ts';
 import { compile } from './library.ts';
 import type { Reviewed } from './chain-schema.ts';
 
@@ -19,7 +19,8 @@ export async function launchChains(
   signal: AbortSignal,
   chatProject = false,
   permissions?: import('../live/worker-grants.ts').WorkerPermissions,
-  coordinate = false
+  coordinate = false,
+  autonomy?: import('../../chats/autonomy.ts').Autonomy
 ) {
   const { db } = await memory();
   await db.transaction(async (tx) => {
@@ -64,6 +65,7 @@ export async function launchChains(
         "insert into workflow_runs(id,batch_id,folder_id,parent_chat_id,title,status,stages) values($1,$2,$3,$4,$5,'draft',$6)",
         [run, batch, folder ?? null, parent, title, JSON.stringify(steps)]
       );
+      if (autonomy) await event(tx, run, 'autonomy', autonomy);
       await enqueue(tx, (await locked(tx, run))!, 0);
     }
     signal.throwIfAborted();

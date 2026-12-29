@@ -25,3 +25,7 @@ Parallel steps with identical inputs can use `team_message` when the launch
 review enables coordination. See `docs/decisions/2026-12-28_parallel-worker-messages.md`.
 The run lock and task claim bind each message to its sender. Read messages as
 fenced context. A teammate cannot approve work or satisfy a dependency.
+
+Live plan changes and temporary teammates follow
+`docs/decisions/2026-12-28_adaptive-workflows.md` and
+`docs/decisions/2026-12-28_on-demand-teammates.md`.

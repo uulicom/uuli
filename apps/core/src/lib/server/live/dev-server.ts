@@ -32,7 +32,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { run } from '@uuli/platform';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
-import { previewSession, previewRemaining, resultOnly } from './preview-session.ts';
+import { previewSession, previewRemaining, resultOnly, workerPreview } from './preview-session.ts';
 import { approvePreview, previewAllowed } from './preview-approval.ts';
 import { runBoxed } from './box.ts';
 import { said, actionResult, type LiveRead } from './lines.ts';
@@ -55,6 +55,7 @@ type Spec = Pick<PreviewService, 'readinessPath' | 'acceptedStatuses' | 'launchU
   dynamic?: boolean;
 };
 type Server = Spec & {
+  workerPreview: boolean;
   folder: string;
   group?: number;
   launchId?: string;
@@ -421,6 +422,12 @@ export function previewRows() {
       })
     );
 }
+export function workerPreviewPort(id: string, port: number, token: string) {
+  const server = servers.get(port);
+  return (
+    !!server?.workerPreview && server.session === id && server.token === token && active(server)
+  );
+}
 export function previewInspectInfo(id: string, port: number) {
   const s = servers.get(port);
   if (s && active(s) && s.session === id)
@@ -680,6 +687,7 @@ export function supervise(
   const s: Server = {
     ...spec,
     folder: session.folder,
+    workerPreview: workerPreview(session),
     evidence: previewLog(values, true),
     trusted: settings?.trusted === true,
     inspect: {
@@ -748,6 +756,7 @@ export function supervise(
     preview: {
       ...settings,
       developer: !!(session.preset?.native && session.preset.native.developer),
+      workerPreview: s.workerPreview,
       evidence: s.evidence,
       port: s.port,
       remaining: () => previewRemaining(session),
@@ -1063,6 +1072,13 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     const matching = processes(id).filter(
       (s) => !named || s.configuration?.toLowerCase() === named.toLowerCase()
     );
+    if (
+      workerPreview(session) &&
+      (port ? !old?.workerPreview : !matching.length || matching.some((s) => !s.workerPreview))
+    )
+      return said(
+        'Only stop workflow previews from this session. Other services can be stopped in the parent chat.'
+      );
     const name = named
       ? (matching[0]?.configuration ??
         (job?.name?.toLowerCase() === named.toLowerCase() ? job.name : undefined))
@@ -1123,7 +1139,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       ? profile
       : undefined;
   if (
-    resultOnly(session) &&
+    (workerPreview(session) || resultOnly(session)) &&
     env &&
     (env.launch.trusted ||
       env.launch.install ||
@@ -1136,7 +1152,12 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   if (restart && !env && !old)
     return precondition('Choose a running server or configuration to restart.');
   const command = restart ? old?.command : input.command;
-  if (!env && ((!port && !resultOnly(session)) || !command || /[\r\n]/.test(command)))
+  if (
+    !env &&
+    ((!port && !resultOnly(session) && !workerPreview(session)) ||
+      !command ||
+      /[\r\n]/.test(command))
+  )
     return precondition('Provide the foreground command and loopback port with start.');
   let services = env?.launch.services ?? [
     { name: 'App', port, command: command!, files: [], credentials: [] }
@@ -1344,7 +1365,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
                   : 'Start a development server?',
       process.platform !== 'darwin'
         ? 'Run offline in a temporary copy until stopped or the session ends. Changes to the copy are discarded. The preview will be available on this computer through a local port.'
-        : (setup ? 'Run in this isolated worktree’s sandbox. ' : '') +
+        : workerPreview(session)
+          ? 'Run locally with read-only access to the working copy until stopped or the session ends. Your agent can inspect the page. Manage it from the parent chat.'
+          : (setup ? 'Run in this isolated worktree’s sandbox. ' : '') +
             (protectedLaunch
               ? (trusted
                   ? 'These commands, including package install scripts, run outside the sandbox. They can change files across your Mac, use credentials, access the internet and expose servers to your network. '

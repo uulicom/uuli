@@ -59,7 +59,9 @@
           ? 'Choose an editing mode for integration.'
           : pathProblem(stages)
   );
-  const reusable = $derived(!steps.some((s) => agentFor(s.agentId)?.profile));
+  const reusable = $derived(
+    !steps.some((s) => agentFor(s.agentId)?.profile || agentFor(s.agentId)?.specialty)
+  );
   const selected = $derived(steps[current]);
   const field = 'field h-9 px-3 w-full min-w-0 text-content-primary font-normal';
   const caption = 'text-caption text-content-secondary';
@@ -382,7 +384,7 @@
                 />
               </div>
             {/if}
-            {#if !batch.resultsOnly && selected.role === 'review' && current === steps.length - 1 && !p.integrate}
+            {#if !batch.resultsOnly && selected.role === 'review' && !p.forEach && !p.integrate}
               <label class={label}>
                 Revision rounds<input
                   class={field}
