@@ -79,6 +79,7 @@ export interface Task {
     integrationApproval?: string;
     conflicts?: string[];
     seal?: string;
+    continuationSeal?: string;
     starterHash?: string;
     checkout?: string;
     resumeFrom?: string;
@@ -479,7 +480,8 @@ export async function settle(
   task: Task,
   result: HandoffReceipt,
   state: TaskStatus,
-  pairs: unknown = []
+  pairs: unknown = [],
+  continuation?: import('./continuation.ts').Continuation
 ) {
   let paused = false;
   const queued = await db.transaction(async (tx) => {
@@ -519,6 +521,11 @@ export async function settle(
         task.id,
         JSON.stringify({ seal: task.workspace.seal })
       ]);
+    if (paths && continuation && state === 'completed' && !revisions) {
+      const { advanceContinuation } = await import('./continuation.ts');
+      if (await advanceContinuation(tx, run, task, continuation))
+        record('team.paths', { outcome: 'continued' });
+    }
     await event(tx, run.id, state, { attempt: task.stage_attempt }, task.id);
     if (paths) {
       if (state === 'cancelled') {

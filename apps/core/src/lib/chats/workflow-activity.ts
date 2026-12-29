@@ -80,6 +80,13 @@ export type Details = {
   autonomy?: import('./autonomy.ts').Autonomy;
   changes?: import('./autonomy.ts').PlanChange[];
   integration?: {
+    recovery?: {
+      source: string;
+      sourceChat?: string;
+      count: number;
+      tasks: string[];
+      problem?: string;
+    };
     task: string;
     digest: string;
     files: { name: string; why: string | null; before: string | null; text: string }[];

@@ -128,8 +128,27 @@
   const steps = $derived(
     details?.steps.flatMap((s) => (s.task ? [{ ...s, taskId: s.task }] : [])) ?? []
   );
-  const entries = $derived(details ? teamFeed(details, steps) : []);
-  const stages = $derived(details ? teamRows(details, ticket, pending, agents) : []);
+  const recovery = $derived(
+    ticket.runstate === 'interrupted' ? details?.integration?.recovery : undefined
+  );
+  const paused = $derived(new Set(recovery?.tasks));
+  const entries = $derived(
+    details
+      ? teamFeed(
+          details,
+          steps.filter((s) => !paused.has(s.taskId))
+        )
+      : []
+  );
+  const stages = $derived(
+    details
+      ? teamRows(details, ticket, pending, agents).map((row) =>
+          row.step && paused.has(row.step.taskId)
+            ? { ...row, status: 'Paused', needs: false, tone: 'text-content-secondary' }
+            : row
+        )
+      : []
+  );
   const byId = $derived(new Map(stages.map((row) => [row.id, row])));
   const done = $derived(stages.filter((r) => r.done).length);
   const running = $derived(stages.filter((r) => r.live).length);
@@ -265,6 +284,7 @@
     };
   });
   async function jump(id: string) {
+    if (id.startsWith('task-') && paused.has(id.slice(5))) id = 'recovery';
     expanded = false;
     follow = false;
     await tick();
@@ -425,7 +445,15 @@
         <h2 class="font-display text-heading font-semibold">Team chat</h2>
         {#if details}
           {#if running}<span class="text-small text-content-secondary">{running} working</span>{/if}
-          {#if needs?.step}
+          {#if recovery && !follow}
+            <button
+              type="button"
+              class="ms-auto text-small text-content-link hover:underline"
+              onclick={() => jump('recovery')}
+            >
+              View paused steps
+            </button>
+          {:else if needs?.step}
             <button
               type="button"
               class="ms-auto inline-flex items-center gap-1.5 px-2 py-1 rounded-8 bg-status-caution-surface text-status-caution-label text-small font-medium"
@@ -726,11 +754,76 @@
               {/if}
             {/if}
           {:else}
-            <p role="status" class="text-small text-content-secondary">
-              {finished ? 'No updates for this run.' : 'Waiting for the first update…'}
-            </p>
+            {#if !recovery}<p role="status" class="text-small text-content-secondary">
+                {finished ? 'No updates for this run.' : 'Waiting for the first update…'}
+              </p>{/if}
           {/each}
-          {#if label && !finished}
+          {#if recovery && details.integration}
+            {@const blocked = !!recovery.problem || !details.integration.files.length}
+            <section
+              aria-label="Shared starting copy"
+              data-post="recovery"
+              tabindex="-1"
+              class="decision rounded-14 border border-accent-line bg-surface-card p-4 mt-4 grid gap-3 shadow-1"
+            >
+              <div class="flex items-center gap-2.5">
+                <span
+                  class="grid size-8 shrink-0 place-items-center rounded-10 bg-status-caution-surface text-status-caution-label"
+                >
+                  <Icon name="pause" size={16} />
+                </span>
+                <h3 class="font-display text-heading font-semibold">
+                  {recovery.count}
+                  {recovery.count === 1 ? 'step' : 'steps'} paused before starting
+                </h3>
+              </div>
+              <p class="text-body text-content-secondary">
+                {#if blocked}
+                  Uuli couldn’t verify the files from <strong class="text-content-primary">
+                    {recovery.source}
+                  </strong>.
+                  {recovery.problem ||
+                    'Uuli couldn’t verify the starting copy. Check the worker chat before continuing.'}
+                {:else}
+                  {@const count = details.integration.files.length}
+                  {count}
+                  {count === 1 ? 'file' : 'files'} from
+                  <strong class="text-content-primary">{recovery.source}</strong>
+                  changed. Review {count === 1 ? 'it' : 'them'} once to resume {recovery.count === 1
+                    ? 'this step'
+                    : 'all ' + recovery.count + ' steps'} from the same version.
+                {/if}
+              </p>
+              <div class="flex items-center gap-3 flex-wrap">
+                {#if blocked}
+                  <a
+                    class="text-content-link text-small hover:underline"
+                    href={chat(recovery.sourceChat ?? ticket.child)}
+                  >
+                    Open chat
+                  </a>
+                {:else}
+                  <Button disabled={busy} onclick={(e) => open(ticket, e)}>
+                    Review starting files <Icon name="chevron-right" size={15} />
+                  </Button>
+                {/if}
+                <details class="text-small">
+                  <summary class="text-content-secondary cursor-pointer hover:text-content-primary">
+                    Stop run
+                  </summary>
+                  <Button
+                    class="mt-2"
+                    size="sm"
+                    variant="danger"
+                    disabled={busy}
+                    onclick={() => stop(ticket)}
+                  >
+                    Confirm stop
+                  </Button>
+                </details>
+              </div>
+            </section>
+          {:else if label && !finished}
             <section
               class="decision rounded-14 border border-accent-line p-5 mt-6 grid gap-4 shadow-1"
             >

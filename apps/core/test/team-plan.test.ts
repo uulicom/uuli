@@ -140,7 +140,7 @@ test('combines separate hunks, preserves identical edits and surfaces conflictin
   assert.match(combine(null, [left, right]), /UULI-INPUT/);
 });
 test(
-  'one chat plan revises a builder, seeds a second wave from the corrected files and posts once',
+  'one chat plan revises a builder, carries a shared checkout fix into the next wave and posts once',
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const project = join(home, 'Code', 'checkout');
@@ -220,6 +220,9 @@ test(
     });
     const parent = await createChat({ title: 'Team', folder: 'checkout' });
     let designer = '';
+    let fix = '';
+    let seedSeal = '';
+    const fixed = 'Cart corrected\nReceipt done\nAddress validated\n';
     const wave: { folder: string; body: string }[] = [];
     const previewPorts: number[] = [];
     const calls: { name: string; folder: string; body: string; prompt: string }[] = [];
@@ -476,7 +479,38 @@ test(
             active--;
           }
         }
-        if (stage.integrate) writeFileSync(join(folder, 'labels.txt'), original);
+        if (stage.integrate) {
+          writeFileSync(join(folder, 'labels.txt'), original);
+          if (reviews === 1) {
+            // The second wave already points to this integration. Insert a fix
+            // between it and the review, using the same checkout as both.
+            await mem.db.transaction(async (tx) => {
+              const current = (await locked(tx, worker.run.id))!;
+              const change = await amend(tx, current, {
+                op: 'insert',
+                stepId: current.stages[current.current_stage_index + 1].id,
+                role: 'build',
+                name: 'Validate addresses',
+                goal: 'Validate the address line in checkout.txt',
+                agentId: 'builtin-builder'
+              });
+              if ('error' in change) assert.fail(change.error);
+              fix = change.stepId;
+            });
+          }
+        }
+        if (stage.id === fix) {
+          assert.equal(stage.workspace.mode, 'shared_worktree');
+          seedSeal = (
+            await mem.db.query<{ seal: string }>(
+              "select workspace->>'seal' as seal from workflow_tasks where run_id=$1 and stage_id=$2",
+              [worker.run.id, stage.workspace.fromStageId]
+            )
+          ).rows[0].seal;
+          assert.ok(seedSeal);
+          const saved = await toolThrough(run, 'write_file', { path: 'checkout.txt', text: fixed });
+          assert.match(saved, /Applied in the work session/);
+        }
         if (stage.role === 'review') {
           assert.match(calls.at(-1)!.prompt, /dev_server stop/);
           assert.match(
@@ -580,15 +614,99 @@ test(
     for (let i = 0; i < 900 && !queueIdle(); i++) await wait(50);
     const { integrationReview } = await import('#lib/server/workflows/integration.ts');
     const { resume } = await import('#lib/server/workflows/runtime.ts');
+    const { GET } = await import('../src/routes/api/agents/+server.ts');
+    async function details(task: string) {
+      const response = await GET({
+        url: new URL('http://localhost/api/agents?details=' + task)
+      } as Parameters<typeof GET>[0]);
+      return response.json();
+    }
+    async function recoverLegacySeed(version: number) {
+      const siblings = async (status: string) =>
+        new Set(
+          (
+            await mem.db.query<{ id: string }>(
+              'select id from workflow_tasks where run_id=$1 and status=$2',
+              [paused.id, status]
+            )
+          ).rows.map((r) => r.id)
+        );
+      const tasks = await siblings('interrupted');
+      assert.equal(tasks.size, 2);
+      const seed = (
+        await mem.db.query<{ seal: string; continuation: string }>(
+          `select workspace->>'seal' as seal, workspace->>'continuationSeal' as continuation
+          from workflow_tasks where run_id=$1 and workspace->>'checkout'=$2
+          and workspace->>'integrated'='true'`,
+          [paused.id, calls[7].folder]
+        )
+      ).rows;
+      assert.equal(seed.length, 1);
+      assert.equal(seed[0].seal, seedSeal);
+      assert.ok(seed[0].continuation);
+      assert.notEqual(seed[0].continuation, seedSeal);
+      const automatic = await integrationReview(paused.id, version);
+      assert.ok(automatic);
+      assert.deepEqual(
+        automatic.files.map((f) => f.name),
+        ['tools/package.json']
+      );
+
+      // Older runs kept the original seal but never recorded the shared edit.
+      await mem.db.query(
+        "update workflow_tasks set workspace=workspace-'continuationSeal' where run_id=$1 and workspace->>'checkout'=$2",
+        [paused.id, calls[7].folder]
+      );
+      const review = await integrationReview(paused.id, version);
+      assert.ok(review?.recovery);
+      assert.equal(review.recovery.source, calls[7].name);
+      assert.equal(review.recovery.count, 2);
+      assert.deepEqual(new Set(review.recovery.tasks), tasks);
+      assert.ok(tasks.has(review.task));
+      assert.deepEqual(
+        review.files.map((f) => f.name),
+        ['checkout.txt']
+      );
+      assert.equal(review.files[0].before, calls[7].body);
+      assert.equal(review.files[0].text, fixed);
+      const displayed = (await details(review.task)).integration;
+      assert.equal(displayed.digest, review.digest);
+      assert.deepEqual(displayed.recovery, review.recovery);
+      const approve = (digest: string) =>
+        resume(paused.id, version, '', undefined, undefined, { task: review.task, digest });
+      assert.equal(await resume(paused.id, version, ''), false);
+      assert.equal(await approve('incorrect'), false);
+      assert.equal(await approve(automatic.digest), false);
+      // Unrelated local changes must never appear as part of the worker's fix.
+      const other = join(calls[7].folder, 'labels.txt');
+      writeFileSync(other, 'An unrecorded change\n');
+      assert.equal(await approve(review.digest), false);
+      const refused = await integrationReview(paused.id, version);
+      assert.ok(refused?.recovery?.problem);
+      assert.deepEqual(refused.files, []);
+      assert.deepEqual(await siblings('interrupted'), tasks);
+      writeFileSync(other, Buffer.from([0, 1, 2]));
+      const unsupported = await integrationReview(paused.id, version);
+      assert.ok(unsupported?.recovery?.problem);
+      assert.deepEqual(unsupported.files, []);
+      assert.equal(await resume(paused.id, version, ''), false);
+      writeFileSync(other, original);
+      assert.equal(await approve(review.digest), true);
+      assert.deepEqual(await siblings('queued'), tasks);
+      assert.equal(await approve(review.digest), false);
+      await drain();
+      for (let i = 0; i < 900 && !queueIdle(); i++) await wait(50);
+    }
     // Each new checkout reviews the nested manifest. The approved root
     // starter and ordinary text files proceed without another prompt.
-    for (const [expectedCalls, later] of [
+    for (const [expectedCalls, later, legacy] of [
       [4, 0],
       [7, 0],
-      [9, 1],
-      [9, 2],
-      [9, 3]
-    ]) {
+      [10, 1, true],
+      [10, 1],
+      [10, 2],
+      [10, 3]
+    ] as const) {
       const stopped = (
         await mem.db.query<{ version: number; status: string }>(
           'select version,status from workflow_runs where id=$1',
@@ -598,6 +716,10 @@ test(
       assert.equal(stopped.status, 'interrupted');
       assert.equal(calls.length, expectedCalls);
       assert.equal(wave.length, later);
+      if (legacy) {
+        await recoverLegacySeed(stopped.version);
+        continue;
+      }
       const review = await integrationReview(paused.id, stopped.version);
       assert.ok(review);
       assert.deepEqual(
@@ -608,11 +730,7 @@ test(
       assert.match(review.files[0].text, /node --test/);
       const action = (digest: string) =>
         resume(paused.id, stopped.version, '', undefined, undefined, { task: review.task, digest });
-      const { GET } = await import('../src/routes/api/agents/+server.ts');
-      const response = await GET({
-        url: new URL('http://localhost/api/agents?details=' + review.task)
-      } as Parameters<typeof GET>[0]);
-      const displayed = await response.json();
+      const displayed = await details(review.task);
       assert.equal(
         displayed.events.filter((e: { kind: string }) => e.kind === 'team_message').length,
         3
@@ -640,7 +758,7 @@ test(
     const rows = (
       await mem.db.query("select stage_id,status,receipt->>'summary' as result from workflow_tasks")
     ).rows;
-    assert.equal(calls.length, 9, JSON.stringify(rows));
+    assert.equal(calls.length, 10, JSON.stringify(rows));
     assert.equal(peak, 2);
     assert.equal(reviews, 2);
     assert.equal(new Set(calls.slice(1, 4).map((c) => c.folder)).size, 3);
@@ -662,6 +780,9 @@ test(
     assert.equal(calls[6].folder, calls.find((c) => c.name.includes('Cart'))!.folder);
     assert.equal(calls[7].body, 'Cart corrected\nReceipt done\nAddress done\n');
     assert.equal(calls[7].folder, calls[8].folder);
+    assert.equal(calls[8].folder, calls[9].folder);
+    assert.equal(calls[8].body, calls[7].body);
+    assert.equal(calls[9].body, fixed);
     assert.notEqual(calls[7].folder, calls[4].folder);
     assert.equal(wave.length, 5, JSON.stringify(rows));
     assert.equal(previewPorts.length, 2);
@@ -670,17 +791,17 @@ test(
     assert.equal(wave[0].folder, calls[7].folder);
     assert.equal(new Set(wave.slice(0, 4).map((c) => c.folder)).size, 4);
     assert.equal(wave[3].folder, wave[4].folder);
-    for (const c of wave.slice(0, 3)) assert.equal(c.body, calls[7].body);
+    for (const c of wave.slice(0, 3)) assert.equal(c.body, fixed);
     for (const c of wave.slice(3)) {
-      assert.equal(c.body, 'Cart themed corrected\nReceipt themed done\nAddress done\n');
+      assert.equal(c.body, 'Cart themed corrected\nReceipt themed done\nAddress validated\n');
       assert.equal(
         readFileSync(join(c.folder, 'labels.txt'), 'utf8'),
         'Cart styled\nReceipt styled\nAddress\n'
       );
     }
-    assert.equal(readFileSync(file(calls[7].folder), 'utf8'), calls[7].body);
+    assert.equal(readFileSync(file(calls[7].folder), 'utf8'), fixed);
     assert.equal(readFileSync(join(calls[7].folder, 'labels.txt'), 'utf8'), original);
-    assert.match(calls[8].prompt, /Require all three labels/);
+    assert.match(calls[9].prompt, /Require all three labels/);
     assert.equal(git('status', '--porcelain').toString(), '');
     const template = (
       await mem.db.query<{ payload: import('@uuli/contract').StageDefinition[] }>(

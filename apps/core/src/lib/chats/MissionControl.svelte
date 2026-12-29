@@ -814,7 +814,11 @@
       locked={busy}
       onclose={closed}
       title={panel === 'save' ? 'Save as workflow' : selected.title}
-      eyebrow={panel === 'save' ? selected.title : selected.stage + ' · ' + statusLabel(s)}
+      eyebrow={panel === 'save'
+        ? selected.title
+        : details?.integration?.recovery
+          ? 'Shared starting copy · Paused'
+          : selected.stage + ' · ' + statusLabel(s)}
     >
       {#snippet navigation()}
         {#if !staleReview && panel !== 'save'}
@@ -920,6 +924,8 @@
             </li>
           {/each}
         </ul>
+      {:else if s === 'interrupted' && details.integration?.recovery}
+        <IntegrationReview review={details.integration} bind:approved={approvedFiles} />
       {:else}
         {@const review = latestReview(selected, details)}
         <div class="overview grid grid-cols-1 gap-4 min-w-0">
@@ -1187,6 +1193,19 @@
                   disabled={busy || staleReview}
                   refresh={() => void drawer?.close()}
                 />
+              {:else if s === 'interrupted' && details.integration?.recovery}
+                {@const recovery = details.integration.recovery}
+                <Button
+                  {busy}
+                  disabled={!approvedFiles ||
+                    !!issue ||
+                    !!recovery.problem ||
+                    !details.integration.files.length}
+                  onclick={() => decide('resume')}
+                >
+                  Resume {recovery.count}
+                  {recovery.count === 1 ? 'step' : 'steps'}
+                </Button>
               {:else if ['interrupted', 'paused_quota'].includes(s)}
                 <Button
                   {busy}
@@ -1201,7 +1220,10 @@
                 </Button>
               {/if}
 
-              <a class="text-content-link text-small self-center" href={'/chats/' + selected.child}>
+              <a
+                class="text-content-link text-small self-center"
+                href={'/chats/' + (details?.integration?.recovery?.sourceChat ?? selected.child)}
+              >
                 Open chat
               </a>
             {/if}
