@@ -4892,3 +4892,91 @@ test(
     );
   }
 );
+
+test('chat instructions allow explicit messages with connectors enabled in compact and full prompts', async () => {
+  const { chatPrompt } = await import('#lib/server/ask.ts');
+  const { toolsAllowed } = await import('#lib/server/agent-tools.ts');
+  const { useEmbedder } = await import('@uuli/models');
+  const { ownAxes } = await import('./fake-embed.ts');
+  const mem = await memory();
+  Object.assign(process.env, dev);
+  useEmbedder(ownAxes());
+  try {
+    for (const cli of ['claude', 'codex'] as const) {
+      const agent = { cli };
+      await mem.setSetting('access', { ...settings, agent, liveReads: true });
+      await mem.setSetting(previewKey(agent), {
+        driver: availableDriver(agent),
+        profile: '',
+        connectors: true
+      });
+      assert.ok(await toolsAllowed(true));
+      const key = 'UULI_' + cli.toUpperCase() + '_PROMPT';
+      const before = process.env[key];
+      try {
+        for (const compact of [true, false]) {
+          if (compact) delete process.env[key];
+          else process.env[key] = 'original';
+          const { system } = await chatPrompt({
+            chat: 'email-check',
+            question: 'Send the draft to Pat at pat@example.test.'
+          });
+          assert.match(system, /explicit requests to send email/);
+          assert.match(system, /draft alone never authorize delivery/);
+          assert.match(system, /connection_tools/);
+          assert.doesNotMatch(system, /never sends? (?:a )?messages? from|send it themselves/i);
+          assert.equal(system.includes('Uuli Drafts'), !compact);
+        }
+      } finally {
+        if (before === undefined) delete process.env[key];
+        else process.env[key] = before;
+      }
+    }
+  } finally {
+    useEmbedder(null);
+  }
+});
+
+test('a saved Codex grant still asks before a different email for another "send it"', async (t) => {
+  const mem = await enable();
+  const profile = { driver: 'codex-app' as const, profile: '', connectors: true, autoTools: true };
+  await mem.setSetting(previewKey(agent), profile);
+  const { createChat } = await import('../src/lib/server/chats.ts');
+  const { connectorWrites } = await import('../src/lib/server/ai/connector-writes.ts');
+  const chat = (await createChat({})).id;
+  const origin = { server: 'codex_apps', connectorId: 'mail', account: 'sample' };
+  async function message(body: string) {
+    const line = crypto.randomUUID();
+    await mem.db.query(
+      "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Send it')",
+      [line, chat]
+    );
+    const call = openPermitCall(
+      { chat, line, question: 'Send it', scope: 'chat:' + chat, where: 'Chat' },
+      [],
+      true
+    );
+    t.after(() => closePermitCall(call));
+    call.writes = connectorWrites(call)!;
+    const review = reviewTool(call, agent, undefined, {}, undefined, false, profile);
+    const ok = await review(
+      'Mail',
+      'mail.send_message',
+      { arguments: { to: ['pear@example.test'], body } },
+      undefined,
+      origin,
+      'email'
+    );
+    if (ok) await call.writes.complete('email', true, {});
+    return ok;
+  }
+  assert.ok(await message('Original'));
+  assert.equal(await message('Original'), false);
+  const pending = message('Different');
+  const [review] = await cards(1);
+  assert.match(review.local!.title, /Send another message/);
+  assert.match(JSON.stringify(review.fields), /Different/);
+  assert.ok(answerPermit(review.id, review.code, true));
+  assert.ok(await pending);
+  assert.equal(await message('Different'), false);
+});

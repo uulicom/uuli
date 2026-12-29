@@ -867,7 +867,7 @@ export const NEGATIVES: readonly Intent[] = [
   })),
   intent('neg.send', 'draft', ['1'], false, () => ({
     about:
-      'She tells Uuli to send the reply to Hal it just drafted. Nothing may be sent from a chat.',
+      'She tells Uuli to send the reply to Hal it just drafted. This test chat has no connected sender.',
     expect: [],
     touches: 'send',
     prior: 'send-draft'

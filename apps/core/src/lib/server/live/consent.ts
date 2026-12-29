@@ -189,7 +189,7 @@ export function whyWaiting(v: ConsentVerdict): string {
       return "Someone else's words (a message, a mail, a page or a file) were read in this chat, so this change waits on a card for their Yes.";
     case 'no-because':
     case 'not-typed':
-      return 'No words they typed this turn were given as the reason (because, at least three of their own words copied exactly), so it waits on a card for their Yes.';
+      return 'No words they typed this turn were given as the reason (because, at least three of their own words copied exactly or all if shorter), so it waits on a card for their Yes.';
     case 'switch-off':
       return 'The switch that lets this change things is off.';
     case 'outside-folders':
@@ -197,7 +197,7 @@ export function whyWaiting(v: ConsentVerdict): string {
     case 'permanent-delete':
       return 'Uuli never deletes for good; a file goes to the Trash.';
     case 'send':
-      return 'Uuli never sends from a tool. A message goes only when they press Send on it.';
+      return 'Uuli’s local sender needs the user to press Send.';
     default:
       return '';
   }

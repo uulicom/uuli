@@ -12,6 +12,7 @@ import { record } from '../diagnostics.ts';
 import { sessionOf, sessionAllowsTools } from '../live/session.ts';
 import {
   askChatSetup,
+  askLocal,
   decide,
   NOT_ALLOWED,
   type ConnectionPermission,
@@ -510,7 +511,19 @@ export function reviewTool(
         endpoint === 'https://mcp.linear.app/mcp',
         lookup,
         endpoint === 'https://mcp.slack.com/mcp',
-        origin?.server === 'codex_apps'
+        origin?.server === 'codex_apps',
+        async () =>
+          (await active()) &&
+          !!(await askLocal(
+            call,
+            {
+              title: 'Send another message?',
+              detail:
+                'This request already sent a message. Review the different message below before sending again.'
+            },
+            { Service: service, Tool: tool, Arguments: JSON.stringify(args, null, 2) },
+            cancelled ?? new AbortController().signal
+          ))
       ))
     ) {
       onBlock?.(

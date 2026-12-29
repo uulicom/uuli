@@ -20,6 +20,13 @@ import {
 import { checkedFetch } from '../ai/connection-request.ts';
 import { oauth, SignIn, cancelAuth, pendingLink } from './oauth.ts';
 import { credentialStoreError, sensitiveEnv, type Account } from '../../connections.ts';
+import {
+  googleCall,
+  googleMeta,
+  googleVersion,
+  googleWorkspace,
+  type GoogleAnswer
+} from './google-workspace.ts';
 import { connectionLifetime } from './lifetime.ts';
 
 const clients = new Map<string, { client: Client; timer?: NodeJS.Timeout }>();
@@ -121,6 +128,12 @@ async function connect(
   const authProvider =
     c.auth === 'oauth' ? await oauth(a.id, c.url, data, sync, callback, serviceFetch) : undefined;
   const opts = { requestInit: { headers }, authProvider, fetch: serviceFetch };
+  if (googleWorkspace(url)) {
+    // An empty session skips the SDK's stateful initialize without sending a session header.
+    const transport = new StreamableHTTPClientTransport(url, { ...opts, sessionId: '' });
+    transport.setProtocolVersion(googleVersion);
+    return start(transport);
+  }
   try {
     return await start(new StreamableHTTPClientTransport(url, opts));
   } catch (error) {
@@ -172,6 +185,7 @@ type Call = {
   signal: AbortSignal;
   version: string;
   allowed: () => Promise<boolean>;
+  answer?: GoogleAnswer;
 };
 export class ToolFailure extends Error {}
 export async function run(id: string, call?: Call, callback?: { code: string; verifier: string }) {
@@ -184,6 +198,8 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
       (call && (a.status !== 'connected' || JSON.stringify(a.updated_at) !== call.version))
     )
       throw Error();
+    const google = 'url' in a.config && googleWorkspace(new URL(a.config.url));
+    if (call?.answer && !google) throw new Denied();
     const db = (await memory()).db;
     const start = Date.now();
     let ok = false;
@@ -196,7 +212,9 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
         {
           gate,
           to: 'web:' + ('url' in a.config ? new URL(a.config.url).hostname : 'local-mcp'),
-          bytes: Buffer.byteLength(JSON.stringify(call?.arguments ?? {})),
+          bytes:
+            Buffer.byteLength(JSON.stringify(call?.arguments ?? {})) +
+            (call?.answer ? Buffer.byteLength(JSON.stringify(call.answer)) : 0),
           pieces: 1,
           tools: false,
           model: null,
@@ -212,11 +230,21 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
             call.signal.throwIfAborted();
             if (!(await call.allowed())) throw new Denied();
             call.signal.throwIfAborted();
-            const result = await client.callTool(
-              { name: call.name, arguments: call.arguments },
-              undefined,
-              { signal: call.signal, timeout: 45000 }
-            );
+            const workspace = google ? await googleCall(client, call) : undefined;
+            if (workspace?.confirmation)
+              return {
+                ok: true,
+                tokens: null,
+                value: null,
+                confirmation: scrub(workspace.confirmation, data, a.config),
+                requestState: workspace.requestState
+              };
+            const result = workspace
+              ? workspace.result
+              : await client.callTool({ name: call.name, arguments: call.arguments }, undefined, {
+                  signal: call.signal,
+                  timeout: 45000
+                });
             return {
               ok: !result.isError,
               tokens: null,
@@ -232,7 +260,7 @@ export async function run(id: string, call?: Call, callback?: { code: string; ve
           const tools = [];
           let cursor: string | undefined;
           do {
-            const page = await client.listTools({ cursor });
+            const page = await client.listTools({ cursor, ...(google && { _meta: googleMeta }) });
             tools.push(...page.tools);
             cursor = page.nextCursor;
             if (tools.length > 1000 || (cursor && !page.tools.length)) throw Error();

@@ -224,7 +224,8 @@ export function connectorWrites(call: PermitCall) {
     operation: string,
     mutable: boolean,
     create: boolean,
-    samePayload: (receipt: Receipt) => boolean
+    samePayload: (receipt: Receipt) => boolean,
+    reviewedSend = false
   ): Promise<Prior | undefined> {
     const db = (await memory()).db;
     return db.transaction(async (tx) => {
@@ -235,19 +236,24 @@ export function connectorWrites(call: PermitCall) {
         where m.chat_id=$1 and m.role='you' and w.value->>'action'=$2`,
         [chat, entry.action]
       );
-      const hit =
-        rows.find(
-          ({ receipt: r }) =>
-            samePayload(r) && (!r.confirmed || r.prompt === entry.prompt || !mutable)
-        ) ??
-        rows.find(
+      const exact = rows.find(
+        ({ receipt: r }) =>
+          samePayload(r) && (!r.confirmed || r.prompt === entry.prompt || !mutable)
+      );
+      if (exact) return exact;
+      if (!create) {
+        const matches = rows.filter(
           ({ receipt: r, source }) =>
-            !create &&
             r.target === entry.target &&
             (r.prompt === entry.prompt || source === line) &&
             (r.attempt !== entry.attempt || !r.confirmed)
         );
-      if (hit) return hit;
+        const blocked = matches.find(
+          ({ receipt, source }) => !receipt.confirmed || source === line
+        );
+        if (blocked) return blocked;
+        if (!reviewedSend && matches.length) return matches[0];
+      }
       const saved = await tx.query(
         `update chat_messages set trail=jsonb_set(
         coalesce(trail,'{"steps":[],"summary":"","ms":0}'::jsonb),'{connectorWrites}',
@@ -266,7 +272,8 @@ export function connectorWrites(call: PermitCall) {
     linear: boolean,
     lookup?: Lookup,
     slack = false,
-    hosted = false
+    hosted = false,
+    reviewSend?: () => Promise<boolean>
   ) {
     if (slack && slackRead.test(tool)) return true;
     // Codex apps may qualify a tool with a namespace. Classify the operation
@@ -303,8 +310,12 @@ export function connectorWrites(call: PermitCall) {
     try {
       // A later edit can restore a previous value. A recipient or container ID
       // alone must not make a send or create operation safe to replay.
+      const send =
+        /^(?:[a-z0-9_-]+\.)?(?:gmail_|mail_|email_)?(?:send_(?:message|email|mail|draft)|reply|reply_to_(?:message|email)|forward_(?:message|email))$/i.test(
+          tool
+        );
       const mutable =
-        !!args.id ||
+        (!send && !!args.id) ||
         /^(?:set|edit|update)_/.test(tool) ||
         (hasId &&
           /^(?:[a-z0-9_-]+\.)?(?:batch_)?(?:update|edit|set|patch|rsvp)(?:_|$)/i.test(tool));
@@ -316,7 +327,19 @@ export function connectorWrites(call: PermitCall) {
         !!verb &&
         (verb !== 'manage' || /^(?:create|add|insert)$/i.test(string(args.action))) &&
         !hasRecordId(args);
-      const prior = await claim(entry, operation, mutable, create, samePayload);
+      let prior = await claim(entry, operation, mutable, create, samePayload);
+      // A new "send it" can refer to a different email for the same person. Ask outside
+      // the lock, then check again for exact copies, uncertain writes and same-line retries.
+      if (
+        send &&
+        reviewSend &&
+        prior?.receipt.confirmed &&
+        prior.source !== line &&
+        !samePayload(prior.receipt)
+      ) {
+        if (!(await reviewSend())) return notice('I did not send another message.');
+        prior = await claim(entry, operation, mutable, create, samePayload, true);
+      }
       if (prior) {
         const receipt = prior.receipt;
         if (receipt.confirmed) {
