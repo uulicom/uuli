@@ -398,9 +398,11 @@ try {
   const manage = page.getByRole('link', { name: /Reviewer.*Check the page.*Manage/ });
   assert.equal(await manage.getAttribute('href'), '/chats/other?runningTerminals=1');
   await page.keyboard.press('Escape');
-  const services = page.getByRole('button', { name: '1 service, 1 ready' });
+  const services = page.getByRole('button', { name: 'Previews · 1 ready' });
   await services.click();
   await page.getByRole('link', { name: 'Reviewer · Check the page' }).waitFor();
+  await page.getByRole('button', { name: 'Open Check the page on port 5100' }).waitFor();
+  await page.getByRole('button', { name: 'Details for Check the page on port 5100' }).click();
   await page.getByRole('button', { name: 'Stop server on port 5100' }).click();
   await services.waitFor({ state: 'detached' });
   assert.deepEqual(actions, [{ session: 'review', port: 5100, token: 'site0', stopPreview: true }]);
@@ -478,24 +480,28 @@ try {
     }, mixed);
   await display();
   const trigger = page.getByRole('button', {
-    name: '3 services, 1 ready, 2 servers need attention, 2 stopped servers'
+    name: 'Previews · 1 ready, 2 not ready, 1 issue, 1 available to restart, 2 stopped'
   });
   await trigger.waitFor();
-  assert.equal(await trigger.innerText(), '3');
+  assert.equal(await trigger.innerText(), 'Previews');
   assert.equal(await page.locator('[data-development-row]').count(), 0);
   assert.equal(await page.getByText('Earlier preview').count(), 0);
   await trigger.click();
-  const previews = page.getByRole('dialog', { name: /3 services/ });
-  await previews.getByText('Preview servers').waitFor();
-  assert.equal(
-    await previews.getByRole('link', { name: 'Open Folder Settings' }).getAttribute('href'),
-    '/folders/garden%20beds?tab=development'
-  );
+  const previews = page.getByRole('dialog', { name: /Previews ·/ });
+  await previews.getByText('Local previews').waitFor();
+  const open = previews.getByRole('button', { name: 'Open Garden · Website on port 5100' });
+  await open.waitFor();
+  assert.equal(await previews.getByText('Dashboard', { exact: true }).isVisible(), false);
+  assert.equal(await previews.getByText('127.0.0.1:5100').count(), 0);
+  const visible = await previews.innerText();
+  assert(visible.indexOf('Garden') < visible.indexOf('Reports'));
+  assert.equal(await previews.getByText('Starting…', { exact: true }).count(), 2);
+  assert.match(visible, /Port 4300 is already in use/);
   assert.equal(await previews.getByRole('button', { name: 'Stop all servers' }).count(), 0);
   assert.equal(await previews.getByText('Hidden task').count(), 0);
   assert.equal(await previews.getByText('Earlier preview').isVisible(), false);
   const ownerLinks = previews.getByRole('link', { name: 'Reviewer · Check the page' });
-  assert.equal(await ownerLinks.count(), 4);
+  assert.equal(await ownerLinks.count(), 3);
   for (const link of await ownerLinks.all())
     assert.equal(await link.getAttribute('href'), '/chats/other');
   for (const theme of ['dark', 'light']) {
@@ -509,7 +515,24 @@ try {
         animations: 'disabled'
       });
   }
-  await previews.getByText('Stopped · 2').click();
+  await open.click();
+  assert.deepEqual(actions.at(-1), {
+    session: 'review',
+    port: 5100,
+    token: 'web',
+    openPreview: true
+  });
+  const details = previews.getByRole('button', {
+    name: 'Details for Garden · Website on port 5100'
+  });
+  await details.click();
+  await previews.getByText('127.0.0.1:5100').waitFor();
+  await details.click();
+  await previews.getByText('Stopped previews (3)').click();
+  assert.equal(
+    await previews.getByRole('link', { name: 'Open Folder Settings' }).getAttribute('href'),
+    '/folders/garden%20beds?tab=development'
+  );
   const list = await previews.innerText();
   assert(
     list.includes('Recent preview') &&
@@ -527,7 +550,7 @@ try {
       animations: 'disabled'
     });
   await page.getByRole('button', { name: 'Dismiss startup error for Reports' }).click();
-  await page.getByRole('button', { name: /1 server needs attention/ }).waitFor();
+  await page.getByRole('button', { name: /2 not ready, 1 available to restart/ }).waitFor();
   assert.deepEqual(actions.at(-1), {
     session: 'review',
     previewOutput: 'failed',
@@ -535,11 +558,12 @@ try {
   });
   await page.getByRole('button', { name: 'Dismiss notice for Dashboard' }).click();
   await page
-    .getByRole('button', { name: '3 services, 1 ready, 2 stopped servers', exact: true })
+    .getByRole('button', { name: 'Previews · 1 ready, 2 not ready, 2 stopped', exact: true })
     .waitFor();
   assert.deepEqual(actions.at(-1), { session: 'review', previewNotice: 'restore', dismiss: true });
+  await previews.getByRole('button', { name: 'Details for Catalog on port 4400' }).click();
   await page.getByTitle('Stop Catalog').click();
-  await page.getByRole('button', { name: /2 services, 1 ready/ }).waitFor();
+  await page.getByRole('button', { name: /Previews · 1 ready, 1 not ready/ }).waitFor();
   assert.deepEqual(actions.at(-1), {
     session: 'review',
     previewOutput: 'starting',
@@ -547,23 +571,28 @@ try {
   });
   mixed.servers = [];
   await display();
-  const past = page.getByRole('dialog', { name: '2 stopped servers' });
+  const past = page.getByRole('dialog', { name: 'Previews · 2 stopped' });
   await past.getByText('Recent preview').waitFor();
-  assert.equal(await page.getByRole('button', { name: '2 stopped servers' }).innerText(), '');
+  assert.equal(
+    await page.getByRole('button', { name: 'Previews · 2 stopped' }).innerText(),
+    'Previews'
+  );
   if (process.env.TERMINAL_SCREENS)
     await past.screenshot({
       path: process.env.TERMINAL_SCREENS + '/preview-history.png',
       animations: 'disabled'
     });
+  await past.getByRole('button', { name: /Details for Recent preview/ }).click();
   await past.getByTitle('Dismiss Recent preview').click();
-  await page.getByRole('button', { name: '1 stopped server' }).waitFor();
+  await page.getByRole('button', { name: 'Previews · 1 stopped' }).waitFor();
   assert.deepEqual(actions.at(-1), {
     session: 'review',
     previewOutput: 'recent',
     action: 'dismiss'
   });
+  await page.getByRole('button', { name: /Details for Earlier preview/ }).click();
   await page.getByTitle('Dismiss Earlier preview').click();
-  await page.getByRole('button', { name: '1 stopped server' }).waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Previews · 1 stopped' }).waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1040, height: 780 });
   await page.evaluate(() => (window as unknown as Fixture).unwatch());
   await checkStarts(page);

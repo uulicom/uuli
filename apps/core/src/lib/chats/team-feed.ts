@@ -101,7 +101,7 @@ export function teamMentions(rows: Mention[]) {
       title: row.number + ' · ' + row.title
     };
   }
-  return (text: string, to?: Mention) => {
+  return (text: string, to?: Mention, address = true) => {
     const parts: { text: string; href?: string; title?: string }[] = [];
     let start = 0;
     for (const match of text.matchAll(/(?<![\p{L}\p{N}_@])@/gu)) {
@@ -128,7 +128,7 @@ export function teamMentions(rows: Mention[]) {
       start = end + (step?.[0].length ?? 0);
     }
     if (start < text.length) parts.push({ text: text.slice(start) });
-    if (to && parts[0]?.title !== link(to).title) parts.unshift(link(to), { text: ' ' });
+    if (address && to && parts[0]?.title !== link(to).title) parts.unshift(link(to), { text: ' ' });
     return parts;
   };
 }

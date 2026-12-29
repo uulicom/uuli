@@ -80,9 +80,13 @@
   // Activity is ordered by launch, oldest first.
   const history = $derived(tasks.filter(stopped).reverse());
   const active = $derived(servers.length + starting.length);
-  const ready = $derived(servers.filter((s) => s.ready).length);
-  const attention = $derived(failures.length + notices.length);
-  const hasPreviews = $derived(!!(active || attention || history.length));
+  const ready = $derived(servers.filter((s) => s.ready));
+  const pending = $derived(servers.filter((s) => !s.ready));
+  const restores = $derived(notices.filter((n) => n.reason === 'restore'));
+  const issues = $derived(notices.filter((n) => n.reason !== 'restore'));
+  let detail = $state('');
+  const attention = $derived(failures.length + issues.length);
+  const hasPreviews = $derived(!!(active || attention || restores.length || history.length));
   const historyOnly = $derived(!active && !attention);
   const uid = $props.id();
   let viewer = $state<HTMLDialogElement>();
@@ -131,23 +135,36 @@
     }
   });
   let expanded = $state(false);
+  let historyOpen = $state(false);
   $effect(() => {
     if (!hasPreviews) expanded = false;
+    if (!expanded) {
+      detail = '';
+      historyOpen = false;
+    } else if (historyOnly) historyOpen = true;
   });
   let busy = $state('');
   const button =
     'inline-flex items-center gap-1.5 rounded-8 h-7 px-2 bg-surface-card hover:bg-surface-inset whitespace-nowrap';
   const summary = $derived(
-    [
-      active && active + (active === 1 ? ' service' : ' services') + ', ' + ready + ' ready',
-      attention &&
-        attention + (attention === 1 ? ' server needs attention' : ' servers need attention'),
-      history.length &&
-        history.length + (history.length === 1 ? ' stopped server' : ' stopped servers')
-    ]
-      .filter(Boolean)
-      .join(', ')
+    'Previews · ' +
+      [
+        ready.length && ready.length + ' ready',
+        active > ready.length && active - ready.length + ' not ready',
+        attention && attention + (attention === 1 ? ' issue' : ' issues'),
+        restores.length && restores.length + ' available to restart',
+        history.length && history.length + ' stopped'
+      ]
+        .filter(Boolean)
+        .join(', ')
   );
+  // An unnamed agent preview takes its title from the assignment, with the owner below.
+  function identity(row: PreviewActivity) {
+    const owner = owners?.get(row.chat);
+    const parts = owner?.split(' · ') ?? [];
+    const title = serviceLabel(row) || (parts.length > 1 && parts.pop()) || 'Local app';
+    return { title, by: parts.join(' · ') || owner };
+  }
   function stateFor(link: LinkedPull) {
     const job = pulls.rows[chat];
     return job?.repo === link.repo && job.number === link.number && job.sha === link.sha
@@ -214,48 +231,143 @@
     {/if}
   </dialog>
 {/if}
-{#snippet owner(id: string)}
+{#snippet owner(id: string, label = owners?.get(id))}
   {#if owners?.has(id)}
     <a
-      class="block truncate text-caption text-accent-label hover:underline"
+      class="block truncate text-caption text-content-secondary hover:text-accent-label hover:underline"
       href={'/chats/' + encodeURIComponent(id)}
       title={owners.get(id)}
+      aria-label={owners.get(id)}
     >
-      {owners.get(id)}
+      {label}
     </a>
   {/if}
 {/snippet}
-{#snippet activityRow(task: PreviewActivity)}
-  {@const label = serviceLabel(task) || 'Development server'}
-  <div class="flex items-center gap-2 px-2 py-2 rounded-8 hover:bg-surface-card-hover">
-    {#if task.exit}
-      <Icon name="clock" size={15} class="shrink-0 text-content-muted" />
-    {:else}
+{#snippet previewRow(row: Preview | PreviewActivity)}
+  {@const server = 'ready' in row ? row : undefined}
+  {@const { title, by } = identity(row)}
+  {@const shown = detail === row.token}
+  {@const ended = 'exit' in row && !!row.exit}
+  {@const trusted =
+    server?.trusted &&
+    (platform.os === 'linux' ? 'Your account' : platform.words.computer + ' user')}
+  <div class="rounded-10 {shown ? 'bg-surface-inset' : 'hover:bg-surface-card-hover'}">
+    <div class="flex items-center gap-2 px-2 py-2.5">
       <span
-        class="size-3 shrink-0 rounded-full border-2 border-accent-line border-t-accent motion-safe:animate-spin"
-      ></span>
-    {/if}
-    <div class="min-w-0 flex-1">
-      <div class="font-medium wrap-anywhere">{label}</div>
-      <div class="text-caption text-content-secondary wrap-anywhere" title={task.exit}>
-        {task.exit === 'Server exited with code 0.'
-          ? 'Exit code 0'
-          : task.exit || 'Starting…'}{task.port ? ' · Port ' + task.port : ''}
+        class="flex size-6 shrink-0 items-center justify-center rounded-full {server?.ready
+          ? 'bg-status-success-surface text-status-success-label'
+          : 'bg-surface-inset text-content-secondary'}"
+      >
+        {#if ended}
+          <Icon name="clock" size={15} />
+        {:else if server?.ready}
+          <Icon name="check" size={16} /><span class="sr-only">Ready</span>
+        {:else if server?.httpStatus}
+          <Icon name="alert" size={15} class="text-status-caution-label" />
+        {:else}
+          <span
+            class="size-3.5 rounded-full border-2 border-accent-line border-t-accent motion-safe:animate-spin"
+          ></span>
+        {/if}
+      </span>
+      <div class="min-w-0 flex-1">
+        <div class="text-small font-semibold wrap-anywhere">{title}</div>
+        {#if by}
+          {@render owner(row.chat, by)}
+        {:else}
+          <div class="text-caption text-content-secondary">
+            {row.port && !serviceLabel(row) ? 'Port ' + row.port : 'This chat'}
+          </div>
+        {/if}
+        {#if trusted}<span class="text-caption text-content-secondary">{trusted}</span>{/if}
       </div>
-      {@render owner(task.chat)}
+      {#if server?.ready}
+        <button
+          type="button"
+          class="inline-flex h-7 shrink-0 items-center gap-1 rounded-8 bg-accent-surface px-2.5 text-caption font-semibold text-accent-label hover:underline disabled:opacity-60"
+          title={'Open 127.0.0.1:' +
+            server.port +
+            ' in ' +
+            (server.browser && server.browser !== 'Default' ? server.browser : 'default browser')}
+          aria-label={'Open ' + title + ' on port ' + server.port}
+          disabled={!!busy}
+          onclick={() => act(server, 'openPreview')}
+        >
+          Open <Icon name="external" size={14} />
+        </button>
+      {:else if !ended}
+        <span class="text-caption text-content-secondary shrink-0">
+          {server?.httpStatus ? 'HTTP ' + server.httpStatus : 'Starting…'}
+        </span>
+      {/if}
+      <button
+        type="button"
+        class="grid size-7 shrink-0 place-items-center rounded-6 text-content-secondary hover:bg-surface-inset hover:text-content-primary"
+        title="Preview details and logs"
+        aria-label={'Details for ' + title + (row.port ? ' on port ' + row.port : '')}
+        aria-expanded={shown}
+        onclick={() => (detail = shown ? '' : row.token)}
+      >
+        <Icon name="chevron-down" size={16} class={shown ? 'rotate-180' : ''} />
+      </button>
     </div>
-    <button type="button" class="{chip} shrink-0 text-accent-label" onclick={() => inspect(task)}>
-      Logs
-    </button>
-    <button
-      type="button"
-      class="{chip} shrink-0 text-content-secondary disabled:opacity-60"
-      title={(task.exit ? 'Dismiss ' : 'Stop ') + label}
-      disabled={!!busy}
-      onclick={() => end(task)}
-    >
-      {task.exit ? 'Dismiss' : 'Stop'}
-    </button>
+    {#if shown}
+      <div class="px-3 pb-2.5 text-caption text-content-secondary">
+        <div class="flex flex-wrap items-center gap-1 border-t border-border-subtle pt-2">
+          <span class="me-auto font-mono">
+            {row.port ? '127.0.0.1:' + row.port : 'No address yet'}
+          </span>
+          <button
+            type="button"
+            class="{chip} text-accent-label"
+            onclick={() => inspect(server ? { ...server, token: serviceId(server) } : row)}
+          >
+            Logs
+          </button>
+          {#if server}
+            <button
+              type="button"
+              disabled={!!busy}
+              class="{chip} text-status-danger-label"
+              aria-label={server.dynamic
+                ? 'Stop command and all ports including ' + server.port
+                : 'Stop server on port ' + server.port}
+              onclick={() => act(server, 'stopPreview')}
+            >
+              {server.dynamic ? 'Stop group' : 'Stop'}
+            </button>
+          {:else}
+            <button
+              type="button"
+              disabled={!!busy}
+              class="{chip} {ended ? '' : 'text-status-danger-label'}"
+              title={(ended ? 'Dismiss ' : 'Stop ') + title}
+              onclick={() => end(row)}
+            >
+              {ended ? 'Dismiss' : 'Stop'}
+            </button>
+          {/if}
+        </div>
+        {#if server?.endpoints?.length}
+          {@const sites = server.endpoints.filter((p) => p.ready)}
+          {#each sites as port (port.token)}
+            <button
+              type="button"
+              class="block text-accent-label py-1 hover:underline"
+              disabled={!!busy}
+              onclick={() => act(port, 'openPreview')}
+            >
+              Open 127.0.0.1:{port.port} ↗
+            </button>
+          {/each}
+          {#if server.endpoints.length > sites.length}
+            <p class="pt-1">
+              {server.endpoints.length - sites.length} other ports without a ready page
+            </p>
+          {/if}
+        {/if}
+      </div>
+    {/if}
   </div>
 {/snippet}
 
@@ -290,7 +402,7 @@
           : n.omit
             ? 'Start without ' + n.omit.join(', ')
             : n.reason === 'restore'
-              ? 'Restart previous servers'
+              ? 'Restart preview'
               : 'Restart'}
       </button>
       <a
@@ -362,154 +474,42 @@
       >
         {#snippet trigger()}
           <Icon name="server" size={16} />
-          {#if active}<span class="tabular-nums">{active}</span>{/if}
+          <span class="preview-label">Previews</span>
           {#if attention}
             <Icon name="alert" size={15} class="text-status-caution-label" />
           {:else if active}
             <span
-              class="size-1.5 rounded-full {ready === active
+              class="size-1.5 rounded-full {ready.length
                 ? 'bg-status-success'
                 : 'bg-status-caution'}"
             ></span>
           {/if}
         {/snippet}
-        <div class="px-2 py-2 flex items-baseline justify-between flex-wrap gap-1">
-          <h2 class="text-body font-semibold">Preview servers</h2>
-          {#if active}<span class="text-caption text-content-secondary">
-              {ready} of {active} ready
-            </span>{/if}
-        </div>
+        <h2 class="mx-2 border-b border-border-subtle pb-2 pt-1.5 text-body font-semibold">
+          Local previews
+        </h2>
+        {#each [...ready, ...pending, ...starting] as row (row.token)}
+          {@render previewRow(row)}
+        {/each}
         {#if attention}
-          <div class="border-t border-border-subtle pt-2 pb-1">
-            <h3
-              class="px-2 inline-flex items-center gap-1.5 text-caption font-semibold text-status-caution-label"
-            >
-              <Icon name="alert" size={14} /> Needs attention · {attention}
-            </h3>
+          <div class={active ? 'border-t border-border-subtle mt-1 pt-1' : ''}>
             {#each failures as task (task.token)}
-              <div class="startup my-1">
-                {#if owners?.has(task.chat)}
-                  <div class="px-2 pt-1">{@render owner(task.chat)}</div>
-                {/if}
-                <StartupLog
-                  {task}
-                  disabled={!!busy}
-                  dismiss={() => end(task)}
-                  inspect={() => inspect(task)}
-                />
-              </div>
+              {@const { title, by } = identity(task)}
+              <StartupLog
+                {task}
+                name={title}
+                disabled={!!busy}
+                dismiss={() => end(task)}
+                inspect={() => inspect(task)}
+              >
+                {@render owner(task.chat, by)}
+              </StartupLog>
             {/each}
-            {#each notices as n (n.token)}
+            {#each issues as n (n.token)}
               {@render notice(n)}
             {/each}
           </div>
         {/if}
-        {#if active}
-          <h3
-            class="px-2 pt-2 pb-1 border-t border-border-subtle text-caption font-semibold text-content-secondary"
-          >
-            Active
-          </h3>
-        {/if}
-        {#each starting as task (task.token)}
-          {@render activityRow(task)}
-        {/each}
-        {#each servers as s (s.token)}
-          {@const label = serviceLabel(s)}
-          <div class="flex items-center gap-2 rounded-8 px-2 py-2 hover:bg-surface-card-hover">
-            <span
-              class="size-2 shrink-0 rounded-full {s.ready
-                ? 'bg-status-success'
-                : 'bg-content-muted'}"
-            ></span>
-            <div class="min-w-0 flex-1">
-              <button
-                type="button"
-                class="max-w-full text-start text-small {s.ready
-                  ? 'text-accent-label'
-                  : 'text-content-secondary'}"
-                disabled={!s.ready || !!busy}
-                onclick={() => act(s, 'openPreview')}
-                title={s.ready
-                  ? s.browser && s.browser !== 'Default'
-                    ? 'Open in ' + s.browser
-                    : 'Open in default browser'
-                  : s.httpStatus
-                    ? 'Server running. HEAD / returned HTTP ' + s.httpStatus
-                    : 'Waiting for the server'}
-              >
-                {#if label || s.trusted}
-                  <span class="flex items-center gap-1 text-caption text-content-secondary">
-                    {#if label}<span class="truncate text-small font-medium text-content-primary">
-                        {label}
-                      </span>{/if}
-                    {#if s.trusted}<span class="shrink-0">
-                        {label ? '· ' : ''}{platform.os === 'linux'
-                          ? 'Your account'
-                          : platform.words.computer + ' user'}
-                      </span>{/if}
-                  </span>
-                {/if}
-                <span class="flex items-center gap-1.5 {s.ready ? 'hover:underline' : ''}">
-                  <span class="truncate">127.0.0.1:{s.port}</span>
-                  {#if s.ready}
-                    <Icon name="external" size={13} />
-                  {:else}
-                    <span class="shrink-0 text-caption text-content-muted">
-                      {s.httpStatus ? 'HTTP ' + s.httpStatus : 'Starting'}
-                    </span>
-                  {/if}
-                </span>
-              </button>
-              {@render owner(s.chat)}
-            </div>
-            <button
-              type="button"
-              class="{chip} ms-auto text-accent-label"
-              onclick={() => inspect({ ...s, token: serviceId(s) })}
-            >
-              Logs
-            </button>
-            <button
-              type="button"
-              class="shrink-0 rounded-6 p-1.5 hover:bg-status-danger-surface hover:text-status-danger-label"
-              disabled={!!busy}
-              title={s.dynamic ? 'Stop this command and all its ports' : 'Stop server'}
-              aria-label={s.dynamic
-                ? 'Stop command and all ports including ' + s.port
-                : 'Stop server on port ' + s.port}
-              onclick={() => act(s, 'stopPreview')}
-            >
-              {#if s.dynamic}Stop group{:else}<Icon name="stop" size={16} />{/if}
-            </button>
-          </div>
-          {#if s.endpoints?.length}
-            {@const sites = s.endpoints.filter((p) => p.ready)}
-            {#if sites.length}
-              <details class="ps-6 pe-2 pb-1">
-                <summary class="cursor-pointer text-content-secondary">
-                  {sites.length} more {sites.length === 1 ? 'address' : 'addresses'}
-                </summary>
-                {#each sites as port (port.token)}
-                  <button
-                    type="button"
-                    class="block text-accent-label py-1 hover:underline"
-                    disabled={!!busy}
-                    onclick={() => act(port, 'openPreview')}
-                  >
-                    127.0.0.1:{port.port}
-                  </button>
-                {/each}
-              </details>
-            {/if}
-            {#if s.endpoints.length > sites.length}
-              <p class="ps-6 pe-2 pb-1 text-caption text-content-muted">
-                {s.endpoints.length - sites.length} other ports without a ready page
-              </p>
-            {/if}
-          {/if}
-        {/each}
-
         {#if servers.length > 1 && sameSession}
           <hr class="my-1 border-border-subtle" />
           <button
@@ -521,15 +521,18 @@
             <Icon name="stop" size={16} />{busy === 'all' ? 'Stopping…' : 'Stop all servers'}
           </button>
         {/if}
-        {#if history.length}
-          <details open={historyOnly} class="mt-1 border-t border-border-subtle">
+        {#if history.length || restores.length}
+          <details bind:open={historyOpen} class="mt-1 border-t border-border-subtle">
             <summary
-              class="px-2 py-2 text-caption text-content-secondary font-semibold cursor-pointer rounded-8 hover:text-content-primary"
+              class="px-2 py-2 text-caption text-content-secondary font-medium cursor-pointer rounded-8 hover:text-content-primary"
             >
-              Stopped · {history.length}
+              Stopped previews ({history.length + restores.length})
             </summary>
+            {#each restores as n (n.token)}
+              {@render notice(n)}
+            {/each}
             {#each history as task (task.token)}
-              {@render activityRow(task)}
+              {@render previewRow(task)}
             {/each}
           </details>
         {/if}
@@ -537,3 +540,11 @@
     {/if}
   </div>
 {/if}
+
+<style>
+  @container chat-header (max-width: 38rem) {
+    .preview-label {
+      display: none;
+    }
+  }
+</style>

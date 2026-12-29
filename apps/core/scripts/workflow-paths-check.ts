@@ -987,7 +987,11 @@ try {
             kind: 'team_message',
             id: 'engine-note',
             at: new Date(Date.now() - 55000).toISOString(),
-            payload: { from: '2', to: '3', text: 'Import calculate from engine.mjs' }
+            payload: {
+              from: '2',
+              to: '3',
+              text: '**@Byte** Import **calculate** from `engine.mjs`'
+            }
           }
         ]
       }
@@ -1051,6 +1055,8 @@ try {
   await note.waitFor();
   assert.match(await note.innerText(), /3a · Calculator engine/);
   assert.match(await note.innerText(), /3b · Acceptance test suite/);
+  assert.equal(await note.locator('strong').last().innerText(), 'calculate');
+  assert.equal(await note.locator('code').innerText(), 'engine.mjs');
   const mention = note.getByRole('link', { name: '@Byte (3b)' });
   assert.equal(await mention.getAttribute('href'), '/chats/worker3');
   assert.equal(
@@ -1266,10 +1272,14 @@ try {
   // The queue can empty before the next message count change.
   coordinating = false;
   await team.getByText('Uuli is coordinating…').waitFor({ state: 'hidden', timeout: 12000 });
-  const reply = 'I asked @Byte (3b) to verify the shortcut and cover it in the acceptance suite.';
+  const reply =
+    'Correct. **2 + 3 × 4 = 14.**\n\nI asked @Byte (3b) to verify the shortcut and cover it in the acceptance suite. Use `@Byte (3b)` in chat.';
   teamPosts.push({ id: 'parent-answer', role: 'uuli', text: reply, at: new Date().toISOString() });
   const answer = team.getByRole('article').filter({ hasText: 'cover it in the acceptance suite.' });
   await answer.getByRole('heading', { name: 'Uuli' }).waitFor({ timeout: 12000 });
+  assert.equal(await answer.locator('strong').innerText(), '2 + 3 × 4 = 14.');
+  assert.equal(await answer.locator('code').innerText(), '@Byte (3b)');
+  assert.equal(await answer.locator('code a').count(), 0);
   assert.equal(await sentPost.count(), 1);
   assert.equal(await team.getByText('Uuli is coordinating…').count(), 0);
   assert.equal(
