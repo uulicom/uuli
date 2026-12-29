@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clock } from '@uuli/contract';
   import { send } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -80,10 +81,7 @@
           {#each changes.toReversed() as c (c.id)}
             <li class="border-s-2 border-border-subtle ps-2.5 grid gap-1 wrap-anywhere">
               <span class="text-content-muted">
-                {c.who} · {new Date(c.at).toLocaleTimeString([], {
-                  hour: 'numeric',
-                  minute: '2-digit'
-                })}
+                {c.who} · {clock(new Date(c.at))}
               </span>
               <strong>{c.summary}</strong>
               <span class="text-content-secondary">{c.reason}</span>
