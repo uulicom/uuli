@@ -73,6 +73,17 @@
   const tasks = $derived(
     local ? (resources.activity?.filter((row) => includes(row.chat)) ?? []) : []
   );
+  const starting = $derived(tasks.filter((task) => !task.exit));
+  const stopped = (task: PreviewActivity) =>
+    task.exit === 'Stopped' || task.exit?.startsWith('Server exited with code 0.');
+  const failures = $derived(tasks.filter((task) => task.exit && !stopped(task)));
+  // Activity is ordered by launch, oldest first.
+  const history = $derived(tasks.filter(stopped).reverse());
+  const active = $derived(servers.length + starting.length);
+  const ready = $derived(servers.filter((s) => s.ready).length);
+  const attention = $derived(failures.length + notices.length);
+  const hasPreviews = $derived(!!(active || attention || history.length));
+  const historyOnly = $derived(!active && !attention);
   const uid = $props.id();
   let viewer = $state<HTMLDialogElement>();
   let selected = $state<PreviewActivity>();
@@ -121,12 +132,22 @@
   });
   let expanded = $state(false);
   $effect(() => {
-    if (!servers.length) expanded = false;
+    if (!hasPreviews) expanded = false;
   });
   let busy = $state('');
   const button =
     'inline-flex items-center gap-1.5 rounded-8 h-7 px-2 bg-surface-card hover:bg-surface-inset whitespace-nowrap';
-  const summary = $derived(servers.length + (servers.length === 1 ? ' service' : ' services'));
+  const summary = $derived(
+    [
+      active && active + (active === 1 ? ' service' : ' services') + ', ' + ready + ' ready',
+      attention &&
+        attention + (attention === 1 ? ' server needs attention' : ' servers need attention'),
+      history.length &&
+        history.length + (history.length === 1 ? ' stopped server' : ' stopped servers')
+    ]
+      .filter(Boolean)
+      .join(', ')
+  );
   function stateFor(link: LinkedPull) {
     const job = pulls.rows[chat];
     return job?.repo === link.repo && job.number === link.number && job.sha === link.sha
@@ -204,69 +225,83 @@
     </a>
   {/if}
 {/snippet}
-{#each tasks as task (task.token)}
-  {@render owner(task.chat)}
-  {@const failed =
-    task.exit && task.exit !== 'Stopped' && !task.exit.startsWith('Server exited with code 0.')}
-  {#if failed}
-    <StartupLog {task} disabled={!!busy} dismiss={() => end(task)} inspect={() => inspect(task)} />
-  {:else}
-    <div data-development-row class="mt-1 text-caption text-content-secondary">
-      <div class="flex flex-wrap items-center gap-1.5">
-        <Icon name="server" size={14} />
-        <span class="min-w-0 flex-1 basis-36 break-words">
-          <strong>{serviceLabel(task) || 'Development server'}</strong> · {task.exit || 'Starting…'}
-        </span>
-        <button type="button" class="{chip} text-accent-label" onclick={() => inspect(task)}>
-          Logs
-        </button>
-        <button type="button" class={chip} disabled={!!busy} onclick={() => end(task)}>
-          {task.exit ? 'Dismiss' : 'Stop'}
-        </button>
+{#snippet activityRow(task: PreviewActivity)}
+  {@const label = serviceLabel(task) || 'Development server'}
+  <div class="flex items-center gap-2 px-2 py-2 rounded-8 hover:bg-surface-card-hover">
+    {#if task.exit}
+      <Icon name="clock" size={15} class="shrink-0 text-content-muted" />
+    {:else}
+      <span
+        class="size-3 shrink-0 rounded-full border-2 border-accent-line border-t-accent motion-safe:animate-spin"
+      ></span>
+    {/if}
+    <div class="min-w-0 flex-1">
+      <div class="font-medium wrap-anywhere">{label}</div>
+      <div class="text-caption text-content-secondary wrap-anywhere" title={task.exit}>
+        {task.exit === 'Server exited with code 0.'
+          ? 'Exit code 0'
+          : task.exit || 'Starting…'}{task.port ? ' · Port ' + task.port : ''}
       </div>
+      {@render owner(task.chat)}
     </div>
-  {/if}
-{/each}
-{#each notices as n (n.token)}
-  {@render owner(n.chat)}
-  <div
-    data-development-row
-    class="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-content-secondary"
-  >
-    <Icon name="server" size={14} />
-    <span role="status" class="min-w-0 break-words">{n.message}</span>
-    <button
-      type="button"
-      class="{chip} bg-surface-inset text-accent-label break-all disabled:opacity-60"
-      disabled={!!busy}
-      onclick={() => respond(n)}
-      title={n.omit ? 'Skip only for this launch. Folder Settings stay unchanged.' : undefined}
-    >
-      {busy === n.token
-        ? 'Starting…'
-        : n.omit
-          ? 'Start without ' + n.omit.join(', ')
-          : n.reason === 'restore'
-            ? 'Restart previous servers'
-            : 'Restart'}
+    <button type="button" class="{chip} shrink-0 text-accent-label" onclick={() => inspect(task)}>
+      Logs
     </button>
-    <a
-      class="{chip} text-accent-label"
-      href={'/folders/' + encodeURIComponent(n.folder) + '?tab=development'}
-    >
-      Open Folder Settings
-    </a>
     <button
       type="button"
-      class={chip}
-      aria-label={'Dismiss notice for ' + n.configuration}
+      class="{chip} shrink-0 text-content-secondary disabled:opacity-60"
+      title={(task.exit ? 'Dismiss ' : 'Stop ') + label}
       disabled={!!busy}
-      onclick={() => respond(n, true)}
+      onclick={() => end(task)}
     >
-      <Icon name="x" size={13} />
+      {task.exit ? 'Dismiss' : 'Stop'}
     </button>
   </div>
-{/each}
+{/snippet}
+
+{#snippet notice(n: PreviewNotice)}
+  <div class="px-2 py-2">
+    <div class="flex items-start gap-2">
+      <div class="min-w-0 flex-1">
+        <p class="font-medium wrap-anywhere">{n.configuration}</p>
+        {@render owner(n.chat)}
+        <p role="status" class="mt-1 text-content-secondary wrap-anywhere">{n.message}</p>
+      </div>
+      <button
+        type="button"
+        class="grid size-7 place-items-center rounded-6 text-content-secondary shrink-0 hover:bg-surface-inset disabled:opacity-60"
+        aria-label={'Dismiss notice for ' + n.configuration}
+        disabled={!!busy}
+        onclick={() => respond(n, true)}
+      >
+        <Icon name="x" size={15} />
+      </button>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 mt-2 text-caption font-medium">
+      <button
+        type="button"
+        class="py-1 px-2 rounded-6 bg-accent-surface text-accent-label text-start wrap-anywhere enabled:hover:underline disabled:opacity-60"
+        disabled={!!busy}
+        onclick={() => respond(n)}
+        title={n.omit ? 'Skip only for this launch. Folder Settings stay unchanged.' : undefined}
+      >
+        {busy === n.token
+          ? 'Starting…'
+          : n.omit
+            ? 'Start without ' + n.omit.join(', ')
+            : n.reason === 'restore'
+              ? 'Restart previous servers'
+              : 'Restart'}
+      </button>
+      <a
+        class="py-1 text-accent-label hover:underline"
+        href={'/folders/' + encodeURIComponent(n.folder) + '?tab=development'}
+      >
+        Open Folder Settings
+      </a>
+    </div>
+  </div>
+{/snippet}
 
 {#snippet pull(link: LinkedPull, detailed: boolean)}
   {@const label =
@@ -291,7 +326,7 @@
     {:else}{reviewNumber(link.repo, link.number)}{/if}
   </a>
 {/snippet}
-{#if links.length || servers.length || terminalActivity.rows.some((row) => includes(row.chat))}
+{#if links.length || hasPreviews || terminalActivity.rows.some((row) => includes(row.chat))}
   <div class="resource-chips flex items-center gap-1.5 text-caption font-medium">
     <RunningTerminals
       {chat}
@@ -317,71 +352,117 @@
         {/each}
       </ToolbarMenu>
     {/if}
-    {#if servers.length}
-      {@const ready = servers.filter((s) => s.ready).length}
+    {#if hasPreviews}
       <ToolbarMenu
-        label={summary + ', ' + ready + ' ready'}
+        label={summary}
         bind:open={expanded}
-        class={button}
+        class="{button} {historyOnly ? 'text-content-muted' : ''}"
         align="start"
-        width="w-80"
+        width="w-96"
       >
         {#snippet trigger()}
-          <Icon name="server" size={16} />{servers.length}
-          <span
-            class="size-1.5 rounded-full {ready === servers.length
-              ? 'bg-status-success'
-              : 'bg-status-caution'}"
-          ></span>
+          <Icon name="server" size={16} />
+          {#if active}<span class="tabular-nums">{active}</span>{/if}
+          {#if attention}
+            <Icon name="alert" size={15} class="text-status-caution-label" />
+          {:else if active}
+            <span
+              class="size-1.5 rounded-full {ready === active
+                ? 'bg-status-success'
+                : 'bg-status-caution'}"
+            ></span>
+          {/if}
         {/snippet}
-        <p class="px-2 py-1.5 text-caption font-semibold text-content-muted">Running servers</p>
+        <div class="px-2 py-2 flex items-baseline justify-between flex-wrap gap-1">
+          <h2 class="text-body font-semibold">Preview servers</h2>
+          {#if active}<span class="text-caption text-content-secondary">
+              {ready} of {active} ready
+            </span>{/if}
+        </div>
+        {#if attention}
+          <div class="border-t border-border-subtle pt-2 pb-1">
+            <h3
+              class="px-2 inline-flex items-center gap-1.5 text-caption font-semibold text-status-caution-label"
+            >
+              <Icon name="alert" size={14} /> Needs attention · {attention}
+            </h3>
+            {#each failures as task (task.token)}
+              <div class="startup my-1">
+                {#if owners?.has(task.chat)}
+                  <div class="px-2 pt-1">{@render owner(task.chat)}</div>
+                {/if}
+                <StartupLog
+                  {task}
+                  disabled={!!busy}
+                  dismiss={() => end(task)}
+                  inspect={() => inspect(task)}
+                />
+              </div>
+            {/each}
+            {#each notices as n (n.token)}
+              {@render notice(n)}
+            {/each}
+          </div>
+        {/if}
+        {#if active}
+          <h3
+            class="px-2 pt-2 pb-1 border-t border-border-subtle text-caption font-semibold text-content-secondary"
+          >
+            Active
+          </h3>
+        {/if}
+        {#each starting as task (task.token)}
+          {@render activityRow(task)}
+        {/each}
         {#each servers as s (s.token)}
           {@const label = serviceLabel(s)}
-          {#if owners?.has(s.chat)}
-            <div class="px-2 pt-1.5">{@render owner(s.chat)}</div>
-          {/if}
           <div class="flex items-center gap-2 rounded-8 px-2 py-2 hover:bg-surface-card-hover">
             <span
               class="size-2 shrink-0 rounded-full {s.ready
                 ? 'bg-status-success'
                 : 'bg-content-muted'}"
             ></span>
-            <button
-              type="button"
-              class="min-w-0 text-start text-small {s.ready
-                ? 'text-accent-label'
-                : 'text-content-secondary'}"
-              disabled={!s.ready || !!busy}
-              onclick={() => act(s, 'openPreview')}
-              title={s.ready
-                ? s.browser && s.browser !== 'Default'
-                  ? 'Open in ' + s.browser
-                  : 'Open in default browser'
-                : s.httpStatus
-                  ? 'Server running. HEAD / returned HTTP ' + s.httpStatus
-                  : 'Waiting for the server'}
-            >
-              {#if label || s.trusted}
-                <span class="flex items-center gap-1 text-caption text-content-secondary">
-                  {#if label}<span class="truncate">{label}</span>{/if}
-                  {#if s.trusted}<span class="shrink-0">
-                      {label ? '· ' : ''}{platform.os === 'linux'
-                        ? 'Your account'
-                        : platform.words.computer + ' user'}
-                    </span>{/if}
-                </span>
-              {/if}
-              <span class="flex items-center gap-1.5 {s.ready ? 'hover:underline' : ''}">
-                <span class="truncate">127.0.0.1:{s.port}</span>
-                {#if s.ready}
-                  <Icon name="external" size={13} />
-                {:else}
-                  <span class="shrink-0 text-caption text-content-muted">
-                    {s.httpStatus ? 'HTTP ' + s.httpStatus : 'Starting'}
+            <div class="min-w-0 flex-1">
+              <button
+                type="button"
+                class="max-w-full text-start text-small {s.ready
+                  ? 'text-accent-label'
+                  : 'text-content-secondary'}"
+                disabled={!s.ready || !!busy}
+                onclick={() => act(s, 'openPreview')}
+                title={s.ready
+                  ? s.browser && s.browser !== 'Default'
+                    ? 'Open in ' + s.browser
+                    : 'Open in default browser'
+                  : s.httpStatus
+                    ? 'Server running. HEAD / returned HTTP ' + s.httpStatus
+                    : 'Waiting for the server'}
+              >
+                {#if label || s.trusted}
+                  <span class="flex items-center gap-1 text-caption text-content-secondary">
+                    {#if label}<span class="truncate text-small font-medium text-content-primary">
+                        {label}
+                      </span>{/if}
+                    {#if s.trusted}<span class="shrink-0">
+                        {label ? '· ' : ''}{platform.os === 'linux'
+                          ? 'Your account'
+                          : platform.words.computer + ' user'}
+                      </span>{/if}
                   </span>
                 {/if}
-              </span>
-            </button>
+                <span class="flex items-center gap-1.5 {s.ready ? 'hover:underline' : ''}">
+                  <span class="truncate">127.0.0.1:{s.port}</span>
+                  {#if s.ready}
+                    <Icon name="external" size={13} />
+                  {:else}
+                    <span class="shrink-0 text-caption text-content-muted">
+                      {s.httpStatus ? 'HTTP ' + s.httpStatus : 'Starting'}
+                    </span>
+                  {/if}
+                </span>
+              </button>
+              {@render owner(s.chat)}
+            </div>
             <button
               type="button"
               class="{chip} ms-auto text-accent-label"
@@ -439,6 +520,18 @@
           >
             <Icon name="stop" size={16} />{busy === 'all' ? 'Stopping…' : 'Stop all servers'}
           </button>
+        {/if}
+        {#if history.length}
+          <details open={historyOnly} class="mt-1 border-t border-border-subtle">
+            <summary
+              class="px-2 py-2 text-caption text-content-secondary font-semibold cursor-pointer rounded-8 hover:text-content-primary"
+            >
+              Stopped · {history.length}
+            </summary>
+            {#each history as task (task.token)}
+              {@render activityRow(task)}
+            {/each}
+          </details>
         {/if}
       </ToolbarMenu>
     {/if}

@@ -11,6 +11,7 @@ import {
   missingRunChat,
   layers,
   runBadge,
+  runProgress,
   runActivityLink,
   runLink,
   type SidebarRun
@@ -45,6 +46,35 @@ test('a team summary counts once when the full set of runs is visible', () => {
   assert.equal(isListedSummary([a], [a, b]), false);
   assert.equal(isListedSummary([a, b], [a]), true);
   assert.equal(isListedSummary([a, b], [a, b]), true);
+});
+
+test('progress counts finished steps across expanded paths, retries and shared review attempts', () => {
+  const stages: SidebarRun['stages'] = Array.from({ length: 18 }, (_, i) => ({
+    agent: 'Byte',
+    name: 'Build ' + i,
+    children: [],
+    after: [0],
+    attempts: []
+  }));
+  function record(i: number, attempt: number, status: SidebarRun['status']) {
+    stages[i].attempts.push({
+      taskId: String(i) + '-' + stages[i].attempts.length,
+      attempt,
+      agent: 'Byte',
+      status
+    });
+  }
+  for (let i = 1; i <= 10; i++) record(i, 1, 'completed');
+  record(0, 1, 'running');
+  record(11, 1, 'cancelled');
+  record(12, 1, 'failed');
+  assert.deepEqual(runProgress({ stages }), { done: 10, total: 18 });
+  record(2, 2, 'waiting_user');
+  record(12, 2, 'completed');
+  record(12, 2, 'running');
+  assert.deepEqual(runProgress({ stages }), { done: 9, total: 18 });
+  stages[12].attempts[2].status = 'completed';
+  assert.deepEqual(runProgress({ stages }), { done: 10, total: 18 });
 });
 
 test('five stacks represent fifteen workers, including read, paused, stopped and queued stages', async () => {
@@ -94,6 +124,11 @@ test('five stacks represent fifteen workers, including read, paused, stopped and
   const { parents, children } = groupRuns(runs);
   assert.equal(parents.get('parent')?.length, 5);
   assert.equal(children.size, 15);
+  const gate = children.get('chat12')!;
+  assert.equal(runBadge(gate).label, 'Ready');
+  assert.deepEqual(runProgress(gate), { done: 3, total: 3 });
+  assert.deepEqual(runProgress(children.get('chat02')!), { done: 3, total: 3 });
+  assert.deepEqual(runProgress(children.get('chat42')!), { done: 2, total: 3 });
   const count = (ids: string[]) =>
     folderItemCount(
       ids.map((id) => ({ id })),

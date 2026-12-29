@@ -97,6 +97,34 @@ test('Auto shortcuts require a selected Auto worker and isolated Developer Mode'
   assert.equal(reviewSelection({ ...card, developer: 'direct' }, choice), undefined);
   assert.equal(reviewSelection(card, { ...choice, starterPackage: true }), undefined);
   assert.equal(workerPermissionProposal.safeParse({ autoCommands: true }).success, false);
+  assert.equal(workerPermissionProposal.safeParse({ autoPreviews: true }).success, false);
+  assert.equal(reviewSelection(card, choice)?.autoPreviews, undefined);
+  const preview = { ...choice, autoPreviews: true };
+  assert.equal(reviewSelection(card, preview)?.autoPreviews, true);
+  assert.equal(reviewSelection(card, { ...preview, autoPreviews: false })?.autoPreviews, false);
+  assert.equal(reviewSelection(card, { ...preview, autoPreviews: 'true' }), undefined);
+  assert.equal(reviewSelection(card, { ...preview, autoCommands: false }), undefined);
+  assert.equal(reviewSelection(card, { ...preview, modes: ['plan'] }), undefined);
+  assert.equal(reviewSelection({ ...card, developer: 'direct' }, preview), undefined);
+  assert.equal(
+    reviewSelection({ ...card, tasks: [{ ...tasks[0], preview: true }] }, preview),
+    undefined
+  );
+
+  const step = {
+    agentId: 'worker',
+    role: 'build',
+    goal: 'Build',
+    gate: 'auto',
+    workspace: 'new_worktree',
+    mode: 'auto'
+  } as const;
+  const ordered = { ...card, tasks: [{ ...tasks[0], chain: [step] }] };
+  assert.equal(reviewSelection(ordered, { ...preview, chains: [[step]] })?.autoPreviews, true);
+  assert.equal(
+    reviewSelection(ordered, { ...preview, chains: [[{ ...step, mode: 'plan' }]] }),
+    undefined
+  );
 });
 
 test('proposals and final review reject dangerous commands and ambiguous prefixes', () => {

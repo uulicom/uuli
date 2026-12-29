@@ -226,6 +226,8 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
     if (!Number.isFinite(ms) || ms <= 0 || opts.signal?.aborted)
       return failed('The work session ended.');
     const linux = process.platform === 'linux';
+    if (preview?.portClaim && !preview.portClaim.handoff(preview.port))
+      return failed('The preview reservation changed. Nothing ran.');
     const child = startProjectBox(root, relative(folder, cwd) || '.', script, env);
     return await new Promise<BoxResult>((resolve) => {
       let timedOut = false,

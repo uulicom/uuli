@@ -130,6 +130,7 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
     commands,
     autoEdits,
     autoCommands,
+    autoPreviews,
     starterPackage,
     commandPrefixes,
     autoSave,
@@ -225,9 +226,16 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
   const steps = hasChains ? reviewedChains(batch, chains, !!developer) : undefined;
   // Only a reviewed launch can extend Auto beyond the planner's proposed checks.
   if (
-    (autoCommands !== undefined || autoEdits !== undefined || starterPackage !== undefined) &&
+    (autoCommands !== undefined ||
+      autoPreviews !== undefined ||
+      autoEdits !== undefined ||
+      starterPackage !== undefined) &&
     ((autoEdits !== undefined && typeof autoEdits !== 'boolean') ||
       (autoCommands !== undefined && typeof autoCommands !== 'boolean') ||
+      (autoPreviews !== undefined &&
+        (typeof autoPreviews !== 'boolean' ||
+          !autoCommands ||
+          selected.some((i) => batch.tasks[i].preview))) ||
       (starterPackage !== undefined &&
         (starterPackage !== true ||
           !(autoSave || autoEdits) ||
@@ -283,6 +291,7 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
     selected: [...selected],
     ...(autoEdits !== undefined && { autoEdits }),
     ...(autoCommands !== undefined && { autoCommands }),
+    ...(autoPreviews !== undefined && { autoPreviews }),
     ...(starterPackage && { starterPackage }),
     worktrees,
     commands,

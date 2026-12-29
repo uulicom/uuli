@@ -180,6 +180,19 @@ export function runBadge(
   return { label: 'Running', tone: 'text-accent-label', mark: '●' };
 }
 
+// Parallel paths finish out of order. Count a step once all workers in its
+// latest attempt finish, even when the workflow is waiting at a gate.
+export function runProgress({ stages }: Pick<SidebarRun, 'stages'>) {
+  const done = stages.filter(({ attempts }) => {
+    const latest = attempts.at(-1)?.attempt;
+    return (
+      latest !== undefined &&
+      attempts.every((a) => a.attempt !== latest || a.status === 'completed')
+    );
+  }).length;
+  return { done, total: stages.length };
+}
+
 export function layers(run: SidebarRun, badge = runBadge(run)) {
   return run.stages.map((stage, i) => {
     const current = i === run.idx;

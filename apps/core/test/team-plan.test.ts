@@ -221,6 +221,7 @@ test(
     const parent = await createChat({ title: 'Team', folder: 'checkout' });
     let designer = '';
     const wave: { folder: string; body: string }[] = [];
+    const previewPorts: number[] = [];
     const calls: { name: string; folder: string; body: string; prompt: string }[] = [];
     const together = Promise.withResolvers<void>();
     const sequence: string[] = [];
@@ -271,6 +272,18 @@ test(
             result.items = items.slice(0, 2);
           } else if (stage.item) {
             const label = stage.item.title;
+            // Both parallel builders inherit the launch choice after a plan extension.
+            // Serve their own copy through the real preview supervisor and sandbox.
+            assert.ok(stage.permissions?.autoPreviews);
+            const lease = await toolThrough(run, 'dev_server', { action: 'lease' });
+            const port = Number(lease.match(/127[.]0[.]0[.]1:(\d+)/)?.[1]);
+            assert.ok(port, lease);
+            const launch = { action: 'start', port, command: 'npm run dev' };
+            const response = await toolThrough(run, 'dev_server', launch);
+            assert.match(response, /Server ready at/, response);
+            previewPorts.push(port);
+            assert.match(await toolThrough(run, 'dev_server', { ...launch, port: 4321 }), /Reuse/);
+            assert.ok(!permitAsks().some((a) => a.local?.preview));
             writeFileSync(file(folder), body.replace(label, label + ' themed'));
             const filename = join(folder, 'labels.txt');
             const labels = readFileSync(filename, 'utf8');
@@ -408,6 +421,11 @@ test(
 
             if (label === 'Cart') {
               owner = stage.id;
+              mkdirSync(join(folder, 'scripts'));
+              writeFileSync(
+                join(folder, 'scripts', 'dev.mjs'),
+                "import {createServer} from 'node:http'; createServer((req,res)=>res.end('local')).listen(Number(process.env.PORT),'127.0.0.1');"
+              );
               const manifest = JSON.stringify({
                 name: 'demo-store',
                 version: '0.1.0',
@@ -501,6 +519,7 @@ test(
         combine,
         autoSave: true,
         autoCommands: true,
+        autoPreviews: true,
         starterPackage: true,
         coordinate: true,
         commands: false,
@@ -645,6 +664,9 @@ test(
     assert.equal(calls[7].folder, calls[8].folder);
     assert.notEqual(calls[7].folder, calls[4].folder);
     assert.equal(wave.length, 5, JSON.stringify(rows));
+    assert.equal(previewPorts.length, 2);
+    const { previewRows } = await import('#lib/server/live/dev-server.ts');
+    assert.ok(!previewRows().some((r) => previewPorts.includes(r.port)));
     assert.equal(wave[0].folder, calls[7].folder);
     assert.equal(new Set(wave.slice(0, 4).map((c) => c.folder)).size, 4);
     assert.equal(wave[3].folder, wave[4].folder);
