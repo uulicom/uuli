@@ -1,7 +1,7 @@
 import type { Tx } from '@uuli/memory';
 import { closeChatPermits } from '../ai/permits.ts';
 import { revokeWorkerPermissions } from '../live/worker-grants.ts';
-import { codeFor, discardSet, setsOf } from '../live/changes.ts';
+import { codeFor, discardSet, allSets } from '../live/changes.ts';
 import { releasePreviewPort } from '../live/preview-ports.ts';
 import { workers } from './active.ts';
 
@@ -41,8 +41,8 @@ export async function cancelTasks(tx: Tx, runs: string[]) {
       [[...children]]
     );
   const tasks = new Set(rows.map((t) => t.id));
-  for (const child of children) {
-    for (const set of setsOf(child)) {
+  if (tasks.size)
+    for (const set of allSets()) {
       if (
         set.workerTask &&
         tasks.has(set.workerTask) &&
@@ -50,5 +50,4 @@ export async function cancelTasks(tx: Tx, runs: string[]) {
       )
         discardSet(set, codeFor(set));
     }
-  }
 }

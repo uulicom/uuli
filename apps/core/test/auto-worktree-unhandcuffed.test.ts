@@ -169,7 +169,7 @@ test(
       'scripts/server.cjs',
       "require('http').createServer((_,r)=>r.end(require('fs').readFileSync('index.html'))).listen(+process.env.PORT,'127.0.0.1')"
     );
-    const ready = await manageServer(preview, start);
+    const ready = await manageServer(preview, { action: 'restart' });
     assert.equal(ready.actionOutcome, 'changed', JSON.stringify(ready));
     const port = previewRows().find((r) => r.session === s.id)!.port;
     const url = 'http://127.0.0.1:' + port;
@@ -180,6 +180,14 @@ test(
     assert.equal(restarted.actionOutcome, 'changed', JSON.stringify(restarted));
     assert.equal(await (await fetch(url)).text(), 'updated');
     assert.equal(permitAsks().length, 0);
+    for (let i = 3; i < 6; i++) {
+      const next = await manageServer(preview, { action: 'restart', port });
+      assert.equal(next.actionOutcome, 'changed', JSON.stringify(next));
+    }
+    assert.match(
+      JSON.stringify(await manageServer(preview, { action: 'restart', port })),
+      /six preview starts/
+    );
     const child = shell('sleep 60 & echo $! > child.pid; wait');
     for (let i = 0; i < 250 && !existsSync(file('child.pid')); i++) await delay(20);
     const pid = Number(readFileSync(file('child.pid'), 'utf8'));

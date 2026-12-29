@@ -116,7 +116,7 @@ tls.connect=function(options,...rest){
    });
    lines.on('close',()=>{for(const s of sockets.values())s.destroy()});
  }
- process.stdin.unref?.();
+ process.stdin.ref?.();
  sockets.set(id,socket);
  send(id,'open:'+host+':'+(options.port||443));
  return original.call(this,{...options,socket,servername:options.servername||host},...rest);

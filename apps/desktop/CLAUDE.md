@@ -4,7 +4,7 @@
 
 - `src-tauri/src/acp_windows.rs` isolates reviewed standalone ACP agents in their own Internet-client AppContainers. Only the new scratch directory receives access. The MCP helper runs inside the same job and relays through a local pipe to Core for approval. Keep credentials, worktrees and loopback out. See `docs/decisions/2026-12-27_windows-acp.md`.
 - `src-tauri/src/claude_windows.rs` isolates Claude startup in Windows Daily Dev. Temporary read access is limited to the pinned login and executable for one AppContainer. Keep project commands offline.
-- `src-tauri/src/project_box.rs` handles the private `--uuli-project-box` launch before starting a UI. Windows project commands use a unique AppContainer with no network capabilities and a kill-on-close job. Linux requires Landlock ABI 6 and seccomp. Both receive disposable files and clean environment variables from Core. Fail closed on missing isolation. Never retry via an unrestricted shell.
+- `src-tauri/src/project_box.rs` handles the private `--uuli-project-box` launch before starting a UI. Windows project commands use a unique AppContainer with no network capabilities and a kill-on-close job. Linux requires Landlock ABI 6 and seccomp. Both receive clean environment variables and disposable files from Core. An approved Auto team can also use its registered Git checkout. Validate the marker, registration and team branch before granting access. Fail closed on missing isolation. Never retry via an unrestricted shell.
 
 - `scripts/dev-all/CLAUDE.md`. How to update and verify Daily Dev across Mac and the Parallels guests.
 

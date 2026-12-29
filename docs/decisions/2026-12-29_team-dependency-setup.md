@@ -1,7 +1,5 @@
-Decision (2026-12-29, @joshxpierce). On Mac, approving a team with Auto can include one project dependency install per Auto step in its isolated working copy. Show this on the approval card. Only the final approval grants it. Older approvals still need a separate decision. If install requests are off, ask before turning them on.
+Decision (2026-12-29, @joshxpierce). Offer package installs by default for Auto in an isolated worktree. Only final approval grants them. Show the switch and explain that package scripts run in the same sandbox. Keep older approvals on their original terms. Leave the general session and install settings alone.
 
-A fresh checkout can contain a complete app without its packages. Repeating the same setup question for each teammate stalls a run the person already reviewed.
+Build tools often need lifecycle scripts and repeated dependency changes. Before each online install recheck the grant and Private Mode and record the registry through the fetch gate. Allow only that registry for the command. Mac uses the local proxy. Windows and Linux relay supported Node package clients through the helper’s pipes. The host checks each destination. A client without a supported transport stays offline. Never grant a general network connection, personal credentials or access to the source checkout. Revoke the grant when the session, mode or run ends.
 
-Keep the existing package registry, audit and sandbox checks. Allow only a supported project install at the checkout root, with package scripts off. Never grant session downloads, Git network access or a general shell through this review. Cancel on a change of mode or session. A temporary preview can reuse installed dependencies and must never install them itself.
-
-See `apps/core/src/lib/server/live/fetches.ts` and `2026-12-07_uuli-installs-tools-with-a-yes.md`.
+See `apps/core/src/lib/server/live/fetches.ts`, `proxy.ts` and `2026-12-29_worker-build-output.md`.

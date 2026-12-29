@@ -35,6 +35,7 @@ import { join } from 'node:path';
 import { record } from '../diagnostics.ts';
 import {
   developmentFor,
+  viteScript,
   needsSetup,
   currentBindings,
   serverVariables,
@@ -1039,7 +1040,12 @@ async function launchFields(
 
 // A temporary preview belongs to one worker attempt. Changing the command or
 // port after Stop must not turn an inspection loop into a queue of approvals.
-type PreviewAttempt = { starts: number; finished: boolean; launches: WeakSet<AbortController> };
+type PreviewAttempt = {
+  last?: string;
+  starts: number;
+  finished: boolean;
+  launches: WeakSet<AbortController>;
+};
 const previewAttempts = new WeakMap<Worker, PreviewAttempt>();
 const retryWorkerStart =
   'One Auto correction is available. Fix the error, then use start with the project dev script and omit port if it reads PORT. Otherwise lease a fresh port for the corrected command. Do not use restart.';
@@ -1095,6 +1101,17 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     return actionResult(pendingStatus(job), 'read');
   const worker = workerPreview(session) ? workers.get(session.chat) : undefined;
   const automatic = worker && autoWorktree(session) && workerPreviewSignal(session);
+  // A failed or stopped process has no port to reuse. Start its original
+  // command on a new lease, bound to this attempt and its remaining budget.
+  if (
+    automatic &&
+    input.action === 'restart' &&
+    !named &&
+    !processes(id).some((s) => s.workerPreview && active(s))
+  ) {
+    const command = input.command ?? previewAttempts.get(worker!)?.last;
+    if (command) input = { action: 'start', command };
+  }
   const restarting = automatic && input.action === 'restart';
   if (input.action === 'lease' || (worker && starting)) {
     if (!(await previewAllowed(turn))) return said('Check the session and command permission.');
@@ -1306,12 +1323,20 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     return precondition('Restart only a preview started by this step.');
   if (restart && !env && !old)
     return precondition('Choose a running server or configuration to restart.');
-  let command = restart ? old?.command : input.command;
+  let command = restart
+    ? automatic && input.command
+      ? input.command
+      : old?.command
+    : input.command;
+  const originalCommand = command;
+  const manager =
+    automatic && command && !env && !restart ? viteScript(session.folder, command) : undefined;
+  if (manager === 'npm') command += ' --';
   if (
     automatic &&
     command &&
     port &&
-    /^(?:npx |pnpm exec |bunx )?vite(?: (?:preview|dev|serve))?$/.test(command.trim())
+    (manager || /^(?:npx |pnpm exec |bunx )?vite(?: (?:preview|dev|serve))?$/.test(command.trim()))
   )
     command += ' --host 127.0.0.1 --port ' + port + ' --strictPort';
   if (
@@ -1521,7 +1546,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       return precondition(
         'Use dev_server lease, then start with its port. For a project that reads PORT, omit port to reserve one automatically.'
       );
-    const attempt =
+    const attempt: PreviewAttempt | undefined =
       worker &&
       (previewAttempts.get(worker) ?? {
         starts: 0,
@@ -1536,6 +1561,8 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
             ? 'This command is outside the approved preview. ' + retryWorkerStart
             : 'The preview approval ended. Check team access.'
         );
+      if (attempt.starts >= 6) return said('This turn used all six preview starts.');
+      if (automatic && !restart) attempt.last = originalCommand;
       attempt.starts++;
       attempt.finished = !grant || (!automatic && attempt.starts >= 2);
       previewAttempts.set(worker, attempt);

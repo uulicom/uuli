@@ -2281,9 +2281,9 @@ try {
     '/chats/original-chat'
   );
   const stopped = page.waitForResponse(origin + 'api/agents');
-  await team.getByRole('button', { name: 'Stop run', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop run', exact: true }).click();
   await stopped;
-  assert.deepEqual(decisions.at(-1), { action: 'stop_run', id: 'start-0' });
+  assert.deepEqual(decisions.at(-1), { action: 'stop_run', id: paused.id });
   // A restart expires permission, not the saved mode or the worker's question.
   // No other decision, or merely opening and dismissing the drawer, can renew access.
   assert(decisions.every((d) => d.renewAccess === undefined));

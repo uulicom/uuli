@@ -157,15 +157,26 @@ export async function packageCommand(cwd: string, command: string) {
 async function packageTools(tools: string, windows: boolean) {
   const runtime = dirname(process.execPath);
   const modules = windows
-    ? join(runtime, 'node_modules')
-    : join(runtime, '..', 'lib', 'node_modules');
+    ? [
+        join(runtime, 'node_modules'),
+        join(homedir(), 'UuliWindows', 'node-v24.22.2-win-arm64', 'node_modules'),
+        join(process.env.ProgramFiles ?? 'C:\\Program Files', 'nodejs', 'node_modules')
+      ]
+    : [
+        join(runtime, '..', 'lib', 'node_modules'),
+        join(homedir(), '.uuli-dev-all', 'tools', 'node', 'lib', 'node_modules'),
+        '/usr/lib/node_modules',
+        '/usr/share/nodejs'
+      ];
   for (const [pkg, bins] of Object.entries({
     npm: { npm: 'npm-cli.js', npx: 'npx-cli.js' },
     pnpm: { pnpm: 'pnpm.cjs' },
     yarn: { yarn: 'yarn.js' }
   })) {
-    const from = join(modules, pkg);
-    if (!existsSync(from)) continue;
+    const from = modules
+      .map((dir) => join(dir, pkg))
+      .find((path) => existsSync(join(path, 'package.json')));
+    if (!from) continue;
     const dest = join(tools, pkg + '-lib');
     await cp(from, dest, { recursive: true, verbatimSymlinks: true });
     for (const [name, entry] of Object.entries(bins)) {

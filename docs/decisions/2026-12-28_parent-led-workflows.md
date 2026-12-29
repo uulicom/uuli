@@ -8,6 +8,8 @@ The team can work from the same evidence. Show recent Team chat posts and releva
 
 Each worker has a single assignment. Its reply and observed work become its receipt. Uuli groups updates for a busy parent and passes them as attributed, untrusted context. A question waits for the person who can answer it. The team map shows what the parent assigned, with the inputs to each assignment. Old runs remain readable.
 
-Auto in an isolated working copy covers ordinary local file operations and supported offline checks. Uuli records local Git snapshots on team branches, forks from exact commits and combines them on a separate integration branch. A worker can resolve Git conflicts in that same copy. This supports later rounds of work and binary assets without reconstructing edits. It gives no authority over other checkouts, secrets, user commits, publishing, downloads or connected accounts. Keep teams in Plan where the platform cannot isolate Git writes.
+Auto in an isolated working copy covers local file operations, sandboxed commands and previews. Package installs have a separate switch on the launch card. Uuli records local Git snapshots on team branches, forks from exact commits and combines them on a separate integration branch. A worker can resolve Git conflicts in that same copy. This supports later rounds of work and binary assets without reconstructing edits. It gives no authority over other checkouts, secrets, user commits, publishing, arbitrary downloads or connected accounts. Keep teams in Plan where the platform cannot isolate Git writes.
+
+Stop run in the parent or team header cancels by run ID even after a status change. Stop coordinating, dismiss outstanding reviews, revoke grants, abort providers and previews and cancel unfinished tasks together. Leave the working copies and completed results in place. Repeating Stop is safe.
 
 Code in `apps/core/src/lib/server/workflows/{tools,runner,envelope,git-handoff,wakeups}.ts`.
