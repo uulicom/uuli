@@ -8,6 +8,7 @@ import { findTool, run as runTool } from '@uuli/platform';
 import { profileId } from '../../mcp-grants.ts';
 import { accountDesktop, macDesktop } from '../../homes.ts';
 import type { ModelOption } from '../../../chats/models.ts';
+import { checkedMuse, museArgs, museProgram, museWorkspace } from './muse.ts';
 import { windowsHelper } from './windows.ts';
 import { obj, str, type Row } from './acp-protocol.ts';
 
@@ -61,6 +62,7 @@ const specs = [
   ['cursor-agent', 'Cursor', ['acp']],
   ['gemini', 'Gemini CLI', ['--acp']],
   ['kiro-cli', 'Kiro', process.platform === 'darwin' ? kiroMacArgs : ['acp']],
+  ['muse', 'Muse Code', museArgs],
   ['pi', 'Pi', ['acp']]
 ] as const;
 
@@ -128,7 +130,8 @@ export async function detectAcp() {
   if (!enabled()) return [];
   const dirs = (process.env.PATH ?? '').split(delimiter).filter((dir) => isAbsolute(dir));
   return specs.map(([command, label, args]) => {
-    const candidate = findTool(command, dirs);
+    const candidate =
+      command === 'muse' ? { file: museProgram(dirs) ?? '', args: [] } : findTool(command, dirs);
     // Windows isolates a single reviewed .exe. Never run a .cmd or npm shim.
     const tool = process.platform === 'win32' && candidate?.args.length ? null : candidate;
     return {
@@ -197,6 +200,8 @@ async function pinFile(file: string) {
 
 export async function pinLaunch(input: AcpSpec): Promise<AcpLaunch> {
   const value = spec.parse(input);
+  if (value.preset === 'muse' && process.platform === 'win32')
+    throw Error('Muse needs a login outside the Windows sandbox.');
   if (value.preset) {
     const found = (await detectAcp()).find((p) => p.preset === value.preset);
     if (
@@ -227,6 +232,10 @@ export async function pinLaunch(input: AcpSpec): Promise<AcpLaunch> {
   return launch.parse({ ...value, binary: executable.path, args, pins });
 }
 
+export function sessionFolder(program: AcpLaunch, scratch: string, worktree?: string) {
+  return checkedMuse(program) ? museWorkspace(scratch) : (worktree ?? scratch);
+}
+
 export function unchanged(program: AcpLaunch) {
   return (
     program.pins[0].path === program.binary && program.pins.every((p) => stamp(p.path) === p.stamp)
@@ -234,14 +243,17 @@ export function unchanged(program: AcpLaunch) {
 }
 
 export async function verifyLaunch(program: AcpLaunch) {
-  if (macKiro(program)) {
-    // A same-named executable on PATH must not receive access to Kiro's login.
+  const muse = checkedMuse(program);
+  if (macKiro(program) || (muse && process.platform === 'darwin')) {
+    // An executable with the same name on PATH must not receive a login.
     const signed = await runTool(
       '/usr/bin/codesign',
       [
         '--verify',
         '--strict',
-        '-R=anchor apple generic and identifier "kiro-cli-chat" and certificate leaf[subject.OU] = "94KV3E626L"',
+        muse
+          ? '-R=anchor apple generic and (identifier "muse-arm64" or identifier "muse-x86_64") and certificate leaf[subject.OU] = "V9WTTPBFK9"'
+          : '-R=anchor apple generic and identifier "kiro-cli-chat" and certificate leaf[subject.OU] = "94KV3E626L"',
         program.binary
       ],
       {
@@ -251,7 +263,7 @@ export async function verifyLaunch(program: AcpLaunch) {
         maxBuffer: 4096
       }
     );
-    if (!signed.ok) throw Error('Could not verify Kiro CLI.');
+    if (!signed.ok) throw Error('Could not verify ACP program.');
   }
   if (!unchanged(program)) throw Error('Test this agent again.');
   for (const pin of program.pins) {

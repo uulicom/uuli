@@ -189,7 +189,19 @@ test('version banners, model names, and MCP names are closed sets at the storage
   assert.equal(cliVersion('codex-cli 1.24.6\n'), '1.24.6');
   assert.equal(cliVersion('2.8.1 (Claude Code)'), '2.8.1');
   assert.equal(cliVersion('grok 1.0.77 (build)'), '1.0.77');
-  for (const banner of [secret, secret + ' 1.2.3', '1.2.3\n' + secret, '123456.7.8'])
+  assert.equal(cliVersion('grok 1.0.77 (50ca579fa996) [stable]'), '1.0.77');
+  assert.equal(cliVersion('grok 1.0.77 (50ca579fa996)'), '1.0.77');
+  assert.equal(cliVersion('grok 1.0.92 (b06756fd6256)'), '1.0.92');
+  assert.equal(cliVersion('grok 1.0.116 (d45bc0d81417)'), '1.0.116');
+  assert.equal(cliVersion('grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]\n'), '2.0.31');
+  for (const banner of [
+    secret,
+    secret + ' 1.2.3',
+    '1.2.3\n' + secret,
+    '123456.7.8',
+    'grok 2.0.31 (' + secret + ') [unified]',
+    'grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]\n' + secret
+  ])
     assert.equal(cliVersion(banner), null);
   const db = openHistory(join(root, 'closed'));
   withHistory(db, () => {

@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { linuxAcpLauncher } from '../claude-linux.ts';
 import { isolatedWindowsProgram, type WindowsBridge } from './windows.ts';
+import { checkedMuse, museHome } from './muse.ts';
 import { macKiro, unchanged, type AcpLaunch } from './registry.ts';
 
 const profiles: Record<string, string[]> = {
@@ -24,6 +25,7 @@ export function acpLaunch(
 ) {
   if (!unchanged(program)) throw Error('Test this agent again.');
   const { binary, args } = program;
+  const muse = checkedMuse(program);
   if (process.platform === 'win32') {
     if (!bridge || program.pins.length !== 1) throw Error('ACP requires an isolated launcher.');
     return isolatedWindowsProgram(bridge, binary, args, program.pins[0].hash, env);
@@ -53,7 +55,9 @@ export function acpLaunch(
   }
   env.TMPDIR = scratch;
   env.XDG_CACHE_HOME = scratch;
+  const auth = muse ? museHome(home, scratch, env) : undefined;
   if (process.platform === 'linux') {
+    if (auth) reads.push(auth);
     return {
       file: '/usr/bin/python3',
       prefix: ['-IS', '-c', linuxAcpLauncher, target, JSON.stringify(reads), ...prefix]
@@ -70,6 +74,10 @@ export function acpLaunch(
     '(allow file-write* file-read* (subpath (param "PRIVATE")) (literal "/dev/null"))'
   ];
   const params = ['-D', 'PROGRAM=' + target, '-D', 'HOME=' + home, '-D', 'PRIVATE=' + scratch];
+  if (auth) {
+    params.push('-D', 'MUSE_AUTH=' + auth);
+    constraints.push('(allow file-read* (literal (param "MUSE_AUTH")))');
+  }
   if (macKiro(program)) {
     // Kiro needs writable settings. Use a fresh home and link only the user's
     // single database read-only. Never copy credentials into the scratch area.

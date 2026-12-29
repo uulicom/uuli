@@ -222,7 +222,14 @@ export const settings = [
     'profiles',
     'Connect your AI',
     'Let another AI app ask Uuli for context.',
-    'ai connections mcp agent profiles claude codex grok antigravity agy ollama lmstudio lm studio local reconnect acp custom installed opencode cursor gemini kiro pi'
+    'ai connections mcp agent profiles claude codex grok build antigravity agy ollama lmstudio lm studio local reconnect'
+  ),
+  entry(
+    'connect',
+    'acp',
+    'Installed ACP agents',
+    'Review an installed agent for chat and Ask Uuli.',
+    'agent client protocol custom opencode cursor gemini kiro pi meta muse code antigravity'
   ),
   entry(
     'connect',
@@ -863,6 +870,7 @@ export function availableSetting(
   )
     return false;
   if (id === 'project-credentials' || id === 'developer-tools') return macDesktop;
+  if (id === 'acp') return macDesktop || os === 'linux' || os === 'win32';
   if (id === 'floating-hud' || id === 'open-at-login') return os === 'linux' || os === 'win32';
   if (id === 'on-close') return os === 'linux';
   if (id === 'debug') return dev;

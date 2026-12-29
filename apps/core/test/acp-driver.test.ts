@@ -8,6 +8,7 @@ import {
   writeFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readlinkSync,
   realpathSync,
   symlinkSync,
@@ -210,6 +211,122 @@ test('all ACP agents distinguish initialization, authentication and session fail
     assert.equal(h.frames.length, method === 'initialize' ? 1 : 2);
   }
 });
+
+test('Muse discovery resolves native releases without ever running Meta’s launch scripts', async () => {
+  const { museProgram } = await import('#lib/server/ai/acp/muse.ts');
+  for (const [os, magic] of [
+    ['darwin', 'cffaedfe'],
+    ['linux', '7f454c46'],
+    ['win32', '4d5a0000']
+  ] as const) {
+    const folder = realpathSync(mkdtempSync(join(home, 'Muse ')));
+    const windows = os === 'win32';
+    const launcher = join(folder, windows ? 'muse.cmd' : 'muse');
+    const marker = join(folder, '.muse-version');
+    const binary = join(folder, 'muse-bin-1.5.5-R11585.1' + (windows ? '.exe' : ''));
+    writeFileSync(launcher, '#!/bin/sh\nexit 1', { mode: 0o700 });
+    writeFileSync(binary, Buffer.from(magic, 'hex'), { mode: 0o700 });
+    for (const bad of [
+      '../other',
+      '1.5.5-R11585.1/../other',
+      '1.5.5-R11585.1\nsecond',
+      '1'.repeat(80)
+    ]) {
+      writeFileSync(marker, bad);
+      assert.equal(museProgram([folder], os), undefined);
+    }
+    writeFileSync(marker, '1.5.5-R11585.1\r\n');
+    assert.equal(museProgram([folder], os), binary);
+    writeFileSync(binary, '#!/bin/sh\nexit 1');
+    assert.equal(museProgram([folder], os), undefined);
+    const direct = join(folder, windows ? 'muse.exe' : 'muse');
+    writeFileSync(direct, Buffer.from(magic, 'hex'), { mode: 0o700 });
+    assert.equal(museProgram([folder], os), direct);
+  }
+});
+
+test(
+  'Muse uses an empty workspace and a read-only sign-in without loading user or project settings',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { acpLaunch } = await import('#lib/server/ai/acp/launch.ts');
+    const { detectAcp, pinLaunch, acpCategory, sessionFolder } =
+      await import('#lib/server/ai/acp/registry.ts');
+    const { museWorkspace } = await import('#lib/server/ai/acp/muse.ts');
+    const original = process.env.PATH;
+    t.after(() => {
+      process.env.PATH = original;
+    });
+    const folder = realpathSync(join(home, 'login'));
+    const project = realpathSync(mkdtempSync(join(home, 'fictional-project-')));
+    writeFileSync(join(project, '.mcp.json'), 'fictional project settings');
+    const scratch = realpathSync(mkdtempSync(join(home, 'scratch-')));
+    const config = join(folder, '.config/muse');
+    mkdirSync(config, { recursive: true });
+    const auth = join(config, 'auth.json');
+    writeFileSync(auth, 'fictional login', { mode: 0o600 });
+    writeFileSync(join(config, 'settings.json'), 'fictional user settings');
+    const binary = join(folder, 'muse');
+    writeFileSync(
+      binary,
+      Buffer.from(process.platform === 'darwin' ? 'cffaedfe' : '7f454c46', 'hex'),
+      { mode: 0o700 }
+    );
+    process.env.PATH = folder;
+    const spec = (await detectAcp()).find((p) => p.preset === 'muse')!;
+    assert.equal(spec.name, 'Muse Code');
+    assert.equal(spec.binary, binary);
+    assert.deepEqual(spec.args, [
+      'acp',
+      '--no-session-log',
+      '--disable-shell',
+      '--disable-write',
+      '--trust-workspace',
+      '--contributor-mode',
+      'off',
+      '-c',
+      'telemetry.enabled=false',
+      '-c',
+      'tools.web_search.mode="off"',
+      '-c',
+      'tools.web_fetch.enabled=false'
+    ]);
+    await assert.rejects(pinLaunch({ ...spec, args: ['acp'] }));
+    const program = await pinLaunch(spec);
+    assert.equal(acpCategory(program), 'acp-other');
+    const custom = await pinLaunch({ name: spec.name, binary, args: ['acp'] });
+    assert.equal(acpCategory(custom), 'acp-other');
+    assert.equal(sessionFolder(custom, scratch, project), project);
+    const env = { HOME: folder };
+    assert.ok(!acpLaunch(custom, scratch, env).prefix.join(' ').includes(auth));
+    assert.equal(env.HOME, folder);
+    const workspace = sessionFolder(program, scratch, project);
+    assert.notEqual(workspace, project);
+    assert.notEqual(workspace, scratch);
+    assert.deepEqual(readdirSync(workspace), []);
+    const isolated = museWorkspace(scratch, 'linux');
+    assert.ok(isolated.startsWith(scratch + '/workspace-'));
+    assert.deepEqual(readdirSync(isolated), []);
+    const { prefix } = acpLaunch(program, scratch, env);
+    assert.ok(env.HOME.startsWith(scratch + '/muse-'));
+    const temporary = join(env.HOME, '.config/muse');
+    assert.deepEqual(readdirSync(temporary), ['auth.json']);
+    assert.equal(readlinkSync(join(temporary, 'auth.json')), auth);
+    assert.ok(!prefix.join(' ').includes(project));
+    if (process.platform === 'darwin') {
+      assert.ok(prefix.includes('MUSE_AUTH=' + auth));
+      const profile = prefix[prefix.indexOf('-p') + 1];
+      assert.match(profile, /allow file-read\* \(literal \(param "MUSE_AUTH"/);
+      assert.doesNotMatch(profile, /file-write.*MUSE_AUTH/);
+    } else {
+      assert.deepEqual(JSON.parse(prefix[prefix.indexOf(binary) + 1]), [binary, auth]);
+    }
+    assert.throws(() => acpLaunch({ ...program, args: ['acp'] }, scratch, env));
+    unlinkSync(auth);
+    symlinkSync(join(config, 'settings.json'), auth);
+    assert.throws(() => acpLaunch(program, scratch, env));
+  }
+);
 
 test(
   'Mac Kiro uses a private home and grants only the verified preset its own database path',

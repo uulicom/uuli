@@ -18,6 +18,7 @@ import {
   pinLaunch,
   registration,
   saveRegistration,
+  sessionFolder,
   verifyLaunch,
   type AcpSpec,
   type AcpLaunch,
@@ -159,7 +160,7 @@ async function testAndSave(
           acp: program,
           acpBridge: bridge,
           driver: probe(
-            cwd,
+            sessionFolder(program, cwd),
             (info) => (details = info),
             bridge,
             (step) => {

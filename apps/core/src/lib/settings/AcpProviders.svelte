@@ -14,6 +14,7 @@
     'cursor-agent': 'box',
     gemini: 'sparkle',
     'kiro-cli': 'terminal',
+    muse: 'infinity',
     pi: 'command'
   } satisfies Record<NonNullable<AcpSpec['preset']>, IconName>;
   type Saved = {
@@ -138,11 +139,23 @@
           <Icon name={p.preset ? icons[p.preset] : 'terminal'} size={20} />
           <div class="min-w-0 flex-1">
             <div class="font-medium">{p.name}</div>
-            <div class="text-small text-content-secondary">Detected on this computer</div>
+            <div class="text-small text-content-secondary">
+              {#if p.preset === 'muse'}
+                {#if catalog.windows}
+                  Muse Code needs a saved sign-in that the Windows sandbox can’t access.
+                {:else}
+                  Sign in with <code>muse login</code> in your terminal before connecting.
+                {/if}
+              {:else}
+                Detected on this computer
+              {/if}
+            </div>
           </div>
-          <Button variant="secondary" size="sm" disabled={busy} onclick={() => prepare(p)}>
-            Review
-          </Button>
+          {#if p.preset !== 'muse' || !catalog.windows}
+            <Button variant="secondary" size="sm" disabled={busy} onclick={() => prepare(p)}>
+              Review
+            </Button>
+          {/if}
         </div>
       {/each}
       <div class="grid gap-3 p-4">
@@ -224,6 +237,9 @@
     {#if catalog?.windows}<p>
         Windows runs a separate copy with internet access. It can’t read your existing sign-in or
         personal files directly.
+      </p>{:else if review.preset === 'muse'}<p>
+        Muse Code can read its saved sign-in. It trusts only an empty folder. Uuli handles project
+        access. Muse’s own shell, file writes, web tools and telemetry stay off.
       </p>{:else if review.preset}<p>
         The program can read its own local sign-in and settings.
       </p>{/if}

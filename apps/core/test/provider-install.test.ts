@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -33,8 +41,13 @@ mock.module('#lib/server/homes.ts', {
     interactiveSignIn: () => true
   }
 });
-const { installationChoices, installationProgress, installProvider, verifiedInstall } =
-  await import('#lib/server/ai/provider-install.ts');
+const {
+  installationChoices,
+  installationProgress,
+  installProvider,
+  stageGrokInstaller,
+  verifiedInstall
+} = await import('#lib/server/ai/provider-install.ts');
 const { POST } = await import('../src/routes/api/connect/+server.ts');
 const url = new URL('http://127.0.0.1:4611/api/connect');
 function request(cli: string, origin = url.origin) {
@@ -109,13 +122,70 @@ test('a clean Mac offers each missing provider without starting tools, reuses do
     [
       'https://claude.ai/install.sh',
       'https://chatgpt.com/codex/install.sh',
-      'https://x.ai/cli/install.sh'
+      'https://x.ai/cli/unified/install.sh'
     ]
   );
   found = true;
   assert.equal((await finish(installProvider('claude').pending!)).ok, true);
   assert.equal(calls.length, 3);
 });
+
+test(
+  'Grok installs only its verified executable on the desktop search path',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const profile = join(home, '.grok');
+    const aliases = join(home, '.local', 'bin');
+    mkdirSync(profile, { mode: 0o700 });
+    mkdirSync(aliases, { recursive: true });
+    writeFileSync(join(profile, 'config.toml'), 'original');
+    writeFileSync(join(aliases, 'agent'), 'original');
+    const dirs = platform.combinePath('darwin', '', home).filter((p) => p.startsWith(home));
+    const discover = () => platform.findTool('grok', dirs, 'darwin');
+    assert.equal(discover(), null);
+    let staging = '';
+    const fixture = async ({ cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }) => {
+      staging = cwd;
+      assert.notEqual(cwd, home);
+      assert.equal(env.HOME, cwd);
+      assert.equal(env.GROK_HOME, join(cwd, '.grok'));
+      assert.equal(env.TMPDIR, cwd);
+      assert.equal(env.CURSOR_CONFIG_DIR, undefined);
+      assert.equal(env.XAI_API_KEY, undefined);
+      const dir = env.GROK_HOME!;
+      const name = 'agent-host-2.0.31-macos-aarch64';
+      mkdirSync(join(dir, 'bin'), { recursive: true });
+      mkdirSync(join(dir, 'downloads'));
+      writeFileSync(join(dir, 'downloads', name), 'executable', { mode: 0o755 });
+      symlinkSync('../downloads/' + name, join(dir, 'bin', 'agent-host'));
+      symlinkSync('agent-host', join(dir, 'bin', 'grok'));
+      writeFileSync(join(dir, 'config.toml'), 'changed');
+      mkdirSync(join(cwd, '.local', 'bin'), { recursive: true });
+      writeFileSync(join(cwd, '.local', 'bin', 'agent'), 'changed');
+      return { ok: true, stdout: '', stderr: '' };
+    };
+    assert.ok((await stageGrokInstaller(home, fixture)).ok);
+    assert.equal(existsSync(staging), false);
+    const file = join(profile, 'bin', 'grok');
+    assert.equal(discover()?.file, file);
+    assert.equal(readFileSync(file, 'utf8'), 'executable');
+    assert.deepEqual(readdirSync(join(profile, 'bin')), ['grok']);
+    assert.equal(readFileSync(join(profile, 'config.toml'), 'utf8'), 'original');
+    assert.equal(readFileSync(join(aliases, 'agent'), 'utf8'), 'original');
+    writeFileSync(file, 'existing');
+    await assert.rejects(stageGrokInstaller(home, fixture), { code: 'EEXIST' });
+    assert.equal(readFileSync(file, 'utf8'), 'existing');
+    assert.equal(existsSync(staging), false);
+    const outside = await stageGrokInstaller(home, async ({ cwd }) => {
+      staging = cwd;
+      mkdirSync(join(cwd, '.grok', 'bin'), { recursive: true });
+      symlinkSync(file, join(cwd, '.grok', 'bin', 'grok'));
+      return { ok: true, stdout: '', stderr: '' };
+    });
+    assert.equal(outside.ok, false);
+    assert.equal(existsSync(staging), false);
+  }
+);
 
 test('a verified installer must succeed and leave a discoverable tool, with actionable failures and no raw output', async () => {
   const fixture = 'a simulated installer';

@@ -361,11 +361,14 @@ for (const cli of ['codex', 'grok']) {
         }
         assert.equal(cmd, cli);
         if (cli === 'grok') {
-          if (args[0] === '--version') return { ok: true, out: 'grok 1.0.77' };
+          if (args[0] === '--version')
+            return { ok: true, out: 'grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]' };
           assert.equal(env.GROK_HOME, profile);
           assert.equal(env.DBUS_SESSION_BUS_ADDRESS, undefined);
           assert.equal(env.XDG_RUNTIME_DIR, undefined);
-          assert.equal(env.GROK_CLAUDE_MCPS_ENABLED, 'false');
+          for (const app of ['CLAUDE', 'CURSOR'])
+            for (const feature of ['AGENTS', 'HOOKS', 'MCPS', 'RULES', 'SKILLS'])
+              assert.equal(env['GROK_' + app + '_' + feature + '_ENABLED'], 'false');
         }
         if (args[0] === 'login') return { ok: true, out: 'Logged in using ChatGPT' };
         if (args[1] === 'add') {
@@ -387,7 +390,7 @@ for (const cli of ['codex', 'grok']) {
           out: JSON.stringify(
             cli === 'codex'
               ? { name: 'uuli', enabled, transport: conf }
-              : [{ name: 'uuli', enabled, scope: 'user', ...conf }]
+              : [{ name: 'uuli', enabled, scope: 'user', command, args: launch }]
           )
         };
       });
