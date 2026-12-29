@@ -1,12 +1,12 @@
-// Only daily reporting uses this clock. Reuse the formatter on each foreground interaction.
-const clock = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/Los_Angeles',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit'
-});
+import { HOUR_MS, zonedClockParts } from '@uuli/contract';
+
+// Pacific midnight always falls on an hour boundary. Avoid formatting on every keystroke.
+let cached: { hour: number; day: string } | undefined;
 
 export function activityDay(at: number | Date = Date.now()) {
-  const parts = Object.fromEntries(clock.formatToParts(at).map(({ type, value }) => [type, value]));
-  return [parts.year, parts.month, parts.day].join('-');
+  const hour = Math.floor(+at / HOUR_MS);
+  if (cached?.hour !== hour) {
+    cached = { hour, day: zonedClockParts(at, 'America/Los_Angeles').day };
+  }
+  return cached.day;
 }
