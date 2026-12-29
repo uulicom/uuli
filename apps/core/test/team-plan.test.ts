@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { useThrowawayHome } from './home.ts';
 import { ownAxes } from './fake-embed.ts';
@@ -12,6 +12,8 @@ import type { HandoffReceipt } from '@uuli/contract';
 const dir = useThrowawayHome('team-plan', { scan: true });
 const home = realpathSync(join(dir, 'home'));
 process.env.UULI_SCAN_HOME = home;
+const homes = await import('#lib/server/homes.ts');
+mock.module('#lib/server/homes.ts', { exports: { ...homes, macDesktop: () => true } });
 const { siblings } = await import('#lib/server/workflows/teammates.ts');
 const { combine } = await import('#lib/server/workflows/integration.ts');
 const { chainStages } = await import('#lib/chats/handoff-plan.ts');
@@ -138,7 +140,7 @@ test('combines separate hunks, preserves identical edits and surfaces conflictin
   assert.match(combine(null, [left, right]), /UULI-INPUT/);
 });
 test(
-  'one reviewed chat plan expands, integrates real files, revises just one builder and posts once',
+  'one chat plan revises a builder, seeds a second wave from the corrected files and posts once',
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const project = join(home, 'Code', 'checkout');
@@ -217,6 +219,8 @@ test(
       }
     });
     const parent = await createChat({ title: 'Team', folder: 'checkout' });
+    let designer = '';
+    const wave: { folder: string; body: string }[] = [];
     const calls: { name: string; folder: string; body: string; prompt: string }[] = [];
     const together = Promise.withResolvers<void>();
     const sequence: string[] = [];
@@ -255,6 +259,27 @@ test(
         const stage = worker.run.stages[worker.run.current_stage_index];
         const folder = sessionOf(usage.chatId)!.worktree!.folder;
         const body = readFileSync(file(folder), 'utf8');
+        const start = worker.run.stages.findIndex((s) => s.id === designer);
+        if (start >= 0 && worker.run.current_stage_index >= start) {
+          wave.push({ folder, body });
+          const result: Partial<HandoffReceipt> = {
+            outcome: 'completed',
+            summary: 'Checked the added work.'
+          };
+          if (stage.id === designer) {
+            assert.equal(worker.task.target.mode, 'plan');
+            result.items = items.slice(0, 2);
+          } else if (stage.item) {
+            const label = stage.item.title;
+            writeFileSync(file(folder), body.replace(label, label + ' themed'));
+            const filename = join(folder, 'labels.txt');
+            const labels = readFileSync(filename, 'utf8');
+            assert.equal(labels, original);
+            writeFileSync(filename, labels.replace(label, label + ' styled'));
+          } else if (stage.role === 'review') result.summary = 'Combined checkout verified.';
+          await toolThrough(run, 'report_handoff', result);
+          return { text: result.summary };
+        }
         calls.push({
           name: stage.name,
           folder,
@@ -391,7 +416,13 @@ test(
             active--;
           }
         }
+        if (stage.integrate) writeFileSync(join(folder, 'labels.txt'), original);
         if (stage.role === 'review') {
+          assert.match(calls.at(-1)!.prompt, /dev_server stop/);
+          assert.match(
+            await toolThrough(run, 'dev_server', { action: 'status' }),
+            /No managed servers/
+          );
           if (!reviews++) {
             result.outcome = 'findings';
             result.findings = [
@@ -460,13 +491,43 @@ test(
     assert.match(calls[0].prompt, /Scope each item to its own deliverable/);
     assert.equal(paused.status, 'waiting_gate');
     assert.equal(paused.stages.length, 6);
-    assert.ok(await decide(mem.db, paused.id, paused.version, 'advance', ''));
+    const { locked } = await import('#lib/server/workflows/engine.ts');
+    const { amend } = await import('#lib/server/workflows/amend.ts');
+    await mem.db.transaction(async (tx) => {
+      const run = (await locked(tx, paused.id))!;
+      assert.equal(run.stages[1].group?.max, 5);
+      const change = await amend(tx, run, {
+        op: 'extend',
+        name: 'Plan variants',
+        goal: 'Draft the variants',
+        agentId: 'builtin-pm',
+        batch: {
+          build: 'Implement the assigned variant',
+          combine: 'Combine variants',
+          review: 'Check variants',
+          max: 4,
+          concurrency: 2
+        }
+      });
+      if ('error' in change) assert.fail(change.error);
+      designer = change.stepId;
+    });
     assert.equal(await decide(mem.db, paused.id, paused.version, 'advance', ''), false);
+    assert.ok(await decide(mem.db, paused.id, paused.version + 1, 'advance', ''));
+    assert.equal(await decide(mem.db, paused.id, paused.version + 1, 'advance', ''), false);
     await drain();
     for (let i = 0; i < 900 && !queueIdle(); i++) await wait(50);
     const { integrationReview } = await import('#lib/server/workflows/integration.ts');
     const { resume } = await import('#lib/server/workflows/runtime.ts');
-    for (const expectedCalls of [4, 7]) {
+    // Each new checkout reviews the nested manifest. The approved root
+    // starter and ordinary text files proceed without another prompt.
+    for (const [expectedCalls, later] of [
+      [4, 0],
+      [7, 0],
+      [9, 1],
+      [9, 2],
+      [9, 3]
+    ]) {
       const stopped = (
         await mem.db.query<{ version: number; status: string }>(
           'select version,status from workflow_runs where id=$1',
@@ -475,6 +536,7 @@ test(
       ).rows[0];
       assert.equal(stopped.status, 'interrupted');
       assert.equal(calls.length, expectedCalls);
+      assert.equal(wave.length, later);
       const review = await integrationReview(paused.id, stopped.version);
       assert.ok(review);
       assert.deepEqual(
@@ -497,7 +559,10 @@ test(
       assert.equal(displayed.integration.digest, review.digest);
       assert.equal(displayed.integration.files[0].name, 'tools/package.json');
       assert.equal(await action('incorrect'), false);
-      const source = join(calls.find((c) => c.name.includes('Cart'))!.folder, 'package.json');
+      const source = join(
+        later ? calls[7].folder : calls.find((c) => c.name.includes('Cart'))!.folder,
+        'package.json'
+      );
       const original = readFileSync(source, 'utf8');
       writeFileSync(source, original + '\n');
       assert.equal(await action(review.digest), false);
@@ -533,6 +598,20 @@ test(
     assert.equal(calls[7].body, 'Cart corrected\nReceipt done\nAddress done\n');
     assert.equal(calls[7].folder, calls[8].folder);
     assert.notEqual(calls[7].folder, calls[4].folder);
+    assert.equal(wave.length, 5, JSON.stringify(rows));
+    assert.equal(wave[0].folder, calls[7].folder);
+    assert.equal(new Set(wave.slice(0, 4).map((c) => c.folder)).size, 4);
+    assert.equal(wave[3].folder, wave[4].folder);
+    for (const c of wave.slice(0, 3)) assert.equal(c.body, calls[7].body);
+    for (const c of wave.slice(3)) {
+      assert.equal(c.body, 'Cart themed corrected\nReceipt themed done\nAddress done\n');
+      assert.equal(
+        readFileSync(join(c.folder, 'labels.txt'), 'utf8'),
+        'Cart styled\nReceipt styled\nAddress\n'
+      );
+    }
+    assert.equal(readFileSync(file(calls[7].folder), 'utf8'), calls[7].body);
+    assert.equal(readFileSync(join(calls[7].folder, 'labels.txt'), 'utf8'), original);
     assert.match(calls[8].prompt, /Require all three labels/);
     assert.equal(git('status', '--porcelain').toString(), '');
     const template = (
@@ -577,6 +656,14 @@ test(
         gate: 'auto' as const,
         path: i === 2 ? { after: [2] } : s.path
       }));
+    const specialist = {
+      name: 'Art',
+      specialty: 'Designer',
+      responsibilities: 'Audit the color choices.',
+      guardrails: 'Give feedback only.',
+      portrait: 1
+    };
+    let sawSpecialist = false;
     let researchProposal = '',
       withSession = false;
     const callsOnly: string[] = [];
@@ -587,11 +674,28 @@ test(
           if (!researchProposal)
             researchProposal = await toolThrough(run, 'handoff_work', {
               resultsOnly: true,
-              tasks: [{ title: 'Research', brief: 'Compare features', chain: readChain }]
+              tasks: [
+                {
+                  title: 'Research',
+                  brief: 'Compare features',
+                  chain: readChain.map((step, i) =>
+                    i === 1 ? { ...step, agentId: undefined, specialist } : step
+                  )
+                }
+              ]
             });
           return { text: 'Read only.' };
         }
         callsOnly.push(usage.stageId);
+        if (usage.stageId.startsWith('item-')) {
+          const worker = workers.get(usage.chatId)!;
+          const assigned = worker.run.stages.find((s) => s.id === usage.stageId)!.workers[0];
+          assert.equal(assigned.standIn?.name, 'Art');
+          assert.equal(assigned.target.mode, 'plan');
+          assert.match(worker.task.brief, /Audit the color choices/);
+          assert.match(worker.task.brief, /Give feedback only/);
+          sawSpecialist = true;
+        }
         if (sessionOf(usage.chatId)) withSession = true;
         await toolThrough(run, 'report_handoff', {
           outcome: 'completed',
@@ -604,6 +708,11 @@ test(
     await say(research.id, 'Run a parallel research team without changing files.');
     const researchCard = permitAsks().find((a) => a.chats);
     assert.ok(researchCard?.chats?.resultsOnly, researchProposal);
+    const guest = researchCard.chats.specialists?.find((a) => a.specialty === 'Designer');
+    assert.equal(guest?.icon, 'portrait:guest-1');
+    assert.match(guest!.id, /^standin-/);
+    assert.equal(researchCard.chats.tasks[0].chain?.[1].agentId, guest!.id);
+    readChain[1].agentId = guest!.id;
     const choose = (selected: unknown) =>
       answerHandoff(researchCard.id, researchCard.code, true, {
         selected: [0],
@@ -619,6 +728,11 @@ test(
       if (callsOnly.length && queueIdle()) break;
     }
     assert.equal(callsOnly.length, 5);
+    assert.ok(sawSpecialist);
+    assert.equal(
+      (await mem.db.query('select id from agents where id=$1', [guest!.id])).rows.length,
+      0
+    );
     assert.equal(withSession, false);
     assert.equal(
       (

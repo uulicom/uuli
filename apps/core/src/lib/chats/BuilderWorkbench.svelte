@@ -11,6 +11,7 @@
 
   let {
     chat,
+    owners,
     project,
     enabled,
     local,
@@ -24,6 +25,7 @@
     children
   }: {
     chat: string;
+    owners?: Map<string, string>;
     project: string;
     enabled: boolean;
     local: boolean;
@@ -94,13 +96,11 @@
   });
   const size = $derived(dimension(right ? dock.width : dock.height, right ? width : height, right));
   const tabs = $derived(previews.tabs.filter((t) => (selected === 'checks' ? t.log : !t.log)));
-  const services = $derived(resources.servers.filter((s) => s.chat === chat));
+  const includes = (s: { chat: string }) => s.chat === chat || !!owners?.has(s.chat);
+  const services = $derived(resources.servers.filter(includes));
   const logs = $derived([
     ...new Map(
-      [...services, ...(resources.activity ?? []).filter((s) => s.chat === chat)].map((s) => [
-        logId(s),
-        s
-      ])
+      [...services, ...(resources.activity ?? []).filter(includes)].map((s) => [logId(s), s])
     ).values()
   ]);
   const pull = $derived(pulls.rows[chat]);
@@ -335,12 +335,19 @@
               </button>
             {/each}
             {#each logs as s}
-              {@const name = serviceLabel(s) || 'Server' + (s.port ? ' :' + s.port : '')}
+              {@const name = [
+                owners?.get(s.chat),
+                serviceLabel(s) || 'Server' + (s.port ? ' :' + s.port : '')
+              ]
+                .filter(Boolean)
+                .join(' · ')}
               <button
                 class="flex items-center gap-2 w-full min-h-9 px-2 text-start rounded-8 hover:bg-surface-card-hover"
                 onclick={() => previews.show({ id: logId(s), name: name + ' · Logs', log: true })}
               >
-                <Icon name="server" size={16} />{name}<span class="ms-auto">Logs</span>
+                <Icon name="server" size={16} /><span class="truncate" title={name}>
+                  {name}
+                </span><span class="ms-auto">Logs</span>
               </button>
             {:else}
               {#if !outputs.length && !pull}<p>
@@ -349,12 +356,17 @@
             {/each}
           {:else}
             {#each services as s}
+              {@const name = [owners?.get(s.chat), serviceLabel(s) || 'Local preview']
+                .filter(Boolean)
+                .join(' · ')}
               <button
                 class="flex items-center gap-2 w-full min-h-9 px-2 rounded-8 hover:bg-surface-card-hover disabled:opacity-60"
                 disabled={!s.ready}
                 onclick={() => void controlPreview(s, 'openPreview')}
               >
-                <Icon name="globe" size={16} />{serviceLabel(s) || 'Local preview'} · {s.port}
+                <Icon name="globe" size={16} /><span class="truncate" title={name}>
+                  {name}
+                </span><span>:{s.port}</span>
                 <span class="ms-auto">{s.ready ? 'Open' : 'Starting…'}</span>
               </button>
             {:else}

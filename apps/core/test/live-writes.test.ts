@@ -2287,7 +2287,15 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     try {
       const server = supervise(session, spec, async () => valid);
       assert.throws(() => supervise(session, spec));
-      const second = supervise(session, { ...spec, port: secondPort.port }, async () => true);
+      const { workerPreviewSession } = await import('../src/lib/server/live/preview-session.ts');
+      const second = supervise(
+        workerPreviewSession(session),
+        {
+          command: '(echo changed > preview-write.txt) && exit 31; ' + spec.command,
+          port: secondPort.port
+        },
+        async () => true
+      );
       async function checkReady(s: typeof server) {
         let url;
         for (let i = 0; i < 25 && !s.exit && !url; i++) {
@@ -2297,6 +2305,7 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
         assert.equal(url, 'http://127.0.0.1:' + s.port + '/', s.exit);
       }
       await Promise.all([checkReady(server), checkReady(second)]);
+      assert.equal(existsSync(join(session.folder, 'preview-write.txt')), false);
       const ports = () =>
         previewRows()
           .filter((s) => s.session === session.id && s.ready)

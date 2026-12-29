@@ -338,6 +338,116 @@ async function decline(result: Promise<unknown>, kind: string) {
   await result;
 }
 
+test('a Plan reviewer can request, inspect and stop its own preview without command access', async () => {
+  const { turn: base, chat, mem } = await setup('claude', '');
+  const { openTurn, closeTurn } = await import('../src/lib/server/live/turn.ts');
+  const { handleLocalMcp } = await import('../src/lib/server/live/server.ts');
+  const { workers } = await import('../src/lib/server/workflows/active.ts');
+  const { workerPreviewSession } = await import('../src/lib/server/live/preview-session.ts');
+  const { previewRows, workerPreviewPort } = await import('../src/lib/server/live/dev-server.ts');
+  const { usePreviewInspectRunner } = await import('../src/lib/server/live/preview-inspect.ts');
+  const access = {
+    agent: base.agent,
+    sources: {},
+    folders: [],
+    liveReads: true,
+    liveWrites: true,
+    aiReadsText: true
+  };
+  await mem.setSetting(chatChoiceKey(chat), { profile: idOf(base.agent), mode: 'plan' });
+  session.commandsFine = false;
+  delete session.preset;
+  const turn = openTurn({
+    agent: base.agent,
+    chat,
+    access,
+    mode: 'plan',
+    firstLine: 1,
+    now: new Date()
+  })!;
+  const controller = new AbortController();
+  const worker = {
+    turnSession: session.id,
+    controller,
+    task: { stage_id: 'audit' },
+    run: { current_stage_index: 0, stages: [{ id: 'audit' }] }
+  } as unknown as import('../src/lib/server/workflows/active.ts').Worker;
+  workers.set(chat, worker);
+  turn.workflowPreview = { ...base.write!, session: workerPreviewSession(session) };
+  async function rpc(action?: string) {
+    const response = await handleLocalMcp(
+      new Request('http://127.0.0.1/mcp/local', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: 'Bearer ' + turn.token,
+          'mcp-protocol-version': '2025-06-18'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: action ? 'tools/call' : 'tools/list',
+          params: action
+            ? {
+                name: 'dev_server',
+                arguments: { action, port: 4321, ...(action === 'start' && { command }) }
+              }
+            : {}
+        })
+      })
+    );
+    return (await response.json()).result;
+  }
+  try {
+    const tools = (await rpc()).tools.map((tool: { name: string }) => tool.name);
+    assert.ok(tools.includes('dev_server'));
+    assert.ok(!tools.includes('run_command') && !tools.includes('write_file'));
+    const start = rpc('start');
+    for (let i = 0; i < 150 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const card = permitAsks()[0];
+    assert.equal(card?.local?.preview, 'dev-server');
+    assert.equal(running, false);
+    assert.ok(answerPermit(card.id, card.code, true));
+    const launched = await start;
+    assert.equal(running, true, JSON.stringify(launched));
+    assert.equal(session.commandsFine, false);
+    assert.equal(turn.write, undefined);
+    const row = previewRows().find((r) => r.chat === chat)!;
+    assert.ok(row.ready && workerPreviewPort(session.id, row.port, row.token));
+    assert.ok(!workerPreviewPort('different', row.port, row.token));
+    usePreviewInspectRunner(async (req) => {
+      writeFileSync(
+        req.output,
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+          'base64'
+        )
+      );
+      return '{"path":"/","title":"Garden"}';
+    });
+    const inspected = await rpc('inspect');
+    assert.equal(inspected.content[1]?.type, 'image', JSON.stringify(inspected));
+    worker.turnSession = 'another';
+    await rpc('stop');
+    assert.equal(running, true);
+    worker.turnSession = session.id;
+    await rpc('stop');
+    assert.equal(running, false);
+    assert.ok(!workerPreviewPort(session.id, row.port, row.token));
+    await decline(rpc('start'), 'dev-server');
+    assert.equal(running, false);
+    assert.match(JSON.stringify(await rpc('start')), /declined/);
+  } finally {
+    usePreviewInspectRunner();
+    workers.delete(chat);
+    controller.abort();
+    closeTurn(turn);
+    await stopPreview(session.id);
+  }
+});
+
 test('parent result previews require local review and recheck the checkout after approval', async () => {
   const { turn, chat } = await setup('codex', '');
   const { resultSession } = await import('../src/lib/server/live/preview-session.ts');

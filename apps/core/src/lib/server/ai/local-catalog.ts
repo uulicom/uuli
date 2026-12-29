@@ -16,6 +16,7 @@ export type LocalReply = {
 const handoffTools = new Set(['handoff_work', 'handoff_status', 'manage_handoffs']);
 const workerTools = new Set([
   'propose_stage_complete',
+  'workflow_plan',
   'team_message',
   'report_handoff',
   'report_blocker',
@@ -90,6 +91,11 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
     (turn.mode === 'plan' && turn.chat && sessionOf(turn.chat))
   )
     for (const name of handoffTools) ready.add(name);
+  if (allowed.has('manage_handoffs')) {
+    ready.add('manage_handoffs');
+    ready.add('handoff_status');
+  }
+  if (turn.workflowPreview) ready.add('dev_server');
   if (turn.write?.session?.worktree) {
     ready.add('folder_settings');
     ready.add('dev_server');

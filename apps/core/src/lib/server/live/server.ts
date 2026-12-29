@@ -1,3 +1,4 @@
+import { workflowPlan, planInput } from '../workflows/adaptive.ts';
 import { PLAN_ASSIGNMENTS } from '../workflows/assignment.ts';
 import { desktopBoxAvailable } from './desktop-box.ts';
 import { workerRead, workerStatus, type WorkerRead } from '../workflows/telemetry.ts';
@@ -76,6 +77,7 @@ import { pageWait, readPage } from './pages.ts';
 import { chatScope, othersEntered, othersReadIn } from './taint.ts';
 import { inspectFields, inspectPreview } from './preview-inspect.ts';
 import { browsers, requestBrowser } from './preview-browser.ts';
+import { previewAllowed } from './preview-approval.ts';
 import { manageServer } from './dev-server.ts';
 import { checkoutPull } from './checkout-pull.ts';
 import { guestReviews } from './pull-watch.ts';
@@ -137,6 +139,7 @@ export const TOOL_MS = {
   folder_settings: null,
   handoff_work: null,
   handoff_status: null,
+  workflow_plan: null,
   team_message: null,
   report_handoff: null,
   report_blocker: null,
@@ -499,7 +502,10 @@ async function answer(
   }
   // Inspecting a folder can return gated passages. It never mutates the folder.
   if (
-    (tool === 'team_message' || tool === 'folder_settings' || tool === 'run_command') &&
+    (tool === 'workflow_plan' ||
+      tool === 'team_message' ||
+      tool === 'folder_settings' ||
+      tool === 'run_command') &&
     got.actionOutcome === 'read' &&
     !got.refused
   )
@@ -674,7 +680,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
       {
         title: 'Start separate chats',
         description:
-          'Propose hands-on work requested by the user, even one specialist task like combining branches, addressing review findings, testing or starting a preview. For new builds include a goal-based projectName. For a solo build omit worker fields to use this AI. The user must approve before launch. Each task or chain stage can specify a roster agentId OR a provider with optional model, reasoning and mode. For ordered delegation give each task a chain of stages with a worker and goal. For chains, use the brief for shared context only. ' +
+          'Propose hands-on work requested by the user, even one specialist task like combining branches, addressing review findings, testing or starting a preview. For new builds include a goal-based projectName. For a solo build omit worker fields to use this AI. The user must approve before launch. Each task or chain stage can specify a roster agentId OR a provider with optional model, reasoning and mode. For ordered delegation give each task a chain of stages with a worker and goal. Prefer matching roster agents. For a requested role missing from the roster, use a chain (even for one step) and specialist instead of worker fields. Invent a distinct first name, define responsibilities and guardrails from the request and known preferences, and omit unrelated personal details. Repeat the same specialist definition to reuse them in this plan. Introduce them as a proposed teammate for this run. For chains, use the brief for shared context only. ' +
           PLAN_ASSIGNMENTS +
           ' Each run starts in a new worktree. Later stages share it by default. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Include relevant issue references, constraints and verification criteria. Give standalone tasks self-contained briefs. Omit secrets and unrelated history. When workers will need to edit files or run checks inside isolated worktrees, include requestedPermissions (autoSave, commands, optional commandPrefixes, and a short reason) so the user can review and approve them once on the launch card. Never request permissions the task does not need. Never delegate further automatically. When the launch card is waiting, stop here. Do not claim a run started or extrapolate results.',
         inputSchema: {
@@ -720,7 +726,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
                 chain: proposedChain
                   .optional()
                   .describe(
-                    'For branching plans put path on EVERY stage. For a saved builder omit mode to inherit its setting unless the user explicitly requests a mode. path.after lists earlier 1-based positions, [] first. Use path.forEach {max,concurrency} to repeat for items reported by ONE earlier stage, path.integrate true to combine all inputs into a fresh checkout, path.filesFrom to reuse one input, path.revisions for final review rounds.'
+                    'For branching plans put path on EVERY stage. For a saved builder omit mode to inherit its setting unless the user explicitly requests a mode. path.after lists earlier 1-based positions, [] first. Use path.forEach {max,concurrency} to repeat for items reported by ONE earlier stage, path.integrate true to combine all inputs into a fresh checkout, path.filesFrom to reuse one input, path.revisions for review rounds on combined work before later steps.'
                   ),
                 ...workerFields,
                 goal: z.string().trim().min(1).max(2000).optional(),
@@ -1302,12 +1308,24 @@ function buildServer(
           })
       );
   }
+  if (management || worker) {
+    server.registerTool(
+      'workflow_plan',
+      {
+        title: 'Inspect or adjust a team plan',
+        description:
+          'Inspect your current workflow, using runId for the parent. Use exact step IDs and version from inspect to change upcoming work. Supply one change and a reason. Use op extend to append a full round to a reviewed parallel build. Give the read-only item planner via specialist or change.agentId, change.name and goal, and change.batch with build, combine and review instructions, max and concurrency. Reuses the approved builders, integrator and reviewer on copies of the finished result. For a single step use append, insert before, run in parallel beside a step, replace an upcoming assignment, rewire inputs or remove an optional step. For additions give name, goal, role and an approved agentId, or a temporary read-only specialist instead of agentId. The user’s autonomy and access limits apply. Workers can also post a brief progress update.',
+        inputSchema: planInput
+      },
+      (input) => answer(turn, 'workflow_plan', () => workflowPlan(turn, input, worker || undefined))
+    );
+  }
   if (management && !worker) {
     server.registerTool(
       'manage_handoffs',
       {
         description:
-          'Only at the user’s request, manage this chat’s runs. Use handoff_status for IDs. Quote 3+ exact user words in because. Grant only isolated checks and edits with a reason. For swap_worker specify provider, model and optional effort. Wait for confirmation before reporting success.',
+          'Only at the user’s request, manage this chat’s runs. Stop the team with action stop and scope current. For individual IDs use handoff_status. Quote 3+ exact user words in because. Grant only isolated checks and edits with a reason. For swap_worker specify provider, model and optional effort. Wait for confirmation before reporting success.',
         inputSchema: management.manageSchema
       },
       (input) => answer(turn, 'manage_handoffs', () => management.manageHandoffs(turn, input))
@@ -1336,7 +1354,7 @@ function buildServer(
       'handoff_status',
       {
         description:
-          'Check this parent chat’s worker runs, titles, task IDs, childChatId (use read_chat for the full worker transcript when available), provider, model, effort, mode, timing, tokens, stages, attempts, checks, results, links and aligned artifacts.',
+          'For additions or edits to ongoing work use workflow_plan inspect then change. Check this parent chat’s worker runs, titles, task IDs, childChatId (use read_chat for the full worker transcript when available), provider, model, effort, mode, timing, tokens, stages, attempts, checks, results, links and aligned artifacts.',
         inputSchema: {}
       },
       () =>
@@ -1388,6 +1406,17 @@ function buildServer(
             ...tasks
           ];
           if (!notes.length) return said('No runs.');
+          if (
+            management &&
+            statuses.rows.some((r) =>
+              ['running', 'waiting_gate', 'needs_user', 'waiting_alignment', 'aligning'].includes(
+                r.status
+              )
+            )
+          )
+            notes.unshift(
+              'You can change upcoming work during a run. For additions call workflow_plan with action inspect, then change using its version. Use append for one step or extend for another parallel build and review. Do not wait for completion. For a requested stop use manage_handoffs with action stop and scope current.'
+            );
           const seen = new Set<string>();
           return {
             heading: 'Workflow progress',
@@ -1737,6 +1766,7 @@ function buildServer(
       ({ name, url, auth }) =>
         answer(turn, 'read_service', () => readService(turn, { name, url, auth }))
     );
+  if (turn.workflowPreview && worker) registerPreview(server, turn, desktopBoxAvailable());
   if (turn.write || turn.switches) registerWrites(server, turn);
   if (turn.tools.pages || turn.switches)
     server.registerTool(
@@ -1868,6 +1898,7 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
             'folder_settings',
             'handoff_work',
             'handoff_status',
+            'workflow_plan',
             'team_message',
             'report_handoff',
             'report_blocker',
@@ -2193,6 +2224,114 @@ const SESSION_ON = (turn: LiveTurn) =>
     ? ` A work session is on for ${turn.write.session.shown}. ${turn.write.session.worktree ? 'This is already an isolated Git worktree. Work here using relative paths. Leave the original checkout alone.' : ''} ${!available('live-commands') && !desktopBoxAvailable() ? 'Shell commands and test runs are unavailable.' : 'Checks and commands require separate approval for this session.'}`
     : '') +
   " File changes wait for approval unless the user enabled the matching shortcut or automatic saving for eligible files in this folder. Moves and deletions always wait. The tool's answer says which, and why.";
+
+function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
+  server.registerTool(
+    'dev_server' satisfies LiveTool,
+    {
+      title: 'Manage a local development server',
+      description: turn.workflowPreview
+        ? 'Manage a local preview for your assigned work. Check status, request start with a foreground command and explicit loopback port or a saved offline configuration, read logs, ' +
+          (guest ? '' : 'inspect the page without opening a browser, ') +
+          'or stop your preview by port. Launch requires user approval. No installs, internet, private files or credentials. Never background a command.'
+        : guest
+          ? 'Manage a local Node HTTP preview in a disposable copy. Specify an explicit loopback port and command. No external network, credentials, installs, automatic ports or inspection. Restart to see saved changes. Use Default to open.'
+          : 'Start a managed foreground dev server in this isolated worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Inspect folder_settings with changedPaths and check status for a running preview. Use the matching app configuration. If missing, use folder_settings propose for one sandboxed service. Once saved or prepared, continue this turn with action "start" and configuration set to its name. Never substitute the full stack. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit configuration for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts and provide the command and its exact port (bind to 127.0.0.1). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Use logs with configuration or port to inspect recent output, including failed starts. Pass port to check, restart or stop one. Use inspect for a screenshot and page report without opening a browser. Choose viewport or both width and height. Up to five actions. Never enter secrets. Set show=true only to include the image in the reply. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
+      inputSchema: {
+        ...inspectFields,
+        action: z.enum([
+          'start',
+          'status',
+          'logs',
+          'stop',
+          ...(turn.workflowPreview ? [] : (['restart', 'open'] as const)),
+          ...(guest ? [] : ['inspect' as const])
+        ] as const),
+        command: z.string().trim().min(1).max(500).optional(),
+        configuration: z.string().trim().min(1).max(48).optional(),
+        browser: z.enum(guest ? (['Default'] as const) : browsers).optional(),
+        port: z.number().int().min(1024).max(65535).optional()
+      }
+    },
+    async (input) => {
+      const target = turn.workflowPreview ? { ...turn, write: turn.workflowPreview } : turn;
+      if (
+        turn.workflowPreview &&
+        (!(await previewAllowed(target)) || input.action === 'open' || input.action === 'restart')
+      )
+        return answer(turn, 'dev_server', async () =>
+          said('Use a current workflow session to start, inspect or stop a managed preview.')
+        );
+      if (input.action === 'inspect') {
+        if (guest)
+          return answer(turn, 'dev_server', async () =>
+            said('Use open to view the preview in the default browser.')
+          );
+        let png: Uint8Array | undefined;
+        const result = await answer(
+          turn,
+          'dev_server',
+          async (gate) =>
+            gate.fullText
+              ? inspectPreview(target, input)
+              : { ...said('Full text access required.'), refused: true },
+          undefined,
+          (bytes) => {
+            png = bytes;
+          }
+        );
+        if (!png) return result;
+        const bytes = Buffer.from(png);
+        let missed = false;
+        if (input.show) {
+          const { MAX_IMAGES } = await import('../chat-media.ts');
+          turn.imageSlots ??= MAX_IMAGES;
+          missed =
+            turn.closed ||
+            turn.signal.aborted ||
+            turn.imageSlots <= 0 ||
+            !turn.showImage?.(bytes, 'Local preview');
+          if (!missed) turn.imageSlots--;
+        }
+        return {
+          ...result,
+          content: [
+            ...result.content,
+            ...(missed
+              ? [
+                  {
+                    type: 'text' as const,
+                    text: 'Could not add the image to the reply. Check the eight-image limit.'
+                  }
+                ]
+              : []),
+            { type: 'image' as const, mimeType: 'image/png', data: bytes.toString('base64') }
+          ]
+        };
+      }
+      const action = input.action;
+      return answer(turn, 'dev_server', () =>
+        !turn.workflowPreview &&
+        turn.chat &&
+        workflowWorkers.has(turn.chat) &&
+        !['status', 'logs'].includes(input.action) &&
+        !(
+          (input.action === 'start' || input.action === 'stop') &&
+          previewWorker(workflowWorkers.get(turn.chat)!) &&
+          turn.write?.session?.worktree
+        )
+          ? Promise.resolve(
+              said(
+                'This step has no managed preview access. Use the parent chat to manage servers.'
+              )
+            )
+          : action === 'open'
+            ? requestBrowser(turn, input.port, input.browser, input.configuration)
+            : manageServer(target, { ...input, action })
+      );
+    }
+  );
+}
 
 /**
  * The write tools: in every turn that may write, change, write, move and delete; in a work
@@ -2532,98 +2671,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     !!turn.write.session?.worktree &&
     !!turn.write.session.commandsFine;
   if (turn.write.macCommand) {
-    if (turn.write.session?.worktree)
-      server.registerTool(
-        'dev_server' satisfies LiveTool,
-        {
-          title: 'Manage a local development server',
-          description: guest
-            ? 'Manage a local Node HTTP preview in a disposable copy. Specify an explicit loopback port and command. No external network, credentials, installs, automatic ports or inspection. Restart to see saved changes. Use Default to open.'
-            : 'Start a managed foreground dev server in this isolated worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Inspect folder_settings with changedPaths and check status for a running preview. Use the matching app configuration. If missing, use folder_settings propose for one sandboxed service. Once saved or prepared, continue this turn with action "start" and configuration set to its name. Never substitute the full stack. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit configuration for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts and provide the command and its exact port (bind to 127.0.0.1). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Use logs with configuration or port to inspect recent output, including failed starts. Pass port to check, restart or stop one. Use inspect for a screenshot and page report without opening a browser. Choose viewport or both width and height. Up to five actions. Never enter secrets. Set show=true only to include the image in the reply. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
-          inputSchema: {
-            ...inspectFields,
-            action: z.enum([
-              'start',
-              'status',
-              'logs',
-              'stop',
-              'restart',
-              'open',
-              ...(guest ? [] : ['inspect' as const])
-            ] as const),
-            command: z.string().trim().min(1).max(500).optional(),
-            configuration: z.string().trim().min(1).max(48).optional(),
-            browser: z.enum(guest ? (['Default'] as const) : browsers).optional(),
-            port: z.number().int().min(1024).max(65535).optional()
-          }
-        },
-        async (input) => {
-          if (input.action === 'inspect') {
-            if (guest)
-              return answer(turn, 'dev_server', async () =>
-                said('Use open to view the preview in the default browser.')
-              );
-            let png: Uint8Array | undefined;
-            const result = await answer(
-              turn,
-              'dev_server',
-              async (gate) =>
-                gate.fullText
-                  ? inspectPreview(turn, input)
-                  : { ...said('Full text access required.'), refused: true },
-              undefined,
-              (bytes) => {
-                png = bytes;
-              }
-            );
-            if (!png) return result;
-            const bytes = Buffer.from(png);
-            let missed = false;
-            if (input.show) {
-              const { MAX_IMAGES } = await import('../chat-media.ts');
-              turn.imageSlots ??= MAX_IMAGES;
-              missed =
-                turn.closed ||
-                turn.signal.aborted ||
-                turn.imageSlots <= 0 ||
-                !turn.showImage?.(bytes, 'Local preview');
-              if (!missed) turn.imageSlots--;
-            }
-            return {
-              ...result,
-              content: [
-                ...result.content,
-                ...(missed
-                  ? [
-                      {
-                        type: 'text' as const,
-                        text: 'Could not add the image to the reply. Check the eight-image limit.'
-                      }
-                    ]
-                  : []),
-                { type: 'image' as const, mimeType: 'image/png', data: bytes.toString('base64') }
-              ]
-            };
-          }
-          const action = input.action;
-          return answer(turn, 'dev_server', () =>
-            turn.chat &&
-            workflowWorkers.has(turn.chat) &&
-            !['status', 'logs'].includes(input.action) &&
-            !(
-              input.action === 'start' &&
-              previewWorker(workflowWorkers.get(turn.chat)!) &&
-              turn.write?.session?.worktree
-            )
-              ? Promise.resolve(
-                  said('Only inspect existing previews. Ask the user to manage servers separately.')
-                )
-              : action === 'open'
-                ? requestBrowser(turn, input.port, input.browser, input.configuration)
-                : manageServer(turn, { ...input, action })
-          );
-        }
-      );
+    if (!turn.workflowPreview && turn.write.session?.worktree) registerPreview(server, turn, guest);
     if (managedReview || (!guest && (turn.write.session?.worktree || turn.native)))
       server.registerTool(
         'pull_request' satisfies LiveTool,

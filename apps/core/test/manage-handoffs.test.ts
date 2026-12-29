@@ -156,6 +156,25 @@ test('only a real parent can manage runs, with no cross-parent control', async (
   assert.equal((await read(a.id)).status, 'running');
   closeTurn(turn);
 });
+test('Stop the team chat targets only the single active run in this parent', async () => {
+  const { parent, id, add } = await fixture('running', { dependsOn: [] });
+  const other = await fixture();
+  const turn = start(parent, 'Stop the team chat');
+  const stop = { action: 'stop', scope: 'current', because: 'Stop the team chat' };
+  try {
+    const sibling = await add();
+    assert.equal((await manageHandoffs(turn, stop)).actionOutcome, undefined);
+    assert.equal((await read(id)).status, 'running');
+    assert.equal((await read(sibling)).status, 'running');
+    await db.query("update workflow_runs set status='completed' where id=$1", [sibling]);
+    assert.equal((await manageHandoffs(turn, stop)).actionOutcome, 'changed');
+    assert.equal((await read(id)).status, 'cancelled');
+    assert.equal((await read(other.id)).status, 'running');
+    assert.equal((await manageHandoffs(turn, stop)).actionOutcome, undefined);
+  } finally {
+    closeTurn(turn);
+  }
+});
 test('quoted or negated stop requests need approval. Direct requests stop one or all', async () => {
   const { parent, id, add } = await fixture();
   const second = await add();

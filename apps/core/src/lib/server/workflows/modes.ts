@@ -1,3 +1,4 @@
+import { concurrentReaders } from '../../chats/workflow-paths.ts';
 import { error } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory, type Tx } from '@uuli/memory';
@@ -136,6 +137,8 @@ export async function setRunMode(
           [run.id, current.task]
         );
         run.current_stage_index = run.stages.findIndex((s) => s.id === rows[0]?.stage_id);
+        if (mode !== 'plan' && concurrentReaders(run.stages).has(rows[0]?.stage_id))
+          error(409, 'Parallel readers of the same checkout must stay in Plan mode.');
       }
       const stage = run.stages[run.current_stage_index];
       if (!stage?.workers) error(409);

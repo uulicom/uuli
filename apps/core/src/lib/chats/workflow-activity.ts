@@ -68,6 +68,8 @@ export type BuildPlan = {
   revision: string;
 };
 export type Details = {
+  autonomy?: import('./autonomy.ts').Autonomy;
+  changes?: import('./autonomy.ts').PlanChange[];
   integration?: {
     task: string;
     digest: string;
@@ -82,6 +84,14 @@ export type Details = {
   availableChild?: string;
   previews: { name: string; url: string }[];
   stages: (import('@uuli/contract').StageDefinition & {
+    standIn?: {
+      id: string;
+      name: string;
+      icon: string;
+      specialty: string;
+      instructions?: string;
+      provider?: string;
+    };
     item?: { title: string; brief: string; index: number; count: number };
     spec?: import('../permits/types.ts').WorkerSpec;
   })[];
@@ -111,12 +121,15 @@ export type Details = {
     findings?: HandoffFinding[];
   }[];
   events: {
+    id?: string;
+    at?: string;
     kind: string;
     payload: {
       stage?: string;
       attempt?: number;
       quote?: string;
       from?: string;
+      message?: string;
       to?: string;
       text?: string;
       criteriaMet?: string[];

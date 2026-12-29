@@ -40,7 +40,11 @@ export const manageSchema = {
     'broadcast',
     'swap_worker'
   ]),
-  scope: z.enum(['all', 'runs', 'failed']),
+  scope: z
+    .enum(['all', 'runs', 'failed', 'current'])
+    .describe(
+      'For stop, current selects this parent’s only active run. Use runs with runIds to choose a specific team.'
+    ),
   runIds: z.array(short).min(1).max(100).optional(),
   because: text.optional(),
   reason: text.optional(),
@@ -75,6 +79,7 @@ const schema = z.strictObject(manageSchema).refine((i) => {
   if (Object.keys(i).some((k) => !fields.includes(k))) return false;
   if ((i.scope === 'runs') !== !!i.runIds || (i.scope === 'failed' && i.action !== 'retry'))
     return false;
+  if (i.scope === 'current' && i.action !== 'stop') return false;
   if (i.runIds && new Set(i.runIds).size !== i.runIds.length) return false;
   const p = i.permissions;
   if (i.action === 'grant_permissions')
@@ -341,6 +346,7 @@ async function review(tx: Tx, turn: LiveTurn, i: Input) {
     ]
   );
   if (i.runIds && rows.length !== i.runIds.length) throw Error();
+  if (i.scope === 'current' && rows.length !== 1) return { entries: [], access };
   const entries: Reviewed[] = [];
   for (const run of rows) {
     if (!stageOf(run)?.workers?.length) continue;
@@ -533,7 +539,8 @@ async function approve(turn: LiveTurn, i: Input, entries: Reviewed[], swap?: Rep
   const { action, mode, permissions, restart, stageRole, reason } = i;
   const direct =
     quoted(turn, i) &&
-    ((i.scope === 'runs' && i.runIds?.length === 1) ||
+    ((i.scope === 'current' && entries.length === 1) ||
+      (i.scope === 'runs' && i.runIds?.length === 1) ||
       /\b(?:all|every|everything)\b/i.test(i.because!)) &&
     !/\b(?:not|never|don't|except|unless|without|avoid|instead|shouldn't|wouldn't|can't|if|how)\b/i.test(
       wordsOf(turn.typed)
@@ -636,6 +643,10 @@ export async function manageHandoffs(turn: LiveTurn, input: unknown): Promise<Li
   const changed = new Set<string>();
   try {
     const { entries, access } = await db.transaction((tx) => review(tx, turn, i));
+    if (i.scope === 'current' && entries.length !== 1)
+      return said(
+        'There is no single active team. Check handoff_status. If several are active, ask which team to stop. Nothing stopped.'
+      );
     const eligible = entries.filter((e) => !e.card.skip);
     if (!eligible.length) return result(entries, changed);
     const swap = i.action === 'swap_worker' ? await replacement(i, access) : undefined;

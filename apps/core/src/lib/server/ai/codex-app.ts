@@ -231,7 +231,8 @@ export function codexApp(turn: Turn): ChatDriver {
     let since = performance.now();
     const observe = metricsEnabled() ? observeTokens('codex-app') : undefined;
     const link = turn.native?.trusted ? turn.native.thread : undefined;
-    let resuming = link?.resume;
+    const toolsMatch = link?.bindCodexTools?.(turn.catalog?.spec.tools.map((t) => t.name) ?? []);
+    let resuming = toolsMatch === false ? undefined : link?.resume;
     let fresh: Frame | undefined;
     const lease = turn.lease;
     const old = lease?.claim<{

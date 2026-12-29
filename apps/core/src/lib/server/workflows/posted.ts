@@ -25,6 +25,18 @@ export function ready(runs: SummaryRun[]) {
   );
 }
 
+// A paused batch may already have reported its original result. Retain that
+// message. A pending notice can deliver the new result without another event.
+export async function supersedeSummary(tx: Tx, run: Run) {
+  await tx.query('select id from chats where id=$1 for no key update', [run.parent_chat_id]);
+  await tx.query(
+    `update workflow_events set payload=payload||'{"superseded":true}'::jsonb
+     where kind='parent_summary' and payload->>'state'='posted'
+     and run_id in (select r.id ${batchRuns} where seed.id=$1)`,
+    [run.id]
+  );
+}
+
 // Serialize the last two workers on the parent, without locking each other's run.
 export async function queueSummary(tx: Tx, run: Run, status: RunStatus) {
   if (!['completed', 'failed', 'cancelled', 'needs_user', 'waiting_gate'].includes(status)) return;
@@ -33,7 +45,8 @@ export async function queueSummary(tx: Tx, run: Run, status: RunStatus) {
     `
     select r.id,r.title,r.status,r.batch_id,
     r.current_stage_index=jsonb_array_length(r.stages)-1 as final,
-    exists(select 1 from workflow_events where run_id=r.id and kind='parent_summary') as marked
+    exists(select 1 from workflow_events where run_id=r.id and kind='parent_summary'
+      and not (payload ? 'superseded')) as marked
     ${batchRuns} where seed.id=$1`,
     [run.id]
   );

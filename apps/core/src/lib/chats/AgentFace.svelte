@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { portraitCrop } from './portraits.ts';
   import type { AgentDefinition } from '@uuli/contract';
   let {
     agent,
@@ -10,6 +11,7 @@
     'portrait:reviewer': 'reviewer',
     'portrait:architect': 'architect'
   };
+  const crop = $derived(portraitCrop(agent.icon));
   const custom = $derived(/^avatar:[0-9a-f]{64}$/.test(agent.icon));
   const portrait = $derived(Object.hasOwn(icons, agent.icon) ? icons[agent.icon] : undefined);
   const letters = $derived(
@@ -29,6 +31,9 @@
   class="inline-grid shrink-0 place-items-center rounded-full bg-accent-surface text-accent-label overflow-hidden font-semibold select-none {portrait
     ? 'portrait ' + portrait
     : ''}"
+  class:gallery={!!crop}
+  style:background-size={crop?.size}
+  style:background-position={crop?.position}
   style:inline-size={size + 'px'}
   style:block-size={size + 'px'}
   style:font-size={Math.max(10, size * 0.34) + 'px'}
@@ -40,10 +45,13 @@
         alt=""
         onerror={() => (broken = agent.icon)}
       />{/key}
-  {:else if !portrait}{letters || '?'}{/if}
+  {:else if !portrait && !crop}{letters || '?'}{/if}
 </span>
 
 <style>
+  .gallery {
+    background-image: url('/stand-ins.png');
+  }
   .portrait {
     background-image: url('/agent-portraits.png');
     background-size: 200% 200%;

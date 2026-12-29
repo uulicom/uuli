@@ -313,6 +313,7 @@ export interface ProfileOptions {
   previewFiles?: number;
   internet?: boolean;
   delegated?: boolean;
+  workerPreview?: boolean;
   identity?: boolean;
   checkout?: boolean;
   writableCheckout?: boolean;
@@ -408,9 +409,12 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
       : '(allow file-read* file-write* (regex #"/\\.(env|dev\\.vars)\\.(example|sample|template|dist)$"))',
     // Even an approved test script is untrusted. Delegated checks may write
     // scratch files, never change the checkout or contact a local service.
-    o.delegated
+    o.delegated || o.workerPreview
       ? [
           '(deny network*)',
+          o.workerPreview && !o.delegated
+            ? '(allow network-bind network-inbound (local ip "localhost:*"))'
+            : '',
           '(deny file-write* (subpath (param "FOLDER")))',
           '(deny file-read* (regex (param "LOGIN_KEYS")))'
         ].join('\n')
@@ -613,6 +617,7 @@ export async function runBoxed(opts: {
   /** Managed previews renew only with their session. */
   preview?: {
     developer?: boolean;
+    workerPreview?: boolean;
     evidence?: ReturnType<typeof previewEvidence>;
     internet?: boolean;
     variables?: Record<string, string>;
@@ -755,7 +760,8 @@ export async function runBoxed(opts: {
         : undefined;
     const args = [
       '-p',
-      profile(scratch || internet || !!opts.delegated, {
+      profile(scratch || internet || !!opts.delegated || !!opts.preview?.workerPreview, {
+        workerPreview: opts.preview?.workerPreview,
         delegated: opts.delegated,
         internet,
         identity: !!isolated,

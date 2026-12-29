@@ -4,7 +4,12 @@ import { developerStatus } from '#lib/server/ai/developer-status.ts';
 import { macCommandsAvailable } from '#lib/server/live/mac-command.ts';
 import { isSelection } from '#lib/server/live/checkout-review.ts';
 import { compatibleCheckout } from '#lib/chats/checkout.ts';
-import { previewRows, previewToken, stopPreview } from '#lib/server/live/dev-server.ts';
+import {
+  previewRows,
+  previewToken,
+  stopPreview,
+  workerPreviewPort
+} from '#lib/server/live/dev-server.ts';
 import { effectiveSession } from '#lib/server/live/mode.ts';
 import { chatChoiceKey } from '#lib/server/chat-models.ts';
 import { faster, type ChatChoice } from '#lib/chats/models.ts';
@@ -416,10 +421,10 @@ export async function POST({ params, request }) {
     const session = await effectiveSession(params.id);
     if (
       session?.worktree &&
-      session.commandsFine &&
       session.id === body.session &&
       typeof body.port === 'number' &&
-      typeof body.token === 'string'
+      typeof body.token === 'string' &&
+      (session.commandsFine || workerPreviewPort(session.id, body.port, body.token))
     ) {
       const { openPreview } = await import('#lib/server/live/preview-browser.ts');
       const row = previewRows().find(
@@ -443,7 +448,7 @@ export async function POST({ params, request }) {
               current?.id === session.id &&
               current.folder === session.folder &&
               current.worktree?.source === session.worktree?.source &&
-              !!current.commandsFine
+              (!!current.commandsFine || workerPreviewPort(session.id, row.port, row.token))
             );
           },
           typeof body.previewPath === 'string' ? body.previewPath : undefined

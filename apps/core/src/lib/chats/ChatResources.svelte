@@ -14,6 +14,7 @@
 
   import {
     logId,
+    logService,
     serviceLabel,
     serviceId,
     type Preview,
@@ -38,18 +39,28 @@
   );
   let {
     chat,
+    owners,
+    showTerminals,
+    onshow,
     local = true,
     inspectTerminal,
     removed
   }: {
     chat: string;
+    owners?: Map<string, string>;
+    showTerminals?: boolean;
+    onshow?: () => void;
     local?: boolean;
     inspectTerminal?: (id: string) => void;
     removed: (id: string) => void;
   } = $props();
   const links = $derived(local ? (resources.links[chat] ?? []) : []);
-  const servers = $derived(local ? resources.servers.filter((s) => s.chat === chat) : []);
-  const notices = $derived(local ? (resources.notices?.filter((n) => n.chat === chat) ?? []) : []);
+  const includes = (id: string) => id === chat || !!owners?.has(id);
+  const servers = $derived(local ? resources.servers.filter((s) => includes(s.chat)) : []);
+  const sameSession = $derived(
+    servers.every((s) => s.chat === servers[0].chat && s.session === servers[0].session)
+  );
+  const notices = $derived(local ? (resources.notices?.filter((n) => includes(n.chat)) ?? []) : []);
   async function respond(n: PreviewNotice, dismiss = false) {
     if (busy) return;
     busy = dismiss ? 'dismiss' : n.token;
@@ -60,7 +71,7 @@
     }
   }
   const tasks = $derived(
-    local ? (resources.activity?.filter((row) => row.chat === chat) ?? []) : []
+    local ? (resources.activity?.filter((row) => includes(row.chat)) ?? []) : []
   );
   const uid = $props.id();
   let viewer = $state<HTMLDialogElement>();
@@ -84,7 +95,13 @@
     if (tabs) {
       tabs.show({
         id: logId(row),
-        name: (serviceLabel(row) || 'Server' + (row.port ? ' :' + row.port : '')) + ' · Logs',
+        name: [
+          owners?.get(row.chat),
+          serviceLabel(row) || 'Server' + (row.port ? ' :' + row.port : ''),
+          'Logs'
+        ]
+          .filter(Boolean)
+          .join(' · '),
         log: true
       });
       return;
@@ -93,7 +110,14 @@
     void tick().then(() => viewer?.showModal());
   }
   $effect(() => {
-    if (selected && selected.chat !== chat) viewer?.close();
+    if (selected && !includes(selected.chat)) viewer?.close();
+    if (tabs) {
+      for (const tab of tabs.tabs) {
+        if (!tab.log) continue;
+        const row = logService(resources, tab.id);
+        if (row && !includes(row.chat)) tabs.close(tab.id);
+      }
+    }
   });
   let expanded = $state(false);
   $effect(() => {
@@ -169,7 +193,19 @@
     {/if}
   </dialog>
 {/if}
+{#snippet owner(id: string)}
+  {#if owners?.has(id)}
+    <a
+      class="block truncate text-caption text-accent-label hover:underline"
+      href={'/chats/' + encodeURIComponent(id)}
+      title={owners.get(id)}
+    >
+      {owners.get(id)}
+    </a>
+  {/if}
+{/snippet}
 {#each tasks as task (task.token)}
+  {@render owner(task.chat)}
   {@const failed =
     task.exit && task.exit !== 'Stopped' && !task.exit.startsWith('Server exited with code 0.')}
   {#if failed}
@@ -192,6 +228,7 @@
   {/if}
 {/each}
 {#each notices as n (n.token)}
+  {@render owner(n.chat)}
   <div
     data-development-row
     class="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-content-secondary"
@@ -254,9 +291,16 @@
     {:else}{reviewNumber(link.repo, link.number)}{/if}
   </a>
 {/snippet}
-{#if links.length || servers.length || terminalActivity.counts.has(chat)}
+{#if links.length || servers.length || terminalActivity.rows.some((row) => includes(row.chat))}
   <div class="resource-chips flex items-center gap-1.5 text-caption font-medium">
-    <RunningTerminals {chat} inspect={inspectTerminal} {removed} />
+    <RunningTerminals
+      {chat}
+      {owners}
+      {showTerminals}
+      {onshow}
+      inspect={inspectTerminal}
+      {removed}
+    />
     {#if links.length === 1}
       {@render pull(links[0], false)}
     {:else if links.length > 1}
@@ -293,6 +337,9 @@
         <p class="px-2 py-1.5 text-caption font-semibold text-content-muted">Running servers</p>
         {#each servers as s (s.token)}
           {@const label = serviceLabel(s)}
+          {#if owners?.has(s.chat)}
+            <div class="px-2 pt-1.5">{@render owner(s.chat)}</div>
+          {/if}
           <div class="flex items-center gap-2 rounded-8 px-2 py-2 hover:bg-surface-card-hover">
             <span
               class="size-2 shrink-0 rounded-full {s.ready
@@ -382,7 +429,7 @@
           {/if}
         {/each}
 
-        {#if servers.length > 1}
+        {#if servers.length > 1 && sameSession}
           <hr class="my-1 border-border-subtle" />
           <button
             type="button"

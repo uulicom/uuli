@@ -30,8 +30,10 @@ import {
 } from './expansion.ts';
 export interface Step extends StageDefinition {
   coordinate?: boolean;
+  // The completed integration whose sealed changes start this wave.
+  seedFrom?: string;
   resultsOnly?: boolean;
-  group?: { id: string; concurrency: number };
+  group?: { id: string; concurrency: number; max?: number };
   item?: { title: string; brief: string; index: number; count: number };
   issues?: HandoffFinding[];
   slice?: BuildSlice;
@@ -40,7 +42,12 @@ export interface Step extends StageDefinition {
   handoff?: import('./store.ts').Handoff;
   permissions?: import('../live/worker-grants.ts').WorkerPermissions;
   pull?: import('./sources.ts').Pin;
-  workers: { id: string; target: SpecialistTarget; instructions: string }[];
+  workers: {
+    id: string;
+    target: SpecialistTarget;
+    instructions: string;
+    standIn?: import('./stand-in.ts').StandIn;
+  }[];
 }
 export interface Run {
   id: string;
@@ -72,6 +79,7 @@ export interface Task {
     integrationApproval?: string;
     conflicts?: string[];
     seal?: string;
+    starterHash?: string;
     checkout?: string;
     resumeFrom?: string;
     pass?: { blockers: HandoffFinding[]; focusLength: number; originalLength: number };
@@ -281,7 +289,7 @@ async function queueStep(
 
 // The run lock serializes completion, approval and admission. A task row is a
 // durable claim on a stage. Retrying changes that row, never its siblings.
-async function schedulePaths(tx: Tx, run: Run) {
+export async function schedulePaths(tx: Tx, run: Run) {
   const { rows } = await tx.query<Task & { approved: boolean }>(
     `select t.*,exists(select 1 from workflow_events e where e.run_id=t.run_id
       and e.task_id=t.id and e.kind='path_approved') as approved
@@ -298,6 +306,7 @@ async function schedulePaths(tx: Tx, run: Run) {
     if (!task) {
       const inputs = step.dependsOn!;
       if (!inputs.every((id) => ready.has(id))) continue;
+      if (step.seedFrom && !ready.has(step.seedFrom)) continue;
       const context = new Set(inputs);
       // Preserve the original brief and acceptance criteria across the join.
       if (step.integrate || step.role === 'review') {

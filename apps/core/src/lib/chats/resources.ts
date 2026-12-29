@@ -90,3 +90,35 @@ export function logService(resources: ChatResources, id: string): PreviewActivit
     ? { ...server, token: serviceId(server) }
     : resources.activity?.find((s) => logId(s) === id);
 }
+
+// Keep the real owner on each resource. Only visible children of the same folder
+// contribute to the parent. A retry can reuse a child across several attempts.
+export function resourceFamilies(
+  chats: Pick<
+    import('./thread.ts').ChatRow,
+    'id' | 'title' | 'context' | 'folder_id' | 'private' | 'archived_at'
+  >[],
+  runs: import('./sidebar-runs.ts').SidebarRun[]
+) {
+  const visible = new Map(chats.filter((c) => !c.private && !c.archived_at).map((c) => [c.id, c]));
+  const families = new Map<string, Map<string, string>>();
+  for (const child of visible.values()) {
+    if (!child.context?.startsWith('handoff:')) continue;
+    const parent = visible.get(child.context.slice(8));
+    if (!parent || parent.id === child.id || parent.folder_id !== child.folder_id) continue;
+    const children = families.get(parent.id) ?? new Map<string, string>();
+    children.set(child.id, child.title || 'Agent chat');
+    families.set(parent.id, children);
+  }
+  for (const run of runs) {
+    const children = families.get(run.parent);
+    if (!children) continue;
+    for (const stage of run.stages) {
+      for (const attempt of stage.attempts) {
+        if (attempt.child && children.has(attempt.child))
+          children.set(attempt.child, attempt.agent + ' · ' + stage.name);
+      }
+    }
+  }
+  return families;
+}

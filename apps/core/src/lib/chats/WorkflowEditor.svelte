@@ -408,7 +408,7 @@
               />
               <PathSettings
                 bind:options={stages[i]}
-                review={step.role === 'review' && i === stages.length - 1}
+                review={step.role === 'review' && !step.forEach && !step.integrate}
               />
             </fieldset>
           {/if}

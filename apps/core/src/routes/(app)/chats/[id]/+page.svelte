@@ -34,9 +34,9 @@
   import StageHandoff from '#lib/chats/StageHandoff.svelte';
   import StageStrip from '#lib/chats/StageStrip.svelte';
   import WorkResults from '#lib/chats/WorkResults.svelte';
-  import { groupHandoffs, handoffId } from '#lib/chats/sidebar-runs.ts';
+  import { groupHandoffs, handoffId, runActivityLink } from '#lib/chats/sidebar-runs.ts';
   import RunAlerts from '#lib/chats/RunAlerts.svelte';
-  import { runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
+  import { resourceChildren, runForChat, runsByParent } from '#lib/chats/sidebar-runs.svelte.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import WatchWork from '#lib/chats/WatchWork.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
@@ -530,6 +530,7 @@
     chat?.context?.startsWith('handoff:') && !chat.private ? runForChat(id) : undefined
   );
   type WorkerContext = {
+    id: string;
     spec?: import('#lib/permits/types.ts').WorkerSpec;
     child: string;
     private: boolean;
@@ -2100,12 +2101,24 @@
   <header
     class="chat-header border-border-subtle border-b px-4 pt-10 pb-3 md:px-6 text-content-secondary"
   >
-    {#if chat?.context?.startsWith('handoff:')}
+    {#if workerRun}
+      <StageStrip run={workerRun} {id} />
+    {:else if chat?.context?.startsWith('handoff:')}
+      {@const context = workerContext?.child === id && !chat.private ? workerContext : undefined}
       <nav
         aria-label="Worker navigation"
         class="flex flex-wrap justify-between gap-2 pb-2 text-small text-content-link"
       >
-        <a href={'/chats/' + encodeURIComponent(chat.context.slice(8))}>← Back to parent chat</a>
+        {#if context?.id}
+          <a
+            class="pressable inline-flex h-8 items-center gap-1.5 px-2.5 rounded-8 bg-accent-surface shrink-0 text-accent-label font-semibold hover:underline"
+            href={runActivityLink({ folder: chat.folder_id ?? null, id: context.id })}
+          >
+            <Icon name="arrow-right" class="rotate-180" size={15} />Back to team chat
+          </a>
+        {:else}
+          <a href={'/chats/' + encodeURIComponent(chat.context.slice(8))}>← Back to parent chat</a>
+        {/if}
         {#if !workerSpec && workerContext && workerContext.child === id && !chat.private}
           <span class="text-content-secondary truncate">
             Stage {workerContext.idx + 1} of {workerContext.chain.length} · {[
@@ -2117,7 +2130,11 @@
               .join(' · ')}
           </span>
         {/if}
-        <a href={agentsLink(chat.folder_id ?? '', 'activity')}> Team activity </a>
+        {#if context?.id}
+          <a href={'/chats/' + encodeURIComponent(chat.context.slice(8))}>Parent chat</a>
+        {:else}
+          <a href={agentsLink(chat.folder_id ?? '', 'activity')}>Team activity</a>
+        {/if}
       </nav>
     {/if}
     {#key id}
@@ -2192,6 +2209,13 @@
         {#if platform.projectDesktop}
           <ChatResources
             chat={id}
+            owners={resourceChildren(id)}
+            showTerminals={page.url.searchParams.get('runningTerminals') === '1'}
+            onshow={() => {
+              const url = new URL(page.url.href);
+              url.searchParams.delete('runningTerminals');
+              replaceState(url, page.state);
+            }}
             local={localProject && !!(platform.macDesktop || platform.projectCommands)}
             inspectTerminal={terminalDrawer ? (tab) => terminalDrawer?.inspect(tab) : undefined}
             removed={(tab) => terminalDrawer?.forget(tab)}
@@ -2402,7 +2426,13 @@
       {/if}
     {/key}
   </header>
-  {#if workerRun}<StageStrip run={workerRun} {id} />{/if}
+  {#if workerRun && ['needs_user', 'waiting_gate', 'waiting_alignment', 'interrupted', 'paused_quota'].includes(workerRun.runstate)}
+    <div
+      class="max-h-[38vh] overflow-auto border-b border-border-subtle bg-surface-card text-small px-4 py-2 md:px-6"
+    >
+      <MissionControl parent={workerRun.parent} workerRun={workerRun.id} />
+    </div>
+  {/if}
   {#if !terminalAvailable}
     <PreviewStrip
       changes={changesAvailable}
@@ -2417,6 +2447,7 @@
     <BuilderWorkbench
       bind:this={bench}
       chat={id}
+      owners={resourceChildren(id)}
       project={projectId ?? ''}
       enabled={terminalAvailable && hostReady}
       local={localProject}

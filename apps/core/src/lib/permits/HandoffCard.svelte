@@ -12,6 +12,7 @@
   import { Refused } from '#lib/api.ts';
   import { suggestedDraft, stepCaption } from './build-review.ts';
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
+  import StandIn from './StandIn.svelte';
   import PlanEditor from './PlanEditor.svelte';
   import TeamAccess from '#lib/chats/TeamAccess.svelte';
   import AutoModes from '#lib/chats/AutoModes.svelte';
@@ -80,7 +81,7 @@
   let coordinate = $state(true);
   let combine = $state(true);
   const issue = $derived(
-    paths.map(pathProblem).find(Boolean) ||
+    paths.map((path) => pathProblem(path)).find(Boolean) ||
       (chains.some((c) => c.some((s) => s.path?.integrate && s.mode === 'plan'))
         ? 'Choose an editing mode for integration.'
         : '')
@@ -150,7 +151,10 @@
   let allChecks = $state(true);
   let limitAuto = $state(false);
   let limitEdits = $state(false);
-  let starterPackage = $state(false);
+  import AutonomyPicker from '../chats/AutonomyPicker.svelte';
+  import { defaultPolicy } from '../chats/autonomy.ts';
+  let autonomy = $state(defaultPolicy());
+  let starterPackage = $state(true);
   const autoChain = $derived(selected.some((i) => chains[i].some((s) => s.mode === 'auto')));
   const autoWorkers = $derived(
     developer &&
@@ -194,6 +198,7 @@
               ...(ordered
                 ? {
                     chains,
+                    autonomy,
                     ...(graph && { coordinate }),
                     combine: needsCombine && combine
                   }
@@ -511,6 +516,9 @@
     {#if linking && selection && !chosen}
       <p role="alert">This project isn’t available. Choose another one.</p>
     {/if}
+    {#each batch.specialists?.filter((a) => a.specialty && roster.some((member) => member.agent?.id === a.id)) ?? [] as guest (guest.id)}
+      <StandIn agent={guest} folder={batch.folder} />
+    {/each}
     {#if roster.length}
       {#if !graph}<div class="flex items-center flex-wrap gap-3 border-t border-border-subtle pt-3">
           {#each roster.slice(0, 6) as member}
@@ -663,6 +671,7 @@
         {/if}
       {/each}
     {/if}
+    {#if ordered}<AutonomyPicker bind:value={autonomy} />{/if}
     <details>
       <summary class="cursor-pointer font-medium text-accent-label">
         {#if graph}Access and files{:else}Review {team ? 'briefs' : 'brief'}, access and files{/if}
@@ -828,7 +837,9 @@
                           }}
                           options={[
                             { value: '', label: batch.provider },
-                            ...batch.specialists.map((a) => ({ value: a.id, label: a.label }))
+                            ...batch.specialists
+                              .filter((a) => !a.specialty)
+                              .map((a) => ({ value: a.id, label: a.label }))
                           ]}
                         />
                         {#if chosen && !chosen.profile && profiles.length}
@@ -913,7 +924,6 @@
               disabled={(ordered && !batch.base) || !!batch.tasks[0].sharedBranch}
               onchange={(event) => {
                 developer = event.currentTarget.checked;
-                starterPackage = false;
                 limitAuto = false;
                 limitEdits = false;
                 worktrees = !developer && !!batch.requiresCopy && !!batch.base;
@@ -981,7 +991,6 @@
                 onchange={(value) => {
                   autoSave = value;
                   limitEdits = !value;
-                  starterPackage = false;
                 }}
               />
             </div>
@@ -991,7 +1000,6 @@
                   type="checkbox"
                   class="mt-0.5 size-4 shrink-0 accent-(--color-accent)"
                   bind:checked={limitEdits}
-                  onchange={() => (starterPackage = false)}
                 />
                 Review Auto edits too
               </label>

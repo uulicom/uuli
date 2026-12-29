@@ -13,10 +13,16 @@
 
   let {
     chat,
+    owners,
+    showTerminals,
+    onshow,
     inspect,
     removed
   }: {
     chat: string;
+    owners?: Map<string, string>;
+    showTerminals?: boolean;
+    onshow?: () => void;
     inspect?: (id: string) => void;
     removed: (id: string) => void;
   } = $props();
@@ -25,10 +31,21 @@
   const tabs = $derived(
     terminalActivity.rows.flatMap((row) => (row.chat === chat && row.detail ? [row.detail] : []))
   );
+  const children = $derived(
+    Array.from(owners ?? []).flatMap(([id, name]) => {
+      const count = terminalActivity.counts.get(id);
+      return count ? [{ id, name, count }] : [];
+    })
+  );
+  const count = $derived(tabs.length + children.reduce((sum, child) => sum + child.count, 0));
   let open = $state(false);
   let ending = $state('');
   $effect(() => {
-    if (!tabs.length) open = false;
+    if (!count) open = false;
+    else if (showTerminals && tabs.length) {
+      open = true;
+      onshow?.();
+    }
   });
 
   async function end(event: MouseEvent, tab: RunningTerminal) {
@@ -52,9 +69,9 @@
   }
 </script>
 
-{#if tabs.length}
+{#if count}
   <ToolbarMenu
-    label={terminalSummary(tabs.length)}
+    label={terminalSummary(count)}
     bind:open
     align="start"
     width="w-72"
@@ -62,7 +79,7 @@
     class="h-7 gap-1.5 rounded-8 bg-accent-surface px-2 text-accent-label"
   >
     {#snippet trigger()}
-      <Icon name="terminal" size={16} />{tabs.length}
+      <Icon name="terminal" size={16} />{count}
       <span class="size-1.5 rounded-full bg-status-success"></span>
     {/snippet}
     <p class="px-2 py-1.5 text-caption font-semibold text-content-muted">Running terminals</p>
@@ -95,10 +112,25 @@
         </button>
       </div>
     {/each}
-    <p class="mt-1 border-t border-border-subtle px-2 pt-2 pb-1 text-caption text-content-muted">
-      {tabs.some((t) => t.remote)
-        ? 'End closes the SSH connection. Remote jobs may keep running.'
-        : 'End stops the shell and its running jobs.'}
-    </p>
+    {#each children as child (child.id)}
+      <a
+        href={'/chats/' + encodeURIComponent(child.id) + '?runningTerminals=1'}
+        class="flex items-center gap-2 rounded-8 px-2 py-2 hover:bg-surface-inset"
+      >
+        <Icon name="terminal" size={16} class="shrink-0 text-accent-label" />
+        <span class="min-w-0 flex-1">
+          <span class="block truncate" title={child.name}>{child.name}</span>
+          <span class="block text-caption text-content-muted">{terminalSummary(child.count)}</span>
+        </span>
+        <span class="text-accent-label">Manage</span>
+      </a>
+    {/each}
+    {#if tabs.length}
+      <p class="mt-1 border-t border-border-subtle px-2 pt-2 pb-1 text-caption text-content-muted">
+        {tabs.some((t) => t.remote)
+          ? 'End closes the SSH connection. Remote jobs may keep running.'
+          : 'End stops the shell and its running jobs.'}
+      </p>
+    {/if}
   </ToolbarMenu>
 {/if}

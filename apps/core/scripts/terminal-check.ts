@@ -37,7 +37,7 @@ const bundle = await build({
       },
       load(id) {
         if (id === root + 'fixture.js')
-          return "export {mount, unmount} from 'svelte'; export {default as Running} from './src/lib/chats/RunningTerminals.svelte'; export {watchTerminals} from './src/lib/chats/terminal-activity.svelte.ts';export {default as Manager} from './src/lib/chats/PhoneTerminals.svelte'; export {default as Permissions} from './src/lib/chats/PhoneTerminalSettings.svelte';import './src/app.css';export {default as Tools} from './src/lib/chats/WorkspaceTools.svelte'; export {default as Settings} from './src/lib/settings/DeveloperTools.svelte'; export {default as Drawer} from './src/lib/chats/TerminalDrawer.svelte';";
+          return "export {mount, unmount} from 'svelte'; export {default as Resources} from './src/lib/chats/ChatResources.svelte'; export {resources} from './src/lib/chats/pulls.svelte.ts'; export {resourceFamilies} from './src/lib/chats/resources.ts'; export {default as Running} from './src/lib/chats/RunningTerminals.svelte'; export {watchTerminals} from './src/lib/chats/terminal-activity.svelte.ts';export {default as Manager} from './src/lib/chats/PhoneTerminals.svelte'; export {default as Permissions} from './src/lib/chats/PhoneTerminalSettings.svelte';import './src/app.css';export {default as Tools} from './src/lib/chats/WorkspaceTools.svelte'; export {default as Settings} from './src/lib/settings/DeveloperTools.svelte'; export {default as Drawer} from './src/lib/chats/TerminalDrawer.svelte';";
       }
     }
   ],
@@ -352,6 +352,57 @@ try {
   await badge(1).waitFor();
   await page.getByRole('button', { name: 'End zsh 1' }).click();
   await badge(1).waitFor({ state: 'detached' });
+  // The parent sees every visible worker, but the shell sends no tab details across chats.
+  const actions: unknown[] = [];
+  await page.route('**/api/chats/other/work', (route) => {
+    actions.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/chats?pulls&resources', (route) =>
+    route.fulfill({ json: { links: {}, rows: {}, servers: [] } })
+  );
+  await page.evaluate(async () => {
+    const file = '/fixture.js';
+    const { mount, Resources, resources, resourceFamilies } = await import(file);
+    const parent = { id: 'garden', folder_id: 'one' };
+    const child = { id: 'other', context: 'handoff:garden', folder_id: 'one', title: 'Review' };
+    const owners = resourceFamilies(
+      [
+        parent,
+        child,
+        { ...child, id: 'hidden', private: true },
+        { ...child, id: 'moved', folder_id: 'two' },
+        { ...child, id: 'closed', archived_at: 'yesterday' }
+      ],
+      [
+        {
+          parent: 'garden',
+          stages: [{ name: 'Check the page', attempts: [{ child: 'other', agent: 'Reviewer' }] }]
+        }
+      ]
+    ).get('garden');
+    resources.servers = ['other', 'hidden', 'moved', 'closed', 'unrelated'].map((chat, i) => ({
+      chat,
+      session: 'review',
+      token: 'site' + i,
+      port: 5100 + i,
+      ready: true
+    }));
+    mount(Resources, {
+      target: document.body,
+      props: { chat: 'garden', owners, removed: () => {} }
+    });
+  });
+  await badge(1).click();
+  const manage = page.getByRole('link', { name: /Reviewer.*Check the page.*Manage/ });
+  assert.equal(await manage.getAttribute('href'), '/chats/other?runningTerminals=1');
+  await page.keyboard.press('Escape');
+  const services = page.getByRole('button', { name: '1 service, 1 ready' });
+  await services.click();
+  await page.getByRole('link', { name: 'Reviewer · Check the page' }).waitFor();
+  await page.getByRole('button', { name: 'Stop server on port 5100' }).click();
+  await services.waitFor({ state: 'detached' });
+  assert.deepEqual(actions, [{ session: 'review', port: 5100, token: 'site0', stopPreview: true }]);
   await page.evaluate(() => (window as unknown as Fixture).unwatch());
   await checkStarts(page);
   console.log('Terminal, reattachment, app preferences and missing checkout recovery passed.');

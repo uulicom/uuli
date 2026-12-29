@@ -1,3 +1,4 @@
+import { resourceFamilies } from './resources.ts';
 import { refresh } from './thread.ts';
 import { get } from '#lib/api.ts';
 import { chats, loadChats, workflowReviews, showSummaries } from './store.svelte.ts';
@@ -13,6 +14,8 @@ const index = $derived.by(() => {
     )
   );
 });
+const families = $derived(resourceFamilies(chats.list, sidebar.runs));
+export const resourceChildren = (parent: string) => families.get(parent);
 export const runsByParent = (parent: string) => index.parents.get(parent) ?? [];
 export const runForChat = (id: string) => index.children.get(id);
 

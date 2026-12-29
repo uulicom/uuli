@@ -1,3 +1,5 @@
+import { standInSchema } from './stand-in.ts';
+import { policySchema } from './policy.ts';
 import { chainStages } from '../../chats/handoff-plan.ts';
 import { pathProblem } from '../../chats/workflow-paths.ts';
 import { z } from 'zod';
@@ -55,6 +57,11 @@ const path = z.strictObject({
   revisions: z.number().int().min(0).max(5).optional()
 });
 const stage = z.strictObject({
+  specialist: standInSchema
+    .optional()
+    .describe(
+      'For a missing role, propose a temporary teammate on the current AI. Omit agentId, provider, model and reasoning. Give them a name, specialty, responsibilities and guardrails specific to the user’s request. Portrait is optional.'
+    ),
   path: path.optional(),
   ...workerFields,
   role: z.enum(['pm', 'plan', 'build', 'review', 'verify', 'research', 'custom']).optional(),
@@ -64,7 +71,7 @@ const stage = z.strictObject({
 });
 export const proposedChain = z.array(stage).min(1).max(20);
 const reviewed = stage
-  .omit({ provider: true, model: true, reasoning: true })
+  .omit({ provider: true, model: true, reasoning: true, specialist: true })
   .required()
   .extend({ path: path.optional() });
 export type Proposed = z.infer<typeof stage>;
@@ -169,7 +176,7 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
       specialists.some(
         (id) =>
           typeof id !== 'string' ||
-          (id && !batch.specialists?.some((a: { id: string }) => a.id === id))
+          (id && !batch.specialists?.some((a) => a.id === id && !a.specialty))
       ))
   )
     return;
@@ -260,7 +267,10 @@ export function reviewSelection(batch: ChatBatch, selection: unknown): ChatSelec
   )
     return;
   if (!hasChains && chains !== undefined) return;
+  const policy = policySchema.optional().safeParse((selection as ChatSelection).autonomy);
+  if (!policy.success || (policy.data && !steps)) return;
   return {
+    ...(policy.data && { autonomy: policy.data }),
     ...(steps ? { chains: steps } : {}),
     ...(combine && { combine }),
     ...((selection as ChatSelection).coordinate === true &&
