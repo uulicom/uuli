@@ -371,7 +371,7 @@ test('only performance reports carry Reveal outcomes', async () => {
   );
 });
 
-test('local daily counter respects opt-out, Private mode, concurrent windows and UTC rollover', async (t) => {
+test('local daily counter respects opt-out, Private mode, concurrent windows and Pacific rollover', async (t) => {
   const { setDaily, countDay } = await import('#lib/server/activity-count.ts');
   const old = process.env.VITE_UULI_DESKTOP_DEV;
   process.env.VITE_UULI_DESKTOP_DEV = 'daily';
@@ -388,12 +388,23 @@ test('local daily counter respects opt-out, Private mode, concurrent windows and
   assert.equal(await countDay(now), false);
   await setDaily(true, false);
   assert.equal((await Promise.all([countDay(now), countDay(now)])).filter(Boolean).length, 1);
-  const tomorrow = new Date(+now + 1000);
+  assert.equal(await countDay(new Date(+now + 1000)), false);
+  assert.equal(await countDay(new Date('2026-01-02T07:59:59Z')), false);
+  const tomorrow = new Date('2026-01-02T08:00:00Z');
   await db.setSetting('access', { privateMode: true });
   assert.equal(await countDay(tomorrow), false);
   await db.setSetting('access', { privateMode: false });
   assert.equal(await countDay(tomorrow), true);
   assert.equal(await countDay(now), false);
+  assert.equal(await countDay(new Date('2026-07-01T06:59:59Z')), true);
+  assert.equal(await db.getSetting('dailyCountDay'), '2026-06-30');
+  assert.equal(await countDay(new Date('2026-07-01T07:00:00Z')), true);
+  assert.equal(await db.getSetting('dailyCountDay'), '2026-07-01');
+  // An older build may already have claimed the next UTC date before the upgrade.
+  await db.setSetting('dailyCountDay', '2026-07-02');
+  assert.equal(await countDay(new Date('2026-07-02T01:00:00Z')), false);
+  assert.equal(await countDay(new Date('2026-07-02T07:00:00Z')), false);
+  assert.equal(await countDay(new Date('2026-07-03T07:00:00Z')), true);
 });
 
 test('activity uses a separate scope and rechecks permission before the signed request', async (t) => {

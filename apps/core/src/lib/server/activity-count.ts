@@ -1,4 +1,4 @@
-import { zonedClockParts } from '@uuli/contract';
+import { activityDay } from '../activity-day.ts';
 import { memory } from '@uuli/memory';
 import { telemetryTarget } from './telemetry-release.ts';
 import { postActivity } from './ai/telemetry-upload.ts';
@@ -43,7 +43,7 @@ export async function dailyStatus() {
     mode: mode(),
     enabled: value === true,
     fresh: value === null && (await db.getSetting('access')) === null,
-    today: (await db.getSetting<string>('dailyCountDay')) === zonedClockParts(Date.now(), 'UTC').day
+    today: (await db.getSetting<string>('dailyCountDay')) === activityDay()
   };
 }
 async function allowed() {
@@ -76,7 +76,7 @@ export async function countDay(now = new Date()) {
   if (channel === 'off' || !(await allowed())) return false;
   const db = await memory();
   // Claim before sending, even offline. Restart, clock rollback and concurrent windows cannot replay it.
-  const day = zonedClockParts(now, 'UTC').day;
+  const day = activityDay(now);
   const result = await db.db.query(
     `insert into settings(key,value)
  select 'dailyCountDay',$1::jsonb where exists(select 1 from settings where key='dailyCount' and value='true'::jsonb)
