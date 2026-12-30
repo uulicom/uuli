@@ -20,7 +20,7 @@ const active = (t: AgyTurn) =>
   (!t.native || t.native.current()) &&
   (!t.workerSession || !!autoWorktree(t.workerSession));
 type Reason = Fields<'acp.permissionDenied'>['reason'];
-const MCP_PREFIXES = [
+const mcpPrefixes = () => [
   'mcp__' + LIVE_SERVER + '__',
   'mcp__' + LIVE_SERVER.replace(/-/g, '_') + '__',
   LIVE_SERVER + '/',
@@ -43,7 +43,7 @@ export function uuliMcpToolName(tool: Row, cli: 'acp' | 'agy'): string | null {
     return null;
   }
   if (cli === 'acp') {
-    for (const prefix of MCP_PREFIXES) {
+    for (const prefix of mcpPrefixes()) {
       if (name.startsWith(prefix)) {
         const target = name.slice(prefix.length);
         return Object.hasOwn(LIVE_TOOLS, target) ? target : null;
@@ -60,7 +60,7 @@ function denied(tool: Row, reason: Reason) {
       ? name
       : name === 'call_mcp_tool' ||
           name.startsWith('mcp__') ||
-          MCP_PREFIXES.some((p) => name.startsWith(p))
+          mcpPrefixes().some((p) => name.startsWith(p))
         ? 'mcp'
         : 'other';
   record('acp.permissionDenied', { tool: category, reason });
