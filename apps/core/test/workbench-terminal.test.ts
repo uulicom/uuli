@@ -230,3 +230,22 @@ test('requests reject launch paths, opaque shell grants, oversized writes and cu
     assert.equal(schema.safeParse(action).success, false);
   }
 });
+
+test('an expired write claim fails once and the next poll keeps serving the tab', async () => {
+  const { phone, approve, tab, link, desktop, poll, advance, attach } = await setup();
+  const { grant, seq } = await approve();
+  assert.ok(grant && seq);
+  const rejection = assert.rejects(
+    phone({ type: 'terminal.write', chatId, tab, grant, seq, data: 'sample' })
+  );
+  const { task } = await poll();
+  assert.ok(task);
+  const claim = await desktop({ action: 'claim', link, id: task.id });
+  assert.equal(claim.until, 1000);
+  advance(1001);
+  const next = await poll();
+  assert.equal(next.task, undefined);
+  assert.equal(next.controlling, false);
+  await rejection;
+  assert.equal((await attach()).grant, undefined);
+});

@@ -129,8 +129,9 @@ export function terminalStarts(
   function remove(device: string) {
     if (requests.delete(device)) notify();
   }
-  function disconnect(device?: string) {
-    for (const req of requests.values()) if (!device || req.device === device) remove(req.device);
+  function disconnect(device?: string, chat?: string) {
+    for (const req of requests.values())
+      if ((!device || req.device === device) && (!chat || req.chat === chat)) remove(req.device);
   }
   function prune() {
     for (const req of requests.values()) {
@@ -344,7 +345,7 @@ export function terminalStarts(
           check(
             shares.get(s.link) === s &&
               now() < s.expires &&
-              connected(s) &&
+              devices().some((d) => d.key === s.device && d.identity === s.identity) &&
               rows.some((p) => p.device === s.device && p.identity === hash(s.identity))
           );
           const grant = store.grant(s.checkout, a.id);

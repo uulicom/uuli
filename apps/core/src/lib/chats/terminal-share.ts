@@ -69,7 +69,13 @@ export async function serveTerminal(
         undefined,
         dedicated
       );
-      if (s.stopped || !until || !s.controlling || !alive() || Date.now() >= until) continue;
+      if (s.stopped || dedicated?.aborted) return;
+      if (!until) continue;
+      if (!s.controlling || !alive() || Date.now() >= until) {
+        // Drop the grant without acknowledging an unexecuted write or end.
+        await send(endpoint, 'POST', { action: 'release', link }, undefined, dedicated);
+        continue;
+      }
       if (end) {
         if (!dedicated || dedicated.aborted || data !== undefined) throw Error();
         await client.close(s.pty);
