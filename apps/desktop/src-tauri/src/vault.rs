@@ -217,11 +217,11 @@ pub fn check(home: &Path) -> io::Result<()> {
 pub fn close() {
     if let Ok(mut active) = ACTIVE.lock() {
         if let Some(volume) = active.take() {
-            for _ in 0..5 {
+            for delay in [100, 200, 400, 600, 800, 1000, 1200, 0] {
                 if !mounted(&volume) || disk(&["detach"], &volume, None).is_ok() {
                     return;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(250));
+                std::thread::sleep(std::time::Duration::from_millis(delay));
             }
             eprintln!(
                 "Uuli could not unmount memory. Quit any other app using it and eject Uuli Memory."

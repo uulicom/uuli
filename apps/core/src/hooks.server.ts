@@ -16,7 +16,7 @@ import { environment, sampleResources, consumeNative } from '#lib/server/diagnos
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { updateGate } from '#lib/server/updates.ts';
 import { maintainMemory, expireText } from '#lib/server/expire.ts';
-import { memory, observeDatabase, memoryEngine } from '@uuli/memory';
+import { closeMemoryIfOpen, memory, observeDatabase, memoryEngine } from '@uuli/memory';
 import { startAbilities } from '#lib/server/abilities/run.ts';
 import { primeOwnSetup } from '#lib/server/agent-tools.ts';
 import { foreignHost } from '#lib/server/local-only.ts';
@@ -68,12 +68,23 @@ if (process.env.UULI_APP === '1') {
   if (!shell.uuliClosingHooks) {
     shell.uuliClosingHooks = true;
     let closing: Promise<unknown> | undefined;
-    const shutdownServices = () => {
+    const shutdown = async () => {
       disconnectPhones();
-      return (closing ??= Promise.allSettled([
-        shutdownPreviews(),
-        connectionLifetime.shutdown?.()
-      ]));
+      await Promise.allSettled([shutdownPreviews(), connectionLifetime.shutdown?.()]);
+      await closeMemoryIfOpen();
+    };
+    const shutdownServices = () => {
+      if (!closing) {
+        // Leave time for the shell to detach the vault before its stop deadline.
+        let timer: ReturnType<typeof setTimeout>;
+        const deadline = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 8000);
+        });
+        closing = Promise.race([shutdown(), deadline])
+          .catch(() => console.error('uuli: shutdown failed'))
+          .finally(() => clearTimeout(timer));
+      }
+      return closing;
     };
     const quit = () => void shutdownServices().finally(() => process.exit(0));
     process.once('sveltekit:shutdown', quit);

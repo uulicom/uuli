@@ -1388,6 +1388,12 @@ export function memoryEngine(): Engine | undefined {
   return g.uuliMemoryDb?.engine;
 }
 
+// During shutdown, wait for an existing open without starting another one.
+export async function closeMemoryIfOpen(): Promise<void> {
+  const db = await g.uuliMemoryDb?.db;
+  await db?.close();
+}
+
 export async function memory(): Promise<Memory> {
   g.uuliMemoryDb ??= {};
   const holder = g.uuliMemoryDb;
