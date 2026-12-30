@@ -1803,7 +1803,7 @@ test('preview MCP images follow the read gate and share reply slots only on requ
   }
 });
 
-test('a result reuses the live parent app across worktrees without adopting its controls', async () => {
+test('a result never inherits a similar app from a different checkout', async () => {
   const { turn, chat, mem } = await setup('codex', '');
   const { db } = mem;
   const { checkoutIdentity } = await import('../src/lib/server/live/checkout-identity.ts');
@@ -1886,14 +1886,16 @@ test('a result reuses the live parent app across worktrees without adopting its 
       "insert into chat_messages(id,chat_id,role,text,trail) values($1,$2,'uuli','Done',$3)",
       [line, chat, JSON.stringify({ runs: [{ id: run }] })]
     );
-    assert.equal((await card())?.starting, true);
-    assert.equal(await attempt(), 'busy');
+    assert.equal((await card())?.starting, false);
+    assert.equal((await card())?.needsSetup, true);
+    assert.equal(await attempt(), 'unverified');
     assert.equal(permitAsks().length, 1);
     assert.ok(answerPermit(first.id, first.code, true));
     assert.equal((await launch).actionOutcome, 'changed');
     const live = await card(true);
-    assert.equal(live?.preview, 'http://127.0.0.1:4321/');
-    assert.equal(live.parentPreview, true);
+    assert.ok(live);
+    assert.equal(live.preview, undefined);
+    const parentUrl = 'http://127.0.0.1:4321/';
     const { POST } = await import('../src/routes/api/chats/[id]/preview/+server.ts');
     const openView = (url: string, owner = chat) =>
       POST({
@@ -1903,39 +1905,23 @@ test('a result reuses the live parent app across worktrees without adopting its 
           body: JSON.stringify({ target: { line, task, url }, check: false })
         })
       } as Parameters<typeof POST>[0]);
-    const response = await openView(live.preview);
-    assert.equal((await response.json()).url, live.preview);
+    await assert.rejects(openView(parentUrl), { status: 409 });
     await assert.rejects(openView('http://127.0.0.1:4322/'), { status: 409 });
-    await assert.rejects(openView(live.preview, child), { status: 409 });
+    await assert.rejects(openView(parentUrl, child), { status: 409 });
     assert.equal(live.control, undefined);
     assert.equal(live.staticPreview, undefined);
-    assert.equal(await attempt(), 'ready');
+    assert.equal(await attempt(), 'unverified');
     assert.equal(await controlPreview(chat, line, task, 'stop', session.id), 'unavailable');
     assert.equal(await controlPreview(chat, line, task, 'restart', session.id), 'unavailable');
     assert.equal(running, true);
     assert.equal(permitAsks().length, 0);
-    session.commandsFine = false;
-    assert.equal((await card())?.preview, undefined);
-    session.commandsFine = true;
-    running = false; // The process can disappear after the first successful HTTP probe.
-    assert.equal((await card(true))?.preview, undefined);
-    running = true;
-    writeFileSync(join(parent.folder, 'main.js'), 'export const title="Other project";');
-    assert.equal((await card())?.preview, undefined);
-    writeFileSync(join(parent.folder, 'main.js'), 'export const title="Orchard";');
-    writeFileSync(join(parent.folder, 'index.html'), 'Another app');
-    assert.equal((await card())?.preview, undefined);
-    writeFileSync(join(parent.folder, 'index.html'), entry);
-    clean = false;
-    assert.equal((await card())?.preview, undefined);
-    clean = true;
-    assert.ok((await card())?.preview);
-    await db.query(
-      "insert into workflow_runs(id,parent_chat_id,status,title,stages) values('later',$1,'running','Another team','[]')",
-      [chat]
+    // A manifest is not a launch instruction, even for a known framework.
+    writeFileSync(
+      join(result.folder, 'package.json'),
+      JSON.stringify({ scripts: { dev: 'vite' } })
     );
-    assert.equal((await card())?.preview, undefined);
-    await db.query("delete from workflow_runs where id='later'");
+    assert.equal(await attempt(), 'unverified');
+    assert.equal(permitAsks().length, 0);
     stopSession(chat);
     assert.equal((await card())?.preview, undefined);
   } finally {

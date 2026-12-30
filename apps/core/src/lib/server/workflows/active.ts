@@ -2,6 +2,7 @@ import type { HandoffReceipt } from '@uuli/contract';
 import type { Task, Run } from './store-types.ts';
 export interface Worker {
   teamUpdate?: boolean;
+  previewProof?: import('../live/preview-delivery.ts').PreviewProof;
   steer?: import('../ai/steering.ts').Steer;
   releaseGrant?: () => void;
   assignment?: string;

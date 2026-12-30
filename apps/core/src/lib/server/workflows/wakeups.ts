@@ -183,6 +183,10 @@ export const {
 );
 export function workerProgress(task: Task) {
   return {
+    previewVerified:
+      !!task.workspace.preview &&
+      task.workspace.preview.attempt === task.stage_attempt &&
+      task.workspace.preview.commit === task.workspace.snapshot?.commit,
     contextLeftPct: task.workspace.contextLeftPct ?? null,
     consecutiveFailures: task.workspace.consecutiveFailures ?? 0,
     rework: task.workspace.rework

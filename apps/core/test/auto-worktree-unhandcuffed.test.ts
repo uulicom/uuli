@@ -497,3 +497,228 @@ test(
     }
   }
 );
+
+test(
+  'a verified result replays the exact command and page without guessing a script',
+  { skip: process.platform !== 'darwin', timeout: 90000 },
+  async (t) => {
+    const { developerIdentity, folderKey, treeKey } =
+      await import('#lib/server/folder-defaults.ts');
+    const { controlPreview } = await import('#lib/server/live/result-preview.ts');
+    const { workflowResults, previewTarget, resultCopy } =
+      await import('#lib/server/workflows/results.ts');
+    const { answerPermit } = await import('#lib/server/ai/permits.ts');
+    const { portReserved } = await import('#lib/server/live/preview-ports.ts');
+    const { verifiedDelivery } = await import('#lib/server/live/preview-delivery.ts');
+    const { receipt } = await import('#lib/server/workflows/receipt.ts');
+    const { settle } = await import('#lib/server/workflows/runner.ts');
+    const { cancelWake } = await import('#lib/server/workflows/wakeups.ts');
+    const repo = join(dir, 'home', 'Delivery');
+    mkdirSync(join(repo, 'site'), { recursive: true });
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    writeFileSync(
+      join(repo, 'site/server.cjs'),
+      "const port=Number(process.argv[2]);if(String(port)!==process.env.PORT) process.exit(1);require('node:http').createServer((req,res)=>{res.statusCode=req.url==='/studio'?200:404;res.end('checked app')}).listen(port,'127.0.0.1')"
+    );
+    writeFileSync(join(repo, 'index.html'), '<!doctype html>');
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { dev: 'exit 1' } }));
+    git('add', '.');
+    git(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=example@example.invalid',
+      'commit',
+      '-qm',
+      'Fixture'
+    );
+    const folder = crypto.randomUUID();
+    await db.query("insert into chat_folders(id,name) values ($1,'Delivery')", [folder]);
+    const flags = { ...access, liveWrites: true };
+    await mem.setSetting('access', flags);
+    await mem.setSetting('maxConcurrentWorkers', 0);
+    await mem.setSetting(folderKey(folder), {
+      project: '~/Delivery',
+      isolated: true,
+      developer: { scope: 'folder', identity: developerIdentity(folder, repo), connections: [] }
+    });
+    const a = await team(
+      t,
+      ['running'],
+      undefined,
+      {
+        ...plan,
+        posture: 'auto_worktree',
+        project: { path: repo, baseBranch: 'main' },
+        allowLocalPreviews: true
+      },
+      folder
+    );
+    const { parent } = a,
+      line = crypto.randomUUID(),
+      row = a.rows[0],
+      task = row.id,
+      chat = row.child_chat_id!;
+    const made = await beginWork(chat, repo, 'head');
+    assert.ok(made.ok, made.ok ? '' : made.message);
+    const tree = made.session.worktree!;
+    const snapshot = {
+      worktreePath: tree.folder,
+      branch: tree.branch,
+      commit: git('rev-parse', 'HEAD'),
+      diffStats: { files: ['index.html', 'site/server.cjs'], binary: [], added: 0, removed: 0 }
+    };
+    a.run.stages[0].project = repo;
+    row.workspace = { ...row.workspace, checkout: tree.folder, integrated: true, snapshot };
+    const card = async () => (await workflowResults(parent, line, true))[0]?.copy;
+    const controller = new AbortController();
+    const worker: Worker = { task: row, run: a.run, controller, turnSession: made.session.id };
+    workers.set(chat, worker);
+    assert.ok(restrictWorkerSession(chat, made.session.id));
+    const release = activateWorkerPermissions(
+      made.session,
+      a.run.stages[0].permissions!,
+      controller.signal,
+      'auto'
+    );
+    assert.ok(release);
+    const turn = openTurn({
+      chat,
+      agent,
+      access: flags,
+      now: new Date(),
+      firstLine: 1,
+      question: 'Verify app',
+      signal: controller.signal
+    })!;
+    t.after(async () => {
+      controller.abort();
+      await stopPreview(made.session.id);
+      closeTurn(turn);
+      release();
+    });
+    const verification = {
+      ...turn,
+      write: {
+        ...turn.write!,
+        chat,
+        session: workerPreviewSession(made.session),
+        macCommand: { signal: controller.signal, decision: () => {} }
+      }
+    };
+    const command = 'cd site && node server.cjs {port}';
+    const verified = await manageServer(verification, {
+      action: 'start',
+      command,
+      deliverPath: '/studio'
+    });
+    assert.equal(verified.actionOutcome, 'changed', verified.notes.join(' '));
+    assert.ok(worker.previewProof);
+    const proof = await verifiedDelivery(worker.previewProof, tree, snapshot, row.stage_attempt);
+    assert.ok(proof);
+    assert.equal(
+      await verifiedDelivery(
+        worker.previewProof,
+        tree,
+        { ...snapshot, commit: '0'.repeat(40) },
+        row.stage_attempt
+      ),
+      undefined
+    );
+    await settle(db, row, receipt('verified'), 'completed', proof);
+    cancelWake(a.id, true);
+    async function postResult(team: typeof a, message: string) {
+      await db.query(
+        "update workflow_runs set status='completed',updated_at=now(),stages=$2 where id=$1",
+        [team.id, JSON.stringify(team.run.stages)]
+      );
+      await db.query(
+        "insert into workflow_events(id,run_id,kind,payload) values($1,$2,'parent_summary',$3)",
+        [message, team.id, JSON.stringify({ state: 'posted' })]
+      );
+      await db.query(
+        "insert into chat_messages(id,chat_id,role,text,trail) values($1,$2,'uuli','Done',$3)",
+        [message, parent, JSON.stringify({ runs: [{ id: team.id }] })]
+      );
+    }
+    await postResult(a, line);
+    assert.ok((await card())?.preview);
+    await stopPreview(made.session.id);
+    assert.equal((await card())?.needsSetup, false);
+    assert.equal((await card())?.preview, undefined);
+    assert.ok(!JSON.stringify(await card()).includes(command));
+    let control: string | undefined;
+    try {
+      for (const action of ['preview', 'restart'] as const) {
+        let ended = false;
+        const pending = controlPreview(parent, line, task, action, control).finally(() => {
+          ended = true;
+        });
+        for (let i = 0; i < 300 && !permitAsks().length && !ended; i++) await delay(30);
+        const ask = permitAsks()[0];
+        if (!ask) assert.fail('No approval: ' + (await pending));
+        assert.equal(ask.local?.preview, 'dev-server');
+        const address = ask.fields.find((f) => f.name === 'Address')!.value;
+        const port = Number(new URL(address).port);
+        assert.equal(
+          ask.fields.find((f) => f.name === 'Command')!.value,
+          command.replace('{port}', String(port))
+        );
+        assert.ok(portReserved(port));
+        assert.ok(answerPermit(ask.id, ask.code, true));
+        assert.equal(await pending, 'ready');
+        const current = await card();
+        assert.ok(current);
+        control = current.control;
+        assert.equal(current.preview, 'http://127.0.0.1:' + port + '/studio');
+        assert.equal(await (await fetch(current.preview)).text(), 'checked app');
+      }
+    } finally {
+      if (control)
+        assert.equal(await controlPreview(parent, line, task, 'stop', control), 'stopped');
+      for (const ask of permitAsks())
+        if (ask.chat === parent) answerPermit(ask.id, ask.code, false);
+    }
+    await db.query('update workflow_tasks set stage_attempt=stage_attempt+1 where id=$1', [task]);
+    assert.equal((await card())?.needsSetup, true);
+    assert.equal(await controlPreview(parent, line, task, 'preview'), 'unverified');
+    assert.equal(permitAsks().length, 0);
+
+    // Set up preview runs in a separate, reviewed assignment. Its verified
+    // launch must reach the original card, even after a previous attempt.
+    const setup = await team(t, ['running'], parent, a.run.stages[0].envelope!, folder);
+    setup.run.stages[0].handoff = {
+      choice: { profile: 'test' },
+      parentProfile: 'test',
+      preview: true,
+      shared: { task, folder: tree.folder, branch: tree.branch }
+    };
+    await db.query('update workflow_runs set stages=$2 where id=$1', [
+      setup.id,
+      JSON.stringify(setup.run.stages)
+    ]);
+    const check = setup.rows[0];
+    check.workspace = { ...check.workspace, checkout: tree.folder, snapshot };
+    await settle(db, check, receipt('verified'), 'completed', {
+      ...proof,
+      attempt: check.stage_attempt
+    });
+    cancelWake(setup.id, true);
+    await mem.setSetting(treeKey(check.child_chat_id!), tree);
+    const setupLine = crypto.randomUUID();
+    await postResult(setup, setupLine);
+    const original = await card();
+    assert.ok(original?.app && !original.needsSetup);
+    const [review] = await workflowResults(parent, setupLine);
+    assert.equal(review.task, check.id);
+    assert.equal(review.copy, undefined);
+    assert.deepEqual(review.files, []);
+    assert.equal(await resultCopy(parent, setupLine, check.id), undefined);
+    assert.equal(await previewTarget(parent, setupLine, check.id), undefined);
+    assert.equal(await controlPreview(parent, setupLine, check.id, 'preview'), 'unavailable');
+    assert.ok((await previewTarget(parent, line, task))?.recipe);
+    assert.equal(permitAsks().length, 0);
+  }
+);

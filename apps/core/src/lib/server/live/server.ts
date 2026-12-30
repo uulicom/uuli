@@ -2067,6 +2067,13 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
           ...(turn.workflowPreview ? [] : (['open'] as const)),
           'inspect'
         ] as const),
+        deliverPath: z
+          .string()
+          .max(512)
+          .optional()
+          .describe(
+            'For the finished app in a team checkout, use start with its exact page path (for example / or /studio), command and no port. Uuli verifies and records this launch for Preview app. HOST and PORT are set. Use {port} in flags when required. For subfolders use cd relative/path && command. No credentials.'
+          ),
         command: z.string().trim().min(1).max(500).optional(),
         configuration: z.string().trim().min(1).max(48).optional(),
         browser: z.enum(guest ? (['Default'] as const) : browsers).optional(),

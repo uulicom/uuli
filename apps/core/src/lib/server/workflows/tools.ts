@@ -1329,7 +1329,10 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
         const done =
           all.some((t) => t.status === 'completed') &&
           (!latest || all.find((t) => t.id === latest.id)?.status === 'completed');
-        await event(tx, id, 'team_finished', { summary: operation.summary });
+        await event(tx, id, 'team_finished', {
+          summary: operation.summary,
+          answer: turn.teamRun === id ? turn.teamAnswerId : undefined
+        });
         await transition(tx, run, done ? 'completed' : 'failed', run.stages.length - 1);
         return { run, ended: true };
       } else if (operation?.action === 'merge_branches') {
