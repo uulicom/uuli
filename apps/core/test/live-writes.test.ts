@@ -4366,11 +4366,11 @@ test('Auto prepares a fresh worktree only for direct development requests', asyn
   for (const ask of [
     'Michelle just pushed PR829. Can you get that pulled and up and running and open the page in Microsoft Edge?',
     'Please check out PR #829',
-    'Can you start the dev server?',
     'Run the tests'
   ])
     assert.ok(requestsDevelopment(ask), ask);
   for (const ask of [
+    'Can you start the dev server?',
     'Is PR829 green?',
     'Do not start the server',
     'Why run tests?',

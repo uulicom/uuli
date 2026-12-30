@@ -13,7 +13,7 @@ import {
   connectorKey,
   resolvedFolder
 } from '../folder-defaults.ts';
-import { memberCheckoutIntent, previewIntent } from './preview-intent.ts';
+import { memberCheckoutIntent, previewIntent, previewOnlyRequest } from './preview-intent.ts';
 import { installsOn } from './installs.ts';
 import { startSession, clearOffers, offersOf, sessionOf, setPreset, forMode } from './session.ts';
 import { beginWork, linked, preferredBase, type Worktree } from './worktree.ts';
@@ -205,7 +205,7 @@ export async function startAuto(
 // never authorizes a fetch, a server start, a browser launch or an external action.
 export function requestsDevelopment(text: string) {
   const intent = previewIntent(text);
-  if (intent?.pr || memberCheckoutIntent(text) || intent?.server === 'start') return true;
+  if (intent?.pr || memberCheckoutIntent(text)) return true;
   if (
     text.length > 1500 ||
     /[\n`"“”]|\b(?:never|not|no|without|don't|don’t|won't|can't|stop|avoid|instead|unless|explain|example|hypothetical|why|how|if|would i|should|plan|only|elsewhere)\b/i.test(
@@ -222,7 +222,7 @@ export function requestsDevelopment(text: string) {
     /^(?:check ?out|pull|fetch|run|preview|test) (?:the )?(?:pr|pull request)\s*#?\d+\b/.test(
       request
     ) ||
-    /^(?:start|launch|spin up|run) (?:a |the |our )?(?:(?:local|development|dev|web) )*(?:server|configuration|tests?|test suite|build|type checks?)\b/.test(
+    /^(?:start|launch|spin up|run) (?:a |the |our )?(?:(?:local|development|dev|web) )*(?:tests?|test suite|build|type checks?)\b/.test(
       request
     ) ||
     (/\b(?:pr|pull request)\s*#?\d+\b/.test(words) &&
@@ -239,6 +239,7 @@ export async function prepareAutoProject(
   reviewMode?: 'plan' | 'ask'
 ) {
   if (signal.aborted || sessionOf(chat) || offersOf(chat).length) return;
+  if (previewOnlyRequest(question)) return;
   if (reviewMode) approved = (await modeScope(chat)).project;
   if (!approved) return;
   const access = await (await memory()).getSetting<AccessChoice>('access');

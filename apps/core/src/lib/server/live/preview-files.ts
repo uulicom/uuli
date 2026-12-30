@@ -156,6 +156,17 @@ export function recoverPreviewFiles() {
   }
 }
 
+export async function projectPreviewFiles(folder: string, files: string[]) {
+  const names = files.filter((name) => !examplePath(name));
+  if (!names.length) return [];
+  const { ignoredProjectFiles } = await import('./commit.ts');
+  if (!(await ignoredProjectFiles(folder, names)))
+    throw new PreviewFileError(
+      'Check that selected private files are ignored and untracked in this checkout.'
+    );
+  return names.map((name) => fileAt(folder, name).path);
+}
+
 export async function checkPreviewFiles(tree: Worktree, files: string[]) {
   const paths = [...new Set(files.filter((f) => !examplePath(f)))];
   for (const name of paths) destination(tree, name);

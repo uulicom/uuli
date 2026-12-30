@@ -643,6 +643,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     segments.fill('', 1);
   // Both regular and sealed Developer Mode prompts need the active question transport.
   // Local drivers add the same instruction after checking the selected model's tools.
+  if (live?.projectPreview)
+    segments.push(
+      'For this preview use folder_settings inspect and dev_server directly in the linked project. Match saved configurations by name. Never request a work session, install dependencies, or use a shell to start the server.'
+    );
   const canQuestion =
     interactiveChat(asked) && !restricted && asked.permit?.cancelQuestion && asked.permit.chat;
   if (canQuestion && asked.agent.cli !== 'ollama' && asked.agent.cli !== 'lmstudio')

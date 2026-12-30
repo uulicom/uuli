@@ -168,6 +168,7 @@ export interface LiveTurn {
   /** The write tools, when this turn may change files; absent otherwise. */
   write?: WriteTurn;
   // Used exclusively by dev_server. Plan turns never gain write tools.
+  projectPreview?: WriteTurn;
   workflowPreview?: WriteTurn;
   switches?: import('./inline-access.ts').SwitchRequests;
   /** The list tools' turn: the chat, the user's line, their own words and what changed. */

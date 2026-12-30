@@ -11,6 +11,7 @@ import {
   readyUrl,
   workerPreviewPort
 } from '#lib/server/live/dev-server.ts';
+import { ownsProjectPreview } from '#lib/server/live/preview-session.ts';
 import { effectiveSession } from '#lib/server/live/mode.ts';
 import { desktopBoxAvailable } from '#lib/server/live/desktop-box.ts';
 import { macCommandsAvailable } from '#lib/server/live/mac-command.ts';
@@ -56,9 +57,10 @@ async function address(parent: string, { target, check }: z.infer<typeof body>) 
   const allowed = async () => {
     const owner = await effectiveSession(chat);
     return (
-      owner?.worktree &&
-      owner.id === session &&
-      (owner.commandsFine || workerPreviewPort(session, port, token)) &&
+      ((await ownsProjectPreview(chat, session)) ||
+        (owner?.worktree &&
+          owner.id === session &&
+          (owner.commandsFine || workerPreviewPort(session, port, token)))) &&
       previewToken(session, port) === token
     );
   };

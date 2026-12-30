@@ -1,5 +1,5 @@
 import { record } from '../diagnostics.ts';
-import { previewHead } from './worktree.ts';
+import { previewRevision } from './preview-session.ts';
 import { openApp, openItem } from '@uuli/platform';
 import { previewRows, previewToken, readyUrl } from './dev-server.ts';
 import { approvePreview, previewAllowed } from './preview-approval.ts';
@@ -128,8 +128,7 @@ export async function requestBrowser(
     },
     async () =>
       (await previewAllowed(turn, approved === 'auto' ? 'open-preview' : undefined)) &&
-      (!intent?.checkoutHead ||
-        (!!s.worktree && (await previewHead(s.worktree)) === intent.checkoutHead))
+      (!intent?.checkoutHead || (await previewRevision(s)) === intent.checkoutHead)
   );
   record('chat.preview', { step: 'browser', outcome: ok ? 'ready' : 'failed' });
   return ok

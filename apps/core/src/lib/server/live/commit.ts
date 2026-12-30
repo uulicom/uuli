@@ -217,6 +217,22 @@ export async function dirtyNow(repo: string, paths?: string[]): Promise<Set<stri
   return status && new Set(status.keys());
 }
 
+// A direct preview uses the selected originals, never worktree links.
+export async function ignoredProjectFiles(repo: string, paths: string[]) {
+  if (!paths.length) return true;
+  const result = await git(repo, [
+    'ls-files',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '-z',
+    '--',
+    ...paths
+  ]);
+  const ignored = new Set(result.stdout.split('\0'));
+  return result.ok && paths.every((path) => ignored.has(path));
+}
+
 export async function gitStatus(repo: string, paths?: string[]) {
   const r = await git(repo, [
     'status',

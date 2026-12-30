@@ -5,7 +5,7 @@ import { appCommand, previewCommand } from './preview-intent.ts';
 import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
 
 import { macCommandsAvailable, reviewableFields } from './mac-command.ts';
-import { previewSession, workerPreview } from './preview-session.ts';
+import { projectPreview, previewSession, workerPreview } from './preview-session.ts';
 import {
   autoWorktree,
   workerMode,
@@ -159,7 +159,7 @@ export async function previewAllowed(turn: LiveTurn, automatic?: Action['kind'])
     !w.macCommand.signal.aborted &&
     active?.id === s.id &&
     active.folder === s.folder &&
-    !!active.commandsFine &&
+    (!!active.commandsFine || projectPreview(active)) &&
     (!s.preset || active.preset?.profile === idOf(turn.agent))
   );
 }

@@ -1933,3 +1933,165 @@ test('a result never inherits a similar app from a different checkout', async ()
     stopSession(chat);
   }
 });
+
+test('linked previews keep an approved server through an editing session and stop on archive', async () => {
+  const { turn: base, mem, chat } = await setup('claude', 'Can you launch my moog?');
+  const { createFolder, moveChats, archiveChats } = await import('#lib/server/chat-folders.ts');
+  const { saveDefaults, projectKey } = await import('#lib/server/folder-defaults.ts');
+  const { openTurn, closeTurn } = await import('#lib/server/live/turn.ts');
+  const { handleLocalMcp } = await import('#lib/server/live/server.ts');
+  const { usePreviewInspectRunner } = await import('#lib/server/live/preview-inspect.ts');
+  const { previewRows } = await import('#lib/server/live/dev-server.ts');
+  const source = join(realpathSync(root), 'home', 'Moog');
+  mkdirSync(join(source, '.git'), { recursive: true });
+  mkdirSync(join(source, 'node_modules'), { recursive: true });
+  const project = '~/Moog';
+  const folder = (await createFolder('Moog'))!.id;
+  await saveDefaults(folder, {
+    project,
+    isolated: true,
+    development: {
+      launches: [
+        {
+          name: 'Moog keyboard',
+          browser: 'Default',
+          access: 'ask',
+          install: '',
+          services: [
+            { name: 'Site', port: 4321, command: 'npm run dev', files: [], credentials: [] }
+          ]
+        }
+      ]
+    }
+  });
+  await moveChats([chat], folder);
+  await mem.setSetting(projectKey(chat), project);
+  await mem.setSetting(chatChoiceKey(chat), {
+    profile: idOf(base.agent),
+    mode: 'auto',
+    autoProject: project
+  });
+  const access = {
+    agent: base.agent,
+    sources: {},
+    folders: [],
+    liveReads: true,
+    liveWrites: true,
+    aiReadsText: true
+  };
+  await mem.setSetting('access', access);
+  const line = crypto.randomUUID();
+  await mem.db.query(
+    "insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you','Launch Moog')",
+    [line, chat]
+  );
+  const turn = openTurn({
+    list: { chat, line, done: [], own: { text: 'Launch Moog', sentences: [], quoted: [] } },
+    agent: base.agent,
+    chat,
+    access,
+    mode: 'auto',
+    firstLine: 1,
+    now: new Date()
+  })!;
+  const scopes = await import('#lib/server/live/preview-session.ts');
+  const lease = await scopes.linkedPreview(chat, base.agent);
+  if (lease) turn.projectPreview = { ...base.write!, session: lease };
+  async function rpc(action?: string, tool = 'dev_server') {
+    const response = await handleLocalMcp(
+      new Request('http://127.0.0.1/mcp/local', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: 'Bearer ' + turn.token,
+          'mcp-protocol-version': '2025-06-18'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: action ? 'tools/call' : 'tools/list',
+          params: action
+            ? {
+                name: tool,
+                arguments:
+                  tool === 'folder_settings'
+                    ? { action }
+                    : action === 'start' || action === 'restart'
+                      ? { action, configuration: 'Moog keyboard' }
+                      : action === 'open'
+                        ? { action, port: 4321, browser: 'Microsoft Edge' }
+                        : { action, port: 4321 }
+              }
+            : {}
+        })
+      })
+    );
+    return (await response.json()).result;
+  }
+
+  async function approved(action: string, kind = 'dev-server') {
+    const result = rpc(action);
+    for (let n = 0; n < 200 && !permitAsks().length; n++)
+      await new Promise((r) => setTimeout(r, 10));
+    const card = permitAsks()[0];
+    if (!card) assert.fail(JSON.stringify(await result));
+    assert.equal(card.local?.preview, kind);
+    assert.ok(answerPermit(card.id, card.code, true));
+    return result;
+  }
+  try {
+    const names = (await rpc()).tools.map((t: { name: string }) => t.name);
+    assert.ok(names.includes('dev_server'));
+    assert.ok(names.includes('folder_settings'));
+    assert.match(JSON.stringify(await rpc('inspect', 'folder_settings')), /Moog keyboard/);
+    assert.match(JSON.stringify(await rpc('propose', 'folder_settings')), /Only inspect/);
+    assert.ok(lease);
+    assert.equal(lease.folder, source);
+    assert.ok(!lease.worktree && !lease.commandsFine && !lease.commitsFine);
+    assert.ok(
+      !names.some((n: string) =>
+        ['run_command', 'write_file', 'commit', 'offer_work_session'].includes(n)
+      )
+    );
+    await decline(rpc('start'), 'dev-server');
+    assert.equal(running, false);
+    turn.projectPreview!.previewIntent = undefined;
+    await approved('start');
+    assert.equal(running, true);
+    assert.match(JSON.stringify(await rpc('status')), /Ready/);
+    assert.equal(previewRows().find((r) => r.chat === chat)?.session, lease.id);
+    usePreviewInspectRunner(async (req) => {
+      writeFileSync(
+        req.output,
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+          'base64'
+        )
+      );
+      return '{"path":"/","title":"Garden"}';
+    });
+    const inspected = await rpc('inspect');
+    assert.equal(inspected.content[1]?.type, 'image', JSON.stringify(inspected));
+
+    assert.match(JSON.stringify(await rpc('logs')), /SyntaxError/);
+    await approved('open', 'open-preview');
+    assert.match(calls.at(-1)!, /127.0.0.1:4321/);
+    await approved('restart');
+    assert.equal(running, true);
+    session = { ...session, id: crypto.randomUUID() };
+    assert.ok(await scopes.ownsProjectPreview(chat, lease.id));
+    assert.ok(!(await scopes.ownsProjectPreview(chat, session.id)));
+    await rpc('stop');
+    assert.equal(running, false);
+    await approved('start');
+    assert.equal(running, true);
+    await archiveChats([chat]);
+    assert.equal(running, false);
+    assert.ok(!(await scopes.ownsProjectPreview(chat, lease.id)));
+  } finally {
+    usePreviewInspectRunner();
+    closeTurn(turn);
+    if (lease) await stopPreview(lease.id);
+  }
+});
