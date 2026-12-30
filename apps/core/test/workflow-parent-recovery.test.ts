@@ -8,6 +8,7 @@ useThrowawayHome('workflow-parent-recovery', { scan: true });
 // starting a provider, and hold a busy parent until the review is complete.
 const chats = await import('#lib/server/chats.ts');
 const busy = new Set<string>();
+let outcome = 'success';
 const sent: { parent: string; entries: string[] }[] = [];
 mock.module('#lib/server/chats.ts', {
   exports: {
@@ -19,6 +20,8 @@ mock.module('#lib/server/chats.ts', {
       options.onAccepted(line);
       const packet = coordinationPacket(parent, line);
       if (packet) sent.push({ parent, entries: packet.entries });
+      if (outcome === 'throw') throw Error('provider unavailable');
+      return { reply: { failed: outcome === 'failed', trail: { stopped: outcome === 'stopped' } } };
     }
   }
 });
@@ -208,3 +211,33 @@ test('the desktop review restores the original Auto scope only for the same trus
   });
   assert.deepEqual(await a.tasks(), a.rows);
 });
+
+for (const failure of ['failed', 'stopped', 'throw']) {
+  test('a ' + failure + ' parent wake can resume with completed receipts', async (t) => {
+    const a = await team(t, ['completed']);
+    const task = a.rows[0];
+    await db.query('update workflow_tasks set receipt=$2 where id=$1', [
+      task.id,
+      JSON.stringify(receipt('Garden checked.'))
+    ]);
+    const { enqueueNotice } = await import('#lib/server/workflows/wakeups.ts');
+    outcome = failure;
+    t.after(() => {
+      outcome = 'success';
+    });
+    const idle = async () => {
+      for (let n = 0; n < 300 && !wakesIdle(); n++) await delay(10);
+      assert.ok(wakesIdle());
+    };
+    enqueueNotice(a.parent, a.id, task.id, 'Garden checked.', 0);
+    await idle();
+    const paused = await a.current();
+    assert.equal(paused.status, 'interrupted');
+    outcome = 'success';
+    assert.ok(await resume(a.id, paused.version, ''));
+    await idle();
+    assert.equal((await a.current()).status, 'running');
+    assert.equal(JSON.parse(sent.at(-1)!.entries[0]).workers[0].summary, 'Garden checked.');
+    assert.equal((await a.tasks())[0].stage_attempt, 1);
+  });
+}
