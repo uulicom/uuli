@@ -1,3 +1,4 @@
+import { queueApproval } from '../ai/approval-queue.ts';
 import { cliReference } from '../../credentials.ts';
 import { record } from '../diagnostics.ts';
 import { z } from 'zod';
@@ -305,6 +306,15 @@ export async function folderSettings(
   input: Input,
   signal: AbortSignal,
   commandsCurrent: () => boolean = () => true
+): Promise<LiveRead> {
+  const run = () => applySettings(turn, input, signal, commandsCurrent);
+  return input.action === 'propose' ? queueApproval(turn, run) : run();
+}
+async function applySettings(
+  turn: LiveTurn,
+  input: Input,
+  signal: AbortSignal,
+  commandsCurrent: () => boolean
 ): Promise<LiveRead> {
   const chat = await source(turn);
   if (!chat || signal.aborted) return blocked();

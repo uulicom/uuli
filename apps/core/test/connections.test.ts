@@ -481,11 +481,16 @@ test('isolated accounts and inherited grants reach only authorized provider turn
       const { POST } = await import('../src/routes/api/connections/+server.ts');
       const approve = async (choice: 'session' | 'always') => {
         const pending = invoke();
+        const parallel = invoke();
         for (let i = 0; i < 200 && !permitAsks().length; i++)
           await new Promise((resolve) => setTimeout(resolve, 10));
         const [card] = permitAsks();
         assert.ok(card?.local?.connectionWrite);
+        await new Promise((r) => setTimeout(r, 50));
+        assert.equal(permitAsks().length, 1);
         assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, choice));
+        assert.equal((await parallel)._meta['uuli/outcome'], 'changed');
+        assert.equal(permitAsks().length, 0);
         assert.equal((await pending)._meta['uuli/outcome'], 'changed');
       };
       for (const choice of ['session', 'always'] as const) {

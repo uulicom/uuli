@@ -281,9 +281,10 @@ describe('a page in a tainted turn', () => {
     t.after(() => closeTurn(turn));
     const first = call(turn.token, 'read_page', { url: FERRY });
     const second = call(turn.token, 'read_page', { url: 'https://ferries.example/' });
-    const card = await waiting(2);
+    const card = await waiting();
+    await new Promise((r) => setTimeout(r, 50));
     assert.equal(await rememberPermit(card.id, 'bad', true), false);
-    assert.equal(permitAsks().length, 2);
+    assert.equal(permitAsks().length, 1);
     assert.ok(await rememberPermit(card.id, card.code, true));
     assert.match(await first, /£6\.40/);
     const filtered = await second;

@@ -74,6 +74,7 @@ export function devTools(
     );
   });
   const requests = new Map<string, boolean>();
+  const choosing = new Map<string, Promise<boolean>>();
   const review: Review = AsyncLocalStorage.bind(
     async (
       title: string,
@@ -96,27 +97,38 @@ export function devTools(
         );
         if (await permission.allowed()) return true;
         if (navigation.check) return false;
-        let duration = 'for this request';
-        const allowed = await askLocal(
-          call,
-          { title, detail, navigation: true },
-          fields,
-          signal,
-          async (pending, chatOnly) => {
-            duration = chatOnly ? 'for this chat' : 'across chats with this profile';
-            return permission.save(pending, chatOnly);
-          }
-        );
-        if (!(await current())) return false;
-        if (!allowed || duration === 'for this request') requests.set(id, allowed === true);
-        call.decision?.(
-          allowed
-            ? 'You allowed ' + action + ' ' + duration + '.'
-            : allowed === null
-              ? 'The app permission request expired.'
-              : 'You declined access to ' + fields.App + '.'
-        );
-        return allowed === true;
+        const pending = choosing.get(id);
+        if (pending) return pending;
+        if (requests.has(id)) return requests.get(id) === true;
+        const decide = async () => {
+          let duration = 'for this request';
+          const allowed = await askLocal(
+            call,
+            { title, detail, navigation: true },
+            fields,
+            signal,
+            Object.assign(
+              async (pending: () => boolean, chatOnly: boolean) => {
+                duration = chatOnly ? 'for this chat' : 'across chats with this profile';
+                return permission.save(pending, chatOnly);
+              },
+              { navigationKey: id }
+            )
+          );
+          if (!(await current())) return false;
+          if (!allowed || duration === 'for this request') requests.set(id, allowed === true);
+          call.decision?.(
+            allowed
+              ? 'You allowed ' + action + ' ' + duration + '.'
+              : allowed === null
+                ? 'The app permission request expired.'
+                : 'You declined access to ' + fields.App + '.'
+          );
+          return allowed === true;
+        };
+        const result = decide().finally(() => choosing.delete(id));
+        choosing.set(id, result);
+        return result;
       }
       if (!(await current()) || signal.aborted) return false;
       const control = windowReview && 'control' in windowReview ? windowReview.control : undefined;

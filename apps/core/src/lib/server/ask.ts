@@ -1,3 +1,4 @@
+import { queueApproval } from './ai/approval-queue.ts';
 import { desktopBoxAvailable } from './live/desktop-box.ts';
 import { claudeMessage, isClaudeStop } from '../chats/claude-recovery.ts';
 import { connectionSummary } from '../connections.ts';
@@ -1803,43 +1804,45 @@ async function answerTurn(
         ) ?? memberCheckoutIntent(g.q);
     }
     const session = work.session;
-    work.requestCommit = async (fields, proposal) => {
-      const { bindProposal } = await import('./live/proposal.ts');
-      const { askLocal, openPermitCall, closePermitCall } = await import('./ai/permits.ts');
-      const permit = openPermitCall(
-        { scope: 'chat:' + work.chat, chat: work.chat, where: 'A chat' },
-        [],
-        true
-      );
-      try {
-        const granted = await askLocal(
-          permit,
-          bindProposal(
-            {
-              commit: true,
-              title: 'Commit these files locally?',
-              detail:
-                'Includes every current edit in the listed files. You can choose fewer files in Review changes. Nothing will be pushed.'
-            },
-            proposal
-          ),
-          fields,
-          workSignal
+    work.requestCommit = (fields, proposal) =>
+      queueApproval(work, async () => {
+        if (workSignal.aborted) return false;
+        const { bindProposal } = await import('./live/proposal.ts');
+        const { askLocal, openPermitCall, closePermitCall } = await import('./ai/permits.ts');
+        const permit = openPermitCall(
+          { scope: 'chat:' + work.chat, chat: work.chat, where: 'A chat' },
+          [],
+          true
         );
-        progress.decision(
-          granted
-            ? 'You approved this local commit.'
-            : granted === null
-              ? 'The commit request expired.'
-              : 'You declined this local commit.'
-        );
-        return granted === null && !workSignal.aborted
-          ? null
-          : granted === true && !workSignal.aborted;
-      } finally {
-        closePermitCall(permit);
-      }
-    };
+        try {
+          const granted = await askLocal(
+            permit,
+            bindProposal(
+              {
+                commit: true,
+                title: 'Commit these files locally?',
+                detail:
+                  'Includes every current edit in the listed files. You can choose fewer files in Review changes. Nothing will be pushed.'
+              },
+              proposal
+            ),
+            fields,
+            workSignal
+          );
+          progress.decision(
+            granted
+              ? 'You approved this local commit.'
+              : granted === null
+                ? 'The commit request expired.'
+                : 'You declined this local commit.'
+          );
+          return granted === null && !workSignal.aborted
+            ? null
+            : granted === true && !workSignal.aborted;
+        } finally {
+          closePermitCall(permit);
+        }
+      });
     let downloads: Promise<boolean> | undefined;
     work.requestDownloads = (command) =>
       (downloads ??= import('./live/fetches.ts').then(({ approveDownloads }) =>
