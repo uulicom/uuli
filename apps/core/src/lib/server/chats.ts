@@ -757,6 +757,8 @@ export async function say(
         await saveFiles(tx, line, files);
       });
     } else await insert(db);
+    if (!opts.previousQuestions && !opts.internalPrompt)
+      await (await import('./ai/recovery.ts')).forgetQuestions(id, !!busy);
     // A Make idea has started only once its first line is safely in the chat.
     if (!messages.length && chat.context?.startsWith(MAKE_IDEA_CONTEXT)) {
       const idea = chat.context.slice(MAKE_IDEA_CONTEXT.length);
@@ -1067,6 +1069,7 @@ async function claimRetry(id: string, answer: string) {
     // including when the next attempt also fails.
     linkSets(id, null, answer);
     linkInstalls(id, null, answer);
+    await (await import('./ai/recovery.ts')).forgetQuestions(id);
     if (removed.trail?.images) await removeImages(id, removed.trail.images).catch(() => {});
   }
   const keptOnce = new Set(lines.filter((m) => m.noted?.length).map((m) => m.id));
@@ -1118,6 +1121,7 @@ export async function continueTurn(id: string, answer: string, update: string): 
       live.has(id)
     )
       return false;
+    await (await import('./ai/recovery.ts')).forgetQuestions(id);
     live.set(id, {
       asking: [
         {

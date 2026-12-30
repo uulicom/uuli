@@ -7,7 +7,7 @@ import type { PermitAsk } from '#lib/permits/types.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import { recoveredCard, removeRecoveredQuestions, showRecoveredQuestion } from './permits.ts';
 
-const providers = new Set(['Claude', 'Codex', 'Antigravity', 'Grok Build', 'Workflow']);
+const providers = new Set(['Claude', 'Codex', 'Antigravity', 'Grok Build', 'ACP', 'Workflow']);
 const words = (max: number) =>
   z
     .string()
@@ -115,6 +115,27 @@ export async function restoreQuestions(id?: string, stop?: AbortSignal) {
     }
     showRecoveredQuestion(row.id, row.chat, row.provider, checked.data, row.created_at.getTime());
   }
+}
+
+// A new request supersedes disconnected questions. Parallel live questions
+// still need their own recovery rows if the provider disconnects.
+export async function forgetQuestions(chat: string, recoveredOnly = false) {
+  if (recoveredOnly) {
+    const { permitAsks } = await import('./permits.ts');
+    for (const card of permitAsks()) {
+      if (card.chat === chat && card.recovered) {
+        await discard(card.id);
+        removeRecoveredQuestions(chat, card.id);
+      }
+    }
+    return;
+  }
+  const { db } = await memory();
+  await db.query(
+    'delete from chat_questions where source in (select id from chat_messages where chat_id=$1)',
+    [chat]
+  );
+  removeRecoveredQuestions(chat);
 }
 
 // Becoming private also removes questions saved before the change.
