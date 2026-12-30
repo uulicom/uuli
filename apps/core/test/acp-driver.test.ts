@@ -1059,7 +1059,8 @@ test(
       true
     );
 
-    const scratch = realpathSync(mkdtempSync(join(home, 'uuli-ai-')));
+    // providerTemp uses a PID prefix outside the Node test sandbox on Mac.
+    const scratch = realpathSync(mkdtempSync(join(home, 'uuli-ai-v1_' + process.pid + '_')));
     const ac = new AbortController();
     const sent: string[] = [];
     const bridge = await posixStdioBridge(scratch, ac.signal, turn.live, async (request) => {
@@ -1088,10 +1089,21 @@ test(
     const withBridge = acpLaunch(prog, scratch, { HOME: home }, bridge);
     assert.ok(withBridge.prefix.join(' ').includes('stdio-helper.mjs'));
 
-    // Exercise the actual stdio-helper.mjs over the Unix socket.
-    const helper = spawn(bridge.server.command, bridge.server.args, {
-      stdio: ['pipe', 'pipe', 'pipe']
-    });
+    // Exercise the actual stdio-helper.mjs over the Unix socket (under real sandbox-exec on macOS).
+    const helper =
+      process.platform === 'darwin'
+        ? spawn(
+            withBridge.file,
+            [
+              ...withBridge.prefix.slice(0, withBridge.prefix.indexOf(prog.binary)),
+              bridge.server.command,
+              ...bridge.server.args
+            ],
+            { stdio: ['pipe', 'pipe', 'pipe'] }
+          )
+        : spawn(bridge.server.command, bridge.server.args, {
+            stdio: ['pipe', 'pipe', 'pipe']
+          });
     t.after(() => helper.kill());
     const readReply = () =>
       new Promise<Frame>((resolve, reject) => {

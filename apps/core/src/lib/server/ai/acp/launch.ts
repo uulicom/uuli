@@ -1,6 +1,6 @@
 import { realpathSync, existsSync, lstatSync, mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { linuxAcpBridgeLauncher, linuxAcpLauncher } from '../claude-linux.ts';
 import { isolatedWindowsProgram } from './windows.ts';
 import { isWindowsBridge, type AnyAcpBridge } from './stdio-bridge.ts';
@@ -105,6 +105,22 @@ export function acpLaunch(
       '-D',
       'BRIDGE_SCRIPT=' + posixBridge.script
     );
+    const meta = new Set<string>(['/Users']);
+    for (const targetPath of [posixBridge.exec, posixBridge.script]) {
+      let dir = dirname(targetPath);
+      while (dir && dir !== '/' && dir !== '.') {
+        meta.add(dir);
+        const next = dirname(dir);
+        if (next === dir) break;
+        dir = next;
+      }
+    }
+    let metaIndex = 0;
+    for (const dir of meta) {
+      const key = 'BRIDGE_META' + metaIndex++;
+      params.push('-D', key + '=' + dir);
+      constraints.push(`(allow file-read-metadata (literal (param "${key}")))`);
+    }
     constraints.push(
       '(allow process-exec file-read* (literal (param "BRIDGE_NODE")))',
       '(allow file-read* (literal (param "BRIDGE_SCRIPT")))'

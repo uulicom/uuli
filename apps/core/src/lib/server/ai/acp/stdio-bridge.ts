@@ -44,8 +44,17 @@ export async function posixStdioBridge(
   dispatch?: Dispatch
 ): Promise<AcpBridge> {
   const folder = realpathSync(cwd);
-  if (process.platform === 'win32' || !/^uuli-ai-[a-z0-9]{6}$/i.test(basename(folder)))
+  const name = basename(folder);
+  const owned = 'uuli-ai-v1_' + process.pid + '_';
+  if (
+    process.platform === 'win32' ||
+    (!/^uuli-ai-[a-z0-9]{6}$/i.test(name) &&
+      !(name.startsWith(owned) && /^[a-z0-9]{6}$/i.test(name.slice(owned.length))))
+  )
     throw Error('ACP stdio bridge unavailable');
+  signal.throwIfAborted();
+  const helperExec = realpathSync(process.execPath);
+  const helperScript = realpathSync(fileURLToPath(new URL('./stdio-helper.mjs', import.meta.url)));
   let socketDir: string | undefined;
   let sockBase = folder;
   if (Buffer.byteLength(join(sockBase, 'm.sock')) >= 100) {
@@ -58,7 +67,6 @@ export async function posixStdioBridge(
     if (socketDir) rmSync(socketDir, { recursive: true, force: true });
     throw Error('ACP stdio socket path too long');
   }
-  signal.throwIfAborted();
   const id = randomUUID();
   const token = randomBytes(32).toString('hex');
   const tokenPath = join(sockBase, 'm.tok');
@@ -139,8 +147,6 @@ export async function posixStdioBridge(
       resolve();
     });
   });
-  const helperExec = realpathSync(process.execPath);
-  const helperScript = realpathSync(fileURLToPath(new URL('./stdio-helper.mjs', import.meta.url)));
   const close = () => {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
