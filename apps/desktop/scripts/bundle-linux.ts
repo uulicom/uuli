@@ -1,10 +1,9 @@
-// Build an offline native preview on the target architecture. This never runs
+// Build a native preview on the target architecture. This never runs
 // the release, signing or updater jobs. Only the staged payload gets public modes.
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, basename, dirname } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { runtimePacks } from '../../../packages/models/src/runtime.ts';
 import { readManifest, sha256 } from '../../../packages/models/scripts/shipping.ts';
 import { checkPayload } from './check-bundle.ts';
 
@@ -15,7 +14,6 @@ const config = ['--config', 'src-tauri/tauri.packages.conf.json'];
 export async function verifyPreview(server: string) {
   const manifest = readManifest();
   const problems = await checkPayload(server, manifest, target);
-  const assets = join(server, 'packages/models/assets');
   for (const name of [
     'apps/core/build/index.js',
     'apps/core/mcp-bridge.mjs',
@@ -24,20 +22,12 @@ export async function verifyPreview(server: string) {
     'node_modules/@uuli/models/runtime.json',
     'node_modules/koffi/package.json',
     'node_modules/@koromix/koffi-' + target + '/package.json',
+    'packages/models/assets/runtime-packs',
     'packages/models/assets/' + program,
     'packages/models/assets/pocket-tts/voices/uuli.safetensors'
   ])
     if (!existsSync(join(server, name))) problems.push('Missing ' + name);
 
-  // The preview embeds the approved runtime files. It has no pack downloader or setup clips.
-  for (const name of ['english', 'search', 'reactions', 'dictation', 'voice'] as const) {
-    for (const file of runtimePacks[name].files) {
-      if (!/^(Xenova|uuli|onnx-community|pocket-tts)\//.test(file.path)) continue;
-      const path = join(assets, file.path);
-      if (!existsSync(path) || (await sha256(path)) !== file.sha256)
-        problems.push('Missing or changed model file ' + file.path);
-    }
-  }
   if (problems.length) throw Error(problems.join('\n'));
 }
 
@@ -90,7 +80,7 @@ if (import.meta.main) {
   const compileEnv = { ...process.env };
   delete process.env.UULI_TELEMETRY_BUILD_TOKEN;
   const stage = join(options.cwd, 'stage');
-  execFileSync(process.execPath, ['scripts/stage.ts', '--smoke'], options);
+  execFileSync(process.execPath, ['scripts/stage.ts', '--smoke', '--runtime-packs'], options);
   await verifyPreview(join(stage, 'server'));
   // RPM also preserves the mode of each source icon. Use private build
   // copies, so a restricted checkout never makes the menu icon unreadable.

@@ -9,7 +9,7 @@
 // SHA-256 pinned there, into an empty assets folder. It checks the approved voice
 // (scripts/shipping.ts).
 // It needs the GitHub CLI signed in with access to the repo (`gh auth login`). The app never runs
-// this: it bundles what is in assets, including the default dictation model.
+// this. Only development fetches the default dictation weights here.
 // `npm run fetch-public -w @uuli/models` still fetches the public models from Hugging Face, for
 // making a new release or for CI.
 import { execFileSync } from 'node:child_process';
@@ -101,7 +101,6 @@ if (args.includes('--shipping')) {
   } catch (e) {
     stop([e.message]);
   }
-  await bundleDictation(manifest);
   console.log(`Done: the shipping models of ${manifest.tag} are in ${assets}.`);
   process.exit(0);
 }

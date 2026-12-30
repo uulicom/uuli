@@ -4,7 +4,7 @@
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { MicrophoneError } from '#lib/voice/inputs.ts';
-  import { Listener } from '#lib/voice/listen.ts';
+  import { Listener, SpeechModelError } from '#lib/voice/listen.ts';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -64,7 +64,7 @@
       current.cancel();
       mic = undefined;
       problem =
-        error instanceof MicrophoneError
+        error instanceof MicrophoneError || error instanceof SpeechModelError
           ? error.message
           : 'Couldn’t take dictation. Check your microphone and voice settings.';
     } finally {

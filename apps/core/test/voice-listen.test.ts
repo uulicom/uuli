@@ -12,6 +12,18 @@ test('an unavailable speech model points both shortcuts to Settings', async (t) 
   }
 });
 
+test('a voice setup response shows progress on both shortcuts', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json(
+      { downloading: true, message: 'Finishing voice setup (42%). Try again shortly.' },
+      { status: 202 }
+    )
+  );
+  for (const dictation of [false, true]) {
+    await assert.rejects(transcribe(new Float32Array(16000), { dictation }), /voice setup .*42%/);
+  }
+});
+
 function room(seconds: number) {
   let seed = 12;
   return Float32Array.from({ length: seconds * 16000 }, (_, i) => {

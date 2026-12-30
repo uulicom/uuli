@@ -324,7 +324,7 @@ jobs:
           if [[ "$signing" == notarized ]]; then wait "$updater"; fi
           if (( dmg_status != 0 )); then exit "$dmg_status"; fi
           cd dist
-          printf 'Apple silicon · macOS 13 or later\n\n%s\n\nBuilt from %s. Open the disk image and drag Uuli to Applications. Setup downloads about 85 MB for local search. Voice, dictation and reactions download models as needed. Your content stays on this Mac during these downloads.\n' "$mode" "$BUILD_SHA" > notes.md
+          printf 'Apple silicon · macOS 13 or later\n\n%s\n\nBuilt from %s. Open the disk image and drag Uuli to Applications. Setup downloads about 85 MB for local search. Default dictation downloads about 661 MB in the background after search. Voice and reactions download as needed. Your content stays on this Mac during these downloads.\n' "$mode" "$BUILD_SHA" > notes.md
           echo "signing=$signing" >> "$GITHUB_OUTPUT"
       - name: Sign the notarized updater for this version
         if: steps.sign.outputs.signing == 'notarized'
@@ -504,6 +504,8 @@ jobs:
         run: node packages/models/scripts/fetch-release.mjs --shipping
       - run: npm run fetch-voice -w @uuli/models
       - run: npm ci --no-audit --no-fund
+        env:
+          ONNXRUNTIME_NODE_INSTALL: ${{ runner.os == 'Linux' && 'skip' || '' }}
       - name: Build Debian and RPM installers and check native metadata
         if: runner.os == 'Linux'
         shell: bash

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { checkModelHosts } from '../src/model-files.ts';
+import { dictationFiles } from '../src/dictation-files.ts';
 import { checkPublic, checkSources, pinned } from '../scripts/check-runtime.ts';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -118,4 +120,26 @@ test('changed or new model files require publishing a fresh pin', async (t) => {
   writeFileSync(join(dir, 'english.yaml'), body);
   writeFileSync(join(dir, 'extra.json'), body);
   await assert.rejects(checkSources(root, m), /new voice pack/);
+});
+
+test('each default speech file needs a reachable pinned source or mirror', async () => {
+  const model = dictationFiles['parakeet-v2'];
+  let requests = 0;
+  await checkModelHosts(model, async (url, options) => {
+    requests++;
+    assert.equal(options?.redirect, 'manual');
+    assert.match(new Headers(options?.headers).get('range')!, /^bytes=\d+-$/);
+    if (String(url).startsWith('https://huggingface.co/'))
+      return new Response(null, { status: 404 });
+    const size = model.files.find(([, , digest]) => String(url).endsWith(digest))![1];
+    return new Response('x', {
+      status: 206,
+      headers: { 'content-range': 'bytes ' + (size - 1) + '-' + (size - 1) + '/' + size }
+    });
+  });
+  assert.equal(requests, 2 * model.files.length);
+  await assert.rejects(
+    checkModelHosts(model, async () => new Response(null, { status: 404 })),
+    /No download available/
+  );
 });

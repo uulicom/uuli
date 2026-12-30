@@ -183,7 +183,7 @@
   import { runSave } from '#lib/ui/undo.ts';
   import { elevenVoice } from '#lib/voice/eleven.ts';
   import { MicrophoneError } from '#lib/voice/inputs.ts';
-  import { Listener } from '#lib/voice/listen.ts';
+  import { Listener, SpeechModelError } from '#lib/voice/listen.ts';
 
   /** The computer's own words: "this Mac", "this PC". */
   const w = $derived(platform.words);
@@ -1444,8 +1444,17 @@
     transcribing = true;
     const current = ++recordingId;
     try {
-      const heard = await runSave(() => mic.stop(), toast);
-      if (current === recordingId) transcript = heard?.value?.trim() ?? '';
+      const heard = await mic.stop();
+      if (current === recordingId) transcript = heard.trim();
+    } catch (error) {
+      if (current === recordingId) {
+        transcript = '';
+        toast(
+          error instanceof SpeechModelError
+            ? error.message
+            : 'Couldn’t transcribe this recording. Try again.'
+        );
+      }
     } finally {
       mic.cancel();
       if (current === recordingId) transcribing = false;

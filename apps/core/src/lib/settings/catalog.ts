@@ -322,7 +322,7 @@ export const settings = [
     'voice',
     'dictation-models',
     'Dictation models',
-    'Download and choose an offline speech model for Dictation, Ask Uuli and live previews.',
+    'Download or choose a local speech model for voice input.',
     'whisper tiny base small medium large turbo nvidia parakeet cohere transcribe language local voice recognition'
   ),
   entry(
@@ -849,7 +849,6 @@ const macControls = new Set([
   'install',
   'events',
   'permissions',
-  'dictation-models',
   'vocabulary',
   'due'
 ]);
@@ -863,7 +862,7 @@ export function availableSetting(
   if ((os === 'win32' || os === 'linux') && id === 'microphone') return true;
   if (
     os === 'linux' &&
-    (['sort', 'install', 'events', 'pill', 'dictation-models', 'vocabulary'].includes(id) ||
+    (['sort', 'install', 'events', 'pill', 'vocabulary'].includes(id) ||
       settings.some(
         (row) => row.id === id && (row.parent === 'pill' || row.parent === 'permissions')
       ))

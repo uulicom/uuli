@@ -2,7 +2,11 @@ import { askSettings, saveAskSettings } from '#lib/server/ask-provider.ts';
 import { modelStore } from '#lib/server/model-packs.ts';
 import { voiceControl } from '#lib/server/homes.ts';
 import { launchDecision, launchRequest } from '#lib/screen/launch.ts';
-import { selectedSpeechModel } from '#lib/server/ai/dictation-models.ts';
+import {
+  selectedSpeechModel,
+  SpeechDownloading,
+  speechProgress
+} from '#lib/server/ai/dictation-models.ts';
 import { decideLaunch, setMemoryPressure, prepareDecision, prepareSpeech } from '@uuli/models';
 import { messageThreads, requestedNames } from '#lib/server/screen/message-draft.ts';
 import { record, scope } from '#lib/server/diagnostics.ts';
@@ -153,12 +157,17 @@ export async function POST({ request }) {
   const looks = Array.isArray(body.looks)
     ? body.looks.filter((id): id is string => typeof id === 'string')
     : [];
+  if (body.action === 'speech-progress') return json(await speechProgress());
   if (body.action === 'prepare-speech') {
     try {
       await prepareSpeech(await selectedSpeechModel());
       record('voice.model', { reason: 'prepared', ms: elapsed() });
       return json({ ready: true });
-    } catch {
+    } catch (error) {
+      if (error instanceof SpeechDownloading) {
+        record('voice.model', { reason: 'downloading', ms: elapsed() });
+        return json(error.status(), { status: 202 });
+      }
       record('voice.model', { reason: 'failed', ms: elapsed() }, 'warn');
       return json({ ready: false });
     }

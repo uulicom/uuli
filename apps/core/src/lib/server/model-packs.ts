@@ -1,5 +1,5 @@
 import { record, framesOf } from './diagnostics.ts';
-import { uuliHome } from '@uuli/memory';
+import { memory, uuliHome } from '@uuli/memory';
 import {
   activeStore,
   embedderName,
@@ -7,6 +7,7 @@ import {
   type ModelPack,
   type EmbedderName
 } from '@uuli/models';
+import { prepareDefaultDictation } from './ai/dictation-models.ts';
 import { recorded } from './ai/ledger.ts';
 import { installedMac } from './homes.ts';
 import { openGate } from './gate/index.ts';
@@ -51,13 +52,19 @@ export function searchPack(name: EmbedderName = embedderName()): ModelPack {
   return name === 'bge-small-en' ? 'english' : 'search';
 }
 
-// Search gates setup. Download voice controls next without loading the classifier
-// into memory. A new connection, restart or voice hold can retry a failed transfer.
+export async function restoreLocalModels(chosen: EmbedderName) {
+  const store = modelStore();
+  if (store && (await (await memory()).getSetting('access')))
+    await prepareLocalModels(store, searchPack(chosen));
+}
+
+// Only search gates setup. Speech and Mac voice controls can download concurrently.
 export async function prepareLocalModels(
   store: NonNullable<ReturnType<typeof modelStore>>,
   search: ModelPack
 ) {
   await store.ensure(search);
+  void prepareDefaultDictation().catch(() => {});
   if (installedMac()) void store.ensure('decima').catch(() => {});
 }
 

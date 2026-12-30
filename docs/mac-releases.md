@@ -80,7 +80,7 @@ Run `node packages/models/scripts/check-runtime.ts sources packages/models/asset
 
 ### Dictation downloads
 
-The installer fetches Parakeet V2. Settings downloads optional dictation models. Both try Hugging Face first. If a revision disappears or retries fail, they keep completed files and request the rest at `https://models.uuli.com/sha256/<digest>`. A bad digest, unexpected redirect or cancellation stops installation.
+The installer and updater include the Parakeet V2 pin in their model inventory. The app fetches the 661 MB of weights after search if the profile uses the default. The public check probes every pinned file before drafting. Verify the mirror before publishing. Settings downloads optional dictation models. Both try Hugging Face first. If a revision disappears or retries fail, they keep completed files and request the rest at `https://models.uuli.com/sha256/<digest>`. A bad digest, unexpected redirect or cancellation stops installation.
 
 Run `node packages/models/scripts/dictation-inventory.ts` for the app’s pinned files, source revisions and licence texts. Mirror only files cleared for redistribution. Include the notices and licences, keep each digest path immutable and verify the public bytes before relying on them. These files are separate from the runtime pack manifest. Changing a model’s bytes still requires a reviewed app update.
 

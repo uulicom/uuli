@@ -27,7 +27,7 @@ import { recoverPreviewProcesses, shutdownPreviews } from '#lib/server/live/prev
 import { connectionLifetime } from '#lib/server/connections/lifetime.ts';
 import { recoverPreviewFiles } from '#lib/server/live/preview-files.ts';
 import { prune } from '#lib/server/live/journal.ts';
-import { modelStore, prepareLocalModels, searchPack } from '#lib/server/model-packs.ts';
+import { restoreLocalModels } from '#lib/server/model-packs.ts';
 import { disconnectPhones, phoneSettings, relayTarget } from '#lib/server/remote/lifetime.ts';
 import { useSavedEmbedder } from '#lib/server/embedder.ts';
 import { releaseHeld } from '#lib/server/ready/index.ts';
@@ -62,6 +62,9 @@ if (desktopDev() || isScratchCopy()) {
   );
 }
 
+// The initial queue scan uses memory. Only the scan, not the workers it launches,
+// needs to finish before reporting ready or closing the database.
+let startupScan: Promise<void> | undefined;
 if (process.env.UULI_APP === '1') {
   // The allocator has read its launch setting. Keep it out of tools the user runs.
   if (process.platform === 'darwin') delete process.env.MallocLargeCache;
@@ -73,6 +76,7 @@ if (process.env.UULI_APP === '1') {
       cancelWorkRequests();
       disconnectPhones();
       await Promise.allSettled([shutdownPreviews(), connectionLifetime.shutdown?.()]);
+      await startupScan;
       await closeMemoryIfOpen();
     };
     const shutdownServices = () => {
@@ -171,7 +175,10 @@ try {
     }
   }
   const { drain } = await import('#lib/server/workflows/runner.ts');
-  void drain();
+  startupScan = drain().catch((e) => {
+    record('startup.failed', {}, 'error', framesOf(e));
+    console.error('uuli: startup failed');
+  });
 } catch (e) {
   record('startup.failed', {}, 'error', framesOf(e));
   console.error('uuli: startup failed');
@@ -182,9 +189,7 @@ startupStep('search');
 try {
   const chosen = await useSavedEmbedder();
   // An update can start on Home. Restore the chosen model before background work.
-  const store = modelStore();
-  if (store && (await (await memory()).getSetting('access')))
-    void prepareLocalModels(store, searchPack(chosen)).catch(() => {});
+  void restoreLocalModels(chosen).catch(() => {});
 } catch (e) {
   record('startup.failed', {}, 'error', framesOf(e));
   console.error('uuli: startup failed');
@@ -240,6 +245,7 @@ if (process.env.UULI_STAND_IN_AI === '1' && import.meta.env?.DEV)
 // for ten minutes (`OWN_SETUP_RETRY_MS`): the next use after that reads again. It runs with the
 // clocks stopped too: Settings needs it either way.
 void primeOwnSetup().catch((e: unknown) => console.error('uuli: startup failed'));
+await startupScan;
 startupStep('ready');
 if (process.env.UULI_APP === '1') {
   void memory()

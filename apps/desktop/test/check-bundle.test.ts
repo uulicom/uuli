@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { SETUP_SCRIPT } from '../../core/src/lib/flow/setup-script.ts';
-import { shipsWithPacks, stagesModelFile, stagesOcrFile } from '../scripts/stage.ts';
+import { pruneOnnx, shipsWithPacks, stagesModelFile, stagesOcrFile } from '../scripts/stage.ts';
 import { stageWindowsModels, windowsModels } from '../scripts/windows-models.ts';
 import { NEEDED, checkApp, checkServer, checkWindowsServer } from '../scripts/check-bundle.ts';
 import { type ShippingManifest } from '../../../packages/models/scripts/shipping.ts';
@@ -70,7 +70,7 @@ test('Windows staging copies only reviewed engines, models and voices', () => {
   assert.ok(!pins.has('pocket-tts/model/model.safetensors'));
   assert.ok(pins.has('runtime-packs'));
   assert.ok(![...pins.keys()].some((p) => p.startsWith('onnx-community/')));
-  assert.ok(pins.has('dictation/parakeet-v2/encoder-model.int8.onnx'));
+  assert.ok(![...pins.keys()].some((p) => p.startsWith('dictation/')));
   assert.ok(![...pins.keys()].some((p) => /^(Xenova|uuli)\//.test(p)));
   assert.ok(![...pins.keys()].some((p) => /decima|darwin|multilingual-e5-base/.test(p)));
   const engine = 'pocket-tts/win32-x64/pocket-tts.exe';
@@ -96,7 +96,7 @@ test('Windows preflight rejects tampered, missing and extra files and a leaked k
   put('test.key', '-----BEGIN PRIVATE KEY-----');
   const errors = await checkWindowsServer(server);
   assert.ok(errors.includes('Changed Windows model file: pocket-tts/win32-x64/pocket-tts.exe'));
-  assert.ok(errors.includes('Missing Windows model file: dictation/parakeet-v2/vocab.txt'));
+  assert.ok(errors.includes('Missing Windows model file: pocket-tts/win32-x64/LICENSE'));
   assert.ok(errors.includes('Unexpected model file: private.onnx'));
   assert.ok(errors.includes('Changed Windows model file: runtime-packs'));
   assert.ok(errors.includes('a key, certificate or keychain: test.key'));
@@ -121,24 +121,43 @@ test('a clean bundle passes', async () => {
   assert.deepEqual(await check(), []);
 });
 
-test('a pack-based release keeps the signed engine, approved voice and pinned dictation model', async () => {
-  for (const path of [
-    'Xenova/multilingual-e5-small',
-    'uuli/heads',
-    'pocket-tts/model',
-    'onnx-community'
-  ])
-    assert.equal(shipsWithPacks(path), false);
-  assert.ok(shipsWithPacks('pocket-tts/voices/uuli.safetensors'));
-  assert.ok(shipsWithPacks('pocket-tts/darwin-arm64/pocket-tts'));
-  assert.ok(shipsWithPacks('dictation'));
-  assert.ok(shipsWithPacks(join('dictation', 'parakeet-v2')));
-  assert.ok(shipsWithPacks(join('dictation', 'parakeet-v2', 'encoder-model.int8.onnx')));
-  assert.equal(shipsWithPacks(join('dictation', 'parakeet-v2', 'extra.onnx')), false);
-  assert.equal(shipsWithPacks(join('dictation', 'parakeet-v3')), false);
-  assert.deepEqual(await checkServer(server, { ...manifest, dictation: 'parakeet-v2' }), [
-    'Missing or changed default dictation model.'
-  ]);
+test('a pack-based release keeps only the target engine and approved voice', async () => {
+  for (const target of ['darwin-arm64', 'linux-x64', 'linux-arm64', 'win32-x64', 'win32-arm64']) {
+    for (const path of [
+      'Xenova',
+      'uuli',
+      'pocket-tts/model',
+      'onnx-community',
+      'dictation',
+      'dictation/parakeet-v2/encoder-model.int8.onnx'
+    ])
+      assert.equal(shipsWithPacks(join(path), target), false);
+    assert.ok(shipsWithPacks(join('pocket-tts/voices/uuli.safetensors'), target));
+    assert.ok(shipsWithPacks(join('pocket-tts', target, 'pocket-tts'), target));
+    assert.ok(!shipsWithPacks(join('pocket-tts', 'darwin-x64', 'pocket-tts'), target));
+  }
+  assert.deepEqual(await checkServer(server, { ...manifest, dictation: 'parakeet-v2' }), []);
+  mkdirSync(join(server, MODELS, 'dictation'));
+  assert.deepEqual(await check(), ['Bundled runtime model: dictation']);
+});
+
+test('Linux ships one CPU binding and no extra providers', async () => {
+  const dir = 'node_modules/onnxruntime-node';
+  const libs = dir + '/bin/napi-v6/linux/x64/';
+  for (const provider of ['cuda', 'tensorrt', 'shared'])
+    put(libs + 'libonnxruntime_providers_' + provider + '.so');
+  put(libs + 'libonnxruntime.so.1');
+  put(libs + 'onnxruntime_binding.node');
+  assert.equal((await check()).filter((p) => p.includes('ONNX provider')).length, 3);
+  pruneOnnx(join(server, dir), 'linux', 'x64');
+  assert.ok(existsSync(join(server, libs, 'libonnxruntime.so.1')));
+  assert.ok(existsSync(join(server, libs, 'onnxruntime_binding.node')));
+  assert.deepEqual(await check(), []);
+  put('node_modules/nested/' + libs + 'onnxruntime_binding.node');
+  assert.match((await check()).join(' '), /Duplicate ONNX binding/);
+});
+
+test('extra setup clips fail the release', async () => {
   put('setup-clips/extra.m4a');
   assert.equal((await check()).length, 1);
 });
@@ -159,7 +178,10 @@ test('a full development bundle keeps both supported embedders and leaves out th
     assert.equal(stagesModelFile(join(model, 'onnx', 'model_quantized.onnx_data')), model !== base);
   }
   put(`${MODELS}/${base}/onnx/model_quantized.onnx_data`);
-  assert.deepEqual(await check(), [`an evaluation model: ${MODELS}/${base}`]);
+  assert.deepEqual(await check(), [
+    'Bundled runtime model: Xenova',
+    `an evaluation model: ${MODELS}/${base}`
+  ]);
 });
 
 test('an unapproved voice fails at the approved path and under any other name', async () => {

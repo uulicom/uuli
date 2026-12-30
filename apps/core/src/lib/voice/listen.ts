@@ -237,8 +237,8 @@ export class Listener {
 }
 
 export class SpeechModelError extends Error {
-  constructor() {
-    super('Check your dictation model in Settings → Voice & desktop.');
+  constructor(message = 'Check your dictation model in Settings → Voice & desktop.') {
+    super(message);
   }
 }
 
@@ -268,6 +268,7 @@ export async function transcribe(
     body: audio.buffer,
     signal
   });
+  if (r.status === 202) throw new SpeechModelError((await r.json()).message);
   if (r.status === 503) throw new SpeechModelError();
   if (!r.ok) throw new Error(`/api/listen: ${r.status}`);
   return ((await r.json()) as { text: string }).text;

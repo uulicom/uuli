@@ -46,7 +46,7 @@ export const AI_PURPOSES = {
   'connector-upload': { label: 'A file you shared from chat', tools: false },
   'open-brain': { label: 'Importing your Open Brain thoughts', tools: false },
   'service-request': { label: 'Reading a service with your approved credential', tools: false },
-  fetch: { label: 'Packages or models you chose to download', tools: false },
+  fetch: { label: 'Downloading packages or local models', tools: false },
   // A page's address to its own site, when a chat asked to read it
   // (docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md).
   page: { label: 'A page your chat read, asked of its site', tools: false },

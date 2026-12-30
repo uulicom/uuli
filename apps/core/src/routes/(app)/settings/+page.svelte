@@ -1027,13 +1027,19 @@
               <HeadsUpDisplay /><PillSees />
             </div>
           </section>
+        {/if}
+        {#if !platform.sample}
           <section id="dictation-models" tabindex="-1" class="grid gap-3">
             {@render heading(
               'Dictation models',
-              'Choose one model for Dictation, Ask Uuli and live previews. Audio stays on this Mac. Your downloads and choice stay in this profile through app updates.'
+              platform.os === 'darwin'
+                ? 'Choose one model for Dictation, Ask Uuli and live previews. Audio stays on this Mac. Your downloads and choice stay in this profile through app updates.'
+                : 'Choose a model for voice input. Audio stays on this computer. Your downloads and choice stay in this profile through app updates.'
             )}
             <DictationModels />
           </section>
+        {/if}
+        {#if platform.os === 'darwin'}
           <section id="vocabulary" tabindex="-1" class="grid gap-3">
             {@render heading(
               'Custom vocabulary',

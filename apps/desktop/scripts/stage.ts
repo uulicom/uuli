@@ -41,8 +41,6 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { stageWindowsModels } from './windows-models.ts';
-import { dictationFiles } from '../../../packages/models/src/dictation-files.ts';
-import { readManifest } from '../../../packages/models/scripts/shipping.ts';
 
 /**
  * The platforms the app is staged for, by Node's `<platform>-<arch>`, with the
@@ -220,22 +218,24 @@ function stageSharpStub(): void {
 }
 
 /** onnxruntime-node ships every platform's library. The app needs this one's. */
-function pruneOnnx(dir: string): void {
+export function pruneOnnx(dir: string, system = process.platform, cpu = process.arch): void {
   const napi = join(dir, 'bin', 'napi-v6');
   if (!existsSync(napi)) return;
   for (const platform of readdirSync(napi)) {
-    if (platform !== process.platform) {
+    if (platform !== system) {
       rmSync(join(napi, platform), { recursive: true, force: true });
     }
   }
-  const kept = join(napi, process.platform);
+  const kept = join(napi, system);
   if (existsSync(kept)) {
     for (const arch of readdirSync(kept)) {
-      if (arch !== process.arch) rmSync(join(kept, arch), { recursive: true, force: true });
+      if (arch !== cpu) rmSync(join(kept, arch), { recursive: true, force: true });
     }
     // npm ships the Mac library twice; the binding links libonnxruntime.1.dylib only.
-    const libs = join(kept, process.arch);
+    const libs = join(kept, cpu);
     for (const name of existsSync(libs) ? readdirSync(libs) : []) {
+      if (system === 'linux' && /^libonnxruntime_providers_.*\.so$/.test(name))
+        rmSync(join(libs, name));
       if (/^libonnxruntime\.\d+\.\d+\.\d+\.dylib$/.test(name)) rmSync(join(libs, name));
     }
   }
@@ -330,11 +330,6 @@ const evaluationModel = join('Xenova', 'multilingual-e5-base');
 const voiceDir = join('pocket-tts', 'voices');
 const voiceFile = join(voiceDir, 'uuli.safetensors');
 
-const dictation = readManifest().dictation;
-const pinnedFiles = dictation
-  ? dictationFiles[dictation].files.map(([file]) => join('dictation', dictation, file))
-  : [];
-
 export function stagesModelFile(
   relativePath: string,
   target = `${process.platform}-${process.arch}`
@@ -347,16 +342,15 @@ export function stagesModelFile(
 }
 
 /** The bundled models, at <resources>/server/packages/models/assets. */
-export function shipsWithPacks(path: string) {
+export function shipsWithPacks(path: string, target = `${process.platform}-${process.arch}`) {
   return (
     path === '' ||
     path === 'RELEASE.json' ||
-    pinnedFiles.some((file) => path === file || file.startsWith(path + sep)) ||
     path === 'pocket-tts' ||
     path === voiceDir ||
     path === voiceFile ||
-    path === join('pocket-tts', 'darwin-arm64') ||
-    path.startsWith(join('pocket-tts', 'darwin-arm64') + sep) ||
+    path === join('pocket-tts', target) ||
+    path.startsWith(join('pocket-tts', target) + sep) ||
     ['NOTICE.txt', 'VERSIONS.json'].some((name) => path === join('pocket-tts', name))
   );
 }
@@ -381,6 +375,7 @@ function stageModels(): void {
   });
   if (packs) {
     writeFileSync(join(to, 'runtime-packs'), '1');
+    if (process.platform !== 'darwin') return;
     execFileSync(
       process.execPath,
       [join(ROOT, 'scripts/setup-clips.mjs'), from, join(STAGE, 'setup-clips')],

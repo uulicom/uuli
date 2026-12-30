@@ -30,6 +30,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y git python3 libseccomp2
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+      - name: Test runtime installs with a cold profile
+        run: >-
+          node --experimental-test-module-mocks --test
+          apps/core/test/dictation-upgrade.test.ts
+          apps/core/test/setup-models.test.ts
+          packages/models/test/runtime.test.ts
+          apps/desktop/test/check-bundle.test.ts
       - name: Test handoffs in isolated Git worktrees with simulated providers
         run: >-
           node --experimental-test-module-mocks --test --test-concurrency=2
