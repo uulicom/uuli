@@ -204,106 +204,8 @@ fn matches_file(signature: &str, url: &str, version: &str) -> bool {
         })
 }
 
-const EARLY_SECONDS: i64 = 3 * 60 * 60;
-
-// One local draw for this release. Never send a device ID or the draw to GitHub.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Rollout {
-    version: String,
-    early: bool,
-    first_seen: i64,
-    published: Option<i64>,
-}
-
-fn publication(data: &Value, version: &str) -> Option<i64> {
-    if data["tag_name"] != format!("v{version}")
-        || data["draft"] != false
-        || data["prerelease"] != false
-    {
-        return None;
-    }
-    time::OffsetDateTime::parse(
-        data["published_at"].as_str()?,
-        &time::format_description::well_known::Rfc3339,
-    )
-    .ok()
-    .map(|t| t.unix_timestamp())
-}
-
-async fn published_at(version: &str) -> Option<i64> {
-    let client = reqwest::Client::builder()
-        .user_agent("Uuli-Updater")
-        .timeout(Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .ok()?;
-    let mut response = client
-        .get(format!(
-            "https://api.github.com/repos/uulicom/uuli/releases/tags/v{version}"
-        ))
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > 1024 * 1024 {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    publication(&serde_json::from_slice(&bytes).ok()?, version)
-}
-
-fn eligible(path: &Path, version: &str) -> bool {
-    rollout(
-        path,
-        version,
-        time::OffsetDateTime::now_utc().unix_timestamp(),
-        || getrandom::u32().ok(),
-        || tauri::async_runtime::block_on(published_at(version)),
-    )
-}
-
-fn rollout(
-    path: &Path,
-    version: &str,
-    now: i64,
-    draw: impl FnOnce() -> Option<u32>,
-    published: impl FnOnce() -> Option<i64>,
-) -> bool {
-    let saved = fs::read(path)
-        .ok()
-        .and_then(|data| serde_json::from_slice::<Rollout>(&data).ok())
-        .filter(|r| r.version == version);
-    let fresh = saved.is_none();
-    let mut r = saved.unwrap_or_else(|| Rollout {
-        version: version.to_owned(),
-        early: draw().is_some_and(|n| n < u32::MAX / 10),
-        first_seen: now,
-        published: None,
-    });
-    // If GitHub's metadata API is offline or rate limited, first observation
-    // is a conservative upper bound. Try for the actual time on the next check.
-    let mut changed = fresh;
-    if !r.early && r.published.is_none() && now.saturating_sub(r.first_seen) < EARLY_SECONDS {
-        r.published = published().filter(|&t| t > 0 && t <= now);
-        changed |= r.published.is_some();
-    }
-    let public = now.saturating_sub(r.published.unwrap_or(r.first_seen)) >= EARLY_SECONDS;
-    if changed {
-        let save = || -> std::io::Result<()> {
-            let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-            serde_json::to_writer(&mut tmp, &r)?;
-            tmp.persist(path)?;
-            Ok(())
-        };
-        if save().is_err() {
-            return public;
-        }
-    }
-    r.early || public
+fn should_offer(current: &semver::Version, candidate: &semver::Version) -> bool {
+    candidate.pre.is_empty() && candidate.build.is_empty() && candidate > current
 }
 
 fn check(app: &AppHandle) -> Result<Option<Update>, String> {
@@ -311,11 +213,7 @@ fn check(app: &AppHandle) -> Result<Option<Update>, String> {
         .updater_builder()
         .target(target().ok_or("unknown package")?)
         .timeout(Duration::from_secs(5))
-        .version_comparator(|current, release| {
-            release.version.pre.is_empty()
-                && release.version.build.is_empty()
-                && release.version > current
-        })
+        .version_comparator(|current, release| should_offer(&current, &release.version))
         .build()
         .map_err(|e| e.to_string())?;
     let found = tauri::async_runtime::block_on(updater.check()).map_err(|e| e.to_string())?;
@@ -512,12 +410,7 @@ fn run(app: AppHandle, port: u16) {
             if reply["check"] == true {
                 failure = None;
                 match check(&app) {
-                    Ok(Some(update))
-                        if eligible(
-                            &path.with_file_name("update-rollout.json"),
-                            &update.version,
-                        ) =>
-                    {
+                    Ok(Some(update)) => {
                         let same = offer
                             .as_ref()
                             .is_some_and(|old| old.signature == update.signature);
@@ -529,7 +422,7 @@ fn run(app: AppHandle, port: u16) {
                         phase = if verified { "ready" } else { "available" };
                         offer = Some(update);
                     }
-                    Ok(_) => {
+                    Ok(None) => {
                         let _ = fs::remove_file(&path);
                         phase = "current";
                         offer = None;
@@ -663,44 +556,20 @@ mod tests {
     }
 
     #[test]
-    fn one_draw_per_release_and_three_hours_from_publication() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("rollout");
-        fn never<T>() -> T {
-            panic!("unexpected redraw or lookup")
+    fn offers_every_newer_stable_version() {
+        let current = semver::Version::new(0, 0, 20);
+        for version in ["0.0.21", "0.1.0", "1.0.0"] {
+            assert!(
+                should_offer(&current, &version.parse().unwrap()),
+                "{version}"
+            );
         }
-        assert!(rollout(&file, "1.0.0", 3000, || Some(0), never));
-        assert!(rollout(&file, "1.0.0", 3001, never, never));
-        assert!(!rollout(
-            &file,
-            "1.0.1",
-            4000,
-            || Some(u32::MAX / 10),
-            || Some(2000)
-        ));
-        assert!(!rollout(&file, "1.0.1", 12799, never, never));
-        assert!(rollout(&file, "1.0.1", 12800, never, never));
-        assert!(rollout(
-            &file,
-            "1.0.2",
-            18000,
-            || Some(u32::MAX),
-            || Some(6000)
-        ));
-    }
-
-    #[test]
-    fn unavailable_metadata_never_expands_the_early_group() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("rollout");
-        assert!(!rollout(&file, "1.0.0", 5000, || None, || None));
-        assert!(!rollout(&file, "1.0.0", 15799, || Some(0), || None));
-        assert!(rollout(&file, "1.0.0", 15800, || None, || None));
-        let mut data = json!({"draft":false,"prerelease":false,"tag_name":"v1.2.3","published_at":"1970-01-01T01:00:00Z","created_at":"1970-01-01T00:00:00Z"});
-        assert_eq!(publication(&data, "1.2.3"), Some(3600));
-        assert_eq!(publication(&data, "1.2.2"), None);
-        data["draft"] = json!(true);
-        assert_eq!(publication(&data, "1.2.3"), None);
+        for version in ["0.0.19", "0.0.20", "0.0.21-rc.1", "0.0.21+dev"] {
+            assert!(
+                !should_offer(&current, &version.parse().unwrap()),
+                "{version}"
+            );
+        }
     }
 
     #[test]
