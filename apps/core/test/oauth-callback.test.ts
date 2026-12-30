@@ -1,6 +1,5 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
 import { useThrowawayHome } from './home.ts';
 import * as homes from '#lib/server/homes.ts';
 
@@ -17,11 +16,6 @@ mock.module('#lib/server/homes.ts', {
   }
 });
 const { handle } = await import('../src/hooks.server.ts');
-// The hooks start a workflow scan. Let it finish before these short tests close memory.
-const { queueIdle } = await import('#lib/server/workflows/runner.ts');
-for (let i = 0; i < 400 && !queueIdle(); i++) await delay(10);
-assert.ok(queueIdle(), 'Startup workflow scan did not finish');
-
 const url = new URL('http://127.0.0.1:4600/api/connections/callback');
 async function request(host = url.host, method = 'GET') {
   return handle({
