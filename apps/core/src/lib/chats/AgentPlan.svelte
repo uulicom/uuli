@@ -79,7 +79,7 @@
       })
     )
   );
-  const envelope = $derived(reviewedScope(access, required, platform.macDesktop));
+  const envelope = $derived(reviewedScope(access, required, platform.projectDesktop));
   const accessIssue = $derived(
     project ? platform.teamProjectIssue || reviewIssue(envelope, tasks.length) : ''
   );

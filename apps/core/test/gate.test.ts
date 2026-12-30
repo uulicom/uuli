@@ -189,6 +189,7 @@ test('local handoff endpoint scopes questions and reports to the active child', 
           .some(
             (row) =>
               row.event === 'mcp.live' &&
+              'ms' in row.data &&
               'tool' in row.data &&
               'reason' in row.data &&
               row.data.tool === 'report_handoff' &&

@@ -39,7 +39,9 @@
     ...(auto ? [{ id: 'auto_worktree' as const, label: 'Auto in worktree' }] : [])
   ]);
   const automatic = $derived(all ? fast : undefined);
-  const scope = $derived(automatic?.scope ?? reviewedScope(value, required, platform.macDesktop));
+  const scope = $derived(
+    automatic?.scope ?? reviewedScope(value, required, platform.projectDesktop)
+  );
   function setMode(posture: RunEnvelope['posture']) {
     all = false;
     value.posture = posture;
@@ -65,10 +67,8 @@
           : scope.posture === 'plan'
             ? 'Plan'
             : 'Ask'),
-      scope.allowDependencySetup !== previous.allowDependencySetup &&
-        (scope.allowDependencySetup
-          ? 'Project dependencies included'
-          : 'Project dependencies require approval'),
+      scope.allowPackageInstalls !== previous.allowPackageInstalls &&
+        (scope.allowPackageInstalls ? 'Project dependencies included' : 'Package downloads off'),
       scope.allowLocalPreviews !== previous.allowLocalPreviews &&
         (scope.allowLocalPreviews ? 'Local previews on' : 'Local previews off'),
       limits(scope) !== limits(previous) && limits(scope),
@@ -147,7 +147,7 @@
       </div>
     {/if}
     <p class="text-content-secondary" aria-live="polite">
-      <TeamPermissionText posture={scope.posture} setup={scope.allowDependencySetup} />
+      <TeamPermissionText posture={scope.posture} setup={scope.allowPackageInstalls} />
     </p>
   </div>
   {#if fast}
@@ -185,6 +185,18 @@
           {/each}
         </div>
       {/if}
+    </div>
+  {/if}
+  {#if platform.projectDesktop && scope.posture === 'auto_worktree'}
+    <div class="flex items-center justify-between gap-3">
+      <span>
+        Package installs <span class="text-content-secondary">· Includes package scripts</span>
+      </span>
+      <Toggle
+        label="Package installs"
+        checked={scope.allowPackageInstalls === true}
+        onchange={(enabled) => (value.allowPackageInstalls = enabled)}
+      />
     </div>
   {/if}
   {#if scope.project && scope.posture !== 'plan'}
@@ -280,7 +292,7 @@
     <p>
       Uuli can add teammates within these limits. {scope.approvedProviders
         .map((p) => profileName(p, providers))
-        .join(', ')} can read Team chat, shared files and results when assigned work. {scope.allowDependencySetup
+        .join(', ')} can read Team chat, shared files and results when assigned work. {scope.allowPackageInstalls
         ? 'Other downloads'
         : 'Downloads'}, publishing and external changes still need approval.
     </p>

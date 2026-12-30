@@ -1623,6 +1623,20 @@ async function send<T>(
         progress: native?.progress,
         onConversationId: (id) => native?.thread?.accept(id)
       });
+      const candidate =
+        req.agent.cli === 'agy' &&
+        req.workerTurn &&
+        process.platform === 'darwin' &&
+        t?.chat &&
+        !t.guest &&
+        !native &&
+        live
+          ? sessionOf(t.chat)
+          : undefined;
+      const workerSession =
+        candidate && (await import('../live/worker-grants.ts')).autoWorktree(candidate)
+          ? candidate
+          : undefined;
       const options = {
         agent: req.agent,
         cwd,
@@ -1631,6 +1645,7 @@ async function send<T>(
         pictures: req.pictures,
         search,
         live,
+        workerSession,
         mode: t?.mode,
         guest: !!t?.guest,
         interactive: interactiveChat(req) && !t?.guest,

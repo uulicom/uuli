@@ -81,7 +81,11 @@ export function baseLabel(base: string) {
 }
 
 /** Only the initial roster is required. Additional approved profiles are opt-in. */
-export function reviewedScope(scope: RunEnvelope, required: Profile[], mac = false): RunEnvelope {
+export function reviewedScope(
+  scope: RunEnvelope,
+  required: Profile[],
+  desktop = false
+): RunEnvelope {
   const approvedProviders: Profile[] = [];
   for (const p of [...required, ...scope.approvedProviders]) {
     if (!approvedProviders.some((a) => sameProfile(a, p))) {
@@ -89,13 +93,13 @@ export function reviewedScope(scope: RunEnvelope, required: Profile[], mac = fal
     }
   }
   // Only the desktop review can include setup. Never copy it from an old proposal.
-  const { softBudget, allowDependencySetup: _previous, ...rest } = scope;
+  const { softBudget, allowDependencySetup: _previous, allowPackageInstalls, ...rest } = scope;
   return {
     ...rest,
     approvedProviders,
-    ...(mac &&
+    ...(desktop &&
       scope.project &&
-      scope.posture === 'auto_worktree' && { allowDependencySetup: true as const }),
+      scope.posture === 'auto_worktree' && { allowPackageInstalls: allowPackageInstalls ?? true }),
     allowLocalPreviews: !!scope.project && scope.posture !== 'plan' && scope.allowLocalPreviews,
     ...(softBudget?.maxMinutes != null || softBudget?.maxWorkers != null ? { softBudget } : {})
   };
@@ -109,12 +113,12 @@ export function autoForAll(
   batch: ChatBatch,
   picks: Record<string, string>,
   targets?: ChatSelection['taskTargets'],
-  mac = false
+  desktop = false
 ) {
   const scope = reviewedScope(
     { ...value, posture: 'auto_worktree', autoForAll: true },
     required,
-    mac
+    desktop
   );
   const providers = batch.providers ?? [];
   const groups = [...new Set(providers.map((p) => p.cli))].flatMap((cli) => {

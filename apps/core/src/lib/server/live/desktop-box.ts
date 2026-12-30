@@ -1,10 +1,11 @@
-// Guest checks run on disposable copies. The native launcher is the sole entry
+// Only Auto team commands receive their registered checkout. Other guest checks run on disposable copies. The native launcher is the sole entry
 // point. The host never interprets the project's shell text.
 import { startProjectBox } from '@uuli/platform';
 import { constants, existsSync } from 'node:fs';
 import {
   chmod,
   copyFile,
+  cp,
   lstat,
   mkdir,
   mkdtemp,
@@ -23,6 +24,8 @@ import type { BoxResult, runBoxed } from './box.ts';
 import { worktreeDesktop } from '../homes.ts';
 import { boxRunning } from './guard.ts';
 import { inside, refusalOf } from './scope.ts';
+import { installSource, registryRelay } from './proxy.ts';
+import { packageSource, pipSource } from './desktop-packages.ts';
 import { relay, relaySource } from './desktop-relay.ts';
 export { desktopPreviewOwned } from './desktop-relay.ts';
 
@@ -150,7 +153,235 @@ export async function packageCommand(cwd: string, command: string) {
   return entry + (match[3] ? ' ' + match[3] : '');
 }
 
-async function environment(root: string, cwd: string, preview: Options['preview']) {
+// Never copy any executable or user config from the caller's PATH. Use
+// only the package tools installed alongside the desktop Node runtime.
+async function packageTools(tools: string, windows: boolean) {
+  const runtime = dirname(process.execPath);
+  const modules = windows
+    ? [
+        join(runtime, 'node_modules'),
+        join(homedir(), 'UuliWindows', 'node-v24.22.2-win-arm64', 'node_modules'),
+        join(process.env.ProgramFiles ?? 'C:\\Program Files', 'nodejs', 'node_modules')
+      ]
+    : [
+        join(runtime, '..', 'lib', 'node_modules'),
+        join(homedir(), '.uuli-dev-all', 'tools', 'node', 'lib', 'node_modules'),
+        '/usr/lib/node_modules',
+        '/usr/share/nodejs'
+      ];
+  for (const [pkg, bins] of Object.entries({
+    npm: { npm: 'npm-cli.js', npx: 'npx-cli.js' },
+    pnpm: { pnpm: 'pnpm.cjs' },
+    yarn: { yarn: 'yarn.js' }
+  })) {
+    const from = modules
+      .map((dir) => join(dir, pkg))
+      .find((path) => existsSync(join(path, 'package.json')));
+    if (!from) continue;
+    const dest = join(tools, pkg + '-lib');
+    await cp(from, dest, { recursive: true, verbatimSymlinks: true });
+    for (const [name, entry] of Object.entries(bins)) {
+      const cli = pkg + '-lib/bin/' + entry;
+      await writeFile(
+        join(tools, name + (windows ? '.cmd' : '')),
+        windows
+          ? '@"%~dp0node.exe" "%~dp0' + cli + '" %*\r\n'
+          : '#!/bin/sh\nexec "$(dirname "$0")/node" "$(dirname "$0")/' + cli + '" "$@"\n',
+        { mode: 0o700, flag: 'wx' }
+      );
+    }
+  }
+}
+
+// Do not expose existing login material or allow an inherited ACL to
+// affect a file with another name outside the checkout.
+async function reviewCheckout(folder: string, signal?: AbortSignal) {
+  let left = 300000;
+  const links = new Map<string, number>();
+  async function visit(path: string, depth: number) {
+    if (depth > 80 || --left < 0) throw Error('limit');
+    signal?.throwIfAborted();
+    const st = await lstat(path);
+    if (st.isSymbolicLink() && process.platform === 'linux') return; // Landlock checks the target.
+    if ((await realpath(path)) !== path || (!st.isDirectory() && !st.isFile())) throw Error('link');
+    if (st.isFile() && st.nlink !== 1) {
+      // Cargo and other compilers hard-link their own outputs. Account
+      // for every name before allowing write access to the inode.
+      const exact = await lstat(path, { bigint: true });
+      const key = exact.dev + ':' + exact.ino;
+      links.set(key, (links.get(key) ?? Number(exact.nlink)) - 1);
+    }
+    if (st.isDirectory()) {
+      const files = await readdir(path);
+      for (const name of files) {
+        if (
+          /^(?:\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|\.ssh|\.aws|\.gnupg|id_(rsa|dsa|ecdsa|ed25519)|.*\.(?:p8|pem|key|p12|pfx|kdbx|keystore|jks))$/i.test(
+            name
+          ) &&
+          !/^\.env\.(?:example|sample|template)$/i.test(name)
+        )
+          throw Error('private');
+      }
+      for (let i = 0; i < files.length; i += 16) {
+        await Promise.all(files.slice(i, i + 16).map((name) => visit(join(path, name), depth + 1)));
+      }
+    }
+  }
+  await visit(folder, 0);
+  if ([...links.values()].some((left) => left !== 0)) throw Error('external link');
+}
+
+// Use installed compiler files only. Never expose rustup, Cargo credentials,
+// user site packages or login profiles to the native process.
+async function versions(root: string, pattern: RegExp) {
+  return (await readdir(root).catch(() => []))
+    .filter((s) => pattern.test(s))
+    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+    .map((s) => join(root, s));
+}
+async function nativeTools(
+  tools: string,
+  env: NodeJS.ProcessEnv,
+  command: string,
+  install: boolean,
+  cwd: string
+) {
+  const windows = process.platform === 'win32';
+  const exe = windows ? '.exe' : '';
+  const helper = process.env.UULI_PROJECT_HELPER!;
+  const dev = helper.split(/[\\/]bin[\\/]/)[0];
+  const home = dev.endsWith('.uuli-dev-all') ? dirname(dev) : homedir();
+  const prefix = (dir: string) => (env.PATH = dir + delimiter + env.PATH);
+  const wrappers: string[] = [];
+  if (install) {
+    for (const manager of ['bun', 'pnpm', 'yarn']) {
+      if (
+        new RegExp('^\\s*' + manager + '\\b').test(command) &&
+        !existsSync(join(tools, manager + (windows ? '.cmd' : '')))
+      )
+        wrappers.push(manager);
+    }
+  }
+  if (/\b(cargo|rustc|rustdoc)\b/.test(command)) {
+    const rust = join(tools, 'rust');
+    for (const folder of [join(home, '.rustup'), join(dev, 'tools', 'rustup')]) {
+      const candidates = await versions(join(folder, 'toolchains'), /^(stable|[0-9.]+)-[\w.-]+$/);
+      const source = candidates.find((p) => existsSync(join(p, 'bin', 'cargo' + exe)));
+      if (!source) continue;
+      for (const dir of ['bin', 'lib'])
+        await cp(join(source, dir), join(rust, dir), {
+          recursive: true,
+          verbatimSymlinks: true,
+          mode: constants.COPYFILE_FICLONE,
+          filter: (path) => !path.endsWith('.pdb')
+        });
+      prefix(join(rust, 'bin'));
+      break;
+    }
+    env.CARGO_HOME = join(cwd, 'target', '.uuli-cargo');
+    env.CARGO_NET_OFFLINE = 'true';
+    env.UULI_CARGO = existsSync(join(rust, 'bin', 'cargo' + exe))
+      ? join(rust, 'bin', 'cargo' + exe)
+      : '/usr/bin/cargo';
+    if (windows) {
+      const base = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+      const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+      const [vc] = await versions(
+        join(base, 'Microsoft Visual Studio', '2022', 'BuildTools', 'VC', 'Tools', 'MSVC'),
+        /^[\d.]+$/
+      );
+      const [sdk] = await versions(join(base, 'Windows Kits', '10', 'Lib'), /^[\d.]+$/);
+      if (vc && sdk) {
+        prefix(join(vc, 'bin', 'Host' + arch, arch));
+        env.LIB = [join(vc, 'lib', arch), join(sdk, 'um', arch), join(sdk, 'ucrt', arch)].join(';');
+      }
+    }
+    if (!windows) {
+      // GNU ld uses path-based chmod, blocked by seccomp. Set execute
+      // bits only on the output descriptor opened under Landlock.
+      const linker = join(tools, 'uuli-link');
+      await writeFile(
+        linker,
+        [
+          '#!/usr/bin/python3 -I',
+          'import os,subprocess,sys',
+          'args=sys.argv[1:]',
+          'result=subprocess.run(["/usr/bin/cc",*args])',
+          'if not result.returncode and "-o" in args:',
+          '    fd=os.open(args[args.index("-o")+1],os.O_RDONLY|os.O_NOFOLLOW)',
+          '    os.fchmod(fd,os.fstat(fd).st_mode|0o100)',
+          '    os.close(fd)',
+          'sys.exit(result.returncode)'
+        ].join('\n'),
+        { mode: 0o700, flag: 'wx' }
+      );
+      env[
+        'CARGO_TARGET_' +
+          (process.arch === 'arm64' ? 'AARCH64' : 'X86_64') +
+          '_UNKNOWN_LINUX_GNU_LINKER'
+      ] = linker;
+    }
+    if (install) wrappers.push('cargo');
+  }
+  if (/\b(pip3?|python3?|uv)\b/.test(command)) {
+    const packages = join(cwd, '.venv', 'uuli-packages');
+    env.PYTHONPATH = packages;
+    env.PYTHONNOUSERSITE = '1';
+    env.PIP_DISABLE_PIP_VERSION_CHECK = '1';
+    env.PIP_NO_CACHE_DIR = '1';
+    env.PIP_CONFIG_FILE = windows ? 'NUL' : '/dev/null';
+    env.PIP_NO_INPUT = '1';
+    if (!/(?:^|\s)(?:-t\b|--target\b|--prefix\b|--user\b)/.test(command)) env.PIP_TARGET = packages;
+    env.UULI_PYTHON = '/usr/bin/python3';
+    if (windows) {
+      const roots = [
+        join(home, 'AppData', 'Local', 'Programs', 'Python'),
+        process.env.ProgramFiles ?? 'C:\\Program Files',
+        join(dev, 'tools')
+      ];
+      const source = (await Promise.all(roots.map((path) => versions(path, /^python-?3[\d.]+$/i))))
+        .flat()
+        .find((p) => existsSync(join(p, 'python.exe')));
+      if (!source) throw Error('Python missing');
+      const python = join(tools, 'python-bin');
+      await cp(source, python, {
+        recursive: true,
+        verbatimSymlinks: true,
+        filter: (path) =>
+          !/(?:^|[\\/])(?:site-packages|Scripts|Doc|tcl|test|Tools)$|\\python\d+\._pth$/i.test(path)
+      });
+      env.UULI_PYTHON = join(python, 'python.exe');
+      env.PYTHONHOME = python;
+      prefix(python);
+    }
+    if (install) wrappers.push('pip', 'pip3', 'python', 'python3', 'uv');
+    else if (windows)
+      await copyFile(env.UULI_PYTHON, join(dirname(env.UULI_PYTHON), 'python3.exe'));
+  }
+  if (!wrappers.length) return;
+  await writeFile(join(tools, 'package.cjs'), packageSource, { flag: 'wx' });
+  await writeFile(join(tools, 'pip-run.py'), pipSource, { flag: 'wx' });
+  for (const name of wrappers) {
+    await writeFile(
+      join(tools, name + (windows ? '.cmd' : '')),
+      windows
+        ? '@"%~dp0node.exe" "%~dp0package.cjs" ' + name + ' %*\r\n'
+        : '#!/bin/sh\nexec "$(dirname "$0")/node" "$(dirname "$0")/package.cjs" ' +
+            name +
+            ' "$@"\n',
+      { flag: 'wx', mode: 0o700 }
+    );
+  }
+  prefix(tools);
+}
+async function environment(
+  root: string,
+  cwd: string,
+  preview: Options['preview'],
+  auto = false,
+  install = false,
+  command = ''
+) {
   const bin = join(cwd, 'node_modules', '.bin');
   const windows = process.platform === 'win32';
   const tools = join(root, 'tools');
@@ -190,6 +421,18 @@ async function environment(root: string, cwd: string, preview: Options['preview'
       PATH: [tools, bin, join(system, 'System32')].join(delimiter)
     });
   } else env.PATH = [tools, bin, '/usr/bin', '/bin'].join(delimiter);
+  if (auto) {
+    await packageTools(tools, windows);
+    await nativeTools(tools, env, command, install, cwd);
+    env.npm_config_cache = join(home, 'npm');
+    env.npm_config_audit = 'false';
+    if (install) {
+      delete env.npm_config_offline;
+      const preload = join(tools, 'registry.cjs');
+      await writeFile(preload, installSource, { flag: 'wx', mode: 0o600 });
+      env.NODE_OPTIONS = (env.NODE_OPTIONS ?? '') + ' --require ' + JSON.stringify(preload);
+    }
+  }
   if (preview) {
     const preload = join(tools, 'listen.cjs');
     await writeFile(preload, relaySource, { flag: 'wx', mode: 0o600 });
@@ -215,7 +458,7 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
   const preview = opts.preview;
   if (
     !desktopBoxAvailable() ||
-    opts.net ||
+    (opts.net && (!opts.autoWorktree || opts.net.kind !== 'packages' || !!preview)) ||
     opts.identity ||
     opts.connected ||
     preview?.internet ||
@@ -235,10 +478,12 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
   const root = await mkdtemp(join(tmpdir(), 'uuli-check-'));
   const ended = boxRunning(preview ? folder : undefined, preview?.developer);
   try {
-    await snapshotProject(folder, join(root, 'project'), opts.signal);
-    const copied = join(root, 'project', relative(folder, cwd));
-    const script = await packageCommand(copied, command);
-    const env = await environment(root, copied, preview);
+    const checkout = opts.autoWorktree ? folder : undefined;
+    if (checkout) await reviewCheckout(checkout, opts.signal);
+    else await snapshotProject(folder, join(root, 'project'), opts.signal);
+    const copied = checkout ? cwd : join(root, 'project', relative(folder, cwd));
+    const script = checkout ? command : await packageCommand(copied, command);
+    const env = await environment(root, copied, preview, !!checkout, !!opts.net, script);
     if (process.platform === 'win32') await writeFile(join(root, 'active'), '1', { flag: 'wx' });
     const ms = preview ? preview.remaining() : (opts.ms ?? 3600000);
     if (!Number.isFinite(ms) || ms <= 0 || opts.signal?.aborted)
@@ -246,7 +491,7 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
     const linux = process.platform === 'linux';
     if (preview?.portClaim && !preview.portClaim.handoff(preview.port))
       return failed('The preview reservation changed. Nothing ran.');
-    const child = startProjectBox(root, relative(folder, cwd) || '.', script, env);
+    const child = startProjectBox(root, relative(folder, cwd) || '.', script, env, checkout);
     return await new Promise<BoxResult>((resolve) => {
       let timedOut = false,
         finished = false,
@@ -261,7 +506,7 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
             void unlink(join(root, 'active')).catch(() => {});
             setTimeout(() => {
               if (!finished) child.kill('SIGKILL');
-            }, 5000).unref();
+            }, 1900).unref();
           }
         } catch {
           /*Already stopped.*/
@@ -286,12 +531,15 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
       child.stderr.setEncoding('utf8').on('data', log);
       const disconnect = preview
         ? relay(child, preview.port, preview.onGroup, log, stop)
-        : undefined;
-      if (!preview) {
+        : opts.net
+          ? registryRelay(child, opts.net.hosts, log, stop)
+          : undefined;
+      if (!preview && !opts.net) {
         child.stdin.on('error', () => {}).end();
         child.stdout.setEncoding('utf8').on('data', log);
       }
       opts.signal?.addEventListener('abort', stop, { once: true });
+      if (opts.signal?.aborted) stop();
       child.once('error', () => finish(null, null));
       child.once('exit', (code, signal) => {
         if (linux) stop();
@@ -321,7 +569,9 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
     });
   } catch {
     return failed(
-      'Uuli could not prepare a private copy of this project. Check its size and access.'
+      opts.autoWorktree
+        ? 'Uuli could not isolate this worktree. Check for private files or unsafe links.'
+        : 'Uuli could not prepare a private copy of this project. Check its size and access.'
     );
   } finally {
     ended();

@@ -15,6 +15,7 @@ import {
   type ReturningChat
 } from '../chats/projects.ts';
 import { readHome } from './homes.ts';
+import { projectLink } from './live/scope.ts';
 import { addable } from './live/write-scope.ts';
 import { clearOffers, sessionOf } from './live/session.ts';
 import {
@@ -150,12 +151,15 @@ export async function library() {
   const chats = await mem.db.query<
     ProjectChat & { created_at: Date; title_private: boolean | null }
   >(
-    `select c.id,c.title,c.folder_id,c.created_at,c.updated_at,c.title_private,p.value->>'id' as project
+    `select c.id,c.title,c.folder_id,c.created_at,c.updated_at,c.title_private,s.value#>>'{}' as project
     from chats c join settings s on s.key='chat-project:'||c.id
-    join settings p on p.key like 'project-library:%' and p.value->'path'=s.value
-    where c.archived_at is null and coalesce(c.context,'') not like 'handoff:%' order by c.updated_at desc`
+    where c.archived_at is null and jsonb_typeof(s.value)='string' order by c.updated_at desc`
   );
-  return { projects, chats: await shownChats(chats.rows), defaults };
+  const links = chats.rows.flatMap((row) => {
+    const project = lookup.get(row.project) ?? lookup.get(projectLink(row.project));
+    return project ? [{ ...row, project }] : [];
+  });
+  return { projects, chats: await shownChats(links), defaults };
 }
 
 // Only initialize an exclusively created, empty directory. Never inherit Git redirects,

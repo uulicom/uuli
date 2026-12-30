@@ -10,6 +10,7 @@ import { memory, type Tx } from '@uuli/memory';
 import type { CheckoutSetup, FolderDefaults } from '../chats/models.ts';
 import { logApproval, logFolderModes } from './approval-history.ts';
 import { catalog, checkedChoice, validChoice } from './chat-models.ts';
+import { projectLink } from './live/scope.ts';
 import { addable } from './live/write-scope.ts';
 
 export const folderKey = (id: string) => 'folder-defaults:' + id;
@@ -120,7 +121,7 @@ export async function resolvedFolder(db: Tx, id: string) {
   for (const { value: child } of [...path].reverse()) {
     if (!child) continue;
     if (
-      (child.project && child.project !== saved.project) ||
+      (child.project && projectLink(child.project) !== projectLink(saved.project)) ||
       (child.isolated !== undefined && child.isolated !== saved.isolated) ||
       (child.choice?.mode && child.choice.mode !== 'auto')
     )

@@ -215,6 +215,16 @@ export async function suggestedSetup(project: string) {
   };
 }
 
+// Pass the lease to Vite even when package.json omits a port.
+// Never interpolate the project's script text into the shell.
+export function viteScript(root: string, command: string) {
+  const match = /^(npm|pnpm|bun|yarn) (?:run )?(dev|preview)$/.exec(command.trim());
+  if (!match) return;
+  const script = manifest(root)?.scripts?.[match[2]];
+  if (typeof script === 'string' && /^vite(?: (?:dev|serve|preview))?$/.test(script.trim()))
+    return match[1];
+}
+
 export function projectScripts(root: string, inherited?: string): string[] {
   const { scripts, packageManager } = manifest(root) ?? {};
 

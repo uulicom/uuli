@@ -47,7 +47,7 @@ import { resolveWorker, workerCatalog, workerSpec, workerTargets } from './spec.
 import { event, locked, transition, type Run, type Step, type Task } from './store-types.ts';
 import { appendProposal, saveProposal, waiting } from './proposals.ts';
 import { publish, tasksFor, insertWorker, steer, drain, unique, signInFailure } from './runner.ts';
-import { enqueueNotice, cancelWake } from './wakeups.ts';
+import { enqueueNotice, cancelWake, workerProgress } from './wakeups.ts';
 import { changeModes, applyLiveModes } from './modes.ts';
 
 const key = z.string().trim().min(1).max(160);
@@ -162,6 +162,7 @@ function summary(t: Task, run: Run) {
   const step = run.stages.find((s) => s.id === t.stage_id);
   return {
     workerId: t.id,
+    ...workerProgress(t),
     label: step?.name,
     who: [
       step?.workers[0]?.standIn?.name ??

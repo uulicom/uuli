@@ -10,6 +10,7 @@ import { desktopDev } from '../homes.ts';
 import { record } from '../diagnostics.ts';
 import { localPreviewUrl } from '../../chats/development.ts';
 import { previewInspectInfo, readyUrl } from './dev-server.ts';
+import { desktopBoxAvailable } from './desktop-box.ts';
 import { previewTarget } from './preview-browser.ts';
 import { approveInspection, previewAllowed } from './preview-approval.ts';
 import { said, type LiveRead } from './lines.ts';
@@ -68,7 +69,10 @@ export function inspectionOptions(raw: unknown) {
 
 const name = 'uuli-preview-inspect';
 async function helper() {
-  if (process.platform !== 'darwin') throw Error();
+  if (process.platform !== 'darwin') {
+    if (!desktopBoxAvailable()) throw Error();
+    return process.env.UULI_PROJECT_HELPER!;
+  }
   if (process.env.UULI_RESOURCES && !desktopDev(process.env))
     return join(process.env.UULI_RESOURCES, 'server', 'bin', name);
   let root = resolve(process.cwd());
@@ -112,8 +116,21 @@ export function usePreviewInspectRunner(next?: Runner) {
 function run(bin: string): Runner {
   return (input, signal) =>
     new Promise((resolve, reject) => {
-      const child = execFile(bin, [], { signal, timeout: 20000, maxBuffer: 65536 }, (error, out) =>
-        error ? reject(error) : resolve(out)
+      const guest = process.platform !== 'darwin';
+      const env = guest
+        ? Object.fromEntries(
+            Object.entries(process.env).filter(([key]) =>
+              /^(PATH|HOME|USERPROFILE|TMP|TEMP|TMPDIR|LOCALAPPDATA|APPDATA|SYSTEMROOT|WINDIR|PROGRAMFILES(?:\(X86\))?|LANG|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_DATA_DIRS|XDG_RUNTIME_DIR|XDG_SESSION_TYPE)$/i.test(
+                key
+              )
+            )
+          )
+        : undefined;
+      const child = execFile(
+        bin,
+        guest ? ['--uuli-preview-inspect'] : [],
+        { signal, env, windowsHide: true, timeout: 20000, maxBuffer: 65536 },
+        (error, out) => (error ? reject(error) : resolve(out))
       );
       child.stdin?.on('error', reject).end(JSON.stringify(input));
     });

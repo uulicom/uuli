@@ -134,12 +134,13 @@ export function startProjectBox(
   root: string,
   subdir: string,
   script: string,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  checkout?: string
 ) {
   const helper = process.env.UULI_PROJECT_HELPER;
   if (!helper || !isAbsolute(helper) || !['win32', 'linux'].includes(process.platform))
     throw Error('No desktop helper');
-  return spawn(helper, ['--uuli-project-box', subdir, script], {
+  return spawn(helper, ['--uuli-project-box', subdir, script, ...(checkout ? [checkout] : [])], {
     cwd: root,
     env,
     detached: process.platform === 'linux',

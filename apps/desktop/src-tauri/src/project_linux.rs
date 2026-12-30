@@ -48,7 +48,7 @@ fn permit(rules: i32, path: &Path, access: u64) -> io::Result<()> {
     }
 }
 
-fn confine(root: &Path) -> io::Result<()> {
+fn confine(root: &Path, checkout: Option<&Path>) -> io::Result<()> {
     let policy = Policy {
         fs: ALL,
         network: 3,
@@ -68,10 +68,15 @@ fn confine(root: &Path) -> io::Result<()> {
         ))? as i32
     };
     permit(rules, root, WORK)?;
+    if let Some(path) = checkout {
+        permit(rules, path, WORK)?;
+    }
     for dir in [
         "/usr/bin",
         "/usr/lib",
         "/usr/lib64",
+        "/usr/libexec/gcc",
+        "/usr/include",
         "/usr/share",
         "/lib",
         "/lib64",
@@ -119,6 +124,16 @@ fn filter() -> io::Result<()> {
         stmt(0x20, 0, 0, 0),          // seccomp_data.nr
         stmt(0x35, 0, 1, 0x40000000), // x32 ABI
         stmt(0x06, 0, 0, DENY),
+        // futimens(fd, times) uses utimensat with a null path. Cargo
+        // timestamps files it has already opened under Landlock. Check
+        // both halves of the pointer and still reject every named path.
+        stmt(0x15, 0, 6, libc::SYS_utimensat as u32),
+        stmt(0x20, 0, 0, 24),
+        stmt(0x15, 0, 2, 0),
+        stmt(0x20, 0, 0, 28),
+        stmt(0x15, 1, 0, 0),
+        stmt(0x06, 0, 0, DENY),
+        stmt(0x06, 0, 0, ALLOW),
         // Ask libc to use clone, where namespace flags can be checked.
         stmt(0x15, 0, 1, libc::SYS_clone3 as u32),
         stmt(0x06, 0, 0, 0x50000 | libc::ENOSYS as u32),
@@ -149,7 +164,6 @@ fn filter() -> io::Result<()> {
         libc::SYS_fchmodat,
         452, // fchmodat2
         libc::SYS_fchownat,
-        libc::SYS_utimensat,
         libc::SYS_setxattr,
         libc::SYS_lsetxattr,
         libc::SYS_removexattr,
@@ -212,7 +226,7 @@ fn filter() -> io::Result<()> {
     Ok(())
 }
 
-pub fn run(root: &Path, cwd: &Path, command: &str) -> io::Result<i32> {
+pub fn run(root: &Path, cwd: &Path, command: &str, checkout: Option<&Path>) -> io::Result<i32> {
     std::env::set_current_dir(cwd)?;
     // SAFETY: cap resources and stop the foreground leader if Core exits.
     unsafe {
@@ -231,7 +245,7 @@ pub fn run(root: &Path, cwd: &Path, command: &str) -> io::Result<i32> {
             ) as _)?;
         }
     }
-    confine(root)?;
+    confine(root, checkout)?;
     Err(Command::new("/bin/bash")
         .args(["--noprofile", "--norc", "-c", command])
         .exec())

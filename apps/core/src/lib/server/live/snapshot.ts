@@ -50,7 +50,7 @@ async function batches(files: string[], inspect: (file: string) => Promise<void>
 
 /** The files a snapshot covers, relative to `folder`: git's tracked and untracked, less ignored. */
 export async function filesOf(folder: string): Promise<string[] | null> {
-  if (existsSync(join(folder, '.git'))) {
+  if (process.platform === 'darwin' && existsSync(join(folder, '.git'))) {
     const r = await run(
       'git',
       [
@@ -83,7 +83,7 @@ export async function filesOf(folder: string): Promise<string[] | null> {
   async function walk(dir: string) {
     for await (const e of await opendir(dir)) {
       if (out.length > SNAPSHOT_MAX) return;
-      if (e.isDirectory() && skipped.has(e.name)) continue;
+      if (e.name.toLowerCase() === '.git' || (e.isDirectory() && skipped.has(e.name))) continue;
       const path = join(dir, e.name);
       if (e.isDirectory()) await walk(path);
       else if (e.isFile() || e.isSymbolicLink()) out.push(relative(folder, path));

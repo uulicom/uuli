@@ -8,7 +8,7 @@
   import RenewTeamAccess from './RenewTeamAccess.svelte';
   import RunOverview from './RunOverview.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
-  import { refreshRuns } from './sidebar-runs.svelte.ts';
+  import { refreshRuns, stopRun } from './sidebar-runs.svelte.ts';
   import { inputFirst, runBadge } from './sidebar-runs.ts';
   import { AI_NAME } from './progress.ts';
   import AgentFace from './AgentFace.svelte';
@@ -207,26 +207,7 @@
   let trigger: HTMLElement | undefined;
   let changes = $state('');
   let blockerNote = $state('');
-  let stopError = $state('');
-  async function stop(t: Ticket) {
-    if (busy) return;
-    busy = true;
-    stopError = '';
-    try {
-      await send('/api/agents', 'POST', {
-        action: 'decide',
-        id: t.id,
-        version: t.version,
-        decision: 'cancel',
-        content: ''
-      });
-      void refreshRuns();
-    } catch {
-      stopError = 'Couldn’t stop the run. Check its current status.';
-    } finally {
-      busy = false;
-    }
-  }
+  const stop = (t: Ticket) => void stopRun(t.id);
   function closed() {
     request++;
     selected = undefined;
@@ -477,9 +458,10 @@
     loading = true;
     untrack(() => void drawer?.close());
     async function refresh() {
+      const currentRequest = ++requestId;
       try {
         const data = (await Promise.all(paths.map((path) => get<Ticket[]>(path)))).flat();
-        if (!stale) {
+        if (!stale && requestId === currentRequest) {
           const next = only ? data.filter((t) => t.id === only) : data;
           if (JSON.stringify(next) !== JSON.stringify(tickets)) tickets = next;
           fault = false;
@@ -489,10 +471,17 @@
         if (!stale) fault = true;
       }
       if (!stale) loading = false;
-      if (!stale) timer = setTimeout(refresh, 3000);
+      if (!stale && requestId === currentRequest) timer = setTimeout(refresh, 3000);
     }
+    let requestId = 0;
+    const reload = () => {
+      clearTimeout(timer);
+      void refresh();
+    };
+    window.addEventListener('uuli-run-stopped', reload);
     void refresh();
     return () => {
+      window.removeEventListener('uuli-run-stopped', reload);
       stale = true;
       clearTimeout(timer);
     };
@@ -722,7 +711,7 @@
           {#if t.managed && !['completed', 'cancelled', 'failed'].includes(t.runstate)}
             <div class="ms-auto">
               <Button size="sm" variant="danger" disabled={busy} onclick={() => stop(t)}>
-                Stop
+                Stop run
               </Button>
             </div>
           {/if}
@@ -732,7 +721,6 @@
   </article>
 {/snippet}
 
-{#if stopError}<p role="alert">{stopError}</p>{/if}
 {#if fault}<p role="alert">
     Couldn’t refresh the pipeline. The last update may be out of date.
   </p>{/if}
@@ -747,7 +735,6 @@
         {activity}
         {now}
         {busy}
-        {stop}
         {open}
         {library}
       />

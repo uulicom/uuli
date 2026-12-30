@@ -544,6 +544,21 @@ export function parentState(parent: string, run: string) {
   return id === run ? 'coordinating' : 'busy';
 }
 
+// A parent can own several teams. Preserve unrelated messages and turns.
+export function stopCoordination(parent: string, run: string) {
+  const turn = live.get(parent);
+  if (!turn) return;
+  for (const w of [...turn.queued]) {
+    if (w.teamRun !== run) continue;
+    turn.queued.splice(turn.queued.indexOf(w), 1);
+    w.done(null);
+  }
+  if (parentState(parent, run) !== 'coordinating') return;
+  turn.stop?.abort(STOP_ANSWER);
+  closeChatPermits(parent, run);
+  return turn.asking.at(-1)?.line;
+}
+
 export function parentActivity(parent: string, run: string) {
   if (parentState(parent, run) !== 'coordinating') return;
   return live.get(parent)?.progress?.teamActivity(run);

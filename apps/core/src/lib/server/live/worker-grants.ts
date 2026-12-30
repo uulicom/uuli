@@ -19,6 +19,7 @@ export type WorkerPermissions = Pick<
     posture: RunEnvelope['posture'];
     project?: string;
     allowLocalPreviews: boolean;
+    allowPackageInstalls?: boolean;
     allowDependencySetup?: true;
   };
   generation: string;
@@ -26,9 +27,6 @@ export type WorkerPermissions = Pick<
   parent: string;
   folders: string[];
 };
-let generation = randomUUID();
-let revision = 0;
-const revoked = new Map<string, number>();
 type Active = {
   auto: boolean;
   mode: Mode;
@@ -40,11 +38,30 @@ type Active = {
   controller: AbortController;
   signal: AbortSignal;
 };
-const active = new Map<string, Active>();
+// Vite can evaluate this module again while an assignment is running.
+// Keep the grant epoch and revocation counters together for the lifetime
+// of this process. Never persist them with the saved session.
+const grantKey = Symbol.for('uuli.workerGrants');
+const host = globalThis as typeof globalThis & {
+  [grantKey]?: {
+    generation: string;
+    revision: number;
+    revoked: Map<string, number>;
+    active: Map<string, Active>;
+    pending: Map<string, Set<() => void>>;
+  };
+};
+const grants = (host[grantKey] ??= {
+  generation: randomUUID(),
+  revision: 0,
+  revoked: new Map<string, number>(),
+  active: new Map<string, Active>(),
+  pending: new Map<string, Set<() => void>>()
+});
+const { revoked, active, pending } = grants;
 
 // Only wake reviews that still belong to this live checkout. Each waiter
 // revalidates its own command or exact file proposal against the new scope.
-const pending = new Map<string, Set<() => void>>();
 export function onWorkerGrant(session: Session, wake: () => void) {
   const waiting = pending.get(session.id) ?? new Set<() => void>();
   pending.set(session.id, waiting);
@@ -81,8 +98,8 @@ export function reviewWorkerPermissions(
   return {
     parent,
     folders,
-    generation,
-    revision,
+    generation: grants.generation,
+    revision: grants.revision,
     autoSave,
     commands,
     commandPrefixes,
@@ -105,11 +122,12 @@ export function envelopePermissions(
   return {
     parent,
     folders: [...folders],
-    generation,
-    revision,
+    generation: grants.generation,
+    revision: grants.revision,
     envelope: {
       posture: envelope.posture,
       project,
+      ...(auto && { allowPackageInstalls: envelope.allowPackageInstalls }),
       ...(auto && envelope.allowDependencySetup && { allowDependencySetup: true as const }),
       allowLocalPreviews: envelope.allowLocalPreviews
     },
@@ -123,7 +141,7 @@ export function envelopePermissions(
 
 export function workerPermissionsCurrent(p: WorkerPermissions, chat: string) {
   return (
-    p.generation === generation &&
+    p.generation === grants.generation &&
     [p.parent, chat, ...p.folders].every((key) => (revoked.get(key) ?? 0) <= p.revision)
   );
 }
@@ -131,9 +149,9 @@ export function workerPermissionsCurrent(p: WorkerPermissions, chat: string) {
 // Also invalidate queued stages and retries. A later launch gets a new revision.
 export function revokeWorkerPermissions(keys?: string[]) {
   if (keys) {
-    for (const key of keys) revoked.set(key, ++revision);
+    for (const key of keys) revoked.set(key, ++grants.revision);
   } else {
-    generation = randomUUID();
+    grants.generation = randomUUID();
     revoked.clear();
   }
   for (const { session, permissions, controller } of active.values())
@@ -260,6 +278,15 @@ export function workerMode(session: Session): Mode | undefined {
   if (active.get(session.id)?.reviewed.envelope) return activeWorkerGrant(session)?.mode ?? 'plan';
 }
 
+export function autoWorktree(session: Session) {
+  const slot = activeWorkerGrant(session);
+  return slot?.auto &&
+    slot.permissions.autoCommands &&
+    slot.permissions.envelope?.posture === 'auto_worktree'
+    ? slot.permissions.envelope
+    : undefined;
+}
+
 export function workerPreviewsAllowed(session: Session) {
   const mode = workerMode(session);
   if (!mode) return true;
@@ -275,9 +302,9 @@ export function workerPreviewSignal(session: Session) {
 }
 
 // Reject direct requests early with an actionable error. The sandbox, not
-// shell parsing, prevents checkout writes and network access by subprocesses.
+// shell parsing, limits writes and network access by subprocesses.
 export function workerPublishCommand(command: string) {
-  return /(?:^|[\s;|&/])(?:git(?:\.exe)?\s+(?:-c\s+\S+\s+|--\S+\s+)*(?:push|commit)|gh(?:\.exe)?\s+pr\s+(?:create|merge))(?=$|[\s;|&])/i.test(
+  return /(?:^|[\s;|&/])(?:git(?:\.exe)?\s+(?:-c\s+\S+\s+|--\S+\s+)*(?:push|commit)|(?:gh|glab|az)(?:\.exe)?\s+(?:pr|mr|repos))(?=$|[\s;|&])/i.test(
     command
   );
 }
@@ -287,7 +314,7 @@ export function workerCommandSignal(session: Session, command: string) {
   if (!slot || slot.mode === 'plan' || (slot.reviewed.envelope && workerPublishCommand(command)))
     return;
   // The caller only passes local sandbox commands. The signal also enforces
-  // the delegated read-only checkout and cancels the command on revocation.
+  // the delegated checkout and cancels the command on revocation.
   if (slot.auto && slot.permissions.autoCommands) return slot.signal;
   if (slot.permissions.commands && matchesWorkerCommand(command, slot.permissions.commandPrefixes))
     return slot.signal;

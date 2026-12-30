@@ -11,7 +11,12 @@ import { recorded } from '../ai/ledger.ts';
 import { openGate } from '../gate/index.ts';
 import type { Fetching } from './box.ts';
 import { dependencyCommands } from '../../chats/development.ts';
-import { activeWorkerGrant, workerCommandSignal, workerMode } from './worker-grants.ts';
+import {
+  activeWorkerGrant,
+  autoWorktree,
+  workerCommandSignal,
+  workerMode
+} from './worker-grants.ts';
 import { installsOn } from './installs.ts';
 import { recheckSession, setFetchesFine, type Session } from './session.ts';
 import { memory } from '@uuli/memory';
@@ -452,6 +457,65 @@ async function reviewDownload(
     record('chat.packagePermission', { outcome });
     closePermitCall(call);
   }
+}
+
+// Identify the registry for a project install. Everything else still runs
+// offline. The sandbox permits only the proxy, including for lifecycle scripts.
+export async function projectInstall(session: Session, command: string) {
+  const words = command.trim().split(/\s+/);
+  const [bin, sub, ...rest] = words;
+  const tool = bin
+    .split(/[\\/]/)
+    .at(-1)
+    ?.replace(/\.(exe|cmd)$/, '');
+  let registry: Exclude<Registry, 'git'>;
+  if (
+    tool &&
+    ['npm', 'pnpm', 'bun', 'yarn'].includes(tool) &&
+    (['i', 'install', 'add', 'ci', 'rebuild'].includes(sub) || (tool === 'yarn' && !sub))
+  )
+    registry = 'npm';
+  else if (tool === 'cargo' && ['build', 'fetch', 'test', 'check', 'run', 'add'].includes(sub))
+    registry = 'crates.io';
+  else if (
+    (/^pip3?$/.test(tool ?? '') && sub === 'install') ||
+    (/^python3?$/.test(tool ?? '') && sub === '-m' && rest[0] === 'pip' && rest[1] === 'install') ||
+    (tool === 'uv' && ['sync', 'pip', 'add', 'run', 'lock'].includes(sub))
+  )
+    registry = 'pypi';
+  else return;
+  const scope = autoWorktree(session);
+  if (!scope || scope.allowPackageInstalls === undefined) return;
+  if (!scope.allowPackageInstalls) {
+    if (tool === 'cargo' && ['build', 'test', 'check', 'run'].includes(sub)) return;
+    return { refused: 'Package installs are off for this run.' };
+  }
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (
+    !access?.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
+    access.aiReadsText === false ||
+    autoWorktree(session) !== scope
+  )
+    return { refused: DECLINED };
+  const hosts = [...REGISTRY_HOSTS[registry], ...(tool === 'yarn' ? YARN_HOSTS : [])];
+  const result = await recordDownload(
+    {
+      kind: 'packages',
+      registry,
+      names: named(rest),
+      hosts,
+      argv: ['/bin/bash', '-c', command],
+      urls: [],
+      remote: null
+    },
+    session.folder,
+    ''
+  );
+  if ('refused' in result) return result;
+  record('chat.packagePermission', { outcome: 'allowed' });
+  return result;
 }
 
 // Approval covers one root dependency install per Auto grant, never session downloads.

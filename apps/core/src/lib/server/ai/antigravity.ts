@@ -350,6 +350,8 @@ export interface AgyTurn {
   bindInput?: import('./steering.ts').BindInput;
   mode?: ChatMode;
   native?: NativeWork;
+  // A sandboxed ACP assignment is never a native Developer Mode session.
+  workerSession?: import('../live/session.ts').Session;
   schema: string | null;
   model?: string;
   effort?: string;

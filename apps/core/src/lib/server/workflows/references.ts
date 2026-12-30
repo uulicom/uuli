@@ -27,10 +27,7 @@ export async function offerReferences(turn: LiveTurn, run?: Run, reviewEarlierFi
   const recent =
     run && !reviewEarlierFiles && !current.length
       ? []
-      : (turn.snapshots ?? [])
-          .filter((f) => !f.team)
-          .slice(-12)
-          .reverse();
+      : (turn.snapshots ?? []).filter((f) => !f.team).reverse();
   const references = [...current, ...recent.filter((f) => !current.some((s) => same(f, s)))].filter(
     (f) => !shared.some((s) => same(f, s))
   );
@@ -57,12 +54,7 @@ export function showReferences(
 }
 
 // Recheck the current attempt, the approved profile and the visible family on each read.
-export async function teamAccess(
-  worker: Worker,
-  chat: string,
-  agent: AgentChoice,
-  file?: ChatFile
-) {
+async function checkedReferences(worker: Worker, chat: string, agent: AgentChoice) {
   const { task, run } = worker;
   const active = () => workers.get(chat) === worker && !worker.controller?.signal.aborted;
   if (
@@ -71,10 +63,11 @@ export async function teamAccess(
     idOf(agent) !== task.target.profileId ||
     agent.cli !== task.target.cli
   )
-    return false;
+    throw new WorkflowError('permission_denied', 'Team access changed');
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
-  if (!access?.liveReads || !(await fullTextAllowed(access, agent))) return false;
+  if (!access?.liveReads || !(await fullTextAllowed(access, agent)))
+    throw new WorkflowError('permission_denied', 'Team access changed');
   const {
     rows: [row]
   } = await mem.db.query<{ stages: Run['stages']; worker: Task }>(
@@ -92,21 +85,31 @@ export async function teamAccess(
     row.worker.target.cli !== agent.cli ||
     !(await visibleRun(mem.db, run))
   )
-    return false;
+    throw new WorkflowError('permission_denied', 'Team access changed');
   const index = row.stages.findIndex((s) => s.id === task.stage_id);
-  if (index < 0) return false;
+  if (index < 0) throw new WorkflowError('permission_denied', 'Team access changed');
+  const { checkWorker } = await import('./runner.ts');
+  checkWorker({ ...run, stages: row.stages, current_stage_index: index }, row.worker);
+  if (!active()) throw new WorkflowError('cancelled');
+  return row.stages[0]?.teamFiles ?? [];
+}
+
+function granted(files: ChatFile[], file: ChatFile) {
+  return files.some((f) => same(f, file) && f.marker === file.marker);
+}
+
+export async function teamAccess(
+  worker: Worker,
+  chat: string,
+  agent: AgentChoice,
+  file?: ChatFile
+) {
   try {
-    const { checkWorker } = await import('./runner.ts');
-    checkWorker({ ...run, stages: row.stages, current_stage_index: index }, row.worker);
+    const files = await checkedReferences(worker, chat, agent);
+    return !file || granted(files, file);
   } catch {
     return false;
   }
-  const granted = row.stages[0]?.teamFiles ?? [];
-  const requested = file ? [file] : (run.stages[0]?.teamFiles ?? []);
-  return (
-    active() &&
-    requested.every((ref) => granted.some((f) => same(f, ref) && ref.marker === f.marker))
-  );
 }
 
 type Inputs = { attachments: ChatAttachment[]; snapshots: ChatFile[]; missing: boolean };
@@ -118,15 +121,16 @@ export async function withReferences<T>(
   agent: AgentChoice,
   run: (inputs: Inputs) => Promise<T>
 ) {
-  const files = worker.run.stages[0]?.teamFiles ?? [];
+  let files: ChatFile[] = [];
   const inputs: Inputs = { attachments: [], snapshots: [], missing: false };
   const pictures: PictureSize[] = [];
   let dir: string | undefined;
   let bytes = 0,
     textBytes = 0;
   try {
-    if (!(await teamAccess(worker, chat, agent)))
-      throw new WorkflowError('permission_denied', 'Team access changed');
+    // Use one current grant for this turn. A later approval may add
+    // references but cannot substitute a different file during loading.
+    files = await checkedReferences(worker, chat, agent);
     const { db } = await memory();
     for (const file of files) {
       const {
@@ -167,7 +171,8 @@ export async function withReferences<T>(
       }
       bytes += size;
     }
-    if (!(await teamAccess(worker, chat, agent)))
+    const current = await checkedReferences(worker, chat, agent);
+    if (!files.every((file) => granted(current, file)))
       throw new WorkflowError('permission_denied', 'Team access changed');
     record('chat.teamReferences', {
       outcome: inputs.attachments.length === files.length ? 'ready' : 'partial',
@@ -175,6 +180,7 @@ export async function withReferences<T>(
       images: pictures.length
     });
   } catch (error) {
+    if (error instanceof WorkflowError) worker.referenceFailure = error;
     if (dir) await rm(dir, { recursive: true, force: true });
     record('chat.teamReferences', { outcome: 'unavailable', files: files.length, images: 0 });
     throw error;

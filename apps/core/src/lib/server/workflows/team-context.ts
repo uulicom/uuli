@@ -28,6 +28,8 @@ function result(t: Task) {
     workerId: t.id,
     label: t.title,
     status: t.status,
+    contextLeftPct: t.workspace.contextLeftPct ?? null,
+    consecutiveFailures: t.workspace.consecutiveFailures ?? 0,
     ...(r && {
       outcome: r.outcome,
       summary: r.summary,

@@ -102,7 +102,7 @@ const NAMED = {
   // box elsewhere, they never run there. Changing files works everywhere.
   'git-worktrees': { label: 'Isolated Git worktrees', on: EVERYWHERE },
   // Local checkout support alone does not authorize worker commits or merges.
-  'team-git': { label: 'Team project changes', on: ['darwin', 'linux'] },
+  'team-git': { label: 'Team project changes', on: EVERYWHERE },
   'live-commands': { label: "Running a repo's checks and commands in a box", on: MAC },
   // A chat's Word, RTF and ODT documents are made by macOS's textutil (2026-12-07); a PDF or a web
   // page is made in Uuli itself, everywhere.

@@ -325,3 +325,36 @@ test(
     assert.equal(notContentIndexed(original), before);
   }
 );
+
+test('team snapshots and integration update only the registered Windows branches', async (t) => {
+  const { tree, source, folder, sha, git, root, run } = fixture(t);
+  const create = async (branch: string, path: string) => {
+    tree.branch = 'uuli/team/' + branch;
+    tree.folder = path;
+    await run(
+      source,
+      ['worktree', 'add', '--quiet', '--no-track', '-b', tree.branch, '--', path, sha],
+      'create'
+    );
+  };
+  await create('builder', folder);
+  writeFileSync(join(folder, 'new.txt'), 'local');
+  await assert.rejects(run(folder, ['snapshot', '../x'], 'worker'));
+  await assert.rejects(run(source, ['snapshot', 'new.txt'], 'worker'));
+  assert.equal(await run(folder, ['snapshot', 'new.txt'], 'worker'), '');
+  const tip = git(folder, 'rev-parse', 'HEAD');
+  assert.equal(git(folder, 'status', '--porcelain'), '');
+  assert.equal(
+    await run(folder, ['diff', '--numstat', '-z', sha, 'HEAD', '--']),
+    '1\t0\tnew.txt\0'
+  );
+  await assert.rejects(run(folder, ['merge', sha], 'worker'));
+  const integrated = join(root, 'Uuli Worktrees', 'combined-0123456789ab');
+  await create('integrated', integrated);
+  assert.equal(await run(integrated, ['merge', tip], 'worker'), '');
+  assert.equal(git(integrated, 'rev-parse', 'HEAD^2'), tip);
+  assert.equal(readFileSync(join(integrated, 'new.txt'), 'utf8'), 'local');
+  assert.equal(git(integrated, 'status', '--porcelain'), '');
+  assert.equal(git(source, 'rev-parse', 'HEAD'), sha);
+  assert.equal(git(source, 'status', '--porcelain'), '');
+});

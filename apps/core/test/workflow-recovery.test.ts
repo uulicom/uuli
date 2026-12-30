@@ -81,11 +81,11 @@ test('only an approved replacement profile may resume an exhausted worker', asyn
   assert.deepEqual((await a.current()).stages[0].workers[0].target, row.target);
 });
 
-test('cancellation checks parent and version and refuses a late result after stop', async (t) => {
+test('cancellation checks parent, tolerates stale versions and refuses a late result after stop', async (t) => {
   const a = await team(t, ['running', 'queued']);
   const { version } = a.run;
   assert.equal(await cancelRun(a.id, version, undefined, 'unrelated'), false);
-  assert.equal(await cancelRun(a.id, version + 1), false);
+  assert.equal(await cancelRun(a.id, version - 1), true);
   assert.equal(await cancelRun(a.id, version, undefined, a.parent), true);
   await settle(db, a.rows[0], receipt('Late'), 'completed');
   assert.deepEqual(

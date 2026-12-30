@@ -349,7 +349,7 @@ async function git(
 ) {
   const worker = workerBranch.test(tree.branch);
   if (worker && !workerMetadataSafe(tree)) return null;
-  if (os === 'win32') return windowsWorktreeGit(tree, cwd, args, mode, scratch, prefix);
+  if (os === 'win32') return windowsWorktreeGit(tree, cwd, args, mode, scratch, prefix, signal);
   const command =
     os === 'linux'
       ? linuxWorktreeCommand(tree, args, mode, scratch)
@@ -427,8 +427,8 @@ export function inspectProjectGit(folder: string, common: string, args: string[]
 // A handoff can update only a registered worker branch. None of these
 // operations accepts a Git subcommand, destination, message or option from a model.
 export type WorkerOperation =
-  | { action: 'status' | 'conflicts' | 'commit' }
-  | { action: 'add'; paths: string[] }
+  | { action: 'status' | 'conflicts' }
+  | { action: 'add' | 'commit'; paths: string[] }
   | { action: 'merge' | 'changes'; commit: string };
 export async function workerGit(tree: Worktree, operation: WorkerOperation, signal?: AbortSignal) {
   if (!workerBranch.test(tree.branch) || !tree.identity || !linked(tree) || signal?.aborted)
@@ -503,6 +503,16 @@ export async function workerGit(tree: Worktree, operation: WorkerOperation, sign
         ? update(['add', '-A', '--', ...operation.paths])
         : null;
     case 'commit':
+      if (os === 'win32')
+        return git(
+          tree,
+          tree.folder,
+          ['snapshot', ...operation.paths],
+          'worker',
+          undefined,
+          undefined,
+          signal
+        );
       return update([
         'commit',
         '--quiet',
@@ -512,6 +522,16 @@ export async function workerGit(tree: Worktree, operation: WorkerOperation, sign
         'Save isolated worker changes'
       ]);
     case 'merge':
+      if (os === 'win32')
+        return git(
+          tree,
+          tree.folder,
+          ['merge', operation.commit],
+          'worker',
+          undefined,
+          undefined,
+          signal
+        );
       return treeOid.test(operation.commit) && tree.branch.endsWith('/integrated')
         ? update([
             'merge',

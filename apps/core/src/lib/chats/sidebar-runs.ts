@@ -71,12 +71,13 @@ export const attemptStatus: Record<TaskStatus, string> = {
   paused_quota: 'Waiting for usage reset',
   completed: 'Complete',
   failed: 'Failed',
-  cancelled: 'Cancelled',
+  cancelled: 'Stopped',
   interrupted: 'Interrupted'
 };
 
 export type SidebarRun = {
   orchestrated?: boolean;
+  previewRunning?: boolean;
   parentState?: import('./workflow-activity.ts').ParentState;
   parentAgent?: { id: string; name: string; icon: string };
   id: string;
