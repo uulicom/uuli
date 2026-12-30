@@ -5197,3 +5197,55 @@ test('malformed async choices give Codex feedback without aborting the turn', as
   assert.ok(await result);
   assert.match(JSON.stringify(w.writes.filter((f) => f.method === 'turn/steer')), /distinct/);
 });
+test('Codex failed turns and pending requests leave only closed diagnostic reasons', async (t) => {
+  const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+  const { withHistory, trace } = await import('#lib/server/diagnostics.ts');
+  const db = openHistory(process.env.HOME! + '/codex-terminal');
+  t.after(() => db.close());
+  for (const info of ['unauthorized', 'fictional-private', null]) {
+    await withHistory(db, () =>
+      trace(async () => {
+        const w = wire();
+        const result = codexApp({
+          ...base,
+          ask: async (_questions, signal) =>
+            new Promise<null>((resolve) =>
+              signal.addEventListener('abort', () => resolve(null), { once: true })
+            )
+        })({
+          start: w.start,
+          signal: w.controller.signal,
+          env: {},
+          executable: 'codex',
+          emit: () => {}
+        });
+        w.ready(false);
+        if (info === null)
+          w.receive({
+            id: 52,
+            method: 'item/tool/requestUserInput',
+            params: { ...ids, itemId: 'q', questions: [exampleQuestion] }
+          });
+        w.send('turn/completed', {
+          ...ids,
+          turn: {
+            id: 'turn',
+            status: info === null ? 'completed' : 'failed',
+            error: { codexErrorInfo: info, message: 'fictional-private' }
+          }
+        });
+        assert.equal(await result, false);
+      })
+    );
+  }
+  const rows = db
+    .read(0)
+    .filter((r) => String(r.event) === 'codex.failed')
+    .map((r) => r.data);
+  assert.deepEqual(rows, [
+    { reason: 'turn-failed', info: 'unauthorized' },
+    { reason: 'turn-failed', info: 'other' },
+    { reason: 'pending-at-complete' }
+  ]);
+  assert.doesNotMatch(JSON.stringify(db.read(0)), /fictional-private/);
+});

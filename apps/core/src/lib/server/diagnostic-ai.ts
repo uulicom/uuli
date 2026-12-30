@@ -157,6 +157,23 @@ export const aiEvents = {
     ms: count
   }),
   'agy.startup': z.strictObject({ phase: z.enum(['init']), ms: count }),
+  'codex.failed': z.strictObject({
+    reason: z.enum([
+      'turn-failed',
+      'pending-at-complete',
+      'async-question-invalid',
+      'handoff-interrupt',
+      'protocol-mismatch',
+      'eof',
+      'aborted',
+      'question-interrupted',
+      'turn-interrupted',
+      'sign-in'
+    ]),
+    info: z
+      .enum(['unauthorized', 'usageLimitExceeded', 'contextWindowExceeded', 'other'])
+      .optional()
+  }),
   'codex.startup': z.strictObject({
     phase: z.enum(['fresh', 'reuse', 'fallback', 'initialize', 'config', 'thread']),
     ms: count
