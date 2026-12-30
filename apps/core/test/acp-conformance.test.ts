@@ -16,6 +16,7 @@ import { formatAcpReport } from '#lib/settings/words.ts';
 const home = useThrowawayHome('acp-conformance', { scan: true });
 const homes = await import('#lib/server/homes.ts');
 mock.module('#lib/server/homes.ts', { exports: { ...homes, macDesktop: () => true } });
+await import('./no-codex-system-files.ts');
 
 const { acpDriver } = await import('#lib/server/ai/acp/acp-driver.ts');
 const { DriverSummary } = await import('#lib/server/ai/driver-summary.ts');
