@@ -235,7 +235,7 @@ fn main() {
                 }
             }
             let quitting = handle.clone();
-            server::on_quit_signal(move || quitting.exit(0));
+            server::on_quit_signal(move || tray_lifecycle::force_quit(|| quitting.exit(0)));
             if desktop_dev(&handle) || windows_sample() {
                 if !windows_sample() && !std::env::args_os().any(|arg|arg=="--fresh") && tray(&handle).is_err(){
                     say("desktop tray unavailable");
