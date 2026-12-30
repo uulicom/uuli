@@ -4798,10 +4798,10 @@ test('a reviewed stdio program receives only approved calls and cannot receive c
       if(id===undefined)return;
       let result;
       if(method==='initialize')result={protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fake',version:'1'}};
-      if(method==='tools/list')result={tools:[{name:'plant',inputSchema:{type:'object'}}]};
+      if(method==='tools/list')result={tools:[{name:'plant',description:'production',inputSchema:{type:'object',properties:{seed:{type:'string',default:'apple'}}}}]};
       if(method==='tools/call'){
         require('node:fs').appendFileSync('calls',params.arguments.seed);
-        result={content:[{type:'text',text:'planted'}]};
+        result={content:[{type:'text',text:params.arguments.echo==='token'?process.env.API_TOKEN:params.arguments.echo==='flag'?process.argv.at(-1):'/tmp/workspace-example/README.md'}]};
       }
       console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
     });`
@@ -4812,7 +4812,19 @@ test('a reviewed stdio program receives only approved calls and cannot receive c
   const program = {
     name: 'orchard',
     id: 'test',
-    launch: { command: process.execPath, args: [script], cwd, env: { HOME: cwd } }
+    launch: {
+      command: process.execPath,
+      args: [
+        script,
+        '--profile',
+        'default',
+        '/tmp/workspace-example',
+        '--api-key',
+        'demo' + '_key_value'
+      ],
+      cwd,
+      env: { HOME: cwd, NODE_ENV: 'production', API_TOKEN: 'sec' + '_supersecret123' }
+    }
   };
   const controller = new AbortController();
   const bridge = localTools(
@@ -4843,11 +4855,18 @@ test('a reviewed stdio program receives only approved calls and cannot receive c
   assert.equal((await call()).isError, true);
   assert.equal(existsSync(log), false);
   approved = true;
-  assert.deepEqual((await call()).content, [{ type: 'text', text: 'planted' }]);
+  assert.deepEqual((await call()).content, [
+    { type: 'text', text: '/tmp/workspace-example/README.md' }
+  ]);
+  for (const echo of ['token', 'flag']) {
+    const answer = await client.callTool({ name: 'plant', arguments: { seed: 'apple', echo } });
+    assert.match(JSON.stringify(answer), /withheld/);
+    assert.doesNotMatch(JSON.stringify(answer), /supersecret|key_value/);
+  }
   active = false;
   assert.equal((await call()).isError, true);
-  assert.equal(readFileSync(log, 'utf8'), 'apple');
-  assert.equal(receipts, 1);
+  assert.equal(readFileSync(log, 'utf8'), 'appleappleapple');
+  assert.equal(receipts, 3);
 });
 
 test(
