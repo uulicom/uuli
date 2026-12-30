@@ -27,9 +27,6 @@ export type WorkerPermissions = Pick<
   parent: string;
   folders: string[];
 };
-let generation = randomUUID();
-let revision = 0;
-const revoked = new Map<string, number>();
 type Active = {
   auto: boolean;
   mode: Mode;
@@ -41,11 +38,30 @@ type Active = {
   controller: AbortController;
   signal: AbortSignal;
 };
-const active = new Map<string, Active>();
+// Vite can evaluate this module again while an assignment is running.
+// Keep the grant epoch and revocation counters together for the lifetime
+// of this process. Never persist them with the saved session.
+const grantKey = Symbol.for('uuli.workerGrants');
+const host = globalThis as typeof globalThis & {
+  [grantKey]?: {
+    generation: string;
+    revision: number;
+    revoked: Map<string, number>;
+    active: Map<string, Active>;
+    pending: Map<string, Set<() => void>>;
+  };
+};
+const grants = (host[grantKey] ??= {
+  generation: randomUUID(),
+  revision: 0,
+  revoked: new Map<string, number>(),
+  active: new Map<string, Active>(),
+  pending: new Map<string, Set<() => void>>()
+});
+const { revoked, active, pending } = grants;
 
 // Only wake reviews that still belong to this live checkout. Each waiter
 // revalidates its own command or exact file proposal against the new scope.
-const pending = new Map<string, Set<() => void>>();
 export function onWorkerGrant(session: Session, wake: () => void) {
   const waiting = pending.get(session.id) ?? new Set<() => void>();
   pending.set(session.id, waiting);
@@ -82,8 +98,8 @@ export function reviewWorkerPermissions(
   return {
     parent,
     folders,
-    generation,
-    revision,
+    generation: grants.generation,
+    revision: grants.revision,
     autoSave,
     commands,
     commandPrefixes,
@@ -106,8 +122,8 @@ export function envelopePermissions(
   return {
     parent,
     folders: [...folders],
-    generation,
-    revision,
+    generation: grants.generation,
+    revision: grants.revision,
     envelope: {
       posture: envelope.posture,
       project,
@@ -125,7 +141,7 @@ export function envelopePermissions(
 
 export function workerPermissionsCurrent(p: WorkerPermissions, chat: string) {
   return (
-    p.generation === generation &&
+    p.generation === grants.generation &&
     [p.parent, chat, ...p.folders].every((key) => (revoked.get(key) ?? 0) <= p.revision)
   );
 }
@@ -133,9 +149,9 @@ export function workerPermissionsCurrent(p: WorkerPermissions, chat: string) {
 // Also invalidate queued stages and retries. A later launch gets a new revision.
 export function revokeWorkerPermissions(keys?: string[]) {
   if (keys) {
-    for (const key of keys) revoked.set(key, ++revision);
+    for (const key of keys) revoked.set(key, ++grants.revision);
   } else {
-    generation = randomUUID();
+    grants.generation = randomUUID();
     revoked.clear();
   }
   for (const { session, permissions, controller } of active.values())

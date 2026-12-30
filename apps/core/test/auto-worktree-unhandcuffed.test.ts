@@ -334,3 +334,72 @@ test(
     }
   }
 );
+
+test('SSR reload preserves live workers, grants, revocations and debounced notices until process exit', async (t) => {
+  const a = await team(t);
+  const first = await import('#lib/server/live/worker-grants.ts');
+  const stage = a.run.stages[0];
+  const task = a.rows[0],
+    chat = task.child_chat_id!;
+  const source = join(dir, 'main'),
+    folder = join(dir, 'team');
+  const session = {
+    id: a.id,
+    chat,
+    folder,
+    worktree: { source, folder, branch: 'uuli/team/reload' }
+  } as import('#lib/server/live/session.ts').Session;
+  const controller = new AbortController();
+  const worker = { task, run: a.run, controller };
+  workers.set(chat, worker);
+  const grant = first.envelopePermissions(a.parent, ['reload-parent'], {
+    ...plan,
+    posture: 'auto_worktree',
+    project: { path: source, baseBranch: 'main' }
+  });
+  let reviews = 0;
+  const off = first.onWorkerGrant(session, () => reviews++);
+  t.after(() => {
+    off();
+    controller.abort();
+  });
+  const reload = async (path: string) =>
+    import(new URL('../src/lib/server/' + path + '.ts?reload=' + a.id, import.meta.url).href);
+  const fresh: typeof first = await reload('live/worker-grants');
+  const next: typeof import('#lib/server/workflows/active.ts') = await reload('workflows/active');
+  const wakes: typeof import('#lib/server/workflows/wakeups.ts') =
+    await reload('workflows/wakeups');
+  assert.notEqual(fresh, first);
+  assert.equal(next.workers.get(chat), worker);
+  assert.ok(fresh.workerPermissionsCurrent(grant, chat));
+  const release = fresh.activateWorkerPermissions(session, grant, controller.signal, 'auto');
+  assert.ok(release);
+  assert.equal(reviews, 1);
+  assert.equal(activeWorkerGrant(session), fresh.activeWorkerGrant(session));
+  const signal = activeWorkerGrant(session)!.signal;
+  enqueueNotice(a.parent, a.id, task.id, 'ready', 60000);
+  assert.equal(wakes.wakesIdle(), false);
+  wakes.cancelWake(a.id, true);
+  assert.ok(wakesIdle());
+  first.revokeWorkerPermissions(['reload-parent']);
+  assert.ok(signal.aborted);
+  assert.equal(fresh.workerPermissionsCurrent(grant, chat), false);
+  const renewed = fresh.envelopePermissions(a.parent, ['reload-parent'], stage.envelope!);
+  assert.ok(first.workerPermissionsCurrent(renewed, chat));
+  assert.ok(renewed.revision > grant.revision);
+  // A new Node process cannot inherit the old approval through the database.
+  const moduleUrl = new URL('../src/lib/server/live/worker-grants.ts', import.meta.url).href;
+  const child = execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      'import {workerPermissionsCurrent} from ' +
+        JSON.stringify(moduleUrl) +
+        ';process.stdout.write(String(workerPermissionsCurrent(JSON.parse(process.argv[1]),"worker")));',
+      JSON.stringify(renewed)
+    ],
+    { encoding: 'utf8', timeout: 15000 }
+  );
+  assert.equal(child, 'false');
+});

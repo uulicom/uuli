@@ -37,7 +37,10 @@ export function terminalReport(worker: Worker) {
     return report.summary;
 }
 
-export const workers = new Map<string, Worker>();
+// Both sides of a Dev reload must see and cancel the same worker.
+const workerKey = Symbol.for('uuli.workers');
+const host = globalThis as typeof globalThis & { [workerKey]?: Map<string, Worker> };
+export const workers = (host[workerKey] ??= new Map<string, Worker>());
 
 // An explicit preview handoff can use the session's reviewed launch settings.
 export function previewWorker(worker: Worker) {

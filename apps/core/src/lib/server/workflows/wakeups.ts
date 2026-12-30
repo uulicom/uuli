@@ -15,16 +15,28 @@ type Notice = {
   busy?: boolean;
 };
 type Packet = { parent: string; run: string; entries: string[] };
-const packets = new Map<string, Packet>();
+// Keep pending timers and accepted packets across SSR module reloads.
+// A queue made explicitly for a test still gets its own notices.
+const wakeKey = Symbol.for('uuli.workerWakeups');
+const host = globalThis as typeof globalThis & {
+  [wakeKey]?: {
+    packets: Map<string, Packet>;
+    notices: Map<string, Notice>;
+  };
+};
+const { packets, notices } = (host[wakeKey] ??= {
+  packets: new Map<string, Packet>(),
+  notices: new Map<string, Notice>()
+});
 export function coordinationPacket(parent: string, line?: string) {
   const packet = line && packets.get(line);
   return packet && packet.parent === parent ? packet : undefined;
 }
 export function createWakeQueue(
   thinking: (parent: string) => boolean,
-  send: (packet: Packet, signal: AbortSignal, accepted: () => void) => Promise<void>
+  send: (packet: Packet, signal: AbortSignal, accepted: () => void) => Promise<void>,
+  notices = new Map<string, Notice>()
 ) {
-  const notices = new Map<string, Notice>();
   function parentIdle(parent: string) {
     for (const notice of notices.values())
       if (notice.parent === parent && !notice.busy && !notice.timer) void deliver(notice);
@@ -148,7 +160,8 @@ export const {
     } finally {
       if (sent) packets.delete(sent);
     }
-  }
+  },
+  notices
 );
 export function workerProgress(task: Task) {
   return {
