@@ -217,3 +217,35 @@ test('a private title change or chat deletion removes the restored card and stor
   assert.deepEqual(permitAsks(), []);
   assert.deepEqual(await stored(), []);
 });
+
+test('ACP questions survive a disconnect', async () => {
+  await saveQuestion('source', 'one', 'ACP', questions);
+  assert.equal((await stored()).length, 1);
+  await restoreQuestions();
+  assert.equal(permitAsks()[0]?.server, 'ACP');
+});
+for (const action of ['archive', 'say', 'live'])
+  test(action + ' clears stale questions and archive clears handoffs', async () => {
+    await saveQuestion('source', 'one', 'Claude', questions);
+    await restoreQuestions();
+    assert.ok(permitAsks().some((a) => a.recovered));
+    if (action === 'archive') {
+      const { showHandoff } = await import('#lib/server/ai/permits.ts');
+      showHandoff('review', 'one', { tasks: [], provider: 'Claude' });
+      const { archiveChats } = await import('#lib/server/chat-folders.ts');
+      assert.equal(await archiveChats(['one']), 1);
+      assert.ok(!permitAsks().some((c) => c.chat === 'one'));
+    } else if (action === 'say') {
+      const { useReactor } = await import('@uuli/models');
+      useReactor(async () => null);
+      const { say } = await import('#lib/server/chats.ts');
+      await say('one', 'Try another colour.');
+    } else {
+      const { call, reply, stop } = await live();
+      stop.abort();
+      await reply;
+      closePermitCall(call);
+    }
+    assert.equal((await stored()).length, 0);
+    assert.ok(!permitAsks().some((a) => a.recovered));
+  });
