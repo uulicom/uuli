@@ -21,8 +21,25 @@ export const waiting =
 type Draft = { owner: AbortSignal; writing: boolean; publish?: () => void };
 const drafts = new Map<string, Draft>();
 
-function present(id: string, draft: Draft) {
-  if (draft.writing || !draft.owner.aborted || !drafts.delete(id)) return;
+export async function cancelProposal(id: string) {
+  if (!drafts.delete(id)) return;
+  const { db } = await memory();
+  await db.query(
+    "update workflow_proposals set status='declined',proposal=null where id=$1 and status in ('draft','waiting')",
+    [id]
+  );
+}
+
+export async function commitProposal(id: string) {
+  const draft = drafts.get(id);
+  if (!draft) return;
+  if (draft.writing || draft.owner.aborted) return cancelProposal(id);
+  const { db } = await memory();
+  const result = await db.query(
+    "update workflow_proposals set status='waiting' where id=$1 and status='draft' returning id",
+    [id]
+  );
+  if (!drafts.delete(id) || !result.rows.length) return;
   draft.publish?.();
 }
 
@@ -33,14 +50,20 @@ export async function saveProposal(source: string, proposal: Proposal, owner?: A
   if (draft) drafts.set(id, draft);
   try {
     const { rows } = await db.query<{ created_at: Date }>(
-      "insert into workflow_proposals(id,source,status,proposal) values($1,$2,'waiting',$3) returning created_at",
-      [id, source, JSON.stringify(proposal)]
+      'insert into workflow_proposals(id,source,status,proposal) values($1,$2,$4,$3) returning created_at',
+      [id, source, JSON.stringify(proposal), draft ? 'draft' : 'waiting']
     );
     const created = rows[0].created_at.getTime();
     const publish = () => showHandoff(id, proposal.parent, proposal.batch, created);
     if (draft) {
       draft.publish = publish;
-      draft.owner.addEventListener('abort', () => present(id, draft), { once: true });
+      draft.owner.addEventListener(
+        'abort',
+        () => {
+          void cancelProposal(id).catch(() => {});
+        },
+        { once: true }
+      );
     } else publish();
     record('chat.handoff', { outcome: 'waiting' });
     return id;
@@ -48,7 +71,7 @@ export async function saveProposal(source: string, proposal: Proposal, owner?: A
     if (draft) {
       draft.writing = false;
       if (!draft.publish) drafts.delete(id);
-      else present(id, draft);
+      else if (draft.owner.aborted) await cancelProposal(id);
     }
   }
 }
@@ -64,7 +87,7 @@ export async function appendProposal(
   draft.writing = true;
   try {
     const updated = await db.query(
-      "update workflow_proposals set proposal=$2 where id=$1 and status='waiting' and proposal=$3::jsonb returning id",
+      "update workflow_proposals set proposal=$2 where id=$1 and status='draft' and proposal=$3::jsonb returning id",
       [saved.id, JSON.stringify(proposal), JSON.stringify(saved.proposal)]
     );
     if (!updated.rows.length) return false;
@@ -73,7 +96,6 @@ export async function appendProposal(
     return true;
   } finally {
     draft.writing = false;
-    present(saved.id, draft);
   }
 }
 

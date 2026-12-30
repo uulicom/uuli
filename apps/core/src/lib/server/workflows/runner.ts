@@ -1087,6 +1087,9 @@ export const requestChanges = (id: string, version: number, note: string, reply?
 
 export async function recover(db: Db, live: string[]) {
   await db.transaction(async (tx) => {
+    await tx.query(
+      "update workflow_proposals set status='declined',proposal=null where status='draft'"
+    );
     await tx.query("update workflow_proposals set status='interrupted' where status='launching'");
     await tx.query(
       `update workflow_tasks set status='interrupted' where status in ('running','queued','aligning')

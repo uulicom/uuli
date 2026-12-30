@@ -14,12 +14,14 @@ const { queueIdle } = await import('#lib/server/workflows/runner.ts');
 await mem.setSetting('access', access);
 const survey = { who: { provider: 'claude' }, task: 'Inspect the orchard.', worktree: 'none' };
 
+const { commitProposal } = await import('#lib/server/workflows/proposals.ts');
 test('a saved launch survives turn closure. Stale codes, added providers, changed scope and duplicate replies never start additional work', async (t) => {
   const { id } = await createChat({});
   const turn = await parentTurn(t, id);
   const result = await orchestration(turn, 'spawn_worker', survey);
   assert.ok(result.waiting, JSON.stringify(result));
   assert.equal(permitAsks().length, 0);
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const [initial] = permitAsks();
   assert.ok(initial.chats);
@@ -68,6 +70,7 @@ test('access withdrawal and a declined review leave no launched team', async (t)
   const turn = await parentTurn(t, id);
   const result = await orchestration(turn, 'spawn_worker', survey);
   assert.ok(result.waiting);
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const [ask] = permitAsks();
   await mem.setSetting('access', { ...access, liveReads: false });
@@ -136,4 +139,18 @@ test('provider worker requests resolve only against available profiles and valid
     const selected = resolveWorker({ provider: cli, model: 'example' }, [connected], agents, false);
     assert.equal(agents.find((a) => a.id === selected.agentId)?.target.cli, cli);
   }
+});
+
+test('stopping a draft declines it even across a permit stream reconnect', async (t) => {
+  const { id } = await createChat({});
+  const turn = await parentTurn(t, id);
+  assert.ok((await orchestration(turn, 'spawn_worker', survey)).waiting);
+  closeTurn(turn);
+  await delay(10);
+  await restoreHandoffs();
+  const { rows } = await db.query('select status from workflow_proposals where id=$1', [
+    turn.handoffProposal
+  ]);
+  assert.deepEqual(rows, [{ status: 'declined' }]);
+  assert.ok(!permitAsks().some((card) => card.chat === id));
 });

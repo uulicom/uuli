@@ -51,6 +51,7 @@ const info = (result: Awaited<ReturnType<typeof orchestration>>) => {
   return JSON.parse(result.lines[0].passage!.passage);
 };
 
+const { commitProposal } = await import('#lib/server/workflows/proposals.ts');
 test('a pending launch can be checked by its assigned IDs without a grant or worker', async (t) => {
   const { createChat } = await import('#lib/server/chats.ts');
   const turn = await parentTurn(t, (await createChat({})).id);
@@ -58,6 +59,7 @@ test('a pending launch can be checked by its assigned IDs without a grant or wor
   const state = info(await orchestration(turn, 'check_workers', { runId, workerIds: [workerId] }));
   assert.equal(state.workers[0].status, 'awaiting_approval');
   assert.equal(state.envelope, undefined);
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const [card] = permitAsks();
   assert.equal(await answerHandoff(card.id, card.code, false), 'declined');
@@ -74,6 +76,7 @@ test('a new profile and a covered teammate arrive as one stable review', async (
   assert.equal(info(await orchestration(turn, 'spawn_worker', leo)).status, 'awaiting_approval');
   assert.equal(permitAsks().length, 0);
   assert.equal((await a.tasks()).length, 1);
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const [card] = permitAsks();
   assert.deepEqual(
@@ -86,6 +89,7 @@ test('a new profile and a covered teammate arrive as one stable review', async (
   const later = await parentTurn(t, a.parent);
   later.list!.line = turn.list!.line;
   assert.equal((await orchestration(later, 'spawn_worker', leo)).refused, true);
+  if (later.handoffProposal) await commitProposal(later.handoffProposal);
   closeTurn(later);
   await restoreHandoffs();
   assert.deepEqual(permitAsks(), [card]);
@@ -127,6 +131,7 @@ test('a broken login cannot strand the parent, an existing role or a new special
     state.workers.map((w: { status: string }) => w.status),
     ['failed', 'awaiting_approval', 'awaiting_approval']
   );
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const [card] = permitAsks();
   const envelope = card.chats!.envelope!;
@@ -153,6 +158,7 @@ test('review drops a previous login lost while open, never a requested or unoffe
   const a = await team(t, ['failed'], undefined, { ...plan, approvedProviders: [old] });
   const turn = await parentTurn(t, a.parent);
   info(await orchestration(turn, 'spawn_worker', assignment));
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const [card] = permitAsks();
   const envelope = card.chats!.envelope!;
@@ -213,6 +219,7 @@ test('the parent can explicitly retain a role on a different provider without ed
   const replacement = { ...assignment, who: { agentId: 'editor', provider: agent.cli } };
   const result = info(await orchestration(turn, 'spawn_worker', replacement));
   assert.equal(result.status, 'awaiting_approval');
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const [card] = permitAsks();
   assert.equal(card.chats?.tasks[0].cli, agent.cli);
@@ -253,6 +260,7 @@ test('preapproving a specific login for a later provider covers its first unname
         who: { provider: other.cli }
       })
     );
+    if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
     closeTurn(turn);
     const [card] = permitAsks();
     const envelope = card.chats!.envelope!;
@@ -277,6 +285,7 @@ test('preapproving a specific login for a later provider covers its first unname
         afterWorkerIds: [workerId]
       })
     );
+    if (later.handoffProposal) await commitProposal(later.handoffProposal);
     closeTurn(later);
     if (ambiguous) {
       assert.equal(result.status, 'awaiting_approval');
@@ -308,6 +317,7 @@ test('an unnamed assignment uses the reviewed Claude login, including later step
   const turn = await parentTurn(t, id);
   const request = { ...assignment, who: { provider: 'claude' } };
   const { runId } = info(await orchestration(turn, 'spawn_worker', request));
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const [card] = permitAsks();
   const batch = card.chats!;
@@ -341,6 +351,7 @@ test('an unnamed assignment uses the reviewed Claude login, including later step
   const folderChat = await createChat({ folder });
   const withDefault = await parentTurn(t, folderChat.id);
   info(await orchestration(withDefault, 'spawn_worker', { ...request, who: {} }));
+  if (withDefault.handoffProposal) await commitProposal(withDefault.handoffProposal);
   closeTurn(withDefault);
   const saved = permitAsks().find((a) => a.chat === folderChat.id)!;
   assert.deepEqual(saved.chats!.teamLogins, teamLogins);
@@ -422,6 +433,7 @@ test('an unnamed assignment uses the reviewed Claude login, including later step
   const mixed = await parentTurn(t, (await createChat({})).id);
   info(await orchestration(mixed, 'spawn_worker', request));
   info(await orchestration(mixed, 'spawn_worker', { ...request, who: 'builtin-architect' }));
+  if (mixed.handoffProposal) await commitProposal(mixed.handoffProposal);
   closeTurn(mixed);
   const [review] = permitAsks();
   assert.equal(review.chats!.tasks[0].profileChoices?.length, 2);

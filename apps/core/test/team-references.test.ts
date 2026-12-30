@@ -36,6 +36,7 @@ after(() => {
 await mem.setSetting('access', access);
 const request = { who: { provider: 'claude' }, task: 'Inspect the garden plan.', worktree: 'none' };
 
+const { commitProposal } = await import('#lib/server/workflows/proposals.ts');
 test('the approved team and its later reviewer get checked pixels, text, posts and complete handoffs without copying parent files', async (t) => {
   const { id } = await createChat({});
   const old = await parentTurn(t, id);
@@ -55,6 +56,7 @@ test('the approved team and its later reviewer get checked pixels, text, posts a
   ]);
   const offered = await orchestration(turn, 'spawn_worker', request);
   assert.ok(offered.waiting, JSON.stringify(offered));
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const card = permitAsks().find((a) => a.chat === id)!;
   assert.deepEqual(
@@ -242,6 +244,7 @@ test('a new file during a live assignment waits for review and reaches its next 
     assert.ok(result.waiting, JSON.stringify(result));
     assert.equal((await a.current()).stages[0].teamFiles, undefined);
     assert.equal((await a.tasks())[0].workspace.messages, undefined);
+    if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
     closeTurn(turn);
     const card = permitAsks().find((ask) => ask.chat === a.parent)!;
     assert.equal(card.chats!.references?.length, 2);
@@ -375,6 +378,7 @@ test('parallel requests for an earlier spec get one review and a separate follow
     JSON.stringify(replies)
   );
   assert.equal(permitAsks().filter((ask) => ask.chat === a.parent).length, 0);
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const cards = permitAsks().filter((ask) => ask.chat === a.parent);
   assert.equal(cards.length, 1);

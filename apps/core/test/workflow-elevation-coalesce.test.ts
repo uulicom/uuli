@@ -62,11 +62,23 @@ test(
       replies.every((r) => r.waiting),
       JSON.stringify(replies)
     );
+    const follow = {
+      runId: a.id,
+      workerId: a.rows[0].id,
+      mode: 'ask',
+      message: 'Review the orchard notes.'
+    };
+    assert.ok((await orchestration(turn, 'message_worker', follow)).waiting);
+    assert.ok(
+      (await orchestration(turn, 'message_worker', { ...follow, message: 'A different task.' }))
+        .refused
+    );
     const saved = await db.query('select id from workflow_proposals where source=$1', [
       turn.list!.line
     ]);
     assert.equal(saved.rows.length, 1);
     assert.equal(permitAsks().length, 0);
+    await proposals.commitProposal(turn.handoffProposal!);
     closeTurn(turn);
     const [card] = permitAsks();
     assert.equal(permitAsks().length, 1);
@@ -82,6 +94,7 @@ test(
       (await a.tasks()).map((task) => task.target.mode),
       ['ask', 'ask']
     );
+    assert.deepEqual((await a.tasks())[0].workspace.messages, [follow.message]);
     assert.equal(permitAsks().length, 0);
   }
 );
