@@ -195,6 +195,28 @@ static NSEvent *filterPreviewReplay(NSEvent *event) {
 // Only the main view places a preview. Drop it if the UI goes away, and
 // fail closed if the renderer stops responding or the page fails to load.
 static NSMutableDictionary<NSString *, Artifact *> *views;
+// AppKit sends the click to a child WebKit view, outside the host DOM.
+// Notify only the host with its own placement ID. Don't move first responder
+// or let a page script signal user interaction.
+static id previewClicks;
+static NSEvent *previewClick(NSEvent *event) {
+    NSWindow *window = event.window;
+    if (!window) return event;
+    for (NSString *key in views) {
+        Artifact *view = views[key];
+        if (view.window != window || !view.ready || view.hidden || view.alphaValue <= 0) continue;
+        if (!NSPointInRect([view convertPoint:event.locationInWindow fromView:nil], view.bounds)) continue;
+        NSView *root = window.contentView;
+        NSView *hit = [root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]];
+        if (![hit isDescendantOf:view]) continue;
+        WKWebView *host = (WKWebView *)view.superview;
+        [host callAsyncJavaScript:@"window.dispatchEvent(new CustomEvent('uuli-preview-activate',{detail:previewId}))"
+            arguments:@{@"previewId":key} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+        break;
+    }
+    return event;
+}
+
 static void checkViews(void) {
     double now = NSProcessInfo.processInfo.systemUptime;
     for (NSString *key in views.allKeys) {
@@ -214,7 +236,11 @@ static void checkViews(void) {
         }
     }
     if (views.count) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{checkViews();});
-    else views = nil;
+    else {
+        if (previewClicks) [NSEvent removeMonitor:previewClicks];
+        previewClicks = nil;
+        views = nil;
+    }
 }
 
 int artifact_place_source(void *parent, const char *identifier, const char *source, const char *live, const double *box) {
@@ -227,6 +253,8 @@ int artifact_place_source(void *parent, const char *identifier, const char *sour
         if (!box) return 0;
         if (!views) {
             views = [NSMutableDictionary new];
+            previewClicks = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+                handler:^NSEvent *(NSEvent *event) { return previewClick(event); }];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{checkViews();});
         }
         if (views.count >= 6) return -1;

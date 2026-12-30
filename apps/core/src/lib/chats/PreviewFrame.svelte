@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { previewSizes } from './web-preview.ts';
+  import { previewSizes, staticPreviewFocus } from './web-preview.ts';
   let {
     surface = $bindable(),
     width,
@@ -44,6 +44,7 @@
   >
     {#if html}
       <iframe
+        {@attach staticPreviewFocus}
         title={'Preview of ' + name}
         sandbox=""
         referrerpolicy="no-referrer"

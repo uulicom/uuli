@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { onPreviewActivate } from './web-preview.ts';
   import { innerWidth } from 'svelte/reactivity/window';
   import type { PreviewTabs, InspectorPane } from './preview-tabs.svelte.ts';
   import type { RightTab, BottomTab } from './workbench.ts';
@@ -138,6 +139,7 @@
             data-inspector-active={previews.active === pane ? 'true' : 'false'}
             role="group"
             aria-label={secondary ? 'Second inspector pane' : 'First inspector pane'}
+            {@attach (node) => onPreviewActivate(node, () => (previews.focused = pane))}
             onpointerdowncapture={() => (previews.focused = pane)}
             onfocusin={() => (previews.focused = pane)}
             class="relative flex min-h-0 min-w-0 flex-col overflow-hidden"

@@ -9,6 +9,7 @@
   import { releaseWork } from '#lib/chats/work.svelte.ts';
   import { installs } from '#lib/chats/installs.svelte.ts';
   import { grid, Tile, dragChat } from '#lib/chats/multi.svelte.ts';
+  import { onPreviewActivate } from '#lib/chats/web-preview.ts';
   import { gridSize, nextView } from '#lib/chats/workbench.ts';
   import { reportError } from '#lib/report-error.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -306,6 +307,7 @@
     }
     node.addEventListener('click', followMember, true);
     node.addEventListener('pointerdown', activate, true);
+    const stopPreview = onPreviewActivate(node, activate);
     node.addEventListener('focusin', activate);
     node.addEventListener('dragstart', drag);
     node.addEventListener('dragover', over, true);
@@ -318,6 +320,7 @@
       destroy() {
         node.removeEventListener('click', followMember, true);
         node.removeEventListener('pointerdown', activate, true);
+        stopPreview();
         node.removeEventListener('focusin', activate);
         node.removeEventListener('dragstart', drag);
         node.removeEventListener('dragover', over, true);

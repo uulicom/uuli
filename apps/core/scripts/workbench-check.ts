@@ -451,7 +451,13 @@ try {
               metadata: { currentWindow: { label: string } };
               invoke: (
                 name: string,
-                args: { ticket?: string; html?: string; since: number; grant?: { task?: string } }
+                args: {
+                  id: string;
+                  ticket?: string;
+                  html?: string;
+                  since: number;
+                  grant?: { task?: string };
+                }
               ) => Promise<unknown>;
             };
           };
@@ -462,6 +468,7 @@ try {
               if (name === 'artifact') {
                 if (args.html || (args.ticket && args.ticket !== 'preview-ticket'))
                   throw Error('Unexpected preview');
+                if (args.ticket) document.body.dataset.previewId = args.id;
                 return [2, null];
               }
               if (name === 'pty_list') return { tabs: [], shells: ['bash'] };
@@ -723,12 +730,31 @@ try {
           await slots.nth(1).getByRole('button', { name: 'Retry preview' }).click();
           await twinApp.getByRole('img', { name: 'Live' }).waitFor();
           assert.equal(await slots.count(), 6);
+          // Mac WebKit delivers the mouse down to its child, outside the parent DOM.
+          const previewId = await page.locator('body').getAttribute('data-preview-id');
+          assert(previewId);
+          const previewClick = (id: string) =>
+            page.evaluate((detail) => {
+              window.dispatchEvent(new CustomEvent('uuli-preview-activate', { detail }));
+            }, id);
+          await second.click();
+          await previewClick('unknown');
+          assert.equal(await slots.nth(2).getAttribute('data-current'), '');
+          await previewClick(previewId);
+          await page.waitForFunction(() => document.body.dataset.focusChat === 'chat');
+          assert.equal(await tile.getAttribute('data-current'), '');
+          // Even two tiles of the same chat have independent focus.
+          await input.click();
+          await previewClick(previewId);
+          assert.equal(await tile.getAttribute('data-current'), '');
           await input.click();
           await approve('close', 0);
           await second.click();
           previewAction = { action: 'close', id: 'multi-close', expires: Date.now() + 30000 };
           await page.evaluate(() => window.dispatchEvent(new Event('focus')));
           await twinApp.waitFor({ state: 'hidden' });
+          await previewClick(previewId);
+          assert.equal(await slots.nth(2).getAttribute('data-current'), '');
           assert.equal(await twin.inputValue(), 'Shared draft');
           assert.equal(await slots.count(), 6);
           assert.equal(await input.inputValue(), 'Shared draft');
@@ -737,7 +763,28 @@ try {
           previewAction = undefined;
           liveApp = false;
           previewRequests = 0;
-          await slots.nth(1).getByRole('button', { name: 'View · Chat' }).click();
+          await tile.getByRole('button', { name: 'View · Chat' }).click();
+          await page
+            .getByRole('dialog', { name: /View/ })
+            .getByRole('button', { name: 'Preview', exact: true })
+            .click();
+          await tile.locator('[data-preview-panel] input[type=file]').setInputFiles({
+            name: 'plant.html',
+            mimeType: 'text/html',
+            buffer: Buffer.from('<button style="width:100%;height:95vh">Water</button>')
+          });
+          const frame = tile.locator('iframe[title="Preview of plant.html"]');
+          await frame.contentFrame().getByText('Water').waitFor();
+          await second.click();
+          // The device preview scales the entire iframe. Click in window coordinates.
+          const rect = await frame.boundingBox();
+          assert(rect);
+          await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+          assert(await frame.evaluate((el) => document.activeElement === el));
+          await page.waitForFunction(() => document.body.dataset.focusChat === 'chat');
+          assert.equal(await tile.getAttribute('data-current'), '');
+          await tile.getByRole('button', { name: 'Close plant.html' }).click();
+          await tile.getByRole('button', { name: 'View · Preview' }).click();
           await page
             .getByRole('dialog', { name: /View/ })
             .getByRole('button', { name: 'Changes' })

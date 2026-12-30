@@ -5,6 +5,24 @@ export const previewSizes = [
   ['Full', 0, 0]
 ] as const;
 
+// Native and sandboxed previews handle the original click themselves. Let
+// their containing pane and tile select themselves without taking keyboard focus.
+export function onPreviewActivate(node: HTMLElement, activate: () => void) {
+  node.addEventListener('previewactivate', activate);
+  return () => node.removeEventListener('previewactivate', activate);
+}
+
+export function staticPreviewFocus(frame: HTMLIFrameElement) {
+  function checkFocus() {
+    requestAnimationFrame(() => {
+      if (frame.isConnected && document.activeElement === frame)
+        frame.dispatchEvent(new Event('previewactivate', { bubbles: true }));
+    });
+  }
+  window.addEventListener('blur', checkFocus);
+  return () => window.removeEventListener('blur', checkFocus);
+}
+
 // Place the native child over the visible part of its card. Never give the
 // child Tauri's JavaScript bridge, the request URL or the chat's cookies.
 type Shell = {
@@ -149,6 +167,13 @@ export function placePreview(
         preparing = false;
       });
   };
+  function activate(event: Event) {
+    if (ended || !sent || (event as CustomEvent).detail !== id) return;
+    const node = target();
+    if (node?.isConnected && previewBounds(node))
+      node.dispatchEvent(new Event('previewactivate', { bubbles: true }));
+  }
+  window.addEventListener('uuli-preview-activate', activate);
   prepare.add(beforeScroll);
   let exchangeWork: Promise<void> | undefined;
   const exchange = async (packet: string) => {
@@ -274,6 +299,7 @@ export function placePreview(
   frame = requestAnimationFrame(step);
   return () => {
     ended = true;
+    window.removeEventListener('uuli-preview-activate', activate);
     prepare.delete(beforeScroll);
     cancelAnimationFrame(frame);
     release();

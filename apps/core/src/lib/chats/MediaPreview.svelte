@@ -12,7 +12,7 @@
   import PreviewMedia from './PreviewMedia.svelte';
   import PreviewSizes from './PreviewSizes.svelte';
   import { staticPage } from './static-page.ts';
-  import { placePreview } from './web-preview.ts';
+  import { placePreview, staticPreviewFocus } from './web-preview.ts';
 
   let {
     setId,
@@ -288,6 +288,7 @@
       {#snippet pane()}
         {#if mode === 'static'}
           <iframe
+            {@attach staticPreviewFocus}
             title={'Preview of ' + name}
             sandbox=""
             referrerpolicy="no-referrer"
