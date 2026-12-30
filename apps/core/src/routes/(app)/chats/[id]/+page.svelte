@@ -151,7 +151,7 @@
   let memberNavigation: { tile: Tile; id: string } | undefined;
   onDestroy(() => {
     replace([]);
-    grid.fill = undefined;
+    grid.openChat = undefined;
     grid.active = false;
     grid.inspector = false;
     grid.selected = undefined;
@@ -160,6 +160,7 @@
   });
   $effect.pre(() => {
     grid.active = multi;
+    grid.openChat = multi ? openChat : undefined;
     grid.selected = multi ? active : undefined;
     chats.open = active ?? null;
     if (active) {
@@ -175,13 +176,19 @@
     }
   });
   $effect.pre(() => {
-    if (!multi || destination < start || destination >= start + size || slots[destination]) {
+    if (!multi || destination < start || destination >= start + size || slots[destination])
       destination = -1;
-      grid.fill = undefined;
-    } else {
-      grid.fill = (id) => place(destination, id);
-    }
   });
+  // The drawer only fills an explicitly selected empty slot. Command K also
+  // targets occupied panes, even if the result is open elsewhere in the grid.
+  function openChat(id: string, target: 'empty' | 'selected') {
+    if (target === 'empty' && destination < 0) return false;
+    const tile = slots[selected];
+    if (tile?.current.id === id) return true;
+    if (tile?.id === id && !tile.concealed) visit(tile, id);
+    else place(selected, id);
+    return true;
+  }
   // A normal sidebar click or deep link targets the focused slot. An explicit
   // drop always creates a separate view, even for a chat that is already open.
   $effect.pre(() => {
