@@ -70,6 +70,7 @@
 
   let {
     ticket: incoming,
+    drawerVersion,
     docked = false,
     peers,
     pending,
@@ -80,6 +81,7 @@
     now
   }: {
     ticket: Ticket;
+    drawerVersion?: number;
     docked?: boolean;
     peers: Ticket[];
     pending: ReadonlySet<string>;
@@ -1280,7 +1282,7 @@
                   Your turn
                 </span>
               </div>
-              {#if guidance}
+              {#if guidance && drawerVersion !== ticket.version}
                 {#key ticket.version}
                   <RunGuidance {ticket} {details} inline />
                 {/key}
@@ -1322,7 +1324,7 @@
                       Request changes
                     </button>
                   {/if}
-                  <Advance {ticket} disabled={busy} />
+                  {#if drawerVersion !== ticket.version}<Advance {ticket} disabled={busy} />{/if}
                   <Button
                     variant={guidance ? 'secondary' : 'primary'}
                     class="ms-auto"

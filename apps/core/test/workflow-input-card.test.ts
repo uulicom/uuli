@@ -209,8 +209,18 @@ test('a blocked handoff survives turn end and restart, one option resumes once a
   ]);
   assert.equal(hudCounts([], permitAsks()).decisions, 1);
   const input = card.local!.workflowInput!;
+  const rework = { ...card, local: { ...card.local!, workflowInput: { ...input, rework: true } } };
   const paused = { id: input.runId, runstate: 'needs_user' };
   const parent = input.parent!;
+  assert.equal(hudWorkflowParents([parent], [rework], () => [paused]).size, 0);
+  const { ownsWorkflowInput } = await import('#lib/chats/hud.ts');
+  const ticket = { id: input.runId, version: input.version, child: card.chat! };
+  assert.equal(ownsWorkflowInput(ticket, [rework], card.chat), true);
+  assert.equal(ownsWorkflowInput(ticket, [rework], parent), false);
+  assert.equal(
+    ownsWorkflowInput({ ...ticket, version: input.version + 1 }, [rework], card.chat),
+    false
+  );
   assert.equal(hudWorkflowParents([parent], permitAsks(), () => [paused]).size, 0);
   assert.ok(
     hudWorkflowParents([parent], permitAsks(), () => [

@@ -16,6 +16,7 @@
   import WaitInfo from './WaitInfo.svelte';
   import Advance from './Advance.svelte';
   import HudRunMenu from './HudRunMenu.svelte';
+  import { ownsWorkflowInput } from './hud.ts';
   import RunGuidance from './RunGuidance.svelte';
   import ReviewChanges from './ReviewChanges.svelte';
   import RunMode from './RunMode.svelte';
@@ -348,6 +349,9 @@
     }
     return children;
   });
+  const inTimeline = (t: Ticket) =>
+    !!workerRun && ownsWorkflowInput(t, permits.asks, permits.shownIn);
+  const inPill = (t: Ticket) => !!hudParents && ownsWorkflowInput(t, permits.asks, t.child);
   const needsReview = (t: Ticket) =>
     tickets.some((peer) => peer.id === t.id && pending.has(peer.child));
   const column = (t: Ticket) => (ready(t) && !needsReview(t) ? 'Ready' : t.stage);
@@ -535,6 +539,8 @@
 
 {#snippet ticket(t: Ticket)}
   {@const reviewing = needsReview(t)}
+  {@const elsewhere =
+    inTimeline(t) || inPill(t) || (selected?.id === t.id && selected.version === t.version)}
   {@const requests =
     t.runstate === 'needs_user' && !t.private && !reviewing
       ? tickets.filter((p) => p.id === t.id && p.guidance && !p.private)
@@ -644,7 +650,7 @@
     {#if !workerRun && (view === 'Flow' || parent)}
       {@render progress(t)}
     {/if}
-    {#if guidance}
+    {#if guidance && !elsewhere}
       {#key t.id + ':' + t.version}<RunGuidance ticket={t} />{/key}
     {/if}
     {#if workerRun && !requests.length && t.summary && !t.private}<p
@@ -677,13 +683,13 @@
             size="sm"
             onclick={(e) => open(t, e)}
           >
-            {guidance && t.runstate === 'needs_user'
+            {(guidance || elsewhere) && t.runstate === 'needs_user'
               ? 'View details'
               : t.runstate === 'waiting_gate' && ready(t)
                 ? 'Review & finish'
                 : primary}
           </Button>
-          {#if !openChat}<Advance ticket={t} disabled={busy} />{/if}
+          {#if !openChat && !elsewhere}<Advance ticket={t} disabled={busy} />{/if}
         {/if}
         {#if !openChat}
           {#if t.child !== t.parent && !workerRun}
@@ -732,6 +738,7 @@
     {#key current.id}
       <TeamRun
         ticket={current}
+        drawerVersion={selected?.id === current.id ? selected.version : undefined}
         {docked}
         peers={tickets.filter((t) => t.id === current.id)}
         {pending}
@@ -811,6 +818,7 @@
 {#if selected}
   {@const s = selected.status === 'paused_quota' ? 'paused_quota' : selected.runstate}
   {@const rework = reviewChanges(selected, details)}
+  {@const covered = inTimeline(selected) || inPill(selected)}
   <div class="contents" use:hudLinks>
     <Drawer
       bind:this={drawer}
@@ -978,6 +986,8 @@
             {/if}
           {:else if s === 'interrupted' && details.integration}
             <IntegrationReview review={details.integration} bind:approved={approvedFiles} />
+          {:else if s === 'needs_user' && covered}
+            <p>Answer the question in the chat.</p>
           {:else if s === 'needs_user'}
             <RunGuidance ticket={selected} {details} inline />
           {:else if details.receipt?.summary}
@@ -1000,7 +1010,7 @@
               <p class="copyable">{answer.payload.quote}</p>
             </details>
           {/each}
-          {#if !rework && selected.built && (s === 'waiting_gate' || s === 'needs_user')}
+          {#if !covered && !rework && selected.built && (s === 'waiting_gate' || s === 'needs_user')}
             {@const builder = builderName(selected, details)}
             <details data-section="changes">
               <summary class="cursor-pointer">Request changes</summary>
@@ -1209,7 +1219,7 @@
                     ? 'Finish task'
                     : 'Approve and continue'}
                 </Button>
-              {:else if s === 'needs_user'}
+              {:else if s === 'needs_user' && !covered}
                 <Advance
                   ticket={selected}
                   disabled={busy || staleReview}
