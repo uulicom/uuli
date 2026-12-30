@@ -15,13 +15,13 @@ export const nativeEvents = {
     displays: z.int().min(0).max(128).optional()
   }),
   'voice.model': z.strictObject({
-    reason: z.enum(['prepared', 'failed', 'normal', 'warning', 'critical']),
+    reason: z.enum(['prepared', 'downloading', 'failed', 'normal', 'warning', 'critical']),
     ms
   }),
   'voice.transcription': z.strictObject({
     dictation: z.boolean(),
     ms,
-    reason: z.enum(['short', 'empty', 'ok', 'model-unavailable', 'failed'])
+    reason: z.enum(['short', 'empty', 'ok', 'downloading', 'model-unavailable', 'failed'])
   }),
   'voice.synthesis': z.strictObject({
     ms,

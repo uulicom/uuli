@@ -43,7 +43,7 @@
       if ('error' in result) error = result.error;
       else {
         status = result;
-        if (status.progress && (action || !timer)) expanded = true;
+        if ((status.progress && (action || !timer)) || status.issue) expanded = true;
       }
     } catch {
       if (current === revision)
@@ -57,7 +57,7 @@
   }
 
   onMount(() => {
-    void refresh();
+    void refresh('prepare');
     return () => {
       closed = true;
       clearTimeout(timer);
@@ -130,7 +130,7 @@
                 variant="secondary"
                 size="sm"
                 aria-label={'Use ' + model.name}
-                disabled={busy}
+                disabled={pending || (!!status.progress && status.progress.id !== 'parakeet-v2')}
                 onclick={() => refresh('select', model.id)}
               >
                 Use

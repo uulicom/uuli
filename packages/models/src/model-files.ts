@@ -183,7 +183,36 @@ async function downloadFile(
     throw new ModelDownloadError('The file failed its integrity check. Uuli discarded it.');
 }
 
-// Both the release builder and the approved Settings download use these exact bytes.
+// Probe the final byte with the same redirect and range rules as a resumed download.
+export async function checkModelHosts(model: ModelFiles, request: typeof fetch = fetch) {
+  for (const [name, size, hash] of model.files) {
+    const hosts: string[] = [];
+    for (const url of [modelUrl(model, name), mirrorUrl(hash)]) {
+      try {
+        const { body } = await response(
+          new URL(url),
+          AbortSignal.timeout(30000),
+          request,
+          size - 1,
+          size
+        );
+        const reader = body.getReader();
+        try {
+          if ((await reader.read()).value?.length) hosts.push(new URL(url).hostname);
+        } finally {
+          await reader.cancel();
+        }
+      } catch (error) {
+        // The installer only switches to the mirror on an unavailable source.
+        if (!hosts.length && !(error instanceof Unavailable)) throw error;
+      }
+    }
+    if (!hosts.length) throw Error('No download available for ' + name);
+    console.log('Available', name, hosts.join(', '));
+  }
+}
+
+// Development and the profile downloader use these exact bytes.
 export async function installModel(
   dir: string,
   model: ModelFiles,

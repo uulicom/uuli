@@ -8,6 +8,7 @@ import { DEEP_SWITCHES, type AccessChoice, type DeepChoice, type SourceKind } fr
 import { rulesFor } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
 import { AI_READS, nextDeep, type AiReads } from '#lib/switches.ts';
+import { modelStore, searchPack } from '../model-packs.ts';
 import { readHome } from '../homes.ts';
 import { changedInboxes, inboxStamps, INBOX_MS, type Stamps } from './inbox.ts';
 import { available } from '@uuli/platform';
@@ -201,6 +202,13 @@ export async function sweepNow(opts: { now?: Date } = {}): Promise<WatchState['l
       // A breather reads nothing new, but a new item still gets the rules' read. Never the AI's:
       // nothing leaves in a breather.
       if (s.on) await (await import('../reads/index.ts')).refreshReads(now, { ai: false });
+      return null;
+    }
+    // Leave source cursors untouched until the selected pack can serve the processors.
+    const store = modelStore();
+    const pack = searchPack();
+    if (store && !store.status(pack).ready) {
+      void store.ensure(pack).catch(() => {});
       return null;
     }
     const mem = await memory();

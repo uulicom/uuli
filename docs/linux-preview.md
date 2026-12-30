@@ -13,6 +13,8 @@ For [desktop drafts](desktop-drafts.md), use the downloaded filenames including 
 
 Check the SHA-256 digest against your trusted build. For example, in a folder with the checksum list and a single package, run `sha256sum --check --ignore-missing SHA256SUMS` and confirm that exact package appears with `OK`. Install with the distro's package manager so it can resolve dependencies. For an ARM64 Fedora VM use `sudo dnf install ./Uuli-0.0.16-1.aarch64.rpm`. For ARM64 Ubuntu use `sudo apt install ./Uuli_0.0.16_arm64.deb`. For x86-64 use the corresponding filename above. Do not turn off system signature policies. A machine requiring signed local packages will need a signed build.
 
+First setup and upgrades from fully bundled builds need a connection. Uuli downloads the selected search pack (85 MB for multilingual or 52 MB for English) from models.uuli.com into the profile's models folder. The system tar extracts verified archives. Voice and reactions download on demand. If you use default dictation, Parakeet V2 (661 MB) downloads in the background after search from Hugging Face with models.uuli.com as a fallback. Check progress or retry in dictation settings. The files stay in your profile for offline use across updates.
+
 Launch **Uuli** from Applications or run `uuli` as the logged-in desktop user. No separate Node, Rust, database or model service is needed for Private mode. A second launch brings the existing window forward. The first time you close the Linux window, choose **Keep running** to minimize or **Quit Uuli** to exit. Cancel leaves the choice open. You can change this later in **Settings → Overview**. On both GNOME and desktops with a tray, check that Alt+Tab brings the minimized app back and Ctrl+Q in Uuli quits. Verify day notes continue only when enabled.
 
 In an installed package, try **Settings → Overview → Open Uuli when I log in**. Confirm that cancelling leaves it off. Approve, sign in again and verify Uuli opens once. Turn the switch off to remove the startup entry. Daily Dev keeps its own close preference and cannot add an entry.
@@ -116,14 +118,14 @@ From the repository root, with access to the private model release through GitHu
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
-npm run fetch -w @uuli/models
+npm run fetch-shipping -w @uuli/models
 npm run fetch-voice -w @uuli/models
 npm run check-types
 npm run lint
 npm run bundle:linux -w @uuli/desktop
 ```
 
-The bundle script runs a staged server smoke test, verifies the model inventory and pinned hashes, normalizes staged file permissions and builds [RPM](https://v2.tauri.app/distribute/rpm/) and [Debian](https://v2.tauri.app/distribute/debian/) packages. For a single format append `-- rpm` or `-- deb`. With the default Cargo target directory, look in `apps/desktop/src-tauri/target/release/bundle/{rpm,deb}`. Use `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml` and the workspace tests before handing off a build. Exercise the packaged desktop as a normal user with an isolated home and session bus. An unpacked binary tests startup but does not test package installation.
+The bundle script runs a staged server smoke test, checks the runtime marker, speech program and approved voice, rejects bundled weights and GPU providers, normalizes staged file permissions and builds [RPM](https://v2.tauri.app/distribute/rpm/) and [Debian](https://v2.tauri.app/distribute/debian/) packages. For a single format append `-- rpm` or `-- deb`. With the default Cargo target directory, look in `apps/desktop/src-tauri/target/release/bundle/{rpm,deb}`. Use `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml` and the workspace tests before handing off a build. Exercise the packaged desktop as a normal user with an isolated home and session bus. An unpacked binary tests startup but does not test package installation.
 
 Windows has a separate NSIS build, `npm run bundle:windows -w @uuli/desktop`, on a Windows x64 builder. That target produces the Windows setup executable. The Linux target does not build or publish Windows artifacts.
 

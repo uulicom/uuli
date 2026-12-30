@@ -25,11 +25,17 @@ test('model controls, persistence, shared speech recognition and profile boundar
   const packs: string[] = [];
   t.mock.module('../src/lib/server/model-packs.ts', {
     exports: {
-      modelStore: () => undefined,
-      ensureModel: async (key: string) => {
-        packs.push(key);
-        if (offline) throw Error('offline');
-      }
+      ensureModel: async () => {},
+      modelStore: () =>
+        onDemand
+          ? {
+              status: () => ({ ready: !offline, bytes: 10, total: 100 }),
+              ensure: async (key: string) => {
+                packs.push(key);
+                if (offline) throw Error('offline');
+              }
+            }
+          : undefined
     }
   });
   const calls: string[] = [];
@@ -128,21 +134,24 @@ test('model controls, persistence, shared speech recognition and profile boundar
   onDemand = true;
   assert.equal((await modelStatus()).models.find((m) => m.id === 'base-en')?.onDemand, true);
   offline = true;
-  await listen('ask', 503);
+  await listen('ask', 202);
   assert.deepEqual(calls, []);
   assert.deepEqual(packs.splice(0), ['dictation']);
+  assert.ok(await changeModel('select', 'parakeet-v2'), 'pack installs ignore stale bundle files');
+  onDemand = false;
   assert.equal(await changeModel('select', 'parakeet-v2'), undefined);
   heard = 'Hello';
   assert.equal(await listen('ask'), heard);
   assert.deepEqual(calls.splice(0), [bundle]);
   assert.deepEqual(packs, []);
   offline = false;
+  onDemand = true;
   assert.equal(await changeModel('select', 'base-en'), undefined);
   heard = 'Open Hulu.';
   assert.equal(await listen('ask'), heard);
   assert.equal(await listen('dictation'), heard);
   const base = join(assets, models.WHISPER_MODEL);
   assert.deepEqual(calls, [base, base, base + ':hint']);
-  assert.deepEqual(packs, ['dictation', 'dictation']);
+  assert.deepEqual(packs, []);
   assert.equal((await modelStatus()).models.find((m) => m.id === tiny)?.installed, false);
 });

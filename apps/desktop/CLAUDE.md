@@ -24,7 +24,7 @@ has no global panel shortcut, and Linux never captures selections or pastes.
 
 ## Windows preview
 
-See `docs/desktop-drafts.md` for Azure signing on main and Linux draft packages. See `docs/windows-preview.md` for setup, release checks and known gaps. `scripts/bundle-windows.ts` uses the Node architecture for the Rust target, checks the stage, then builds a current-user NSIS installer. `scripts/windows-models.ts` limits shipped files to the offline models and approved voice. Pocket TTS uses x64 on both targets. The Windows resource compiler comes from the installed SDK, including when shipping x64 from an Arm host.
+See `docs/desktop-drafts.md` for Azure signing on main and Linux draft packages. See `docs/windows-preview.md` for setup, release checks and known gaps. `scripts/bundle-windows.ts` uses the Node architecture for the Rust target, checks the stage, then builds a current-user NSIS installer. `scripts/windows-models.ts` limits shipped files to the runtime marker, x64 speech engine, notices and approved voice. Pocket TTS uses x64 on both targets. The Windows resource compiler comes from the installed SDK, including when shipping x64 from an Arm host.
 
 `scripts/windows-sample.mjs` starts a fictional home on port 4688. It has no tray or panel shortcut. Closing the sample exits that process and lets the launcher remove its own temporary folder. The regular app still uses 4600.
 
@@ -307,7 +307,7 @@ window on `http://127.0.0.1:*` (dev on 4600 and the app on its port).
   starts the stage on 4690 as the app does (the key on stdin, `--disable-sigusr1`), checks health with the key and a 401 without it, checks that memory opens on Postgres when it was staged
   (PGlite when not), checks that it quits on SIGTERM (Windows: on its stdin closing), and that its
   Postgres stopped with it. `--no-build` reuses
-  `apps/core/build`. The release adds `--runtime-packs` to retain the signed speech program, voice and fixed setup clips while omitting model weights.
+  `apps/core/build`. Mac and Linux use `--runtime-packs` to keep the target speech program and approved voice. Only Mac generates setup clips, which Windows also uses. Linux keeps the CPU runtime. All three download default dictation into the profile after search. See `docs/decisions/2026-12-30_default-dictation-and-linux-use-runtime-downloads.md`.
 - `scripts/sign.ts`. `npm run bundle` after the stage: builds Uuli.app, signed for release when
   `APPLE_SIGNING_IDENTITY` is set, and checks the signatures (Signing a release, below). Finds
   Mach-O files by their first bytes. `--verify` checks the built app only; `--sign <dir>` signs

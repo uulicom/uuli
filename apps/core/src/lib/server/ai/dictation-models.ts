@@ -15,9 +15,10 @@ import {
   type SpeechModel
 } from '@uuli/models';
 import { isSandboxed, os } from '@uuli/platform';
-import { ensureModel } from '../model-packs.ts';
+import { modelStore } from '../model-packs.ts';
 import { openGate } from '../gate/index.ts';
-import { readHome } from '../homes.ts';
+import { readHome, windowsSample } from '../homes.ts';
+import { record } from '../diagnostics.ts';
 import { recorded } from './ledger.ts';
 
 const key = 'dictationModel';
@@ -87,14 +88,20 @@ const choices: Choice[] = [
   }))
 ];
 const root = () => join(uuliHome(), 'dictation-models');
-const bundled = (id: string) => id === preferred || id === base;
+const bundled = (id: string) =>
+  id === base ||
+  (id === preferred && !usesPacks() && existsSync(join(bundledAssets(), 'dictation', id)));
 const directory = (id: string) =>
   id === base
     ? join(assetsDir(), WHISPER_MODEL)
-    : id === preferred
+    : bundled(id)
       ? join(bundledAssets(), 'dictation', id)
       : join(root(), id);
-const allowed = () => os === 'darwin' && !isSandboxed() && readHome() === homedir();
+const allowed = () =>
+  ['darwin', 'win32', 'linux'].includes(os) &&
+  !isSandboxed() &&
+  readHome() === homedir() &&
+  !windowsSample();
 const size = (id: string) =>
   dictationFiles[id]?.files.reduce((sum, [, bytes]) => sum + bytes, 0) ?? 0;
 
@@ -133,9 +140,10 @@ export async function modelStatus() {
   const selected = pref.id;
   const engine = choices.find((c) => c.id === selected)?.engine;
   const codes = engine ? languages[engine] : [];
-  const warning = models.some((m) => m.id === selected && m.installed)
-    ? ''
-    : 'Your selected speech model is unavailable. Download it again or choose another model.';
+  const warning =
+    progress?.id === selected || models.some((m) => m.id === selected && m.installed)
+      ? ''
+      : 'Your selected speech model is unavailable. Download it again or choose another model.';
   return {
     models,
     selected,
@@ -151,10 +159,14 @@ export type ModelStatus = Awaited<ReturnType<typeof modelStatus>>;
 async function download(current: NonNullable<typeof job>) {
   const { id, controller } = current;
   const model = dictationFiles[id];
+  // Only the active job can clean up temporary files from an interrupted launch.
+  for (const name of await readdir(root()).catch(() => []))
+    if (/^\.partial-[a-zA-Z0-9]{6}$/.test(name))
+      await rm(join(root(), name), { recursive: true, force: true });
+  controller.signal.throwIfAborted();
   const disk = await statfs(uuliHome());
   if (disk.bavail * disk.bsize < size(id)) {
-    issue = 'Free up space on this computer and try again.';
-    return;
+    throw new ModelDownloadError('Free up space on this computer and try again.');
   }
   await installModel(
     directory(id),
@@ -207,7 +219,9 @@ export async function changeModel(action: unknown, id: unknown, language?: unkno
     job.controller.abort();
     return;
   }
-  if (changing || job) return 'Wait for the current change to finish.';
+  if (action === 'download' && id === preferred && job?.id === id) return;
+  if (changing || (job && !(action === 'select' && job.id === preferred)))
+    return 'Wait for the current change to finish.';
   changing = true;
   try {
     issue = '';
@@ -221,6 +235,7 @@ export async function changeModel(action: unknown, id: unknown, language?: unkno
       await (
         await memory()
       ).setSetting(key, { id, language: code, byModel: { ...before.byModel, [id]: code } });
+      if (job?.id === preferred && id !== preferred) job.controller.abort();
       return;
     }
     if (bundled(id)) return 'This model comes with Uuli.';
@@ -234,22 +249,74 @@ export async function changeModel(action: unknown, id: unknown, language?: unkno
     }
     if (action !== 'download' || !allowed()) return 'Downloads are unavailable in this profile.';
     if (existsSync(directory(id))) return 'Remove the existing copy first.';
-    // An interrupted download never replaces a working model.
-    for (const name of await readdir(root()).catch(() => []))
-      if (/^\.partial-[a-zA-Z0-9]{6}$/.test(name))
-        await rm(join(root(), name), { recursive: true, force: true });
-    const current = (job = { id, bytes: 0, controller: new AbortController() });
-    void download(current)
-      .catch((error) => {
-        if (!current.controller.signal.aborted)
-          issue = choice.name + ' could not be installed. ' + downloadIssue(error);
-      })
-      .finally(() => {
-        job = undefined;
-      });
+    startDownload(choice);
   } finally {
     changing = false;
   }
+}
+
+function startDownload(choice: Choice) {
+  issue = '';
+  const current = (job = { id: choice.id, bytes: 0, controller: new AbortController() });
+  const start = performance.now();
+  record('model.download', { phase: 'started', ms: 0 });
+  void download(current)
+    .then(() =>
+      record('model.download', { phase: 'received', ms: Math.round(performance.now() - start) })
+    )
+    .catch((error) => {
+      if (!current.controller.signal.aborted) {
+        issue = choice.name + ' could not be installed. ' + downloadIssue(error);
+        record(
+          'model.download',
+          { phase: 'failed', ms: Math.round(performance.now() - start) },
+          'error'
+        );
+      }
+    })
+    .finally(() => {
+      job = undefined;
+    });
+}
+
+// Share the Settings job. Never hold up setup or a recording on the transfer.
+let preparing: Promise<void> | undefined;
+export function prepareDefaultDictation() {
+  return (preparing ??= prepareSelected().finally(() => {
+    preparing = undefined;
+  }));
+}
+
+async function prepareSelected() {
+  if (!usesPacks() || !allowed() || job || changing) return;
+  if ((await preference()).id !== preferred || (await installed(preferred))) return;
+  if ((await lstat(root()).catch(() => null))?.isSymbolicLink() || existsSync(directory(preferred)))
+    return;
+  // A selection can change while the disk is checked.
+  if ((await preference()).id === preferred && !job && !changing)
+    startDownload(choices.find((c) => c.id === preferred)!);
+}
+
+export class SpeechDownloading extends Error {
+  progress: { bytes: number; total: number };
+  constructor(bytes: number, total: number) {
+    super('Finishing voice setup (' + Math.floor((100 * bytes) / total) + '%). Try again shortly.');
+    this.progress = { bytes, total };
+  }
+  status() {
+    return { ready: false, downloading: true, ...this.progress, message: this.message };
+  }
+}
+
+// Poll without restarting a cancelled or failed transfer.
+export async function speechProgress() {
+  const { id } = await preference();
+  if (job?.id === id) return new SpeechDownloading(job.bytes, size(id)).status();
+  if (id === base) {
+    const state = modelStore()?.status('dictation');
+    if (state?.busy) return new SpeechDownloading(state.bytes, state.total).status();
+  }
+  return null;
 }
 
 export class SpeechModelUnavailable extends Error {}
@@ -269,13 +336,23 @@ function installed(id: string) {
 export async function selectedSpeechModel(): Promise<SpeechModel> {
   const { id, language } = await preference();
   const choice = choices.find((c) => c.id === id);
-  if (!choice || !(await installed(id))) throw new SpeechModelUnavailable();
+  if (!choice) throw new SpeechModelUnavailable();
+  if (job?.id === id) throw new SpeechDownloading(job.bytes, size(id));
+  if (!(await installed(id))) {
+    if (id !== preferred) throw new SpeechModelUnavailable();
+    await prepareDefaultDictation();
+    if (job?.id === id) throw new SpeechDownloading(job.bytes, size(id));
+    if (!(await installed(id))) throw new SpeechModelUnavailable();
+  }
   if (id === base) {
-    try {
-      await ensureModel('dictation');
-    } catch {
-      throw new SpeechModelUnavailable();
+    const store = modelStore();
+    if (store) {
+      const state = store.status('dictation');
+      if (!state.ready) {
+        void store.ensure('dictation').catch(() => {});
+        throw new SpeechDownloading(state.bytes, state.total);
+      }
     }
   }
-  return { path: directory(id), engine: choice.engine, language };
+  return { path: directory(id), engine: choice.engine, language: language ?? 'en' };
 }

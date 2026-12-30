@@ -20,8 +20,6 @@
 import { createHash } from 'node:crypto';
 import { windowsModels } from './windows-models.ts';
 import { SETUP_SCRIPT } from '../../core/src/lib/flow/setup-script.ts';
-import { dictationFiles } from '../../../packages/models/src/dictation-files.ts';
-import { intact } from '../../../packages/models/src/model-files.ts';
 import { execFileSync } from 'node:child_process';
 import {
   closeSync,
@@ -115,15 +113,6 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
   if (!existsSync(server)) return [`no server folder at ${server}`];
   const root = realpathSync(server);
   const allowed = await checkSetupClips(root, problems);
-  for (const dir of [
-    'Xenova/bge-small-en-v1.5',
-    'Xenova/multilingual-e5-small',
-    'onnx-community',
-    'uuli',
-    'pocket-tts/model'
-  ])
-    if (existsSync(join(root, MODELS, dir))) problems.push('Bundled runtime model: ' + dir);
-
   problems.push(...(await checkPayload(root, m, SHIP_TARGET, allowed)));
   const stamp = join(root, MODELS, 'RELEASE.json');
   return [...problems, ...checkRelease(root, m, stamp)];
@@ -163,6 +152,11 @@ export async function checkPayload(
 ) {
   const { files, links } = walk(root);
   const problems: string[] = [];
+  if (existsSync(join(root, MODELS, 'runtime-packs'))) {
+    for (const dir of ['Xenova', 'onnx-community', 'uuli', 'pocket-tts/model', 'dictation'])
+      if (existsSync(join(root, MODELS, dir))) problems.push('Bundled runtime model: ' + dir);
+  }
+  let binding = false;
   const pins = windows ? windowsModels() : null;
   for (const link of links) {
     const rel = relative(root, link).split(sep).join('/');
@@ -186,6 +180,12 @@ export async function checkPayload(
     const parts = rel.split('/');
     const name = basename(file);
     const ext = extname(name).toLowerCase();
+    if (/^libonnxruntime_providers_.*\.so$/.test(name))
+      problems.push('Unexpected ONNX provider: ' + rel);
+    if (name === 'onnxruntime_binding.node') {
+      if (binding) problems.push('Duplicate ONNX binding: ' + rel);
+      binding = true;
+    }
 
     if (pins && rel.startsWith(MODELS + '/')) {
       const name = rel.slice(MODELS.length + 1);
@@ -241,12 +241,6 @@ export async function checkPayload(
     problems.push(`an evaluation model: ${evaluationModel}`);
 
   if (pins) for (const file of pins.keys()) problems.push('Missing Windows model file: ' + file);
-  if (
-    !windows &&
-    m.dictation &&
-    !(await intact(join(root, MODELS, 'dictation', m.dictation), dictationFiles[m.dictation]))
-  )
-    problems.push('Missing or changed default dictation model.');
   for (const path of ['node_modules/@uuli/models/dev-assets', MODELS + '/uuli/decima']) {
     if (existsSync(join(root, path))) problems.push('Unexpected local model data: ' + path);
   }

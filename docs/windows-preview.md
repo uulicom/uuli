@@ -1,6 +1,6 @@
 # Uuli for Windows
 
-Local builds are unsigned. The [desktop draft](desktop-drafts.md) supplies signed previews for install testing. For Windows 11 on Arm, including Parallels on Apple silicon, use **Arm64**. For Intel or AMD Windows use **x64**. Use one at a time. The preview installs for the current user and ships with its own Node runtime, setup narration and Parakeet V2 dictation.
+Local builds are unsigned. The [desktop draft](desktop-drafts.md) supplies signed previews for install testing. For Windows 11 on Arm, including Parallels on Apple silicon, use **Arm64**. For Intel or AMD Windows use **x64**. Use one at a time. The preview installs for the current user and ships with its own Node runtime and setup narration. After search, Uuli downloads Parakeet V2 (661 MB) in the background if selected, including after an upgrade. Uuli tries Hugging Face first and models.uuli.com if needed. Check progress or retry in dictation settings. Verified files stay in the profile.
 
 ## Try it
 

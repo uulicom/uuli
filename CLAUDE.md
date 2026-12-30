@@ -21,7 +21,7 @@ This file carries the hard rules, the layout, the commands and the context files
    - For runtime packs, only a versioned file request to models.uuli.com, recorded first (`docs/decisions/2026-12-13_the-app-pins-local-model-downloads.md`).
    - With full text off, the narrower limits in `2026-12-12_full-text-off.md` apply to every AI request and connected tool.
    - On Share on X, the reviewed roast from Uuli's fixed lines and its caption, to the X composer through the browser (`2026-12-10_share-a-roast-after-the-reveal.md`).
-   - On choosing Download for a dictation model in Settings, requests for that model's pinned files to Hugging Face and its download hosts, with models.uuli.com as a fallback. Record each destination first as `fetch`. No audio, words or memory (`2026-12-14_dictation-models-stay-with-the-profile.md`).
+   - After local search is ready during setup or on upgrade, automatically fetch missing Parakeet V2 files in the background only if it is the selected default. A speech request or opening Settings can retry. For this and Download in Settings, send only requests for the pinned files to Hugging Face and its download hosts, with models.uuli.com as a fallback. Record each destination first as `fetch`. No audio, words or memory (`2026-12-30_default-dictation-and-linux-use-runtime-downloads.md`).
    - On approving an AI install in Connect, a request for that provider’s Mac installer and its software, without Uuli memory (`2026-12-12_install-an-ai-from-connect.md`).
    - On choosing a signed-out profile, the provider's own browser sign-in, without Uuli memory (`2026-12-12_sign-in-from-the-ai-picker.md`).
    - The reveal's summary and the passages it draws, to the AI the user picked (layer 4).
@@ -94,7 +94,7 @@ packages/
   memory/     Postgres + pgvector (Uuli's own, or PGlite): an event log, the truth layer's claims and calendar ahead, nodes, edges, meaning search, graph walks, settings, reveals.
   postgres/   Uuli's own Postgres: built from source, run beside the app under a watchdog, a client that answers as PGlite.
   topics/     Topics: pages, searches, documents, commits and prompts clustered by meaning, on the Mac.
-  models/     Local models: bge-small-en and multilingual-e5-small embeddings (multilingual by default), Whisper base.en, the reaction and moment models, the shared multilingual heads, and Uuli's own voice (Pocket TTS), bundled, never downloaded at run time.
+  models/     Local models: bge-small-en and multilingual-e5-small embeddings (multilingual by default), Whisper base.en, the reaction and moment models, the shared multilingual heads, and Uuli's own voice (Pocket TTS), verified runtime downloads in desktop releases.
   platform/   What differs by operating system: folders, PATH, tools, SQLite, and what works where.
 tools/        persona-env/: invented people as synthetic home folders, with golden questions the eval scores.
               reactions/: how the reaction model is made (invented examples, the fine-tune, the safety check).

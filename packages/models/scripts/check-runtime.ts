@@ -5,7 +5,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { readFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { sha256 } from './shipping.ts';
+import { readManifest, sha256 } from './shipping.ts';
+import { dictationFiles } from '../src/dictation-files.ts';
+import { checkModelHosts } from '../src/model-files.ts';
 
 const origin = 'https://models.uuli.com/';
 const remote = 'manifest-v2.json';
@@ -106,6 +108,10 @@ if (import.meta.main) {
       stdio: 'inherit'
     });
     await checkSources(path, pinned, join(import.meta.dirname, '../dev-assets/decima'));
-  } else if (mode === 'public') await checkPublic();
-  else throw Error('Expected sources <assets> or public');
+  } else if (mode === 'public') {
+    const { dictation } = readManifest();
+    if (!dictation) throw Error('Missing default dictation pin');
+    await checkModelHosts(dictationFiles[dictation]);
+    await checkPublic();
+  } else throw Error('Expected sources <assets> or public');
 }

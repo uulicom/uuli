@@ -19,7 +19,7 @@ Uuli is a personal AI workspace for **macOS, Windows and Linux**. It builds a se
 
 For Windows in Parallels on Apple silicon, choose Arm64. On Linux, install the package with your distribution’s package manager. The Linux app requires glibc and WebKitGTK 4.1.
 
-On macOS and Windows, allow about 85 MB for the first local search download. Linux packages include the search models. Voice and dictation may need additional downloads.
+On all desktops, allow about 85 MB for the first multilingual search download. Default dictation downloads another 661 MB in the background after search. Uuli reuses verified models across updates.
 
 ## Choose what your AI can see
 

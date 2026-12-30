@@ -68,6 +68,7 @@ jobs:
           apps/core/test/provider-login.test.ts
           apps/core/test/provider-cleanup.test.ts
           apps/core/test/voice-listen.test.ts
+          apps/core/test/dictation-upgrade.test.ts
           apps/core/test/words.test.ts
           apps/core/test/server-words.test.ts
           apps/core/test/organize.test.ts

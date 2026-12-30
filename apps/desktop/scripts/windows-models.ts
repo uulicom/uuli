@@ -3,7 +3,6 @@
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { dictationFiles } from '../../../packages/models/src/dictation-files.ts';
 import { readManifest } from '../../../packages/models/scripts/shipping.ts';
 
 const marker = 'runtime-packs';
@@ -25,11 +24,7 @@ export function windowsModels(): Map<string, string> {
     ['pocket-tts/NOTICE.txt', '066a1f0a6cc842c3f92bce6751ce27ba202bb2cd4c84fbfa1945f599b08cf57d'],
     ['pocket-tts/VERSIONS.json', '95f456249f8e796d7f2a0cc3287e7b931b8ab379c651043b985b60735708dcf1']
   ]);
-  const { dictation, speechFiles } = readManifest();
-  if (dictation) {
-    for (const [file, , hash] of dictationFiles[dictation].files)
-      pins.set('dictation/' + dictation + '/' + file, hash);
-  }
+  const { speechFiles } = readManifest();
   const voice = 'pocket-tts/voices/uuli.safetensors';
   if (!speechFiles[voice]) throw Error('Missing approved Uuli voice pin');
   pins.set(voice, speechFiles[voice]);

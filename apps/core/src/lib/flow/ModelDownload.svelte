@@ -65,8 +65,9 @@
         value={download.bytes}
         max={download.total}
       ></progress>
+      If you use default dictation, Uuli downloads Parakeet V2 (661 MB) in the background after search.
       {#if platform.macDesktop}
-        Voice controls download next in the background (320 MB).
+        Voice controls also download in the background (320 MB).
       {/if}
       Your files stay on this computer.
     {/if}

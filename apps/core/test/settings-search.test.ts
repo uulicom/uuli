@@ -37,7 +37,7 @@ test('Linux search matches in-chat dictation, signed updates and the available s
   assert.match(settingGroup(first('window titles'), 'linux'), /Note my day/);
   for (const term of ['music', 'calendar', 'read my mail', 'read chat messages'])
     assert.match(first(term).about, /Not available on Linux/, term);
-  assert.equal(findSettings('dictation models', false, 'linux').length, 0);
+  assert.equal(first('dictation models').id, 'dictation-models');
   assert.equal(findSettings('rpm', false, 'darwin').length, 0);
   for (const row of settingsFor('linux')) {
     if (availableSetting(row.id, false, 'linux'))
@@ -156,19 +156,14 @@ test('each public label leads back to its own control on the supported platform'
 
 test('Windows search and overview point to controls that work here', () => {
   for (const row of settingsFor('win32').filter((r) => availableSetting(r.id, false, 'win32'))) {
-    assert.doesNotMatch(row.title + row.about, /\bMac\b|Apple Mail|[Dd]ictation/);
+    assert.doesNotMatch(row.title + row.about, /\bMac\b|Apple Mail/);
+    if (row.id !== 'dictation-models') assert.doesNotMatch(row.title + row.about, /[Dd]ictation/);
     assert.equal(findSettings(row.title, false, 'win32')[0]?.id, row.id, row.title);
   }
-  for (const query of [
-    'Full Disk Access',
-    'dictation',
-    'Calendar',
-    'WhatsApp',
-    'vault',
-    'show pill'
-  ]) {
+  for (const query of ['Full Disk Access', 'Calendar', 'WhatsApp', 'vault', 'show pill']) {
     assert.deepEqual(findSettings(query, false, 'win32'), [], query);
   }
+  assert.equal(findSettings('dictation', false, 'win32')[0].id, 'dictation-models');
   assert.equal(findSettings('Teams', false, 'win32')[0]?.id, 'messages');
   assert.equal(findSettings('ctrl alt u', false, 'win32')[0]?.id, 'pill');
 });

@@ -27,7 +27,7 @@ import { recoverPreviewProcesses, shutdownPreviews } from '#lib/server/live/prev
 import { connectionLifetime } from '#lib/server/connections/lifetime.ts';
 import { recoverPreviewFiles } from '#lib/server/live/preview-files.ts';
 import { prune } from '#lib/server/live/journal.ts';
-import { modelStore, prepareLocalModels, searchPack } from '#lib/server/model-packs.ts';
+import { restoreLocalModels } from '#lib/server/model-packs.ts';
 import { disconnectPhones, phoneSettings, relayTarget } from '#lib/server/remote/lifetime.ts';
 import { useSavedEmbedder } from '#lib/server/embedder.ts';
 import { releaseHeld } from '#lib/server/ready/index.ts';
@@ -182,9 +182,7 @@ startupStep('search');
 try {
   const chosen = await useSavedEmbedder();
   // An update can start on Home. Restore the chosen model before background work.
-  const store = modelStore();
-  if (store && (await (await memory()).getSetting('access')))
-    void prepareLocalModels(store, searchPack(chosen)).catch(() => {});
+  void restoreLocalModels(chosen).catch(() => {});
 } catch (e) {
   record('startup.failed', {}, 'error', framesOf(e));
   console.error('uuli: startup failed');

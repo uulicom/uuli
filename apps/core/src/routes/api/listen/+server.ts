@@ -2,7 +2,11 @@ import { record } from '#lib/server/diagnostics.ts';
 import type { Fields } from '#lib/server/diagnostic-events.ts';
 import { json } from '@sveltejs/kit';
 import { transcribe } from '@uuli/models';
-import { selectedSpeechModel, SpeechModelUnavailable } from '#lib/server/ai/dictation-models.ts';
+import {
+  selectedSpeechModel,
+  SpeechModelUnavailable,
+  SpeechDownloading
+} from '#lib/server/ai/dictation-models.ts';
 import { applyVocabulary, refineUuli, vocabulary } from '#lib/server/vocabulary.ts';
 
 /** Hold to talk: the page posts 16 kHz mono float samples; Uuli hears them on this Mac. */
@@ -32,6 +36,10 @@ export async function POST({ request, url }) {
       reason = text.trim() ? 'ok' : 'empty';
       return json({ text });
     } catch (error) {
+      if (error instanceof SpeechDownloading) {
+        reason = 'downloading';
+        return json(error.status(), { status: 202 });
+      }
       if (error instanceof SpeechModelUnavailable) reason = 'model-unavailable';
       return json({ error: 'Could not use the selected speech model.' }, { status: 503 });
     }

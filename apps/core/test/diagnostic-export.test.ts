@@ -19,6 +19,25 @@ const post = (payload: unknown) =>
   } as Parameters<typeof POST>[0]);
 const secret = 'pretend-token-do-not-save@example.invalid';
 
+test('voice setup reports progress states without recordings or download details', async (t) => {
+  const db = openHistory(join(root, 'speech-setup'));
+  t.after(() => db.close());
+  withHistory(db, () => {
+    record('voice.model', { reason: 'downloading', ms: 3 });
+    record('voice.transcription', { dictation: true, reason: 'downloading', ms: 4 });
+    // @ts-expect-error Reject download URLs.
+    record('voice.model', { reason: 'downloading', ms: 3, url: secret });
+    // @ts-expect-error Reject audio and transcripts.
+    record('voice.transcription', { dictation: true, reason: 'downloading', ms: 4, text: secret });
+  });
+  const rows = db.read(0);
+  assert.equal(rows.length, 2);
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /downloading/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+});
+
 test('GitHub star results carry no account or command output', async (t) => {
   const db = openHistory(join(root, 'star'));
   t.after(() => db.close());

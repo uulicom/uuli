@@ -1681,7 +1681,24 @@
     return editor;
   }
 
+  let speechSetup = $state('');
+  async function warmSpeech(source: Hold | Listener, trace?: string) {
+    type Progress = { downloading?: boolean; bytes: number; total: number };
+    let state = await post<Progress>({ action: 'prepare-speech' }, trace);
+    while (source === held || source === listener) {
+      if (!state?.downloading) {
+        speechSetup = '';
+        return;
+      }
+      speechSetup = 'Voice setup ' + Math.floor((100 * state.bytes) / state.total) + '%';
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (source !== held && source !== listener) return;
+      state = await post<Progress>({ action: 'speech-progress' }, trace);
+    }
+  }
+
   async function beginHold(h: Hold) {
+    speechSetup = '';
     starting = true;
     reconnecting = false;
     micPermission = false;
@@ -1691,7 +1708,7 @@
     setOpen(true);
     const start = nativeAudio(h, 'start');
     // Never wait for speech weights before recording or releasing the shortcut.
-    void post({ action: 'prepare-speech' }, h.trace);
+    void warmSpeech(h, h.trace);
     if (platform.voiceControl && h.kind === 'agent')
       void post({ action: 'prepare-decision' }, h.trace);
     voiceState(h.trace, h.kind, 'opening');
@@ -1909,9 +1926,9 @@
     countdown = setInterval(() => {
       const now = performance.now();
       remaining = Math.max(0, Math.ceil((deadline - now) / 1000));
-      if (now >= warmUntil && remaining > 0 && held === h && !h.released) {
+      if (!speechSetup && now >= warmUntil && remaining > 0 && held === h && !h.released) {
         warmUntil = now + 100_000;
-        void post({ action: 'prepare-speech' }, h.trace);
+        void warmSpeech(h, h.trace);
       }
     }, 500);
     timeout = setTimeout(() => {
@@ -2223,7 +2240,8 @@
           if (input && preview) input.scrollLeft = input.scrollWidth;
         });
       });
-      void post({ action: 'prepare-speech' });
+      speechSetup = '';
+      void warmSpeech(mic);
       void shell('pill_keys', { voice: true });
       await capture;
     } catch (error) {
@@ -2496,6 +2514,7 @@
 
   const working = $derived.by(() => {
     if (shortcutNotice) return shortcutNotice;
+    if (speechSetup && listening && !micPermission) return speechSetup;
     if (held) {
       if (transcribing || held.released) return 'Transcribing…';
       if (micPermission) return 'Allow microphone access';
