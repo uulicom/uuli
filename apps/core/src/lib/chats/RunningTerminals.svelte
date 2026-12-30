@@ -7,6 +7,8 @@
   import { endTerminal, type RunningTerminal } from './terminal-client.ts';
   import {
     terminalActivity,
+    terminalLabel,
+    terminalNames,
     terminalSummary,
     refreshTerminals
   } from './terminal-activity.svelte.ts';
@@ -58,6 +60,7 @@
         phone.stop();
       } else {
         await endTerminal(chat, tab);
+        terminalNames.delete(tab.ptyId);
         removed(tab.ptyId);
       }
     } catch {
@@ -84,7 +87,7 @@
     {/snippet}
     <p class="px-2 py-1.5 text-caption font-semibold text-content-muted">Running terminals</p>
     {#each tabs as tab (tab.ptyId)}
-      {@const title = tab.phoneStart ? 'Phone terminal' : tab.title + ' ' + tab.number}
+      {@const title = tab.phoneStart ? 'Phone terminal' : terminalLabel(tab, tab.number)}
       <div class="flex items-center gap-1">
         <button
           type="button"

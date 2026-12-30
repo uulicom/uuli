@@ -1,4 +1,11 @@
+import { SvelteMap } from 'svelte/reactivity';
 import type { TerminalActivity } from './terminal-client.ts';
+
+// A display name lives only in this window. Keep native titles and phone shares unchanged.
+export const terminalNames = new SvelteMap<string, string>();
+export function terminalLabel(tab: { ptyId: string; title: string }, number: number) {
+  return terminalNames.get(tab.ptyId) ?? tab.title + ' ' + number;
+}
 
 export function terminalSummary(count: number) {
   return count + (count === 1 ? ' terminal running' : ' terminals running');

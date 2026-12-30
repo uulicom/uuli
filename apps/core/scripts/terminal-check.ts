@@ -13,13 +13,14 @@ import { terminalShares, desktopActions } from '#lib/server/remote/workbench-ter
 const root = fileURLToPath(new URL('../', import.meta.url));
 interface Fixture extends Window {
   writes: string[];
+  lastWriter: string;
   unwatch: () => void;
   quote: string;
   __TAURI_INTERNALS__: {
     metadata?: { currentWindow: { label: string } };
     invoke: (
       name: string,
-      args: { grant: { tab: string }; ptyId: string; data: string; since: number }
+      args: { grant: { tab: string }; ptyId: string; data: string; since: number; shell?: string }
     ) => Promise<unknown>;
   };
 }
@@ -140,11 +141,11 @@ try {
             }))
           ];
         if (name === 'pty_end') tabs = tabs.filter((t) => t.ptyId !== args.grant.tab);
-        if (name === 'pty_list') return { tabs, shells: ['zsh'] };
+        if (name === 'pty_list') return { tabs, shells: ['zsh', 'bash'] };
         if (name === 'pty_create') {
           const tab = {
             ptyId: String(tabs.length + 1).padStart(64, '0'),
-            title: 'zsh',
+            title: args.shell ?? 'zsh',
             worktreePath: '/work/garden',
             alive: true,
             cols: 80,
@@ -154,7 +155,10 @@ try {
           return tab;
         }
         if (name === 'pty_close') tabs = tabs.filter((t) => t.ptyId !== args.ptyId);
-        if (name === 'pty_write') fixture.writes.push(args.data);
+        if (name === 'pty_write') {
+          fixture.writes.push(args.data);
+          fixture.lastWriter = args.ptyId;
+        }
         if (name === 'pty_attach') {
           if (args.since) await new Promise((r) => setTimeout(r, 100));
           return {
@@ -174,7 +178,8 @@ try {
       target: header,
       props: {
         chat: 'test',
-        session: { id: 'session', folder: '/work/garden', branch: 'garden' },
+        session: { id: 'session', folder: '/work/garden', branch: 'garden', isolated: true },
+        children: () => {},
         toggleTerminal: () => drawer.toggle()
       }
     });
@@ -232,8 +237,8 @@ try {
   await page.waitForTimeout(100);
   await assert.rejects(host.phone({ ...read, tab }, ...args));
   await page.keyboard.press('Meta+Shift+t');
-  await page.getByRole('button', { name: 'zsh 2' }).waitFor();
-  await page.getByRole('button', { name: 'zsh 1' }).click();
+  await page.getByRole('button', { name: 'zsh 2', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'zsh 1', exact: true }).click();
   await page.keyboard.press('Meta+d');
   await term.nth(1).waitFor();
   await page.waitForTimeout(400);
@@ -271,6 +276,81 @@ try {
   await page.keyboard.press('Meta+j');
   await term.nth(1).waitFor();
   assert.equal(await page.getByRole('button', { name: /Close terminal/ }).count(), 3);
+  const pane = (i: number) => page.getByRole('group', { name: 'Terminal pane ' + i, exact: true });
+  const control = (i: number, name: string) => pane(i).getByRole('button', { name, exact: true });
+  const selected = async (i: number, name: string) =>
+    assert.equal(await control(i, name).getAttribute('aria-pressed'), 'true');
+  await selected(1, 'zsh 1');
+  await selected(2, 'zsh 3');
+  assert.equal(await control(2, 'zsh 2').count(), 0);
+  await control(1, 'New terminal').click();
+  await selected(1, 'zsh 4');
+  await selected(2, 'zsh 3');
+  const field = page.getByRole('textbox', { name: 'Terminal name' });
+  await control(1, 'zsh 4').dblclick();
+  await field.fill('Build');
+  await field.press('Enter');
+  await control(1, 'Build').press('F2');
+  await field.fill('Do not save');
+  await field.press('Escape');
+  await control(1, 'Rename Build').click();
+  await field.fill('Worker');
+  await field.press('Enter');
+  await selected(1, 'Worker');
+  assert.equal(
+    await page.evaluate(() => (window as unknown as Fixture).writes.join('')),
+    'git statussample'
+  );
+  await page.keyboard.press('Meta+j');
+  await page.keyboard.press('Meta+j');
+  await selected(1, 'Worker');
+  await selected(2, 'zsh 3');
+  await pane(1).locator('.xterm-screen').click();
+  await page.keyboard.type('echo ok');
+  await page.waitForFunction(() =>
+    (window as unknown as Fixture).writes.join('').endsWith('echo ok')
+  );
+  assert.equal(
+    await page.evaluate(() => (window as unknown as Fixture).lastWriter),
+    '4'.padStart(64, '0')
+  );
+  await pane(2).locator('.xterm-screen').click();
+  await page.keyboard.press('Meta+Shift+t');
+  await selected(2, 'zsh 5');
+  await selected(1, 'Worker');
+  await control(2, 'Rename zsh 5').click();
+  await field.fill('Dev server');
+  await field.press('Enter');
+  await selected(2, 'Dev server');
+  await pane(2).locator('.xterm-screen').click();
+  await page.waitForTimeout(200);
+  await inspect('split');
+  await page.setViewportSize({ width: 430, height: 780 });
+  await page.waitForTimeout(200);
+  await inspect('compact');
+  for (const i of [1, 2]) {
+    const strip = pane(i).getByRole('group', { name: 'Terminal tabs' });
+    const visible = await strip.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const tab = el.querySelector('[aria-pressed=true]')!.parentElement!.getBoundingClientRect();
+      return tab.left >= rect.left - 1 && tab.right <= rect.right + 1;
+    });
+    assert(visible, 'The selected terminal tab stays in view after resizing.');
+  }
+  await page.setViewportSize({ width: 1040, height: 780 });
+  await control(2, 'Close terminal 5').click();
+  await selected(2, 'zsh 3');
+  await selected(1, 'Worker');
+  await control(2, 'Choose shell').click();
+  await page.getByRole('button', { name: 'bash', exact: true }).click();
+  await selected(2, 'bash 5');
+  await selected(1, 'Worker');
+  await control(2, 'Close terminal 5').click();
+  await selected(2, 'zsh 3');
+  await control(1, 'Close terminal 4').click();
+  await selected(1, 'zsh 2');
+  await selected(2, 'zsh 3');
+
   await page.keyboard.press('Meta+j');
   await page.evaluate(async () => {
     const file = '/fixture.js';
@@ -337,6 +417,15 @@ try {
   await badge(3).click();
   await page.getByRole('button', { name: 'Show zsh 2' }).click();
   await page.getByRole('button', { name: 'zsh 2', exact: true, pressed: true }).waitFor();
+  await page.getByRole('button', { name: 'Show one pane' }).click();
+  await pane(2).waitFor({ state: 'detached' });
+  await selected(1, 'zsh 2');
+  assert.equal(
+    await pane(1)
+      .getByRole('button', { name: /Close terminal/ })
+      .count(),
+    3
+  );
   await page.keyboard.press('Meta+j');
   assert.equal(await term.count(), 0);
   await badge(3).click();

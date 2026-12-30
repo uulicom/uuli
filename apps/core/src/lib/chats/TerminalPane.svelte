@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import type { Terminal } from '@xterm/xterm';
   import '@xterm/xterm/css/xterm.css';
   import { platform } from '../platform.svelte.ts';
@@ -18,6 +18,7 @@
     client,
     tab,
     active,
+    polling,
     activate,
     exited,
     onInsert
@@ -25,6 +26,7 @@
     client: TerminalClient;
     tab: TerminalTab;
     active: boolean;
+    polling: boolean;
     activate: () => void;
     exited: (code: number) => void;
     onInsert: (text: string) => void;
@@ -35,7 +37,20 @@
   let disconnected = $state(false);
   let loading = $state(true);
   $effect(() => {
-    if (active) term?.focus();
+    if (active && untrack(() => polling)) term?.focus();
+  });
+  // A PTY grant is scoped to the chat in the address bar. Pause when focus moves to
+  // another tile and resume at the last acknowledged output position.
+  let generation = 0;
+  let wake: (() => void) | undefined;
+  let resumeFit: (() => void) | undefined;
+  $effect(() => {
+    generation++;
+    if (polling) {
+      wake?.();
+      wake = undefined;
+      resumeFit?.();
+    }
   });
   function insert(ask: boolean) {
     const text = term?.getSelection();
@@ -87,7 +102,7 @@
       terminal.loadAddon(sizing);
       terminal.loadAddon(new WebLinksAddon(openLink));
       terminal.open(container);
-      if (active) terminal.focus();
+      if (active && polling) terminal.focus();
       loading = false;
       // DOM is the default renderer. Stay there on WebKitGTK and on GPU loss.
       if (platform.os !== 'linux')
@@ -104,11 +119,16 @@
         attributeFilter: ['class', 'style']
       });
       terminal.onResize(({ cols, rows }) => {
-        if (tab.alive) void client.resize(tab.ptyId, cols, rows).catch(fail);
+        if (!tab.alive || !polling) return;
+        const epoch = generation;
+        void client.resize(tab.ptyId, cols, rows).catch(() => {
+          if (polling && generation === epoch) fail();
+        });
       });
       fit = () => {
-        if (container.clientHeight && container.clientWidth) sizing.fit();
+        if (polling && container.clientHeight && container.clientWidth) sizing.fit();
       };
+      resumeFit = fit;
       resize.observe(container);
       fit();
       terminal.onSelectionChange(() => (selected = terminal.hasSelection()));
@@ -143,16 +163,33 @@
       }
       let writes = Promise.resolve();
       terminal.onData((data) => {
-        if (!input?.eventPhase || !tab.alive || stopped || disconnected) return;
+        if (!polling || !input?.eventPhase || !tab.alive || stopped || disconnected) return;
+        const epoch = generation;
         writes = writes
           .then(async () => {
-            if (!stopped && !disconnected) await client.write(tab.ptyId, data);
+            if (polling && epoch === generation && !stopped && !disconnected)
+              await client.write(tab.ptyId, data);
           })
-          .catch(fail);
+          .catch(() => {
+            if (polling && generation === epoch) fail();
+          });
       });
       let since = 0;
       while (!stopped && !disconnected) {
-        const frame = await client.attach(tab.ptyId, since);
+        if (!polling) {
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+          continue;
+        }
+        const epoch = generation;
+        let frame;
+        try {
+          frame = await client.attach(tab.ptyId, since);
+        } catch (error) {
+          if (!polling || epoch !== generation) continue;
+          throw error;
+        }
         if (stopped) return;
         if (frame.reset) terminal.reset();
         if (frame.data) {
@@ -171,6 +208,8 @@
     void connect().catch(fail);
     return () => {
       stopped = true;
+      wake?.();
+      resumeFit = undefined;
       events.abort();
       theme.disconnect();
       resize.disconnect();
@@ -180,7 +219,7 @@
 </script>
 
 <div
-  class="relative min-w-0 flex-1 p-2 border-t-2 {active
+  class="relative min-h-0 min-w-0 flex-1 p-2 border-t-2 {active
     ? 'border-accent-line'
     : 'border-transparent'}"
   onfocusin={activate}
@@ -188,7 +227,11 @@
   role="group"
   aria-label={tab.title}
 >
-  <div class="isolate h-full w-full overflow-hidden" dir="ltr" bind:this={container}></div>
+  <div
+    class="isolate h-full w-full overflow-hidden [contain:size]"
+    dir="ltr"
+    bind:this={container}
+  ></div>
   {#if disconnected || loading || !tab.alive}
     <span
       role="status"
