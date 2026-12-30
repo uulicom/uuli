@@ -145,6 +145,7 @@ export const aiEvents = {
       ...(Object.keys(localStops) as (keyof typeof localStops)[]),
       'permission_denied',
       'canceled',
+      'binary_changed',
       'no-ledger',
       'blocked',
       'cancelled',

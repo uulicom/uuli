@@ -5,8 +5,20 @@ import { linuxAcpBridgeLauncher, linuxAcpLauncher } from '../claude-linux.ts';
 import { isolatedWindowsProgram } from './windows.ts';
 import { isWindowsBridge, type AnyAcpBridge } from './stdio-bridge.ts';
 import { checkedMuse, museHome } from './muse.ts';
-import { presetLoginPaths } from './presets.ts';
-import { macKiro, unchanged, type AcpLaunch } from './registry.ts';
+import { presetLoginPaths, presetRefreshPaths } from './presets.ts';
+import { AcpBinaryChangedError, macKiro, programChanged, type AcpLaunch } from './registry.ts';
+
+function verifiedRefreshFile(file: string, modeMask = 0o022) {
+  const info = lstatSync(file, { throwIfNoEntry: false });
+  return !!(
+    info &&
+    info.isFile() &&
+    info.uid === process.getuid?.() &&
+    info.nlink === 1 &&
+    (info.mode & modeMask) === 0 &&
+    realpathSync(file) === file
+  );
+}
 
 // Launch from scratch, never a repository. Only session/new receives the verified
 // worktree. The provider gets no Uuli key, developer env or other AI's API tokens.
@@ -16,9 +28,10 @@ export function acpLaunch(
   env: NodeJS.ProcessEnv,
   bridge?: AnyAcpBridge
 ) {
-  if (!unchanged(program)) throw Error('Test this agent again.');
+  if (programChanged(program)) throw new AcpBinaryChangedError('Test this agent again.');
   const { binary, args } = program;
   const muse = checkedMuse(program);
+  const kiro = macKiro(program);
   if (process.platform === 'win32') {
     if (!isWindowsBridge(bridge) || program.pins.length !== 1)
       throw Error('ACP requires an isolated launcher.');
@@ -34,6 +47,18 @@ export function acpLaunch(
   for (const path of presetLoginPaths(program.preset, process.platform)) {
     const file = join(home, path);
     if (existsSync(file) && realpathSync(file) === file) reads.push(file);
+  }
+  // Allow verified presets to persist OAuth token refreshes in their own
+  // canonical, user-owned credential file without exposing surrounding config.
+  const refreshSpecs =
+    program.preset === 'kiro-cli' && process.platform === 'darwin' && !kiro
+      ? []
+      : presetRefreshPaths(program.preset, process.platform);
+  const refreshFiles: { file: string; siblingPattern?: string }[] = [];
+  for (const spec of refreshSpecs) {
+    if (muse || kiro) continue;
+    const file = join(home, spec.path);
+    if (verifiedRefreshFile(file)) refreshFiles.push({ file, siblingPattern: spec.siblingPattern });
   }
   let target = binary;
   const prefix = [...args];
@@ -53,7 +78,7 @@ export function acpLaunch(
   env.XDG_CACHE_HOME = scratch;
   const auth = muse ? museHome(home, scratch, env) : undefined;
   if (process.platform === 'linux') {
-    if (auth) reads.push(auth);
+    const writeFiles = [...refreshFiles.map((r) => r.file), ...(auth ? [auth] : [])];
     if (posixBridge) {
       reads.push(posixBridge.script);
       return {
@@ -66,7 +91,8 @@ export function acpLaunch(
           JSON.stringify({
             reads,
             execs: [posixBridge.exec],
-            writes: posixBridge.socketDir ? [posixBridge.socketDir] : []
+            writes: posixBridge.socketDir ? [posixBridge.socketDir] : [],
+            writeFiles
           }),
           ...prefix
         ]
@@ -74,7 +100,14 @@ export function acpLaunch(
     }
     return {
       file: '/usr/bin/python3',
-      prefix: ['-IS', '-c', linuxAcpLauncher, target, JSON.stringify(reads), ...prefix]
+      prefix: [
+        '-IS',
+        '-c',
+        linuxAcpLauncher,
+        target,
+        JSON.stringify(writeFiles.length ? { reads, writeFiles } : reads),
+        ...prefix
+      ]
     };
   }
   if (process.platform !== 'darwin') throw Error('Unsupported platform');
@@ -88,6 +121,16 @@ export function acpLaunch(
     '(allow file-write* file-read* (subpath (param "PRIVATE")) (literal "/dev/null"))'
   ];
   const params = ['-D', 'PROGRAM=' + target, '-D', 'HOME=' + home, '-D', 'PRIVATE=' + scratch];
+  const allowRefresh = (key: string, dirKey: string, file: string, siblingPattern?: string) => {
+    params.push('-D', key + '=' + file);
+    constraints.push(`(allow file-read* file-write* (literal (param "${key}")))`);
+    if (siblingPattern) {
+      params.push('-D', dirKey + '=' + dirname(file));
+      constraints.push(
+        `(allow file-read* file-write* (require-all (subpath (param "${dirKey}")) (regex #"${siblingPattern}")))`
+      );
+    }
+  };
   if (posixBridge) {
     params.push(
       '-D',
@@ -121,34 +164,26 @@ export function acpLaunch(
     }
   }
   if (auth) {
-    params.push('-D', 'MUSE_AUTH=' + auth);
-    constraints.push('(allow file-read* (literal (param "MUSE_AUTH")))');
+    const musePattern = refreshSpecs[0]?.siblingPattern;
+    allowRefresh('MUSE_AUTH', 'MUSE_AUTH_DIR', auth, musePattern);
   }
-  if (macKiro(program)) {
+  if (kiro) {
     // Kiro needs writable settings. Use a fresh home and link only the user's
-    // single database read-only. Never copy credentials into the scratch area.
+    // single database. Never copy credentials into the scratch area.
     const data = 'Library/Application Support/kiro-cli';
     const db = join(home, data, 'data.sqlite3');
-    const info = lstatSync(db);
-    if (
-      !info.isFile() ||
-      info.uid !== process.getuid?.() ||
-      info.nlink !== 1 ||
-      (info.mode & 0o022) !== 0 ||
-      realpathSync(db) !== db
-    )
-      throw Error('Unavailable Kiro login.');
+    if (!verifiedRefreshFile(db)) throw Error('Unavailable Kiro login.');
     const temporary = mkdtempSync(join(scratch, 'kiro-'));
     mkdirSync(join(temporary, data), { recursive: true, mode: 0o700 });
     symlinkSync(db, join(temporary, data, 'data.sqlite3'));
     env.HOME = temporary;
     env.KIRO_HOME = join(temporary, '.kiro');
-    params.push('-D', 'KIRO_DB=' + db);
     // SQLite checks the parent before following the link.
-    constraints.push(
-      '(allow file-read-metadata (literal "/Users"))',
-      '(allow file-read* (literal (param "KIRO_DB")))'
-    );
+    constraints.push('(allow file-read-metadata (literal "/Users"))');
+    allowRefresh('KIRO_DB', 'KIRO_DB_DIR', db, refreshSpecs[0]?.siblingPattern);
+  }
+  for (const [i, entry] of refreshFiles.entries()) {
+    allowRefresh('REFRESH' + i, 'REFRESH_DIR' + i, entry.file, entry.siblingPattern);
   }
   for (const [i, file] of reads.entries()) {
     params.push('-D', 'READ' + i + '=' + file);
