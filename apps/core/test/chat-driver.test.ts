@@ -4672,7 +4672,15 @@ test('Codex calendar approvals survive a question and distinguish duplicates fro
     params: { ...ids, itemId: 'q', questions: [exampleQuestion] }
   });
   assert.deepEqual(await reply(102), { answers: { color: { answers: ['Proceed'] } } });
-  const other = [send(103, 'Cabin'), send(104, 'The Woods')];
+  const invalid = send(108, 'Hill');
+  assert.deepEqual(await reply(108), { action: 'accept', content: {} });
+  w.send('item/completed', {
+    ...ids,
+    item: { ...invalid, status: 'failed', error: { code: -32602, message: 'Invalid params' } }
+  });
+  const retried = send(109, 'Hill');
+  assert.deepEqual(await reply(109), { action: 'accept', content: {} });
+  const other = [retried, send(103, 'Cabin'), send(104, 'The Woods')];
   for (const id of [103, 104]) assert.deepEqual(await reply(id), { action: 'accept', content: {} });
   for (const event of other)
     w.send('item/completed', { ...ids, item: { ...event, status: 'completed', result: {} } });

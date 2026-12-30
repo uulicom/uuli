@@ -776,3 +776,60 @@ test('a new send to the same recipient needs fresh review after a repeated promp
   assert.match(messages.at(-1)!, /may already/);
   later.close();
 });
+
+for (const tool of [
+  'gcal_create_event',
+  'google_calendar_create_event',
+  'gmail_create_draft',
+  'save_issue'
+])
+  test(tool + ' allows distinct creates but blocks a replay', async () => {
+    const { turn } = await fixture();
+    const guard = turn();
+    const begin = (id: string, title: string) =>
+      guard.begin(
+        id,
+        'fixture',
+        tool,
+        tool === 'save_issue' ? { team: 'Garden', title } : { calendar_id: 'primary', title },
+        tool === 'save_issue'
+      );
+    assert.ok(await begin('a', 'Plant'));
+    assert.ok(await begin('b', 'Harvest'));
+    assert.equal(await begin('c', 'Plant'), false);
+    guard.close();
+  });
+test('Slack asks before another message to the same channel', async () => {
+  const { turn, line } = await fixture();
+  const first = turn();
+  assert.ok(
+    await first.begin(
+      'a',
+      'garden',
+      'slack_send_message',
+      { channel: 'plan', text: 'Plant' },
+      false,
+      undefined,
+      true
+    )
+  );
+  await first.complete('a', true, {});
+  first.close();
+  const next = turn(await line());
+  let reviewed = false;
+  assert.ok(
+    await next.begin(
+      'b',
+      'garden',
+      'slack_send_message',
+      { channel: 'plan', text: 'Harvest' },
+      false,
+      undefined,
+      true,
+      false,
+      async () => (reviewed = true)
+    )
+  );
+  assert.ok(reviewed);
+  next.close();
+});
