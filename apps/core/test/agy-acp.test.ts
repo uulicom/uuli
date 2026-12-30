@@ -415,3 +415,29 @@ test('a scoped worker may ask Uuli MCP for approved writes and commands, never i
     ]
   );
 });
+
+for (const [model, effort] of [
+  ['gemini-pro-orchestrator-neon', 'high'],
+  ['gemini-3-pro-high', undefined]
+] as const)
+  test('ACP selects ' + model + ' independently of thought level', async () => {
+    const requests: Frame[] = [];
+    const h = harness(({ method, id, params }, send) => {
+      if (method === 'session/new') return send({ id, result: { sessionId: 'choice' } });
+      if (method === 'session/prompt') return send({ id, result: { stopReason: 'end_turn' } });
+      requests.push({ method, params });
+      send({ id, result: {} });
+    });
+    await acpDriver(turn, model, effort)(h.host);
+    assert.deepEqual(requests, [
+      { method: 'session/set_model', params: { sessionId: 'choice', modelId: model } },
+      ...(effort
+        ? [
+            {
+              method: 'session/set_config_option',
+              params: { sessionId: 'choice', configId: 'thought_level', value: effort }
+            }
+          ]
+        : [])
+    ]);
+  });

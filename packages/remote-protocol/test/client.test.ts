@@ -513,3 +513,38 @@ test('an older identity requires fresh pairing once and cannot resume with legac
   await second.start();
   assert.equal(second.status().deviceId, fresh.deviceId);
 });
+
+test('a failed reconnect save keeps the paired desktop and previous offline key', async (t) => {
+  const opts = options('mobile');
+  const client = new RemoteClient(opts);
+  t.after(() => client.stop());
+  await client.start();
+  const id = crypto.randomUUID();
+  const old = { ...identity(generate(), id, 'Garden'), direct };
+  const state = client['state'];
+  state.peers = [old];
+  state.etsiOfflineKeys = { [id]: 'previous' };
+  let fail = true;
+  opts.save = async () => {
+    if (fail) throw Error('vault locked');
+  };
+  const next = { ...old, direct: { ...direct, url: 'https://second.test.ts.net:4614' } };
+  function reconnect() {
+    const trial = {
+      peer: next,
+      offlineKey: 'next',
+      link: { closed: false },
+      channel: { close() {} },
+      expiresAt: Date.now() + 5000
+    } as unknown as Parameters<RemoteClient['establish']>[0];
+    client['trials'].set(id, trial);
+    return client['establish'](trial);
+  }
+  await assert.rejects(reconnect(), /vault locked/);
+  assert.equal(client.status().peers[0]?.direct?.url, direct.url);
+  assert.equal(state.etsiOfflineKeys[id], 'previous');
+  fail = false;
+  await reconnect();
+  assert.equal(client.status().peers[0]?.direct?.url, next.direct.url);
+  assert.equal(state.etsiOfflineKeys[id], 'next');
+});

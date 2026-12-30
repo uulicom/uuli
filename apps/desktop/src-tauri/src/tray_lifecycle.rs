@@ -126,8 +126,12 @@ pub fn close(app: AppHandle) {
     });
 }
 fn quit(app: &AppHandle) {
+    force_quit(|| app.exit(0));
+}
+
+pub fn force_quit(exit: impl FnOnce()) {
     CONFIRMED.store(true, Ordering::Release);
-    app.exit(0);
+    exit();
 }
 
 fn answer(pending: &mut Option<Review>, id: &str, action: &str) -> bool {
@@ -247,6 +251,26 @@ fn fallback(app: AppHandle, state: Status) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn signal_quit_bypasses_review_even_with_active_work() {
+        let state = Status {
+            terminals: 1,
+            ..Status::default()
+        };
+        assert!(state.active() && !CONFIRMED.load(Ordering::Acquire));
+        let main = include_str!("main.rs");
+        let handler = main
+            .split_once("server::on_quit_signal(")
+            .unwrap()
+            .1
+            .split_once(';')
+            .unwrap()
+            .0;
+        assert!(handler.contains("tray_lifecycle::force_quit"));
+        force_quit(|| assert!(CONFIRMED.load(Ordering::Acquire)));
+        CONFIRMED.store(false, Ordering::Release);
+    }
+
     #[test]
     fn only_a_shown_current_review_can_be_consumed_once() {
         for action in ["keep", "cancel", "quit"] {

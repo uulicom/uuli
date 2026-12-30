@@ -1672,7 +1672,12 @@ async function send<T>(
               }
             )
           : await agyTurn(options, runCli);
-      if (t && out.code === 0 && !(await settledAgyActions(t))) out = { ...out, code: 1 };
+      if (
+        t &&
+        out.code === 0 &&
+        !(await settledAgyActions(t, !req.workerTurn && interactiveChat(req)))
+      )
+        out = { ...out, code: 1 };
       let meta = agyResultMeta(out.stdout);
       // Native Auto could have acted before a stream drop. Only a restricted
       // worker with no writes, approvals or new input can repeat this request.
