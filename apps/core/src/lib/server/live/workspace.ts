@@ -15,7 +15,7 @@ export interface Design {
   generated?: number[];
   drawings?: string[];
 }
-type Failure = { ok: false; message: string };
+type Failure = { ok: false; message: string; crash?: true };
 type Result = {
   ok: true;
   name: string;
@@ -60,7 +60,11 @@ function render(
       20000
     );
     const failed = () =>
-      finish({ ok: false, message: 'The generator could not finish. Try a smaller program.' });
+      finish({
+        ok: false,
+        crash: true,
+        message: 'The generator could not finish. Try a smaller program.'
+      });
     let done = false;
     function finish(value: Result | Failure) {
       if (done) return;
