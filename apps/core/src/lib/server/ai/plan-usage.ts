@@ -51,10 +51,10 @@ export function planUsage(agent: AgentChoice, now = Date.now()) {
   return usage?.week ? { week: usage.week, fiveHours: undefined, asOf: usage.asOf } : undefined;
 }
 
-export function workerLimited(agent: AgentChoice) {
+export function workerLimited(agent: AgentChoice, probe = false) {
   const health = providerHealth(agent);
-  if (health?.issue === 'limit' && health.retryAt > Date.now()) return true;
-  const plan = planUsage(agent);
+  if (!probe && health?.issue === 'limit' && health.retryAt > Date.now()) return true;
+  const plan = activeWindows(agent, Date.now());
   return plan?.week?.left === 0 || plan?.fiveHours?.left === 0;
 }
 

@@ -246,22 +246,29 @@ export async function GET({ url }) {
         profiles: approvedProviders.map((p) => profileName(p, names))
       };
     }
-    const profiles = [
-      ...new Map(
-        source.stages.flatMap((s) =>
-          ((s as import('#lib/server/workflows/store-types.ts').Step).workers ?? []).map(
-            (w) =>
-              [
-                w.target.profileId,
-                {
-                  id: w.target.profileId,
-                  label: [w.target.cli, w.target.model].filter(Boolean).join(' · ')
-                }
-              ] as const
-          )
-        )
-      ).values()
-    ];
+    const catalogProfiles = firstStage?.envelope ? await available() : [];
+    const profiles = firstStage?.envelope
+      ? firstStage.envelope.approvedProviders.map((p) => ({
+          id: p.profileId,
+          label:
+            catalogProfiles.find((c) => c.id === p.profileId && c.cli === p.cli)?.label ?? p.cli
+        }))
+      : [
+          ...new Map(
+            source.stages.flatMap((s) =>
+              ((s as import('#lib/server/workflows/store-types.ts').Step).workers ?? []).map(
+                (w) =>
+                  [
+                    w.target.profileId,
+                    {
+                      id: w.target.profileId,
+                      label: [w.target.cli, w.target.model].filter(Boolean).join(' · ')
+                    }
+                  ] as const
+              )
+            )
+          ).values()
+        ];
     const allowAuto = await canElevate(
       db,
       source.folder_id,
