@@ -265,6 +265,44 @@ test('a refresh interrupted by a network change retries, a rejected refresh need
   }
 });
 
+test('short relay opens back off until a stable connection', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  t.mock.method(Math, 'random', () => 0.5);
+  const opts = options('desktop');
+  opts.mode = 'relay';
+  await opts.save(
+    JSON.stringify({
+      id: crypto.randomUUID(),
+      keys: generate(),
+      peers: [],
+      receipts: {},
+      credentials: { accessToken: 'fixture', expiresAt: Date.now() + 600000 }
+    })
+  );
+  let close = () => {},
+    opens = 0;
+  opts.io.connect = async (_url, _options, handlers) => {
+    opens++;
+    close = () => handlers.closed();
+    return { send() {}, close() {} };
+  };
+  const client = new RemoteClient(opts);
+  t.after(() => client.stop());
+  await client.start();
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  for (const [i, delay] of [750, 1500, 3000, 6000, 12000, 750].entries()) {
+    assert.equal(opens, i + 1);
+    t.mock.timers.tick(i === 5 ? 16000 : 100);
+    close();
+    t.mock.timers.tick(delay - 1);
+    await flush();
+    assert.equal(opens, i + 1);
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(opens, i + 2);
+  }
+});
+
 test('revoking while off removes trust first and retries relay cleanup after reconnection', async (t) => {
   const id = crypto.randomUUID(),
     deviceId = crypto.randomUUID();
