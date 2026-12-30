@@ -188,3 +188,26 @@ test('the mobile comparison checks the exact approved destination for each code 
   );
   assert.ok(calls.every((c) => c.some((arg) => arg.includes('release%2Fnext'))));
 });
+
+test('Azure accepts its organization prefix but no password or unrelated user', () => {
+  for (const repo of [
+    'dev.azure.com/myorg/myproj/_git/myrepo',
+    'myorg.visualstudio.com/myproj/_git/myrepo'
+  ]) {
+    assert.equal(detect('https://myorg@' + repo), repo);
+    assert.equal(detect('https://user:secret@' + repo), undefined);
+    assert.equal(detect('https://other@' + repo), undefined);
+  }
+  assert.equal(detect('https://user@github.com/team/app'), undefined);
+});
+
+test('GitLab ancestry is independent of the number of containing branches', async () => {
+  const gitlab = forge(job.repo);
+  replies = [{ id: sha }, { id: '2'.repeat(40) }];
+  assert.equal(await gitlab.compareBase('main', sha), true);
+  assert.equal(await gitlab.compareBase('release/next', sha), false);
+  assert.equal(
+    calls.at(-1)?.[4],
+    'projects/team%2Fapi/repository/merge_base?refs[]=' + sha + '&refs[]=release%2Fnext'
+  );
+});

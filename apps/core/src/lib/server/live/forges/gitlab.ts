@@ -66,10 +66,13 @@ export function gitLab(repo: string): Operations {
       ).commit.id;
     },
     async compareBase(base, parent) {
-      const page = await read<{ name: string; type: string }[]>(
-        '/repository/commits/' + parent + '/refs?type=branch&per_page=100'
+      const common = await read<{ id: string }>(
+        '/repository/merge_base?refs[]=' +
+          encodeURIComponent(parent) +
+          '&refs[]=' +
+          encodeURIComponent(base)
       );
-      return page.some((r) => r.type === 'branch' && r.name === base);
+      return common.id === parent;
     },
     async createReview(branch, base, sha, title) {
       const rows = await read<MR[]>(

@@ -10,14 +10,13 @@ import type { ChatSelection, ChatBatch } from '../../permits/types.ts';
 import { agentInstructions } from '../../chats/agent-personality.ts';
 import { AI_NAME } from '../../chats/progress.ts';
 import { record } from '../diagnostics.ts';
-import { permitAsks, closeChatPermits } from '../ai/permits.ts';
+import { permitAsks } from '../ai/permits.ts';
 import { resolvedFolder } from '../folder-defaults.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import { destination, availableAgents, type Proposal } from '../live/start-chats.ts';
 import {
   envelopePermissions,
   workerPermissionsCurrent,
-  revokeWorkerPermissions,
   type WorkerPermissions
 } from '../live/worker-grants.ts';
 import type { LiveTurn } from '../live/turn.ts';
@@ -46,8 +45,18 @@ import { validChoice } from '../chat-models.ts';
 import { resolveWorker, workerCatalog, workerSpec, workerTargets } from './spec.ts';
 import { event, locked, transition, type Run, type Step, type Task } from './store-types.ts';
 import { appendProposal, saveProposal, waiting } from './proposals.ts';
-import { publish, tasksFor, insertWorker, steer, drain, unique, signInFailure } from './runner.ts';
-import { enqueueNotice, cancelWake, workerProgress } from './wakeups.ts';
+import {
+  stopLocked,
+  refreshInputs,
+  publish,
+  tasksFor,
+  insertWorker,
+  steer,
+  drain,
+  unique,
+  signInFailure
+} from './runner.ts';
+import { enqueueNotice, clearQuestion, cancelWake, workerProgress } from './wakeups.ts';
 import { changeModes, applyLiveModes } from './modes.ts';
 
 const key = z.string().trim().min(1).max(160);
@@ -1298,22 +1307,16 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
         );
       } else if (operation?.action === 'stop') {
         if (!chosen?.length) {
-          await cancelTasks(tx, [id]);
-          await transition(tx, run, 'cancelled');
+          await stopLocked(tx, run);
           return { run, ended: true };
         }
-        for (const t of live) {
-          await tx.query(
-            "update workflow_tasks set status='cancelled',finished_at=now() where id=$1",
-            [t.id]
-          );
-          await event(tx, id, 'worker_stopped', {}, t.id);
-          if (t.child_chat_id) {
-            workers.get(t.child_chat_id)?.controller?.abort();
-            revokeWorkerPermissions([t.child_chat_id]);
-            closeChatPermits(t.child_chat_id);
-          }
-        }
+        await cancelTasks(
+          tx,
+          [id],
+          selected.map((t) => t.id)
+        );
+        for (const t of selected) clearQuestion(id, t.id);
+        for (const t of live) await event(tx, id, 'worker_stopped', {}, t.id);
       } else if (operation?.action === 'finish_run') {
         if (
           all.some((t) => ['running', 'queued', 'waiting_user'].includes(t.status)) ||
@@ -1340,7 +1343,8 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
         question: pendingQuestion(result.waiting),
         hint: "Wait for the user's answer on the question card. Do not bypass approval."
       });
-    if (result.ended) cancelWake(id, operation?.action === 'stop');
+    if (operation?.action === 'stop') await refreshInputs(db, id);
+    else if (result.ended) cancelWake(id);
     else applyLiveModes(result.run);
     void drain();
     if (result.merged) {

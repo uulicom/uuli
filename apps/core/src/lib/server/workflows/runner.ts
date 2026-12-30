@@ -18,7 +18,7 @@ import { providerHealth } from '../ai/health.ts';
 import { AI_NAME } from '../../chats/progress.ts';
 import { workerLimited } from '../ai/plan-usage.ts';
 import { previewActive, stopRunPreviews } from '../live/dev-server.ts';
-import { watchPermits, removeHandoff, syncWorkflowInputs } from '../ai/permits.ts';
+import { watchPermits, syncWorkflowInputs } from '../ai/permits.ts';
 import { watchDecisions } from '../decision-time.ts';
 import { record } from '../diagnostics.ts';
 import {
@@ -706,6 +706,22 @@ export async function drain() {
 
 // A stop targets a stable run id. Only a submitted answer needs the
 // question's version. Do not hold the transaction open for process exit.
+export async function stopLocked(tx: Tx, run: Run) {
+  const id = run.id;
+  const { stopCoordination } = await import('../chats.ts');
+  const line = stopCoordination(run.parent_chat_id, id);
+  cancelWake(id, true);
+  stopRunPreviews(id);
+  if (line) await tx.query('delete from chat_questions where source=$1', [line]);
+  await cancelTasks(tx, [id]);
+  if (!['completed', 'failed', 'cancelled'].includes(run.status))
+    await transition(tx, run, 'cancelled');
+}
+export async function refreshInputs(db: Db, id: string) {
+  syncWorkflowInputs([], id);
+  await restoreWorkflowInputs(db, id);
+}
+
 export async function stopRun(
   id: string,
   parent?: string,
@@ -717,24 +733,11 @@ export async function stopRun(
     if (!run || (parent && parent !== run.parent_chat_id)) return false;
     if (answer && (answer.version !== run.version || !(await recordInput(tx, run, answer.reply))))
       return false;
-    const { stopCoordination } = await import('../chats.ts');
-    const line = stopCoordination(run.parent_chat_id, id);
-    cancelWake(id, true);
-    stopRunPreviews(id);
-    if (line) await tx.query('delete from chat_questions where source=$1', [line]);
-    const pending = await tx.query<{ id: string }>(
-      "update workflow_proposals set status='declined',proposal=null where status='waiting' and proposal->>'runId'=$1 returning id",
-      [id]
-    );
-    for (const p of pending.rows) removeHandoff(p.id);
-    await cancelTasks(tx, [id]);
-    if (!['completed', 'failed', 'cancelled'].includes(run.status))
-      await transition(tx, run, 'cancelled');
+    await stopLocked(tx, run);
     return true;
   });
   if (ok) {
-    syncWorkflowInputs([], id);
-    void restoreWorkflowInputs(db, id);
+    await refreshInputs(db, id);
     record('chat.workerReview', { outcome: 'cancelled' });
   }
   return ok;

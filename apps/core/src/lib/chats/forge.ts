@@ -6,12 +6,22 @@ function safe(s: string) {
 }
 export function detect(remote: string): string | undefined {
   // Keep GitHub's owner/name keys. Other keys include the approved host.
-  const m = /^(?:https:\/\/|ssh:\/\/git@|git@)([a-zA-Z0-9.-]+)([/:])([^?#\s]+)$/.exec(remote);
-  if (!m || (m[2] === ':') !== remote.startsWith('git@')) return;
-  const host = m[1].toLowerCase(),
-    parts = m[3].replace(/\.git$/, '').split('/');
+  const m =
+    /^(?:https:\/\/(?:([a-zA-Z0-9_.-]+)@)?|ssh:\/\/git@|git@)([a-zA-Z0-9.-]+)([/:])([^?#\s]+)$/.exec(
+      remote
+    );
+  if (!m || (m[3] === ':') !== remote.startsWith('git@')) return;
+  const host = m[2].toLowerCase(),
+    parts = m[4].replace(/\.git$/, '').split('/');
   if (!host.includes('.') || !host.split('.').every(safe) || !parts.every(safe) || parts.length < 2)
     return;
+  if (m[1]) {
+    const org = m[1].toLowerCase();
+    if (
+      host === 'dev.azure.com' ? parts[0].toLowerCase() !== org : host !== org + '.visualstudio.com'
+    )
+      return;
+  }
   if (host === 'github.com') return parts.length === 2 ? parts.join('/') : undefined;
   if (host === 'ssh.dev.azure.com' && parts.length === 4 && parts[0] === 'v3')
     return 'dev.azure.com/' + parts[1] + '/' + parts[2] + '/_git/' + parts[3];
