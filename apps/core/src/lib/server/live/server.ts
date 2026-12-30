@@ -77,7 +77,7 @@ import { searchHistory } from './history.ts';
 import { pageWait, readPage } from './pages.ts';
 import { chatScope, othersEntered, othersReadIn } from './taint.ts';
 import { inspectFields, inspectPreview } from './preview-inspect.ts';
-import { browsers, requestBrowser } from './preview-browser.ts';
+import { browsers, requestBrowser, requestPreviewClose } from './preview-browser.ts';
 import { previewAllowed } from './preview-approval.ts';
 import { manageServer } from './dev-server.ts';
 import { checkoutPull } from './checkout-pull.ts';
@@ -2136,10 +2136,10 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
           'inspect the page without opening a browser, ' +
           'or stop by port only when all checks are done. Launch requires approval unless covered by the Auto preview grant. The preview cannot install packages or use internet, private files or credentials. Auto permits up to six starts or restarts per worker turn. Use restart by port or saved configuration to reload edits. Use run_command to install missing dependencies if approved. Never background commands.'
         : turn.projectPreview && !guest
-          ? 'Start a managed foreground dev server in the active project checkout or worktree. Inspect folder_settings and check status first. Start or restart by saved configuration name, or lease a loopback port and start a sandboxed dev script on that port. Wait for approval. Use logs, inspect and stop by port. Open only when asked. Never install dependencies or launch a shell server.'
+          ? 'Start a managed foreground dev server in the active project checkout or worktree. Inspect folder_settings and check status first. Start or restart by saved configuration name, or lease a loopback port and start a sandboxed dev script on that port. Wait for approval. Use logs, inspect and stop by port. Use open for the requested app in this chat’s Preview. Set browser only for explicit external requests. Use close to dismiss a preview without stopping the server. Never install dependencies or launch a shell server.'
           : guest
-            ? 'Manage a local Node HTTP preview in a disposable copy. Call lease for an available loopback port, then start with that port and command. No external network, credentials, installs, or port discovery. Use inspect for a screenshot and page report. Restart to see saved changes. Use Default to open.'
-            : 'Start a managed foreground dev server in the active project checkout or worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Inspect folder_settings with changedPaths and check status for a running preview. Use the matching app configuration. If missing, use folder_settings propose for one sandboxed service. Once saved or prepared, continue this turn with action "start" and configuration set to its name. Never substitute the full stack. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit configuration for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts. Use lease to reserve an available port before start unless a fixed port is required. Start with the command and the leased port (HOST=127.0.0.1 and PORT are supplied, pass matching flags if needed). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Use logs with configuration or port to inspect recent output, including failed starts. Pass port to check, restart or stop one. Use inspect for a screenshot and page report without opening a browser. Choose viewport or both width and height. Up to five actions. Never enter secrets. Set show=true only to include the image in the reply. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
+            ? 'Manage a local Node HTTP preview in a disposable copy. Call lease for an available loopback port, then start with that port and command. No external network, credentials, installs, or port discovery. Use inspect for a screenshot and page report. Restart to see saved changes. Use open without browser for in-chat Preview. Use Default only for explicit external requests. Use dev_server close to dismiss a managed Preview tab by port or configuration and leave its server running. Use stop only for server shutdown. Close before stopping if both are requested.'
+            : 'Start a managed foreground dev server in the active project checkout or worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Inspect folder_settings with changedPaths and check status for a running preview. Use the matching app configuration. If missing, use folder_settings propose for one sandboxed service. Once saved or prepared, continue this turn with action "start" and configuration set to its name. Never substitute the full stack. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit configuration for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts. Use lease to reserve an available port before start unless a fixed port is required. Start with the command and the leased port (HOST=127.0.0.1 and PORT are supplied, pass matching flags if needed). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Use logs with configuration or port to inspect recent output, including failed starts. Pass port to check, restart or stop one. Use inspect for a screenshot and page report without opening a browser. Choose viewport or both width and height. Up to five actions. Never enter secrets. Set show=true only to include the image in the reply. When asked to start or show a web app, call dev_server open on the verified running app. Omit browser for this chat’s Preview pane, including follow-ups. Only specify a browser if the user explicitly requests an external one. Never use a shell opener, --open or an external browser as a fallback. Use dev_server close to dismiss a managed Preview tab by port or configuration and leave its server running. Use stop only for server shutdown. Close before stopping if both are requested. No browser history permission needed. Never background a shell command.',
       inputSchema: {
         ...inspectFields,
         action: z.enum([
@@ -2149,7 +2149,7 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
           'logs',
           'stop',
           'restart',
-          ...(turn.workflowPreview ? [] : (['open'] as const)),
+          ...(turn.workflowPreview ? [] : (['open', 'close'] as const)),
           'inspect'
         ] as const),
         deliverPath: z
@@ -2161,7 +2161,12 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
           ),
         command: z.string().trim().min(1).max(500).optional(),
         configuration: z.string().trim().min(1).max(48).optional(),
-        browser: z.enum(guest ? (['Default'] as const) : browsers).optional(),
+        browser: z
+          .enum(guest ? (['Default'] as const) : browsers)
+          .optional()
+          .describe(
+            'Omit for the Preview pane in this chat. Set only for an explicitly requested external browser.'
+          ),
         port: z.number().int().min(1024).max(65535).optional()
       }
     },
@@ -2172,6 +2177,7 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
         turn.workflowPreview &&
         (!(await previewAllowed(target)) ||
           input.action === 'open' ||
+          input.action === 'close' ||
           (input.action === 'restart' &&
             (!target.write?.session || workerMode(target.write.session) !== 'auto')))
       )
@@ -2239,7 +2245,9 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
             )
           : action === 'open'
             ? requestBrowser(target, input.port, input.browser, input.configuration)
-            : manageServer(target, { ...input, action })
+            : action === 'close'
+              ? requestPreviewClose(target, input.port, input.configuration)
+              : manageServer(target, { ...input, action })
       );
     }
   );

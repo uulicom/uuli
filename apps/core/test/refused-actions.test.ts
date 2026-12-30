@@ -813,7 +813,7 @@ test('chat lines offer separate note and task toggles and only prompts run again
 
   // The page draws each button of the row from `lineActions`, and no other test decides it.
   const page = readFileSync(
-    join(import.meta.dirname, '..', 'src', 'routes', '(app)', 'chats', '[id]', '+page.svelte'),
+    join(import.meta.dirname, '..', 'src', 'routes', '(app)', 'chats', '[id]', 'ChatWindow.svelte'),
     'utf8'
   );
   assert.match(page, /\{@const actions = lineActions\(l\)\}/);
@@ -1566,7 +1566,8 @@ const UNAWAITED_READ = /\bvoid\s+(?:api\.|fetch\(|get<|send\()/g;
  */
 const SENDS_THAT_NEVER_THROW: Record<string, RegExp> = {
   'lib/keepers/TellUuli.svelte': /async function send\(\) \{[^]*?await saveItem\(/,
-  'routes/(app)/chats/[id]/+page.svelte': /\bsend,[^}]*\} from '#lib\/chats\/store\.svelte\.ts'/
+  'routes/(app)/chats/[id]/ChatWindow.svelte':
+    /\bsend,[^}]*\} from '#lib\/chats\/store\.svelte\.ts'/
 };
 
 test('no component starts a read it never catches', () => {

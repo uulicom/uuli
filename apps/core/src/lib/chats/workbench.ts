@@ -70,3 +70,138 @@ export function dockKey(event: KeyboardEvent, mac: boolean): Tool | undefined {
   if (event.code === 'KeyD') return 'changes';
   if (event.code === 'KeyP') return 'preview';
 }
+
+export const teamViews = ['Chat', 'Progress', 'Map', 'Diff'] as const;
+export type TeamView = (typeof teamViews)[number];
+export type RightTab = 'teams' | 'changes' | 'preview';
+export type BottomTab = 'terminal' | 'servers' | 'checks';
+export type RightSplit = 'none' | 'vertical' | 'horizontal';
+export type ChatView = 'chat' | RightTab | BottomTab;
+export type WorkbenchLayout = {
+  version: 2;
+  right: {
+    open: boolean;
+    tab: RightTab;
+    secondary?: RightTab;
+    secondaryTeam?: string;
+    teamView?: TeamView;
+    secondaryTeamView?: TeamView;
+    secondaryFileWidth?: number;
+    split: RightSplit;
+    width: number;
+    secondaryWidth?: number;
+    splitRatio: number;
+    expanded?: boolean;
+    team?: string;
+    fileWidth?: number;
+    appWidth?: number;
+  };
+  bottom: {
+    open: boolean;
+    tab: BottomTab;
+    height: number;
+    expanded?: boolean;
+  };
+};
+
+// Keep a strict allowlist. No terminal output, paths, commands or preview addresses
+// belong in a layout. Old project preferences cannot select a chat's team.
+export function readWorkbenchLayout(
+  raw?: string | null,
+  source: 'project' | 'chat' = 'chat'
+): WorkbenchLayout {
+  const layout: WorkbenchLayout = {
+    version: 2,
+    right: { open: false, tab: 'changes', split: 'none', width: 440, splitRatio: 0.52 },
+    bottom: { open: false, tab: 'terminal', height: 240 }
+  };
+  if (!raw) return layout;
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return layout;
+  }
+  if (!data || typeof data !== 'object') return layout;
+  const r = layout.right,
+    b = layout.bottom;
+  const size = (n: number, fallback: number) =>
+    Number.isFinite(n) && n > 0 && n <= 10000 ? n : fallback;
+  const old = data.version !== 2;
+  if (old) {
+    const legacy = readDock(raw, source);
+    if (legacy.open === 'terminal' || legacy.open === 'checks') {
+      b.open = true;
+      b.tab = legacy.open;
+      if (legacy.expanded) b.expanded = true;
+    } else if (legacy.open) {
+      r.open = true;
+      r.tab = legacy.open;
+      if (legacy.expanded) r.expanded = true;
+    }
+  }
+  const right = old ? data : (data.right ?? {});
+  const bottom = old ? data : (data.bottom ?? {});
+  if (!old) {
+    if (
+      ['changes', 'teams', 'preview'].includes(right.tab) &&
+      (source === 'chat' || right.tab !== 'teams')
+    ) {
+      r.tab = right.tab;
+      r.open = right.open === true;
+    }
+    if (['terminal', 'servers', 'checks'].includes(bottom.tab)) {
+      b.tab = bottom.tab;
+      b.open = bottom.open === true;
+    }
+    if (
+      source === 'chat' &&
+      r.open &&
+      (['teams', 'changes', 'preview'].includes(right.secondary) ||
+        (right.secondary === undefined && r.tab !== 'preview')) &&
+      ['horizontal', 'vertical'].includes(right.split)
+    ) {
+      r.split = right.split;
+      r.secondary = right.secondary ?? (r.tab === 'teams' ? 'changes' : 'teams');
+    }
+    if (source === 'chat' && r.open && right.expanded === true) r.expanded = true;
+    if (source === 'chat' && b.open && bottom.expanded === true) b.expanded = true;
+    if (Number.isFinite(right.splitRatio))
+      r.splitRatio = Math.min(0.7, Math.max(0.3, right.splitRatio));
+    if (
+      source === 'chat' &&
+      typeof right.secondaryTeam === 'string' &&
+      right.secondaryTeam.length <= 128
+    )
+      r.secondaryTeam = right.secondaryTeam;
+    if (source === 'chat') {
+      if (teamViews.includes(right.teamView)) r.teamView = right.teamView;
+      if (teamViews.includes(right.secondaryTeamView))
+        r.secondaryTeamView = right.secondaryTeamView;
+    }
+    if (size(right.secondaryFileWidth, 0)) r.secondaryFileWidth = right.secondaryFileWidth;
+    if (size(right.secondaryWidth, 0)) r.secondaryWidth = right.secondaryWidth;
+  }
+  if (
+    source === 'chat' &&
+    (!old || r.tab === 'teams') &&
+    typeof right.team === 'string' &&
+    right.team.length <= 128
+  )
+    r.team = right.team;
+  r.width = Math.max(340, size(old ? right.teamWidth : 0, size(right.width, r.width)));
+  if (size(right.fileWidth, 0)) r.fileWidth = right.fileWidth;
+  if (size(right.appWidth, 0)) r.appWidth = right.appWidth;
+  b.height = Math.max(180, size(bottom.height, b.height));
+  return layout;
+}
+
+export function gridSize(width: number, height: number, desired = 6) {
+  const rows = height >= 782 && desired > 1 ? 2 : 1;
+  const columns = Math.min(width >= 1304 ? 3 : width >= 816 ? 2 : 1, desired === 4 ? 2 : desired);
+  return { columns, capacity: Math.min(desired, rows * columns) };
+}
+
+export function nextView(available: ChatView[], used: ChatView[]): ChatView {
+  return available.find((view) => !used.includes(view)) ?? 'chat';
+}

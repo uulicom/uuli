@@ -12,6 +12,7 @@
     chat,
     locked,
     managedOnly = false,
+    compact = false,
     active = false,
     style,
     provider,
@@ -22,6 +23,7 @@
     chat?: string;
     locked: boolean;
     managedOnly?: boolean;
+    compact?: boolean;
     active?: boolean;
     style: string;
     provider: string;
@@ -30,6 +32,11 @@
   } = $props();
   const uid = $props.id();
   let compare: HTMLDialogElement;
+  // A floating menu would otherwise confine the confirmation to the menu bounds.
+  function showReview(dialog: HTMLDialogElement) {
+    dialog.showModal();
+    return { destroy: () => dialog.close() };
+  }
   type Tools = { toolProfile: string; driver: string; autoTools: boolean };
   let pending = $state<{ mode: ChatMode; scope: ModeScope; tools: Tools | null; optIn: boolean }>();
   let loading = $state(false);
@@ -73,25 +80,32 @@
   }
 </script>
 
-<div class="flex items-center">
+<div class="flex min-w-0 items-center {compact ? 'shrink-0 max-w-[46%]' : ''}">
   <Dropdown
     label="Chat mode"
     size="sm"
     class={style}
     disabled={locked || loading}
-    options={choices}
+    options={compact
+      ? choices.map((option) => ({
+          ...option,
+          label: option.value === 'ask' ? 'Ask' : option.label
+        }))
+      : choices}
     {value}
     onchange={select}
   />
-  <button
-    type="button"
-    class="pressable text-content-muted hover:text-accent-label hover:bg-surface-card-hover rounded-full grid size-7 place-items-center"
-    title="Compare chat modes"
-    aria-label="Compare chat modes"
-    onclick={() => compare.showModal()}
-  >
-    <Icon name="info" size={16} />
-  </button>
+  {#if !compact}
+    <button
+      type="button"
+      class="pressable text-content-muted hover:text-accent-label hover:bg-surface-card-hover rounded-full grid size-7 place-items-center"
+      title="Compare chat modes"
+      aria-label="Compare chat modes"
+      onclick={() => compare.showModal()}
+    >
+      <Icon name="info" size={16} />
+    </button>
+  {/if}
 </div>
 <dialog
   bind:this={compare}
@@ -149,87 +163,94 @@
 </dialog>
 {#if pending}
   {@const next = pending}
-  <Confirm
-    title={'Use ' + modes.find((m) => m.value === next.mode)?.label + ' in this chat?'}
-    confirm="Use mode"
-    wide={next.mode === 'auto'}
-    contained
-    danger={false}
-    busy={locked}
+  <dialog
+    use:showReview
+    aria-label="Review permissions"
+    class="m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-transparent p-0 backdrop:bg-transparent"
     oncancel={() => (pending = undefined)}
-    onconfirm={() => {
-      onchange(next.mode, next.scope, next.optIn ? next.tools?.driver : undefined);
-      pending = undefined;
-    }}
   >
-    <div class="text-small text-content-secondary grid gap-2 overflow-y-auto">
-      <p class="text-content font-medium wrap-anywhere">
-        {provider} · {next.scope.folder ??
-          next.scope.project ??
-          'Choose a checkout when work starts'}
-      </p>
-      {#if active && value === 'auto' && next.mode !== 'auto'}
-        <p>
-          Switching away from Auto will pause an active native turn so it stops acting without
-          asking.
+    <Confirm
+      title={'Use ' + modes.find((m) => m.value === next.mode)?.label + ' in this chat?'}
+      confirm="Use mode"
+      wide={next.mode === 'auto'}
+      contained
+      danger={false}
+      busy={locked}
+      oncancel={() => (pending = undefined)}
+      onconfirm={() => {
+        onchange(next.mode, next.scope, next.optIn ? next.tools?.driver : undefined);
+        pending = undefined;
+      }}
+    >
+      <div class="text-small text-content-secondary grid gap-2 overflow-y-auto">
+        <p class="text-content font-medium wrap-anywhere">
+          {provider} · {next.scope.folder ??
+            next.scope.project ??
+            'Choose a checkout when work starts'}
         </p>
-      {/if}
-      {#if faster(next.mode)}
-        <p>
-          Auto-save ordinary edits in the approved checkout, even after reading outside sources.{#if !linux && next.mode !== 'edits'}{' '}
-            Sandboxed commands can also change files.{/if}
-        </p>
-        {#if next.mode === 'auto'}
-          {#if next.scope.project}<p>
-              {next.scope.direct
-                ? 'Your AI can work directly in this project. Changes affect the files you use.'
-                : 'Uuli can start a new isolated worktree for this project.'}
-            </p>{/if}
+        {#if active && value === 'auto' && next.mode !== 'auto'}
           <p>
-            Read public pages in this chat. Sites receive full addresses.{#if !linux}{' '}
-              Use package and Git downloads when enabled.{/if}
+            Switching away from Auto will pause an active native turn so it stops acting without
+            asking.
           </p>
-          {#if platform.macDesktop}<p>
-              On request, Uuli can check out a PR, run it in the sandbox and open a browser preview
-              with network access. Publishing commits and merging when green need an explicit
-              request.
-            </p>{/if}
         {/if}
-        <p>Switch back to Ask me to remove these shortcuts.</p>
-        {#if next.mode === 'auto' && next.tools}
-          <div class="border-border-subtle mt-1 flex items-start gap-3 border-t pt-3">
-            <div class="min-w-0 flex-1">
-              <p class="text-content font-medium">
-                {next.tools.autoTools
-                  ? 'Connected tools allowed in Auto'
-                  : 'Allow connected tools in Auto'}
-              </p>
-              <p id={uid + '-tools'} class="mt-1">
-                In all Auto chats, {provider} can send messages, edit and delete data without asking.
-                This includes connections you enable later.
-                {#if next.tools.autoTools}Manage in Settings → Sharing &amp; tools.{/if}
-              </p>
+        {#if faster(next.mode)}
+          <p>
+            Auto-save ordinary edits in the approved checkout, even after reading outside sources.{#if !linux && next.mode !== 'edits'}{' '}
+              Sandboxed commands can also change files.{/if}
+          </p>
+          {#if next.mode === 'auto'}
+            {#if next.scope.project}<p>
+                {next.scope.direct
+                  ? 'Your AI can work directly in this project. Changes affect the files you use.'
+                  : 'Uuli can start a new isolated worktree for this project.'}
+              </p>{/if}
+            <p>
+              Read public pages in this chat. Sites receive full addresses.{#if !linux}{' '}
+                Use package and Git downloads when enabled.{/if}
+            </p>
+            {#if platform.macDesktop}<p>
+                On request, Uuli can check out a PR, run it in the sandbox and open a browser
+                preview with network access. Publishing commits and merging when green need an
+                explicit request.
+              </p>{/if}
+          {/if}
+          <p>Switch back to Ask me to remove these shortcuts.</p>
+          {#if next.mode === 'auto' && next.tools}
+            <div class="border-border-subtle mt-1 flex items-start gap-3 border-t pt-3">
+              <div class="min-w-0 flex-1">
+                <p class="text-content font-medium">
+                  {next.tools.autoTools
+                    ? 'Connected tools allowed in Auto'
+                    : 'Allow connected tools in Auto'}
+                </p>
+                <p id={uid + '-tools'} class="mt-1">
+                  In all Auto chats, {provider} can send messages, edit and delete data without asking.
+                  This includes connections you enable later.
+                  {#if next.tools.autoTools}Manage in Settings → Sharing &amp; tools.{/if}
+                </p>
+              </div>
+              {#if !next.tools.autoTools}
+                <Toggle
+                  label="Allow connected tools in Auto"
+                  describedBy={uid + '-tools'}
+                  checked={next.optIn}
+                  onchange={(on) => (next.optIn = on)}
+                />
+              {/if}
             </div>
-            {#if !next.tools.autoTools}
-              <Toggle
-                label="Allow connected tools in Auto"
-                describedBy={uid + '-tools'}
-                checked={next.optIn}
-                onchange={(on) => (next.optIn = on)}
-              />
-            {/if}
-          </div>
+          {/if}
+        {:else}
+          <p>{detail[next.mode]} Mode shortcuts end now. Manual approvals stay in place.</p>
         {/if}
-      {:else}
-        <p>{detail[next.mode]} Mode shortcuts end now. Manual approvals stay in place.</p>
-      {/if}
-      {#if active}
-        <p>
-          Uuli checks the new permissions on the next tool call. Existing requests still need a
-          response.{#if !linux}
-            Native tools use the new mode on the next turn.{/if}
-        </p>
-      {/if}
-    </div>
-  </Confirm>
+        {#if active}
+          <p>
+            Uuli checks the new permissions on the next tool call. Existing requests still need a
+            response.{#if !linux}
+              Native tools use the new mode on the next turn.{/if}
+          </p>
+        {/if}
+      </div>
+    </Confirm>
+  </dialog>
 {/if}

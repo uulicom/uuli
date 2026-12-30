@@ -1,3 +1,10 @@
+export const previewSizes = [
+  ['Mobile', 390, 844],
+  ['Tablet', 820, 1180],
+  ['Desktop', 1280, 800],
+  ['Full', 0, 0]
+] as const;
+
 // Place the native child over the visible part of its card. Never give the
 // child Tauri's JavaScript bridge, the request URL or the chat's cookies.
 type Shell = {
@@ -84,7 +91,8 @@ export function placePreview(
   streaming: () => boolean,
   onStill: (url: string) => void,
   onState: (s: 'ready' | 'static' | 'loading') => void,
-  sync?: (exchange: (packet: string) => Promise<string | undefined>) => Promise<void>
+  sync?: (exchange: (packet: string) => Promise<string | undefined>) => Promise<void>,
+  browser?: { direction: -1 | 0 | 1; history: number }
 ) {
   const shell = (window as Window & { __TAURI_INTERNALS__?: Shell }).__TAURI_INTERNALS__;
   if (!shell || (typeof source === 'string' && source.length > 2 * 1024 * 1024)) {
@@ -220,6 +228,7 @@ export function placePreview(
     const next = bounds.join(',');
     if (
       !capture &&
+      !browser?.direction &&
       next === last &&
       time - lastTime < (state === 'loading' || time < pollUntil ? 100 : 1000)
     )
@@ -228,7 +237,10 @@ export function placePreview(
     lastTime = time;
     busy = true;
     try {
+      const navigation = browser?.direction;
+      if (browser) browser.direction = 0;
       const task = shell.invoke('artifact', {
+        navigation,
         id,
         bounds,
         capture,
@@ -237,7 +249,8 @@ export function placePreview(
       sent = true;
       const [result, still] = await task;
       if (ended) return;
-      if (still) {
+      if (browser) browser.history = Number(still) || 0;
+      else if (still) {
         stillWidth = width;
         pollUntil = 0;
         onStill('data:image/png;base64,' + still);

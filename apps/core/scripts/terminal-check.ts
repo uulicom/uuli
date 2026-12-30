@@ -361,12 +361,15 @@ try {
   assert.match(await chooser.innerText(), /Uuli/);
   await chooser.click();
   await page.getByRole('option', { name: 'Warp' }).click();
+  const workspace = page.getByRole('button', { name: 'Workspace options' });
+  await workspace.click();
   const external = page.getByRole('button', { name: /Open in Warp/ });
   await external.click();
   await page.waitForFunction(
     () => !document.querySelector<HTMLButtonElement>('[aria-label^="Open in Warp"]')?.disabled
   );
   await page.keyboard.press('Meta+j');
+  await workspace.click();
   await page.getByRole('button', { name: 'Choose terminal' }).click();
   await page.getByRole('button', { name: /Uuli \(built-in\)/ }).click();
   await term.nth(1).waitFor();
@@ -375,6 +378,7 @@ try {
   await page.keyboard.press('Meta+j');
   await chooser.click();
   await page.getByRole('option', { name: /Uuli/ }).click();
+  await workspace.click();
   await page.getByRole('button', { name: /Toggle built-in terminal/ }).click();
   await term.nth(1).waitFor();
   assert.deepEqual(launches, ['Warp', 'Warp']);

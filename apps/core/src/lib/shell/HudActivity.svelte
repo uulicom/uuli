@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { grid } from '#lib/chats/multi.svelte.ts';
   import StarInvite from './StarInvite.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { palette } from './palette.svelte.ts';
@@ -30,7 +31,7 @@
   );
   $effect(() => {
     void workerIds;
-    return watchRuns(page.params.id ?? '');
+    return watchRuns(grid.selected ?? page.params.id ?? '');
   });
   const hudRows = $derived.by(() => {
     const reviews = hudWorkflowParents(workflowReviews.parents, permits.asks, runsByParent);

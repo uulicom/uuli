@@ -444,6 +444,7 @@ export const aiEvents = {
       'checkout-pr',
       'dev-server',
       'open-preview',
+      'close-preview',
       'inspect',
       'prepare',
       'package',

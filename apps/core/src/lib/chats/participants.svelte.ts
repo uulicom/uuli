@@ -8,6 +8,27 @@ import type { Trail } from './progress.ts';
 
 type Guest = NonNullable<Trail['guest']>;
 
+export type GuestRoute = { key: string; guests: boolean };
+
+// A draft shown twice must have the same destination and sharing choice in both slots.
+// Let these choices expire with the last open view, independently of the saved draft.
+class Address {
+  selected = $state('');
+  busy = $state('');
+  recent = $state(true);
+  routing = $state<GuestRoute>();
+}
+const destinations = new WeakMap<object, Map<string, Address>>();
+
+function destination(owner: object, chat: string, folder: string, context: string) {
+  const slots = destinations.get(owner) ?? new Map<string, Address>();
+  const key = JSON.stringify([chat, folder, context]);
+  const address = slots.get(key) ?? new Address();
+  slots.set(key, address);
+  destinations.set(owner, slots);
+  return address;
+}
+
 // Identity belongs to the open conversation, independent of the composer and its menus.
 export class Participants {
   chat: string;
@@ -16,14 +37,37 @@ export class Participants {
   library = $state.raw<TeamLibrary>();
   unavailable = $state(false);
   editing = $state.raw<AgentDefinition>();
-  selected = $state('');
-  busy = $state('');
+  private address: Address;
 
-  recent = $state(true);
+  get selected() {
+    return this.address.selected;
+  }
+  set selected(value: string) {
+    this.address.selected = value;
+  }
+  get busy() {
+    return this.address.busy;
+  }
+  set busy(value: string) {
+    this.address.busy = value;
+  }
+  get recent() {
+    return this.address.recent;
+  }
+  set recent(value: boolean) {
+    this.address.recent = value;
+  }
+  get routing() {
+    return this.address.routing;
+  }
+  set routing(value: GuestRoute | undefined) {
+    this.address.routing = value;
+  }
   issue = $state('');
   generation = 0;
 
-  constructor(chat: string, folder: string, context: string) {
+  constructor(chat: string, folder: string, context: string, owner?: object) {
+    this.address = owner ? destination(owner, chat, folder, context) : new Address();
     this.chat = chat;
     this.folder = folder;
     this.hostId = context.slice(6);

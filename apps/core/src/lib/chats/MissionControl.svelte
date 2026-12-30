@@ -52,6 +52,7 @@
   import IntegrationReview from './IntegrationReview.svelte';
   import TeamActivity from './TeamActivity.svelte';
   import TeamRun from './TeamRun.svelte';
+  import TeamDiff from './TeamDiff.svelte';
   import BuildPlan from './BuildPlan.svelte';
   import { normalizeSlices, planIssue, sliceText } from './build-plan.ts';
   import type { BuildSlice } from '@uuli/contract';
@@ -63,6 +64,7 @@
     hudSource,
     workerRun,
     docked = false,
+    teamHeader,
     openChat,
     library,
     startTask,
@@ -74,6 +76,7 @@
     hudSource?: import('svelte').Snippet<[string]>;
     workerRun?: string;
     docked?: boolean;
+    teamHeader?: import('svelte').Snippet<[import('svelte').Snippet?]>;
     openChat?: (id: string, target: string) => void;
     library?: TeamLibrary;
     startTask?: () => void;
@@ -179,11 +182,9 @@
   let switchProfile = $state('');
   let details = $state<Details>();
   let approvedFiles = $state(false);
-  let patch = $state('');
   let request = 0;
   let drawer = $state<ReturnType<typeof Drawer>>();
   let panel = $state<'overview' | 'save' | 'diff' | 'usage'>('overview');
-  let filePath = $state('');
   let nameField = $state<HTMLInputElement>();
   const tabs = $derived([
     { id: 'overview', label: 'Overview' },
@@ -235,12 +236,10 @@
     saved = false;
     saveName = '';
     panel = section === 'changes' ? 'overview' : (section ?? 'overview');
-    filePath = '';
     selected = t;
     slices = [];
     content = '';
     issue = '';
-    patch = '';
     details = undefined;
     await tick();
     if (token !== request || !dialog) return;
@@ -269,23 +268,6 @@
       }
     } catch {
       if (token === request) issue = 'Review this task in its chat.';
-    }
-  }
-  async function diff(path: string) {
-    if (staleReview || !selected) return;
-    const token = ++request;
-    filePath = path;
-    patch = 'Loading diff…';
-    try {
-      const data = await get<{ patch: string }>(
-        '/api/agents?details=' +
-          encodeURIComponent(selected.task) +
-          '&path=' +
-          encodeURIComponent(path)
-      );
-      if (token === request) patch = data.patch || 'No tracked changes in this file.';
-    } catch {
-      if (token === request) patch = 'No tracked diff available. Check the worker chat.';
     }
   }
   async function decide(decision: string, note = changes, renewAccess = false) {
@@ -740,6 +722,7 @@
         ticket={current}
         drawerVersion={selected?.id === current.id ? selected.version : undefined}
         {docked}
+        {teamHeader}
         peers={tickets.filter((t) => t.id === current.id)}
         {pending}
         {activity}
@@ -750,6 +733,7 @@
       />
     {/key}
   {:else}
+    {@render teamHeader?.()}
     <div class="p-6">
       {#if !docked}<a class="text-content-link" href={activity}>Back to Activity</a>{/if}
       <p class="mt-4 text-content-secondary">
@@ -898,44 +882,7 @@
           </ol>
         {/if}
       {:else if panel === 'diff'}
-        {@const files = details.receipt?.changedFiles ?? []}
-        <h3 class="mb-3 font-semibold tabular-nums">
-          {files.length} changed {files.length === 1 ? 'file' : 'files'}
-        </h3>
-        <ul
-          class="divide-y divide-border-subtle rounded-10 border border-border-subtle bg-surface-card"
-        >
-          {#each files as file}
-            <li>
-              <button
-                type="button"
-                aria-expanded={filePath === file.path}
-                onclick={() => (filePath === file.path ? (filePath = '') : diff(file.path))}
-                class="flex w-full items-center gap-2 rounded-8 px-3 py-2.5 text-start hover:bg-surface-card-hover"
-              >
-                <Icon
-                  name="chevron-right"
-                  size={14}
-                  class={filePath === file.path ? 'rotate-90' : ''}
-                />
-                <span class="flex-1 font-mono text-small">{file.path}</span>
-                {#if file.added != null}<span class="tabular-nums text-status-success-label">
-                    +{file.added}
-                  </span>{/if}
-                {#if file.removed != null}<span class="tabular-nums text-status-danger-label">
-                    −{file.removed}
-                  </span>{/if}
-              </button>
-              {#if filePath === file.path}
-                <pre
-                  class="max-w-full overflow-x-auto bg-surface-sunken p-3 text-caption copyable">{#each patch.split('\n') as line}<span
-                      class:text-status-success-label={line.startsWith('+')}
-                      class:text-status-danger-label={line.startsWith('-')}>{line + '\n'}</span
-                    >{/each}</pre>
-              {/if}
-            </li>
-          {/each}
-        </ul>
+        <TeamDiff task={selected.task} {details} />
       {:else if details.renewal && details.stages[0]?.envelope}
         <RenewTeamAccess
           scope={details.stages[0].envelope}

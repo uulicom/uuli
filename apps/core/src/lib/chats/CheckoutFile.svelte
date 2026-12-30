@@ -3,7 +3,7 @@
   import Button from '../ui/Button.svelte';
   import { renderFilePreview } from '../ui/markdown.ts';
   import { toast } from '../ui/toast.svelte.ts';
-  import { work } from './work.svelte.ts';
+  import { workFor } from './work.svelte.ts';
   import { chats } from './store.svelte.ts';
 
   let {
@@ -13,6 +13,7 @@
     message,
     label = 'Diff'
   }: { chat: string; session: string; file: string; message?: string; label?: string } = $props();
+  const work = $derived(workFor(chat));
   type Result = {
     patch?: string;
     truncated?: boolean;

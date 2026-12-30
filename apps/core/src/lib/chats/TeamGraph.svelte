@@ -5,22 +5,40 @@
   import WorkerIdentity from './WorkerIdentity.svelte';
   import { AI_NAME } from './progress.ts';
   import Icon from '#lib/ui/Icon.svelte';
-  import type { TeamRow } from './team-feed.ts';
+  import { exactTokens, formatCompactTokens, formatDuration } from '#lib/ui/format.ts';
+  import { progressRows, type TeamRow } from './team-feed.ts';
   import { pathLayers, pathOptions } from './workflow-paths.ts';
   let {
     rows,
+    docked = false,
     folder,
     jump,
     selected = $bindable('')
-  }: { rows: TeamRow[]; folder?: string; jump: (id: string) => void; selected?: string } = $props();
-  const groups = $derived(rows[0]?.dependsOn ? pathLayers(rows) : rows.map((row) => [row]));
+  }: {
+    rows: TeamRow[];
+    docked?: boolean;
+    folder?: string;
+    jump: (id: string) => void;
+    selected?: string;
+  } = $props();
+  const groups = $derived(
+    docked
+      ? progressRows(rows).map((row) => [row])
+      : rows[0]?.dependsOn
+        ? pathLayers(rows)
+        : rows.map((row) => [row])
+  );
   const byId = $derived(new Map(rows.map((row) => [row.id, row])));
 </script>
 
-<div role="group" aria-label="Workflow paths">
+<div role="group" aria-label="Workflow paths" class:docked>
   {#each groups as group (group[0].id)}
     {@const branch = group.length > 1}
-    <div class="layer relative" class:timed={group[0].observedLevel !== undefined} class:branch>
+    <div
+      class="layer relative"
+      class:timed={docked || group[0].observedLevel !== undefined}
+      class:branch
+    >
       {#if branch}
         <div
           class="flex items-center gap-1.5 py-1.5 ps-1 text-caption font-medium text-content-secondary"
@@ -31,6 +49,7 @@
       {/if}
       {#each group as row (row.id)}
         {@const open = row.id === selected}
+        {@const link = !docked && row.href}
         {@const inputs = (row.dependsOn ?? [])
           .map((id) => byId.get(id))
           .filter((s) => s !== undefined)}
@@ -65,33 +84,67 @@
                       : 'bg-accent'}"
                   ></span>{/if}
               </span>
-              <span class="min-w-0 flex-1">
-                <span class="block text-small font-semibold wrap-anywhere">
-                  <span class="text-content-secondary font-medium tabular-nums">{row.number}.</span>
-                  {row.title}
-                </span>
-                <span
-                  class="flex flex-wrap items-baseline gap-x-1 mt-0.5 text-caption text-content-secondary"
-                >
-                  <span class="truncate">
-                    {row.spec ? AI_NAME[row.spec.provider] : row.agent.name}{row.count > 1
-                      ? ' +' + (row.count - 1)
-                      : ''}
+              {#if docked}
+                <span class="min-w-0 flex-1 grid gap-1">
+                  <span class="flex items-center gap-1.5 text-small">
+                    <strong class="min-w-0 truncate">
+                      {row.name}{row.count > 1 ? ' +' + (row.count - 1) : ''}
+                    </strong>
+                    <span class={'ms-auto text-caption font-medium ' + row.tone}>{row.status}</span>
                   </span>
-                  <span aria-hidden="true">·</span>
-                  <span class={row.done ? '' : row.tone}>{row.status}</span>
-                  {#if inputs.length > 1}<span aria-hidden="true">·</span><span
-                      class="inline-flex items-center gap-1"
-                    >
-                      <Icon name="layers" size={12} />{inputs.length} inputs
-                    </span>{/if}
+                  <span class="text-small text-content-secondary wrap-anywhere">
+                    <span class="tabular-nums">{row.number}.</span>
+                    {row.title}
+                  </span>
+                  <span class="flex flex-wrap gap-x-2 text-caption text-content-muted tabular-nums">
+                    {#if row.usage}
+                      <span class="inline-flex items-center gap-1">
+                        <Icon name="clock" size={13} />{formatDuration(row.usage.ms)}
+                      </span>
+                      <span
+                        title={exactTokens(row.usage.tokens)}
+                        class="inline-flex items-center gap-1"
+                      >
+                        <Icon name="usage" size={13} />{formatCompactTokens(row.usage.tokens)} tokens
+                      </span>
+                    {/if}
+                    {#if row.step && row.step.attempt > 1}<span>Pass {row.step.attempt}</span>{/if}
+                    {#if inputs.length}<span>
+                        After {inputs.map((item) => item.number).join(', ')}
+                      </span>{/if}
+                  </span>
                 </span>
-              </span>
+              {:else}
+                <span class="min-w-0 flex-1">
+                  <span class="block text-small font-semibold wrap-anywhere">
+                    <span class="text-content-secondary font-medium tabular-nums">
+                      {row.number}.
+                    </span>
+                    {row.title}
+                  </span>
+                  <span
+                    class="flex flex-wrap items-baseline gap-x-1 mt-0.5 text-caption text-content-secondary"
+                  >
+                    <span class="truncate">
+                      {row.spec ? AI_NAME[row.spec.provider] : row.agent.name}{row.count > 1
+                        ? ' +' + (row.count - 1)
+                        : ''}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span class={row.done ? '' : row.tone}>{row.status}</span>
+                    {#if inputs.length > 1}<span aria-hidden="true">·</span><span
+                        class="inline-flex items-center gap-1"
+                      >
+                        <Icon name="layers" size={12} />{inputs.length} inputs
+                      </span>{/if}
+                  </span>
+                </span>
+              {/if}
             {/snippet}
-            {#if row.href}
+            {#if link}
               <a
                 class="pressable group flex min-w-0 flex-1 items-center gap-2 rounded-10 px-2 py-2 text-start hover:text-content-link focus-visible:text-content-link"
-                href={row.href}
+                href={link}
                 aria-label={'Open chat · ' + row.number + ' ' + row.title + ' · ' + row.name}
                 title={'Open chat · ' + row.name + ' (' + row.number + ')'}
               >
@@ -105,10 +158,11 @@
             {/if}
             <button
               type="button"
-              aria-label={row.href ? 'Step details · ' + row.number + ' ' + row.title : undefined}
+              data-step={row.id}
+              aria-label={link ? 'Step details · ' + row.number + ' ' + row.title : undefined}
               title={open ? 'Hide step details' : 'Show step details'}
               aria-expanded={open}
-              class="pressable group flex items-center gap-2 rounded-8 text-start hover:text-content-link focus-visible:text-content-link {row.href
+              class="pressable group flex items-center gap-2 rounded-8 text-start hover:text-content-link focus-visible:text-content-link {link
                 ? 'shrink-0 justify-center me-1 size-8 relative before:absolute before:start-0 before:h-4 before:border-s before:border-border-control'
                 : 'min-w-0 flex-1 px-2 py-2'}"
               onclick={async (event) => {
@@ -119,7 +173,7 @@
                 node?.scrollIntoView({ block: 'nearest' });
               }}
             >
-              {#if !row.href}{@render identity()}{/if}
+              {#if !link}{@render identity()}{/if}
               <Icon
                 name="chevron-right"
                 size={15}
@@ -155,12 +209,23 @@
                 </div>
               {/if}
               {#if pathOptions(row.stage)}<p class="text-caption">{pathOptions(row.stage)}</p>{/if}
+              {#if docked && row.step?.summary}
+                <p class="copyable whitespace-pre-wrap max-h-40 overflow-auto text-content-primary">
+                  {row.step.summary}
+                </p>
+              {/if}
               {#if brief}<p class="copyable whitespace-pre-wrap max-h-40 overflow-auto">
                   {brief}
                 </p>{/if}
               <div
                 class="flex flex-wrap items-center gap-x-4 gap-y-1 text-content-link font-medium"
               >
+                {#if docked && row.href}<a
+                    class="inline-flex gap-1.5 items-center hover:underline"
+                    href={row.href}
+                  >
+                    <Icon name="chat" size={15} />Open chat
+                  </a>{/if}
                 {#if row.step && (row.step.status !== 'queued' || row.step.summary)}
                   <button
                     type="button"
@@ -180,6 +245,10 @@
 </div>
 
 <style>
+  .docked .layer {
+    border-block-start: 1px solid var(--color-border-subtle);
+    padding-block: 0.125rem;
+  }
   .layer:not(.timed, :last-child)::after {
     position: absolute;
     content: '';

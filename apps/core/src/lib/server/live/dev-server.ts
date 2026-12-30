@@ -22,7 +22,7 @@ import { followsLocal } from './preview-access.ts';
 import { appLaunch, appCommand, previewCommand } from './preview-intent.ts';
 import { saveDefaults } from '../folder-defaults.ts';
 import { previewAdvice, type Issue } from './preview-issues.ts';
-import type { PreviewNotice } from '../../chats/resources.ts';
+import type { PreviewNotice, PreviewRequest } from '../../chats/resources.ts';
 import {
   missingPreviewFiles,
   checkPreviewFiles,
@@ -121,6 +121,7 @@ const state = globalThis as typeof globalThis & {
   uuliLoadedPreviews?: boolean;
   uuliLogs?: Map<string, LogEntry>;
   uuliServers?: Map<number, Server>;
+  uuliPreviewRequests?: Map<string, PreviewRequest>;
   uuliDiscovering?: Set<Server>;
   uuliLaunchJobs?: Map<string, LaunchJob>;
 };
@@ -411,6 +412,50 @@ export function reconcilePreviews() {
 }
 function active(s: Server) {
   return !s.exit && !s.controller.signal.aborted;
+}
+// Only the latest action for each verified launch matters. Keep closes through a
+// subsequent stop so a close + stop sequence can finish between UI polls.
+const requests = (state.uuliPreviewRequests ??= new Map<string, PreviewRequest>());
+export function previewRequests() {
+  for (const [token, r] of requests) {
+    if (
+      r.expires <= Date.now() ||
+      (r.action === 'open' && previewToken(r.session, r.port) !== token)
+    )
+      requests.delete(token);
+  }
+  return [...requests.values()];
+}
+export function requestPreviewView(
+  action: PreviewRequest['action'],
+  chat: string,
+  session: string,
+  port: number,
+  token: string
+) {
+  const server = servers.get(port);
+  if (
+    !server ||
+    server.chat !== chat ||
+    server.session !== session ||
+    server.token !== token ||
+    !active(server) ||
+    (action === 'open' && !server.ready) ||
+    server.workerPreview
+  )
+    return false;
+  previewRequests();
+  requests.delete(token);
+  requests.set(token, {
+    action,
+    chat,
+    session,
+    port,
+    token,
+    id: randomUUID(),
+    expires: Date.now() + 30000
+  });
+  return true;
 }
 export function previewRows() {
   return [...servers.values()]
@@ -1574,8 +1619,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     const setup: { save?: boolean } | undefined = env?.draft ? {} : undefined;
     if (setup && env) {
       fields.Project = env.project;
-      fields.Browser =
-        intent?.browser && !intent.implicitBrowser ? intent.browser : env.launch.browser;
+      fields.Browser = intent?.browser ?? env.launch.browser;
       if (intent?.pr)
         fields.Revision = 'PR #' + intent.pr + ' · ' + intent.checkoutHead!.slice(0, 10);
       if (!internet) fields['Internet access'] = 'Off';

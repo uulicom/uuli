@@ -142,7 +142,7 @@ static NSEvent *filterPreviewReplay(NSEvent *event) {
     NSString *source = [prefix stringByAppendingString:html];
     for (NSArray *pair in @[@[@"&",@"&amp;"], @[@"<",@"&lt;"], @[@"\"", @"&quot;"]])
         source = [source stringByReplacingOccurrencesOfString:pair[0] withString:pair[1]];
-    // Only the expanded phone has a fixed height. Hide the fade at the end
+    // The phone preset hints at scrolling. Hide the fade at the end
     // of the document. Only the host sends the display mode into the frame.
     NSString *scroll = @"if(self!==top){"
         "const bars=document.createElement('style');"
@@ -171,9 +171,9 @@ static NSEvent *filterPreviewReplay(NSEvent *event) {
         "function fit(width,height){if(typeof width==='number'){target=width;h=height>0?height:0;"
         "f.contentWindow.postMessage(height<0?'uuli:inline':'uuli:expanded','*')}"
         "if(!innerWidth||!innerHeight)return;"
-        "document.documentElement.classList.toggle('phone',!!h);"
-        "const w=target||innerWidth;const pad=h?Math.min(32,innerWidth/4,innerHeight/4):0;"
-        "const s=Math.min(1,(innerWidth-pad)/w,h?(innerHeight-pad)/h:1);"
+        "document.documentElement.classList.toggle('phone',target===390&&h===844);"
+        "const w=target||innerWidth;"
+        "const s=Math.min(1,innerWidth/w,h?innerHeight/h:1);"
         "f.style.marginInlineStart=Math.max(0,(innerWidth-w*s)/2)+'px';"
         "f.style.marginBlockStart=(h?(innerHeight-h*s)/2:0)+'px';"
         "f.style.width=w+'px';f.style.height=(h||innerHeight/s)+'px';f.style.transform='scale('+s+')'}"
@@ -274,7 +274,14 @@ int artifact_place_source(void *parent, const char *identifier, const char *sour
         if (!NSEqualRects(view.frame,frame)) view.frame = frame;
         if (!NSEqualRects(view.page.frame,pageFrame)) view.page.frame = pageFrame;
     }
-    NSInteger height = box[10] == -1 ? -1 : (box[9] == 390 && box[10] == 844 ? 844 : 0);
+    // Match the CSS viewport of a preset without injecting code into a live app.
+    BOOL preset = (box[9] == 390 && box[10] == 844) ||
+        (box[9] == 820 && box[10] == 1180) || (box[9] == 1280 && box[10] == 800);
+    NSInteger height = box[10] == -1 ? -1 : (preset ? (NSInteger)box[10] : 0);
+    if (view.localRoot && !NSIsEmptyRect(clip)) {
+        CGFloat zoom = preset ? MAX(0.1, MIN(4, rect.size.width / box[9])) : 1;
+        if (view.page.pageZoom != zoom) view.page.pageZoom = zoom;
+    }
     if (!view.localRoot && view.ready && !hidden && (view.desktopWidth != (NSInteger)box[9] || view.viewportHeight != height)) {
         view.viewportHeight = height;
         view.desktopWidth = box[9] == 0 ? 0 : MAX(320, MIN(8192, (NSInteger)box[9]));
@@ -288,6 +295,17 @@ int artifact_place_source(void *parent, const char *identifier, const char *sour
         if (hidden) [view.page pauseAllMediaPlaybackWithCompletionHandler:nil];
     }
     return view.ready ? 2 : 1;
+}
+
+// Return only whether navigation is possible. The view's original policy still
+// checks every request and response, including a trip through history.
+int artifact_history(const char *identifier, int direction) {
+    Artifact *view = views[@(identifier)];
+    if (!view.localRoot || !view.ready || view.hidden) return 0;
+    WKWebView *page = view.page;
+    if (direction == -1 && page.canGoBack) [page goBack];
+    if (direction == 1 && page.canGoForward) [page goForward];
+    return (page.canGoBack ? 1 : 0) | (page.canGoForward ? 2 : 0);
 }
 
 // A bounded still of the isolated page itself can travel with the DOM during

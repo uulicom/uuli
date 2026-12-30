@@ -1,8 +1,10 @@
 <script lang="ts">
   import { atCursor, recipients, routing, reviewSuggestion } from './mentions.ts';
+  import type { GuestRoute } from './participants.svelte.ts';
   import { AI_NAME } from './progress.ts';
   import { tick, untrack } from 'svelte';
-  import { Portal } from 'bits-ui';
+  import GuestSharing from './GuestSharing.svelte';
+  import { Popover, Portal } from 'bits-ui';
   import { platform } from '#lib/platform.svelte.ts';
   import { get } from '#lib/api.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -18,6 +20,8 @@
     text,
     answer,
     reviewable = false,
+    recent = $bindable(true),
+    routing: override = $bindable(),
     box,
     clear,
     conversation,
@@ -29,6 +33,8 @@
     text: string;
     answer: string;
     reviewable?: boolean;
+    recent?: boolean;
+    routing?: GuestRoute;
     box?: HTMLTextAreaElement;
     clear: () => void;
     conversation?: TeamLibrary;
@@ -42,7 +48,7 @@
   let active = $state(0);
   let revision = $state(0);
   let problem = $state(false);
-  let root = $state<HTMLElement>();
+  let focused = $state(false);
   let panel = $state<HTMLElement>();
   let inserted = $state<{ before: string; after: string; at: number }>();
   const workSessions = $derived(platform.worktreeHandoffs);
@@ -56,23 +62,42 @@
   $effect(() => {
     const el = box;
     if (!el) return;
+    function focus() {
+      focused = true;
+      position();
+    }
+    function blur(e: FocusEvent) {
+      // A route change can detach the active field during a Svelte update.
+      const next = e.relatedTarget;
+      queueMicrotask(() => {
+        if (!el?.isConnected || document.activeElement === el) return;
+        if (next instanceof Node && panel?.contains(next)) return;
+        if (!next && panel?.matches(':hover')) return;
+        focused = false;
+      });
+    }
+    el.addEventListener('focus', focus);
+    el.addEventListener('blur', blur);
+    focused = document.activeElement === el;
     const events = ['input', 'keyup', 'click', 'select', 'selectionchange'];
     for (const event of events) el.addEventListener(event, position);
     untrack(position);
     return () => {
+      el.removeEventListener('focus', focus);
+      el.removeEventListener('blur', blur);
       for (const event of events) el.removeEventListener(event, position);
     };
   });
   let planText = $state('');
   const mention = $derived(atCursor(text, cursor.start, cursor.end));
   const open = $derived(
-    !creating && !picked.length && (button || (!!mention && text !== dismissed))
+    !creating && !picked.length && (button || (focused && !!mention && text !== dismissed))
   );
   const directId = $derived(context?.startsWith('agent:') ? context.slice(6) : undefined);
   // The composer scrolls independently. Place the picker outside its clip
   // and keep it above the trigger as the draft grows or the window resizes.
   $effect(() => {
-    const trigger = root;
+    const trigger = box;
     const menu = panel;
     if (!open || !trigger || !menu) return;
     const place = () => {
@@ -115,7 +140,6 @@
   const host = $derived(library?.agents.find((a) => a.id === directId)?.name ?? 'Uuli');
   const leading = $derived(routing(text, tokens));
   const routeKey = $derived(JSON.stringify([tagged.map((a) => a.id), leading.map((a) => a.id)]));
-  let override = $state<{ key: string; guests: boolean }>();
   const asking = $derived(override?.key === routeKey ? (override.guests ? tagged : []) : leading);
   let expanded = $state(false);
   const people = $derived(asking.length ? asking : tagged);
@@ -182,7 +206,7 @@
     };
   });
   $effect(() => {
-    void text;
+    if (!text) override = undefined;
     active = 0;
   });
   function close(focus = true) {
@@ -209,6 +233,7 @@
   }
   export function show() {
     if (!box) return;
+    box.focus();
     const at = box.selectionStart;
     if (!mention) {
       const marker = (at && !/\s/.test(text[at - 1]) ? ' ' : '') + '@';
@@ -269,13 +294,7 @@
 
 <svelte:window
   onpointerdown={(e) => {
-    if (
-      open &&
-      e.target instanceof Node &&
-      !root?.contains(e.target) &&
-      !panel?.contains(e.target) &&
-      e.target !== box
-    ) {
+    if (open && e.target instanceof Node && !panel?.contains(e.target) && e.target !== box) {
       close(false);
     }
   }}
@@ -298,164 +317,136 @@
     </span>
   </button>
 {/if}
-<div class="relative" bind:this={root}>
-  <button
-    type="button"
-    class="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-small font-medium text-content-secondary hover:bg-accent-surface hover:text-accent-label aria-expanded:bg-accent-surface aria-expanded:text-accent-label"
-    aria-expanded={open}
-    onclick={() => {
-      if (open) close();
-      else show();
-    }}
-  >
-    <Icon name="at" size={15} />Invite agent
-  </button>
-  {#if open}
-    <Portal>
-      <div
-        bind:this={panel}
-        class="fixed z-40 flex flex-col w-[min(25rem,72vw)] rounded-16 border border-border-subtle bg-surface-card p-2.5 text-small shadow-2"
-        role="group"
-        aria-label="Choose an agent"
-      >
-        <div class="mb-1.5 flex items-center justify-between gap-2 px-2 py-1.5">
-          <strong>Invite agent</strong>
-          {#if library?.profiles.length}<button
-              type="button"
-              class="flex items-center gap-1 text-accent-label"
-              onclick={() => (creating = true)}
-            >
-              <Icon name="plus" size={15} />New agent
-            </button>{/if}
-        </div>
-        <div class="min-h-0 max-h-[min(36vh,20rem)] overflow-auto">
-          {#if problem}<button type="button" class="p-3" onclick={() => revision++}>
-              Couldn’t load agents. Retry
-            </button>
-          {:else if library}
-            {#each matches as agent, i}
-              <button
-                type="button"
-                data-agent
-                class="flex w-full items-center gap-3 rounded-10 px-3 py-2.5 text-start hover:bg-surface-inset {active ===
-                i
-                  ? 'bg-accent-surface'
-                  : ''}"
-                onclick={() => choose(agent)}
-              >
-                <AgentFace {agent} size={38} />
-                <span class="min-w-0 flex-1 text-content-secondary">
-                  <span class="block truncate">
-                    <strong class="text-content-primary">{agent.name}</strong> · {roleLabel(agent)}
-                  </span><span class="block truncate text-caption">
-                    {AI_NAME[agent.target.cli]} · {agent.target.model || 'Default model'} · {agent
-                      .target.mode === 'auto' && !platform.can('live-commands')
-                      ? 'Ask me'
-                      : agent.target.mode}
-                  </span><span class="mt-1 block truncate text-caption">{agent.instructions}</span>
-                </span>
-                {#if active === i}<span class="text-accent-label">↵</span>{/if}
-              </button>
-            {:else}<p class="p-3 text-content-secondary">No matching agents.</p>{/each}
-          {:else}<p class="p-3">Loading agents…</p>{/if}
-        </div>
-        {#if workSessions && library?.project && list.length}<button
+{#if open}
+  <Portal>
+    <div
+      bind:this={panel}
+      class="fixed z-40 flex flex-col w-[min(25rem,72vw)] rounded-16 border border-border-subtle bg-surface-card p-2.5 text-small shadow-2"
+      role="group"
+      aria-label="Choose an agent"
+    >
+      <div class="mb-1.5 flex items-center justify-between gap-2 px-2 py-1.5">
+        <strong>Invite agent</strong>
+        {#if library?.profiles.length}<button
             type="button"
-            class="mt-2 w-full border-t border-border-subtle px-2 pt-3 text-start text-accent-label"
-            onclick={() => void handoff()}
+            class="flex items-center gap-1 text-accent-label"
+            onclick={() => (creating = true)}
           >
-            Hand off to separate worktrees…
+            <Icon name="plus" size={15} />New agent
           </button>{/if}
-        <a
-          href={agentsLink(folder, 'workflows')}
-          class="mt-2 flex items-center gap-2 border-t border-border-subtle px-2 pt-3 pb-1 text-content-secondary hover:text-accent-label"
-        >
-          <Icon name="flow" />{workSessions ? 'Use a workflow instead' : 'View workflows'}<span
-            class="ms-auto"
-          >
-            <Icon name="chevron-right" />
-          </span>
-        </a>
       </div>
-    </Portal>
-  {/if}
-</div>
+      <div class="min-h-0 max-h-[min(36vh,20rem)] overflow-auto">
+        {#if problem}<button type="button" class="p-3" onclick={() => revision++}>
+            Couldn’t load agents. Retry
+          </button>
+        {:else if library}
+          {#each matches as agent, i}
+            <button
+              type="button"
+              data-agent
+              class="flex w-full items-center gap-3 rounded-10 px-3 py-2.5 text-start hover:bg-surface-inset {active ===
+              i
+                ? 'bg-accent-surface'
+                : ''}"
+              onclick={() => choose(agent)}
+            >
+              <AgentFace {agent} size={38} />
+              <span class="min-w-0 flex-1 text-content-secondary">
+                <span class="block truncate">
+                  <strong class="text-content-primary">{agent.name}</strong> · {roleLabel(agent)}
+                </span><span class="block truncate text-caption">
+                  {AI_NAME[agent.target.cli]} · {agent.target.model || 'Default model'} · {agent
+                    .target.mode === 'auto' && !platform.can('live-commands')
+                    ? 'Ask me'
+                    : agent.target.mode}
+                </span><span class="mt-1 block truncate text-caption">{agent.instructions}</span>
+              </span>
+              {#if active === i}<span class="text-accent-label">↵</span>{/if}
+            </button>
+          {:else}<p class="p-3 text-content-secondary">No matching agents.</p>{/each}
+        {:else}<p class="p-3">Loading agents…</p>{/if}
+      </div>
+      {#if workSessions && library?.project && list.length}<button
+          type="button"
+          class="mt-2 w-full border-t border-border-subtle px-2 pt-3 text-start text-accent-label"
+          onclick={() => void handoff()}
+        >
+          Hand off to separate worktrees…
+        </button>{/if}
+      <a
+        href={agentsLink(folder, 'workflows')}
+        class="mt-2 flex items-center gap-2 border-t border-border-subtle px-2 pt-3 pb-1 text-content-secondary hover:text-accent-label"
+      >
+        <Icon name="flow" />{workSessions ? 'Use a workflow instead' : 'View workflows'}<span
+          class="ms-auto"
+        >
+          <Icon name="chevron-right" />
+        </span>
+      </a>
+    </div>
+  </Portal>
+{/if}
 {#if tagged.length}
   <div
-    class="agent-route order-first basis-full min-w-0 text-small"
+    class="agent-route flex min-w-0 items-center gap-2 text-small"
     role="group"
     aria-label="Message routing"
   >
-    <div class="rounded-12 bg-accent-surface text-accent-label">
-      <div class="route-line flex items-center justify-between gap-1 px-2 py-1">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onclick={() => (expanded = !expanded)}
-          class="inline-flex gap-2 items-center min-w-0 rounded-8 py-1 px-1 font-medium hover:bg-surface-card"
+    <Popover.Root bind:open={expanded}>
+      <Popover.Trigger
+        type="button"
+        class="pressable inline-flex min-w-0 items-center gap-1.5 rounded-full bg-accent-surface px-2 py-1 text-accent-label font-medium hover:bg-surface-inset"
+      >
+        <AgentFace agent={people[0]} size={20} />
+        <span class="truncate">
+          {#if asking.length}
+            {people.length === 1 ? '@' + people[0].name : people.length + ' agents'}
+          {:else}
+            To {host} · {people.length === 1 ? '@' + people[0].name : people.length + ' references'}
+          {/if}
+        </span>
+        <Icon name="chevron-down" class="shrink-0" size={14} />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="top"
+          align="start"
+          sideOffset={6}
+          collisionPadding={10}
+          aria-label="Guest routing"
+          class="z-50 grid gap-3 w-[min(18rem,calc(100vw-1.25rem))] max-h-[var(--bits-popover-content-available-height)] overflow-y-auto rounded-12 border border-border-subtle bg-surface-card p-3 text-small text-content-primary shadow-2"
         >
-          <span class="faces flex shrink-0 -space-x-1.5">
-            {#each people.slice(0, 4) as a (a.id)}
-              <span class="grid rounded-full ring-2 ring-accent-surface">
-                <AgentFace agent={a} size={21} />
-              </span>
+          <div class="flex flex-wrap gap-1.5">
+            {#each people as a (a.id)}
+              <button
+                type="button"
+                aria-label={'Remove ' + a.name}
+                title={a.name + ' · ' + AI_NAME[a.target.cli]}
+                class="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-surface-inset px-2 py-1 font-medium hover:bg-surface-card-hover"
+                onclick={() => remove(a.id)}
+              >
+                <AgentFace agent={a} size={20} /><span class="truncate">@{a.name}</span>
+                <Icon name="x" size={13} class="shrink-0" />
+              </button>
             {/each}
-          </span>
-          <span class="truncate">
-            {#if asking.length}Asking {people.length === 1
-                ? '@' + people[0].name
-                : people.length + ' agents'} in chat
-            {:else}To {host} · {people.length === 1
-                ? '@' + people[0].name
-                : people.length + ' references'}{/if}
-          </span>
-          <Icon
-            name="chevron-down"
-            class={expanded ? 'rotate-180 shrink-0' : 'shrink-0'}
-            size={14}
-          />
-        </button>
-        <button
-          type="button"
-          class="rounded-8 px-2 py-1 font-medium hover:bg-surface-card max-w-[46%] wrap-anywhere"
-          onclick={() => {
-            override = { key: routeKey, guests: !asking.length };
-            expanded = false;
-            box?.focus();
-          }}
-        >
-          {asking.length ? 'Send to ' + host : 'Ask in chat'}
-        </button>
-      </div>
-      {#if expanded}
-        <div
-          class="border-t border-border-subtle flex flex-wrap gap-1.5 p-2 overflow-y-auto max-h-32"
-        >
-          {#each people as a (a.id)}
-            <button
-              type="button"
-              aria-label={'Remove ' + a.name}
-              title={a.name + ' · ' + AI_NAME[a.target.cli]}
-              class="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-surface-card px-2 py-1 font-medium hover:bg-surface-card-hover"
-              onclick={() => remove(a.id)}
-            >
-              <AgentFace agent={a} size={20} /><span class="truncate">@{a.name}</span><Icon
-                name="x"
-                size={13}
-                class="shrink-0"
-              />
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </div>
-    {#if asking.length && !limitedGuest(library, asking)}
-      <p class="mt-1 text-caption text-content-muted">
-        {Array.from(new Set(asking.map((a) => AI_NAME[a.target.cli]))).join(' · ')} · Guests can search
-        this chat for up to three excerpts. With file access on, they can check run results and read project
-        files.
-      </p>
-    {/if}
+          </div>
+          {#if asking.length && !limitedGuest(library, asking)}
+            <GuestSharing bind:recent />
+          {/if}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+    <button
+      type="button"
+      class="pressable text-accent-label rounded-8 px-1.5 py-1 font-medium hover:bg-surface-card-hover max-w-[46%] truncate"
+      onclick={() => {
+        override = { key: routeKey, guests: !asking.length };
+        expanded = false;
+        box?.focus();
+      }}
+    >
+      {asking.length ? 'Send to ' + host : 'Ask in chat'}
+    </button>
   </div>
 {/if}
 {#if !open && !tagged.length && suggested.length}<button
@@ -494,27 +485,3 @@
     }}
   />
 {/if}
-
-<style>
-  .agent-route {
-    container-type: inline-size;
-  }
-  @container (max-width: 23rem) {
-    .faces {
-      display: none;
-    }
-    .route-line {
-      font-size: var(--text-caption);
-      padding-inline: 0.25rem;
-    }
-  }
-  @container (max-width: 16rem) {
-    .route-line {
-      flex-direction: column;
-      align-items: stretch;
-    }
-    .route-line button {
-      max-width: 100%;
-    }
-  }
-</style>

@@ -25,7 +25,9 @@
     )
   );
   const listId = $props.id();
-  const chat = $derived(page.url.pathname.startsWith('/chats/') ? page.params.id : undefined);
+  const chat = $derived(
+    page.url.pathname.startsWith('/chats/') ? (chats.open ?? page.params.id) : undefined
+  );
   const compact = $derived(
     !!chat || page.url.pathname === '/home' || page.url.pathname === '/artifacts'
   );

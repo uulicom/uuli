@@ -10,13 +10,14 @@
   import ProjectConfig from './ProjectConfig.svelte';
   import ProjectPicker from './ProjectPicker.svelte';
   import { projectAction, projectHref, refreshProjects } from './projects.svelte.ts';
-  import { work } from './work.svelte.ts';
+  import { workFor } from './work.svelte.ts';
   import type { ApprovedAction } from './repo-config.ts';
   import type { Workspace, WorkspaceResult } from './workspace.ts';
   import { stackConflict } from './stack-conflict.svelte.ts';
 
   let {
     chat,
+    shortcuts = true,
     session,
     local = true,
     remote,
@@ -26,6 +27,7 @@
     onrefresh
   }: {
     chat: string;
+    shortcuts?: boolean;
     session: string;
     local?: boolean;
     remote?: string;
@@ -34,6 +36,7 @@
     onchanges: () => void;
     onrefresh: () => void;
   } = $props();
+  const work = $derived(workFor(chat));
   const route = $derived('/api/chats/' + encodeURIComponent(chat) + '/work');
   let current = $state.raw<Workspace>();
   let details = $state.raw<Workspace>();
@@ -234,6 +237,7 @@
     }
   }
   function key(e: KeyboardEvent) {
+    if (!shortcuts) return;
     if (
       e.defaultPrevented ||
       e.repeat ||

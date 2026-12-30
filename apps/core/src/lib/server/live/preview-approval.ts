@@ -43,6 +43,7 @@ type Action =
       app?: string;
       setup?: { save?: boolean };
     }
+  | { kind: 'close-preview'; port: number; single: boolean }
   | { kind: 'open-preview'; port: number; browser: string; token: string; single: boolean };
 
 // Record what was approved even if installation or startup later fails.
@@ -90,6 +91,7 @@ function requested(turn: LiveTurn, action: Action) {
     );
   if (intent.pr && intent.checkedOut !== intent.pr) return false;
   if (intent.port && intent.port !== action.port) return false;
+  if (action.kind === 'close-preview') return !!intent.close && (!!intent.port || action.single);
   if (action.kind === 'dev-server')
     return (
       !action.setup &&
@@ -251,9 +253,13 @@ export async function approvePreview(
                   ? ' preview with internet access.'
                   : ' preview.')
             : 'Auto approved a sandboxed server on port ' + action.port + '.'
-          : 'Auto approved opening the local preview in ' +
-            (action.browser === 'Default' ? 'your default browser' : action.browser) +
-            '.'
+          : action.kind === 'close-preview'
+            ? 'Auto approved closing the Preview tab for port ' +
+              action.port +
+              '. The server stays running.'
+            : 'Auto approved opening the local preview in ' +
+              (action.browser === 'Default' ? 'your default browser' : action.browser) +
+              '.'
     );
     return 'auto' as const;
   }

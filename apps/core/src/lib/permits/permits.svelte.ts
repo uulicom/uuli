@@ -87,7 +87,7 @@ export async function answer(
     ...(remember ? { remember } : {})
   };
   const result = project
-    ? await startInCopy(path, body)
+    ? await startInCopy(path, body, ask.chat)
     : await send<{ outcome?: string }>(path, 'POST', body);
   if (result?.outcome === 'partial') toast('Some workers could not start. Check Team activity.');
   if (result?.outcome === 'failed') toast('No workers started. Review the handoff and try again.');
@@ -99,7 +99,7 @@ export async function answer(
 }
 
 export class BuildRefused extends Error {}
-async function startInCopy(path: string, body: unknown) {
+async function startInCopy(path: string, body: unknown, chat?: string | null) {
   const response = await fetch(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -109,9 +109,9 @@ async function startInCopy(path: string, body: unknown) {
   if (!response.ok || !data?.ok)
     throw new BuildRefused(data?.message || 'Check the project and try again.');
   const { refreshProjects } = await import('../chats/projects.svelte.ts');
-  const { work } = await import('../chats/work.svelte.ts');
+  const { refreshWork } = await import('../chats/work.svelte.ts');
   void refreshProjects();
-  if (work.chat) void work.load(work.chat);
+  if (chat) void refreshWork(chat);
   window.dispatchEvent(new Event('uuli-chat-models'));
   return data;
 }

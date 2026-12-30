@@ -1001,3 +1001,51 @@ test('worker reviews store and export only closed outcomes', async (t) => {
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   for (const outcome of outcomes) assert.ok(strFromU8(files['events.jsonl']).includes(outcome));
 });
+
+test('Multi Chat records only entering and leaving the grid in history and exports', async (t) => {
+  const { POST: screen } = await import('../src/routes/api/diagnostics/screen/+server.ts');
+  const { recordGrid } = await import('#lib/chats/diagnose-grid.ts');
+  const dir = join(root, 'multi-chat');
+  const db = openHistory(dir);
+  t.after(() => db.close());
+  const request = (body: unknown) =>
+    screen({
+      request: new Request('http://localhost/api/diagnostics/screen', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+    } as Parameters<typeof screen>[0]);
+  const sent: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, '/api/diagnostics/screen');
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(null, { status: 204 });
+  });
+  recordGrid('enter');
+  recordGrid('exit');
+  // @ts-expect-error Untrusted text must never become a diagnostic outcome.
+  recordGrid(secret);
+  assert.deepEqual(sent, [
+    { screen: 'multi-chat', outcome: 'enter' },
+    { screen: 'multi-chat', outcome: 'exit' }
+  ]);
+  await withHistory(db, async () => {
+    for (const body of sent) assert.equal((await request(body)).status, 204);
+    for (const body of [
+      { screen: 'multi-chat' },
+      { screen: 'multi-chat', outcome: secret },
+      { screen: 'multi-chat', outcome: 'enter', chat: secret },
+      { screen: 'multi-chat', outcome: 'exit', folder: secret, draft: secret },
+      { screen: 'chats', outcome: 'enter' }
+    ])
+      assert.equal((await request(body)).status, 400);
+  });
+  assert.deepEqual(
+    db.read(0).map((row) => row.data),
+    sent
+  );
+  assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /"screen":"multi-chat"/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+});

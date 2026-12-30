@@ -38,13 +38,13 @@
 </script>
 
 <section
-  class="min-w-0 space-y-3 rounded-16 border border-border-control bg-surface-card p-4 text-body text-content-primary shadow-1"
+  class="min-w-0 space-y-2 rounded-14 border border-border-control bg-surface-card p-3 text-small text-content-primary shadow-1"
   aria-label={'Invite ' + to.name + ' to this chat?'}
 >
   <div class="flex flex-wrap items-center gap-2.5">
-    <AgentFace agent={to} size={40} />
+    <AgentFace agent={to} size={30} />
     <div class="min-w-0 flex-1 basis-40 wrap-anywhere">
-      <h3 class="font-display text-heading font-semibold">Invite {to.name} to this chat?</h3>
+      <h3 class="text-body font-semibold">Invite {to.name} to this chat?</h3>
       <p class="text-small text-content-secondary">{roleLabel(to)} · {AI_NAME[to.target.cli]}</p>
     </div>
   </div>
@@ -55,7 +55,7 @@
     <textarea
       class="field w-full resize-y px-3 py-2 text-body text-content-primary"
       placeholder={'What should ' + to.name + ' help with?'}
-      rows="3"
+      rows="2"
       disabled={busy}
       bind:value={message}
       aria-invalid={message.length > limit}></textarea>

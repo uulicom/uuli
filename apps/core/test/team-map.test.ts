@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { teamMap } from '#lib/chats/team-map.ts';
+import { handoffs, teamMap } from '#lib/chats/team-map.ts';
 
 const step = (id: string, ...dependsOn: string[]) => ({ id, dependsOn });
 const tree = [
@@ -231,4 +231,11 @@ test('a changing number of workers preserves clearance and leaves the original o
       assert.deepEqual(rows, original);
     }
   }
+});
+
+test('step details include the real inputs and recipients, even across parallel branches', () => {
+  assert.deepEqual(handoffs(tree, tree[1]), { from: [tree[0]], to: [tree[3], tree[5]] });
+  assert.deepEqual(handoffs(tree, tree[7]), { from: tree.slice(3, 7), to: [tree[8]] });
+  const serial = [{ id: 'a' }, { id: 'b' }, { id: 'c', observedLevel: 2 }];
+  assert.deepEqual(handoffs(serial, serial[1]), { from: [serial[0]], to: [] });
 });

@@ -1,11 +1,6 @@
+import { patchLines } from '../../chats/diff-review.ts';
 import { createHash } from 'node:crypto';
-import type {
-  DiffDetail,
-  DiffFile,
-  DiffPage,
-  DiffScope,
-  ReviewLine
-} from '../../chats/diff-types.ts';
+import type { DiffDetail, DiffFile, DiffPage, DiffScope } from '../../chats/diff-types.ts';
 import { visibleName, requireState } from '../live/checkpoint-space.ts';
 import type { SSHHost } from './types.ts';
 import { remoteCommand } from './ssh-transport.ts';
@@ -19,32 +14,7 @@ type Query = {
   offset?: number;
 };
 const hash = (...args: string[]) => createHash('sha256').update(JSON.stringify(args)).digest('hex');
-export function patchLines(body: string): DiffDetail {
-  const lines: ReviewLine[] = [];
-  let old = 0,
-    next = 0,
-    hunk = false;
-  for (const l of body.split('\n')) {
-    const hit = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
-    if (hit) {
-      if (hunk) lines.push({ op: '…', old: null, new: null, text: '…' });
-      old = Number(hit[1]);
-      next = Number(hit[2]);
-      hunk = true;
-      continue;
-    }
-    const op = l[0];
-    if (!hunk || (op !== '+' && op !== '-' && op !== ' ')) continue;
-    if (lines.length >= 4000 || l.length > 16000) return { binary: false, lines, truncated: true };
-    lines.push({
-      op,
-      text: l.slice(1),
-      old: op === '+' ? null : old++,
-      new: op === '-' ? null : next++
-    });
-  }
-  return { lines, binary: !hunk && /^Binary files /m.test(body), truncated: false };
-}
+export { patchLines };
 // Use Git's NUL-separated names, never parse a displayed path from a patch header.
 export function remoteRows(status: string, diff: string, stamp: string) {
   const files = new Map<string, { file: DiffFile; body: string }>();

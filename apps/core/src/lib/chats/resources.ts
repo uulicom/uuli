@@ -34,7 +34,13 @@ export type PreviewActivity = Pick<
   Preview,
   'chat' | 'session' | 'configuration' | 'service' | 'token'
 > & { exit?: string; port?: number };
+export type PreviewRequest = Pick<Preview, 'chat' | 'session' | 'port' | 'token'> & {
+  action: 'open' | 'close';
+  id: string;
+  expires: number;
+};
 export type ChatResources = {
+  previewRequests?: PreviewRequest[];
   activity?: PreviewActivity[];
   notices?: PreviewNotice[];
   links: Record<string, LinkedPull[]>;

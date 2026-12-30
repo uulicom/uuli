@@ -1,5 +1,6 @@
 import type { AgentDefinition } from '@uuli/contract';
 import { AI_NAME } from './progress.ts';
+import { runTotals } from './token-mix.ts';
 import { attemptLink } from './sidebar-runs.ts';
 import {
   statusLabel,
@@ -12,6 +13,7 @@ import { displaySteps, stepNumber } from './workflow-paths.ts';
 
 // A docked conversation can unmount while the parent uses another tool.
 // Its in-memory draft and retry token belong to this chat page and run only.
+export const teamViewKey = Symbol('team-view');
 export const teamDraftsKey = Symbol('team-drafts');
 export type TeamDraft = {
   text: string;
@@ -81,8 +83,10 @@ export function teamRows(
       title: stage.item?.title ?? stage.name,
       number: stepNumber(display, i),
       agent,
+      role: roster.find((person) => person.id === agent.id)?.role,
       name: spec ? AI_NAME[spec.provider] : agent.name,
       spec,
+      usage: history.length ? runTotals(history) : undefined,
       count,
       state,
       done,
@@ -96,6 +100,17 @@ export function teamRows(
   });
 }
 export type TeamRow = ReturnType<typeof teamRows>[number];
+
+// Keep the real step numbers so a task has the same label in the map and chat.
+export function progressRows(rows: TeamRow[]) {
+  function rank(row: TeamRow) {
+    if (row.needs) return 0;
+    if (row.live) return 1;
+    if (row.state === 'failed' || row.state === 'cancelled') return 2;
+    return row.done || row.state === 'skipped' ? 4 : 3;
+  }
+  return [...rows].sort((a, b) => rank(a) - rank(b));
+}
 
 type Mention = Pick<TeamRow, 'name' | 'number' | 'href' | 'title'>;
 
@@ -152,7 +167,7 @@ export function teamMentions(rows: Mention[]) {
 }
 
 type Step = Details['steps'][number] & { taskId: string };
-type Entry = { id: string; at?: string } & (
+export type Entry = { id: string; at?: string } & (
   | { kind: 'change'; change: NonNullable<Details['changes']>[number] }
   | { kind: 'post'; post: TeamPost }
   | { kind: 'action'; step?: Step; text: string }
@@ -160,6 +175,16 @@ type Entry = { id: string; at?: string } & (
   | { kind: 'step'; step: Step; live: boolean }
   | { kind: 'note'; from: string; to?: string; text: string }
 );
+
+// A worker can have several passes. Include messages addressed to this step
+// and keep parent approvals outside this filter so they are always actionable.
+export function stepPosts(entries: Entry[], stage?: string) {
+  if (!stage) return entries;
+  return entries.filter((entry) => {
+    if (entry.kind === 'note') return entry.from === stage || entry.to === stage;
+    return 'step' in entry && entry.step?.stage === stage;
+  });
+}
 
 // Handoffs appear when the result arrives, even when siblings finish out of order.
 export function teamFeed(

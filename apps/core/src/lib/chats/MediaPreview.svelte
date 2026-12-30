@@ -8,6 +8,10 @@
   import type { WorkItem } from './work.svelte.ts';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
+  import PreviewFrame from './PreviewFrame.svelte';
+  import PreviewMedia from './PreviewMedia.svelte';
+  import PreviewSizes from './PreviewSizes.svelte';
+  import { staticPage } from './static-page.ts';
   import { placePreview } from './web-preview.ts';
 
   let {
@@ -40,12 +44,9 @@
   let mode = $state<'loading' | 'ready' | 'static'>('loading');
   let still = $state('');
   let restart = $state(0);
-  const widths = [
-    ['Mobile', 390],
-    ['Tablet', 820],
-    ['Desktop', 1280],
-    ['Full', 0]
-  ] as const;
+  let scale = $state(1);
+  let actual = $state(false);
+  const playback = { time: 0 };
   let width = $state<number>(1280);
   let cardWidth = $state<number>(1280);
   onDestroy(() => untrack(() => tabs?.close(key)));
@@ -66,7 +67,7 @@
       if (disposed) return;
       stop = placePreview(
         source,
-        () => (tabs?.active === key ? expandedHost : inlineHost),
+        () => (tabs?.showing(key) ? expandedHost : inlineHost),
         () => !!tabs?.tabs.some((t) => t.id === key),
         () => !!tabs?.answering,
         (url) => (still = url),
@@ -103,7 +104,7 @@
   let html = $state('');
   let page = $state(1);
   let pages = $state(1);
-  let zoom = $state(100);
+
   let failed = $state(false);
   let retry = $state(0);
 
@@ -120,39 +121,6 @@
             ? 'Audio'
             : 'Image'
   );
-
-  // Parse into an inert template. Keep static drawings, styles and embedded pictures only.
-  function staticPage(source: string) {
-    const t = document.createElement('template');
-    t.innerHTML = source;
-    for (const el of t.content.querySelectorAll(
-      'script,base,link,meta,iframe,frame,object,embed,template,audio,video,source,track,portal,noscript,foreignObject,animate,animateMotion,animateTransform,set,form,input,textarea,select'
-    ))
-      el.remove();
-    for (const el of t.content.querySelectorAll('*')) {
-      for (const a of [...el.attributes]) {
-        if (
-          /^on|^(srcdoc|action|formaction|ping|target|download|autofocus|contenteditable|srcset|poster|background|manifest)$/i.test(
-            a.name
-          )
-        )
-          el.removeAttribute(a.name);
-        if (
-          /^(src|href|xlink:href)$/i.test(a.name) &&
-          !(
-            (el.localName === 'img' || el.localName === 'image') &&
-            /^data:image\/(png|gif|jpeg|webp);base64,/i.test(a.value)
-          ) &&
-          !(el.localName === 'use' && a.value.startsWith('#'))
-        )
-          el.removeAttribute(a.name);
-      }
-    }
-    return (
-      `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>html{color-scheme:light}</style>` +
-      t.innerHTML
-    );
-  }
 
   onMount(() => {
     const observer = new IntersectionObserver(
@@ -234,11 +202,11 @@
 
 {#snippet content(large: boolean)}
   <div
-    class="bg-surface-page min-w-0 overflow-hidden {large
+    class="@container bg-surface-page min-w-0 overflow-hidden {large
       ? 'flex h-full flex-col'
       : 'rounded-10 border border-border-subtle'}"
   >
-    {#if !player || large}
+    {#if large ? media.type !== 'image' && media.type !== 'video' : !player}
       <div class="flex flex-wrap items-center gap-2 border-b border-border-subtle px-3 py-1.5">
         <span class="text-caption text-content-secondary me-auto">
           {media.type === 'html'
@@ -278,34 +246,10 @@
               <Icon name="refresh" size={18} />
             </button>
           {/if}
-          {#if mode !== 'static'}
-            <div
-              role="group"
-              aria-label="Preview width"
-              class="flex flex-wrap items-center gap-0.5 rounded-8 bg-surface-inset p-0.5"
-            >
-              {#each widths as [title, px]}
-                <button
-                  type="button"
-                  aria-pressed={(large ? width : cardWidth) === px}
-                  class="pressable text-caption rounded-6 px-2 py-1 {(large ? width : cardWidth) ===
-                  px
-                    ? 'bg-surface-card text-accent-label font-semibold shadow-sm'
-                    : 'text-content-secondary'}"
-                  title={large && px === 390
-                    ? '390 × 844 CSS pixels'
-                    : px
-                      ? px + ' CSS pixels'
-                      : 'Use the full tab width'}
-                  onclick={() => {
-                    if (large) width = px;
-                    else cardWidth = px;
-                  }}
-                >
-                  {title}
-                </button>
-              {/each}
-            </div>
+          {#if large}
+            <PreviewSizes bind:width bind:actual {scale} />
+          {:else if mode !== 'static'}
+            <PreviewSizes bind:width={cardWidth} />
           {/if}
           {#if !large}
             <Button size="sm" variant="quiet" onclick={() => restart++}>
@@ -313,35 +257,19 @@
             </Button>
           {/if}
         {/if}
-        {#if large}
-          {#if media.type !== 'html' && !player}
-            <Button
-              variant="quiet"
-              size="sm"
-              disabled={zoom <= 50}
-              onclick={() => (zoom -= 25)}
-              aria-label="Zoom out"
-            >
-              −
-            </Button>
-            <span class="text-caption">{zoom}%</span>
-            <Button
-              variant="quiet"
-              size="sm"
-              disabled={zoom >= 300}
-              onclick={() => (zoom += 25)}
-              aria-label="Zoom in"
-            >
-              +
-            </Button>
-          {/if}
-        {:else if tabs}
+        {#if !large && tabs}
           <Button
             variant="secondary"
             size="sm"
             onclick={() => {
-              zoom = 100;
-              tabs?.show({ id: key, name, web: media.type === 'html', body: content });
+              tabs?.show({
+                id: key,
+                name,
+                web: media.type === 'html',
+                image: media.type === 'image',
+                video: media.type === 'video',
+                body: content
+              });
             }}
           >
             Expand
@@ -374,14 +302,18 @@
           </span>{/if}
       {/snippet}
       {#if large}
-        <div
-          bind:this={expandedHost}
-          data-height={width === 390 ? 844 : 0}
-          data-width={width}
-          class="grid min-h-0 flex-1 place-items-center"
+        <PreviewFrame
+          bind:surface={expandedHost}
+          {width}
+          {actual}
+          bind:scale
+          {name}
+          html={mode === 'static' ? html : undefined}
         >
-          {@render pane()}
-        </div>
+          {#if mode === 'loading'}<span class="text-small text-content-muted">
+              Preparing interactive preview…
+            </span>{/if}
+        </PreviewFrame>
       {:else}
         <div
           bind:this={inlineHost}
@@ -396,6 +328,14 @@
           {/if}
         </div>
       {/if}
+    {:else if large && url && (media.type === 'image' || media.type === 'video' || media.type === 'pdf')}
+      <PreviewMedia
+        {url}
+        {name}
+        {playback}
+        video={media.type === 'video'}
+        onerror={() => (failed = true)}
+      />
     {:else if url && media.type === 'video'}
       <!-- svelte-ignore a11y_media_has_caption (This local file may have no caption track.) -->
       <video
@@ -426,7 +366,7 @@
         <img
           class="mx-auto block {large ? 'max-w-none' : 'max-h-96 max-w-full object-contain'}"
           class:compact={compact && !large}
-          style:inline-size={large ? zoom + '%' : undefined}
+          style:inline-size={large ? '100%' : undefined}
           src={url}
           alt={media.type === 'pdf' ? name + ', page ' + page : name}
           onerror={() => (failed = true)}
@@ -449,7 +389,15 @@
     <Button
       size="sm"
       variant="quiet"
-      onclick={() => tabs?.show({ id: key, name, web: media.type === 'html', body: content })}
+      onclick={() =>
+        tabs?.show({
+          id: key,
+          name,
+          web: media.type === 'html',
+          image: media.type === 'image',
+          video: media.type === 'video',
+          body: content
+        })}
     >
       Expand
     </Button>

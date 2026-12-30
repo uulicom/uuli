@@ -46,7 +46,7 @@ const codingDescriptions: Record<string, string> = {
   run_command:
     'Run a foreground shell command in this checkout. Never push, commit via shell or start a server.',
   dev_server:
-    'Check status, lease an available port, start or inspect a loopback preview. Reuse it across edits. Only open the browser when asked.',
+    'Check status, lease an available port, start or inspect a loopback preview. Reuse it across edits. Use open without browser for in-chat Preview. External browsers only on explicit request. Use close for a Preview tab and stop for server shutdown.',
   folder_settings: 'Inspect folder scripts or look up and run a connected CLI with literal args.'
 };
 function codingTool(tool: Tool): Tool[] {

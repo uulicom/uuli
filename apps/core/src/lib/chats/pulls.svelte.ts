@@ -16,6 +16,7 @@ export async function refresh() {
     pulls.rows = result.rows;
     resources.links = result.links;
     resources.servers = result.servers;
+    resources.previewRequests = result.previewRequests;
     resources.notices = result.notices;
     resources.activity = result.activity;
   }

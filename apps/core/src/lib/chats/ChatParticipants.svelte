@@ -45,11 +45,11 @@
         <span class="flex shrink-0 -space-x-3">
           {#each agents.slice(0, 2) as agent (agent.id)}
             <span class="flex rounded-full ring-2 ring-surface-page">
-              <AgentFace {agent} size={38} />
+              <AgentFace {agent} size={28} />
             </span>
           {/each}
         </span>
-        <span class="min-w-0">
+        <span class="participant-name min-w-0">
           <span class="flex items-center gap-1 text-reading font-semibold">
             <span class="truncate">{label}</span>
             <Icon name="chevron-down" size={14} class="shrink-0 text-content-muted" />
@@ -138,6 +138,11 @@
 {/if}
 
 <style>
+  @container chat-header (max-width: 48rem) {
+    .participant-name {
+      display: none;
+    }
+  }
   .participants {
     max-inline-size: min(18rem, 62%);
     flex-shrink: 0;

@@ -7,6 +7,18 @@ import { watchAnswer } from '#lib/server/chats.ts';
  * once when it is not answering.
  */
 export function GET({ params, request, url }) {
+  // Extra simultaneous answers use one-shot reads to leave connections free for actions.
+  if (url.searchParams.get('snapshot') === '1') {
+    let view: ProgressView | null = null;
+    const unsubscribe = watchAnswer(params.id, (next) => {
+      view = next;
+    });
+    unsubscribe?.();
+    return Response.json(
+      { active: !!unsubscribe, view },
+      { headers: { 'cache-control': 'no-store' } }
+    );
+  }
   const lastEventSeq =
     request.headers.get('last-event-id') ?? url.searchParams.get('lastEventSeq') ?? undefined;
   const enc = new TextEncoder();

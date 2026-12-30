@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { grid } from '#lib/chats/multi.svelte.ts';
   import InlineResize from '../ui/InlineResize.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { page } from '$app/state';
@@ -111,6 +112,17 @@
   // Preserve the preferred size across window resizes. The phone drawer overlays the page.
   let preferred = $state(stored());
   const viewport = $derived(innerWidth.current ?? MAX * 2);
+  const collapsed = $derived(
+    !open && viewport >= 640 && (grid.active ? viewport < 1180 : grid.inspector && viewport < 1440)
+  );
+  let peek = $state(false);
+  $effect(() => {
+    void page.url.pathname;
+    void grid.selected;
+    void collapsed;
+    void grid.dragging;
+    peek = false;
+  });
   const limit = $derived(clamp(open ? viewport - 48 : Math.floor(viewport / 2)));
   const width = $derived(Math.min(preferred, limit));
   let dragging = $state(false);
@@ -204,11 +216,11 @@
   class="relative z-30 flex h-full shrink-0 pe-3 pb-2 max-sm:fixed max-sm:inset-y-0 {open
     ? 'max-sm:bg-surface-window max-sm:shadow-3 max-sm:max-inline-[calc(100vw-3rem)] max-sm:start-0 max-sm:z-50'
     : 'max-sm:invisible max-sm:end-full'} {dragging ? 'select-none' : ''}"
-  style:inline-size={railOnly ? 'auto' : width + 'px'}
+  style:inline-size={railOnly || collapsed ? 'auto' : width + 'px'}
   aria-label="Uuli"
 >
   <!-- Keep the whole grip in the sidebar padding so a native preview never covers it. -->
-  {#if !railOnly}
+  {#if !railOnly && !collapsed}
     <InlineResize
       label="Resize the sidebar"
       minimum={MIN}
@@ -226,6 +238,17 @@
       ? 'mt-12'
       : 'mt-1 max-sm:mt-12'}"
   >
+    {#if collapsed}
+      <button
+        class={rail}
+        title="Show chats"
+        aria-label="Show chats"
+        aria-expanded={peek}
+        onclick={() => (peek = !peek)}
+      >
+        <Icon name="menu" size={20} />
+      </button>
+    {/if}
     <Breather>
       {#if primary.length}
         <div
@@ -287,7 +310,22 @@
     {#each places.filter((p) => p.group === 'app') as p (p.href)}{@render shortcut(p)}{/each}
   </nav>
   {#if !railOnly}
-    <ChatList {faces} hereMark={here_mark} />
+    {#if collapsed && peek}
+      <button
+        class="fixed inset-0 cursor-default -z-10"
+        aria-label="Hide chats"
+        onclick={() => (peek = false)}
+      ></button>
+    {/if}
+    <div
+      class={collapsed
+        ? 'absolute inset-y-0 start-[3.35rem] flex bg-surface-window shadow-3 pe-3'
+        : 'contents'}
+      style:inline-size={collapsed ? Math.min(width - 54, viewport - 100) + 'px' : undefined}
+      hidden={collapsed && !peek}
+    >
+      <ChatList {faces} hereMark={here_mark} />
+    </div>
   {/if}
 </aside>
 {#if editing}<CustomizeSidebar {primary} {more} {change} close={() => (editing = false)} />{/if}

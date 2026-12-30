@@ -18,7 +18,7 @@ const files: Record<string, string> = {
     import {loadChats} from '#lib/chats/store.svelte.ts'
     import {page} from '$app/state'
     export function switchChat(id){
-       page.params={id}
+       page.shallow=null;page.params={id}
        page.url=new URL('/chats/'+id,location.href)
     }
     export async function start(){
@@ -40,8 +40,15 @@ const files: Record<string, string> = {
     export const page=$state({params:location.pathname === '/projects' ? {} : {id:'chat'},url:new URL(location.href),state:{}})
     export const afterNavigate=()=>{}
     export const beforeNavigate=()=>{}
-    export const goto=async path=>{document.body.dataset.destination=path}
-    export const replaceState=()=>{}
+    export const goto=async path=>{
+      document.body.dataset.destination=path
+      if(path==='/chats/worker'||path==='/chats/chat'){
+        page.shallow=null
+        page.params={id:path.split('/')[2]}
+        page.url=new URL(path,location.href)
+      }
+    }
+    export const replaceState=async(url)=>{const target=new URL(url,location.href);page.shallow={url:target,params:{id:target.pathname.split('/')[2]}};document.body.dataset.focusChat=page.shallow.params.id}
   `
 };
 const bundle = await build({
@@ -108,7 +115,7 @@ try {
       const errors: string[] = [];
       page.on('pageerror', (e) => {
         errors.push(e.message);
-        console.error(e.stack);
+        console.error('Last screen', lastScreen, e.message, e.stack);
       });
       const row = {
         id: 'chat',
@@ -119,11 +126,14 @@ try {
         context: null
       };
       const other = { ...row, id: 'herbs', title: 'Kitchen herbs' };
+      const run = { ...row, id: 'worker', title: 'Check soil', context: 'handoff:chat' };
+      const archived = { ...row, id: 'past', title: 'Old plan', archived_at: row.updated_at };
       let twoChats = false;
       let project = true;
       let multipleFiles = false;
       let remote = false;
       let liveApp = false;
+      let previewAction: { id: string; expires: number; action: 'open' | 'close' } | undefined;
       let previewRequests = 0;
       let runs = 0;
       let writes = 0;
@@ -200,10 +210,21 @@ try {
         }
         if (key === '/api/chats')
           return json({
-            chats: twoChats ? [row, other] : [row],
+            chats: twoChats ? [row, other, run, archived] : [row],
             active: {},
             links: {},
             rows: {},
+            previewRequests: previewAction
+              ? [
+                  {
+                    ...previewAction,
+                    chat: 'chat',
+                    session: 'app-session',
+                    token: 'app-launch',
+                    port: 3201
+                  }
+                ]
+              : [],
             servers: liveApp
               ? [
                   {
@@ -226,7 +247,15 @@ try {
                 position: 0,
                 parent_id: null,
                 created_at: row.updated_at
-              }
+              },
+              ...(twoChats
+                ? [
+                    { id: 'indoor', name: 'Indoor', parent_id: 'plants' },
+                    { id: 'pots', name: 'Herbs', parent_id: 'indoor' },
+                    { id: 'outdoor', name: 'Outdoor', parent_id: 'plants' },
+                    { id: 'beds', name: 'Herbs', parent_id: 'outdoor' }
+                  ].map((f, position) => ({ ...f, position, created_at: row.updated_at }))
+                : [])
             ]
           });
         if (key === '/api/chats/chat/media/upload-q-0')
@@ -234,6 +263,13 @@ try {
             contentType: 'image/png',
             path: root + 'static/agent-portraits.png'
           });
+        if (key === '/api/chats/worker')
+          return json({
+            chat: run,
+            messages: [{ id: 'note', role: 'uuli', text: 'The soil is damp today.' }]
+          });
+        if (key === '/api/chats/worker/work')
+          return json({ session: null, offers: [], actions: [] });
         if (key === '/api/chats/chat' || key === '/api/chats/herbs')
           return json({
             chat: key.endsWith('/herbs') ? other : row,
@@ -253,7 +289,9 @@ try {
                 role: 'uuli',
                 text: liveApp
                   ? '[Open Garden](http://localhost:3201/plants)'
-                  : 'Basil now gets a reminder every two days. The other reminders are unchanged.'
+                  : twoChats && key.endsWith('/herbs')
+                    ? 'Basil needs water. '.repeat(80) + 'b'.repeat(150)
+                    : 'Basil now gets a reminder every two days. The other reminders are unchanged.'
               }
             ]
           });
@@ -307,7 +345,7 @@ try {
               saved: {}
             })),
             primary: 'codex',
-            choice: null
+            choice: twoChats ? { profile: 'codex', mode: 'auto' } : null
           });
         if (key === '/api/chats/chat/diffs') {
           if (req.method() !== 'GET') writes++;
@@ -368,6 +406,7 @@ try {
               ) => Promise<unknown>;
             };
           };
+          let nextTerminal = 0;
           fake.__TAURI_INTERNALS__ = {
             metadata: { currentWindow: { label: 'fixture' } },
             invoke: async (name, args) => {
@@ -379,7 +418,7 @@ try {
               if (name === 'pty_list') return { tabs: [], shells: ['bash'] };
               if (name === 'pty_create')
                 return {
-                  ptyId: 't',
+                  ptyId: 't' + ++nextTerminal,
                   title: args.grant?.task ?? 'bash',
                   worktreePath: '/Garden',
                   cols: 90,
@@ -402,7 +441,9 @@ try {
       }
       const button = (name: string) => page.getByRole('button', { name, exact: true });
       const box = page.getByRole('dialog').getByRole('combobox');
+      let lastScreen = 'start';
       async function capture(name: string) {
+        lastScreen = name;
         if (shots)
           await page.screenshot({ path: shots + '/' + os + '-' + scale + '-' + name + '.png' });
       }
@@ -427,10 +468,194 @@ try {
             true
           );
         }
+        if (mac) {
+          twoChats = true;
+          await page.setViewportSize({ width: 1920, height: 1080 });
+          await load();
+          await button('Terminal').waitFor();
+          const input = page.locator('.chat-composer textarea:visible').first();
+          await page
+            .locator('.chat-composer')
+            .getByText('🚀 Auto', { exact: true })
+            .first()
+            .waitFor();
+          await button('Workspace options').click();
+          await button('Switch project…').click();
+          const picker = page.getByRole('dialog', { name: 'Choose a project' });
+          await picker.waitFor();
+          await picker.getByRole('button', { name: 'Close', exact: true }).click();
+          await input.fill('Check the basil');
+          await button('Multi Chat').click();
+          await button('6 chats').waitFor();
+          assert.equal(await input.inputValue(), 'Check the basil');
+          const slots = page.locator('.board > .tile:visible');
+          assert.equal(await slots.count(), 6);
+          const tile = slots.nth(1);
+          const choose = tile.getByRole('button', { name: 'Choose chat' });
+          await choose.locator('svg').waitFor();
+          await choose.click();
+          const search = tile.getByLabel('Search chats');
+          await search.waitFor();
+          assert(await search.evaluate((el) => el === document.activeElement));
+          const results = tile.getByRole('button').filter({ hasText: /\S/ });
+          assert.equal(await results.count(), 2);
+          await capture('choose-chat');
+          await search.fill('plants');
+          assert.equal(await results.count(), 2);
+          await search.fill('Check soil');
+          await tile.getByText('No matches').waitFor();
+          await search.press('Escape');
+          await choose.waitFor();
+          const list = page.locator('#sidebar');
+          const plants = list.getByRole('button', { name: /^Plants\b/ });
+          if ((await plants.getAttribute('aria-expanded')) === 'false') await plants.click();
+          const drawerTarget = slots.nth(4);
+          const herbLink = list.getByRole('link', { name: /Kitchen herbs/ });
+          await drawerTarget.click({ position: { x: 32, y: 32 } });
+          await drawerTarget.getByText('Pick a chat from the sidebar').waitFor();
+          await page.keyboard.press('Escape');
+          await drawerTarget.getByText('Drop a chat here').waitFor();
+          await drawerTarget.click({ position: { x: 32, y: 32 } });
+          await capture('drawer-target');
+          await herbLink.click();
+          await drawerTarget.locator('.chat-composer textarea:visible').first().waitFor();
+          await page.waitForFunction(() => document.body.dataset.focusChat === 'herbs');
+          assert.equal(await input.inputValue(), 'Check the basil');
+          await slots
+            .nth(5)
+            .getByRole('button', { name: 'Open a chat from the sidebar here' })
+            .press('Enter');
+          await herbLink.click();
+          await slots.nth(5).getByRole('button', { name: 'Remove from grid' }).click();
+          await drawerTarget.getByRole('button', { name: 'Remove from grid' }).click();
+          await page.waitForFunction(() => document.body.dataset.focusChat === 'chat');
+          assert.equal(await input.inputValue(), 'Check the basil');
+          await page.evaluate(() => {
+            const original = DataTransfer.prototype.setDragImage;
+            DataTransfer.prototype.setDragImage = function (card, x, y) {
+              if (
+                card instanceof HTMLElement &&
+                card.hasAttribute('data-chat-drag-card') &&
+                card.offsetWidth &&
+                card.offsetHeight
+              )
+                document.body.dataset.dragTitle = card.textContent?.trim();
+              original.call(this, card, x, y);
+            };
+          });
+          const drag = async (chat: string, pos: number) => {
+            await list.locator('.chat-row').filter({ hasText: chat }).dragTo(slots.nth(pos));
+            await slots.nth(pos).getByTitle('Rename chat').waitFor();
+            assert.equal(await page.locator('body').getAttribute('data-drag-title'), chat);
+            assert.equal(await page.locator('[data-chat-drag-card]').count(), 0);
+          };
+          await drag('Watering reminders', 1);
+          await slots.nth(1).getByRole('button', { name: 'View · Changes' }).waitFor();
+          await drag('Kitchen herbs', 2);
+          const second = slots.nth(2).locator('.chat-composer textarea:visible').first();
+          await second.fill('Different question');
+          const checkWidth = async () => {
+            const long = slots.filter({ hasText: 'Kitchen herbs' }).first();
+            await long.locator('[data-prompt-controls]').waitFor();
+            const mode = long
+              .locator('.chat-composer')
+              .getByText('🚀 Auto', { exact: true })
+              .first();
+            assert(await mode.evaluate((el) => el.scrollWidth <= el.clientWidth));
+            const widths = await long
+              .locator('.chat-lines,.chat-composer')
+              .evaluateAll((elements) => elements.map((el) => el.scrollWidth - el.clientWidth));
+            assert.deepEqual(widths, [0, 0]);
+            assert(
+              await long.locator('[data-prompt-controls]').evaluate((el) => {
+                const bounds = el.closest('.chat-lines')!.getBoundingClientRect(),
+                  nav = el.getBoundingClientRect();
+                return nav.left >= bounds.left && nav.right <= bounds.right;
+              })
+            );
+          };
+          await checkWidth();
+          await page.waitForFunction(() => document.body.dataset.focusChat === 'herbs');
+          assert.equal(await input.inputValue(), 'Check the basil');
+          await slots.nth(1).getByRole('button', { name: 'View · Changes' }).click();
+          await page
+            .getByRole('dialog', { name: /View/ })
+            .getByRole('button', { name: 'Chat', exact: true })
+            .click();
+          const twin = slots.nth(1).locator('.chat-composer textarea:visible').first();
+          assert.equal(await twin.inputValue(), 'Check the basil');
+          await twin.click();
+          await page.waitForFunction(() => document.body.dataset.focusChat === 'chat');
+          await twin.press('ControlOrMeta+a');
+          await twin.pressSequentially('Shared draft');
+          assert.equal(await input.inputValue(), 'Shared draft');
+          // Open in one pane and ask to close it from the same chat's other pane.
+          liveApp = true;
+          previewAction = { action: 'open', id: 'multi-open', expires: Date.now() + 30000 };
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          const twinApp = slots.nth(1).getByRole('region', { name: 'App preview' });
+          await twinApp.getByRole('img', { name: 'Live' }).waitFor();
+          await input.click();
+          previewAction = { action: 'close', id: 'multi-close', expires: Date.now() + 30000 };
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await twinApp.waitFor({ state: 'hidden' });
+          assert.equal(await twin.inputValue(), 'Shared draft');
+          assert.equal(previewRequests, 1);
+          previewAction = undefined;
+          liveApp = false;
+          previewRequests = 0;
+          await slots.nth(1).getByRole('button', { name: 'View · Chat' }).click();
+          await page
+            .getByRole('dialog', { name: /View/ })
+            .getByRole('button', { name: 'Changes' })
+            .click();
+          const destination = slots.nth(3);
+          await destination.getByRole('button', { name: 'New chat' }).click();
+          await destination.getByRole('button', { name: 'Outside folders' }).waitFor();
+          const findFolder = destination.getByLabel('Search folders');
+          await findFolder.fill('herbs');
+          const indoor = destination.getByRole('button', { name: 'Plants / Indoor / Herbs' });
+          const outdoor = destination.getByRole('button', { name: 'Plants / Outdoor / Herbs' });
+          await indoor.waitFor();
+          await outdoor.waitFor();
+          await findFolder.fill('outdoor / herbs');
+          assert.equal(await indoor.count(), 0);
+          await outdoor.waitFor();
+          await findFolder.fill('plant');
+          await destination.getByRole('button', { name: 'Plants', exact: true }).waitFor();
+          await capture('multi');
+          await slots.nth(0).locator('[data-tile-handle]').dragTo(slots.nth(2));
+          assert.equal(
+            await page.locator('body').getAttribute('data-drag-title'),
+            'Watering reminders'
+          );
+          assert.equal(await input.inputValue(), 'Different question');
+          await button('2 chats').click();
+          await button('Previous chats').click();
+          await page.setViewportSize({ width: 920, height: 740 });
+          await page.waitForFunction(
+            () => document.querySelectorAll('.board > .tile:not([hidden])').length === 2
+          );
+          await checkWidth();
+          await capture('multi-narrow');
+          await button('Next chats').click();
+          assert.equal(await input.inputValue(), 'Shared draft');
+          await button('Expand chat').first().click();
+          assert.equal(await slots.count(), 1);
+          await button('Restore grid').first().click();
+          await button('Exit Multi Chat').click();
+          await button('Multi Chat').waitFor();
+          assert.equal(await input.inputValue(), 'Shared draft');
+          await input.fill('');
+          twoChats = false;
+          await page.setViewportSize({ width: 1280, height: 800 });
+        }
         await load();
-        const tools = button('Tools');
+        const tools = button('Chat options');
+        await button('Terminal').waitFor();
+        await capture('single');
         await tools.click();
-        await page.getByRole('menuitem', { name: /Run tests/ }).waitFor();
+        await page.getByRole('button', { name: /Run tests/ }).waitFor();
         await page.keyboard.press('Escape');
         await button('Search').click();
         await page.getByText('In this chat', { exact: true }).waitFor();
@@ -518,12 +743,33 @@ try {
         await page.keyboard.press(mod + '+j');
         await page.locator('.xterm').waitFor();
         await capture('terminal');
+        if (mac) {
+          await page.getByRole('button', { name: /^Split terminal/ }).click();
+          const firstPane = page.getByRole('group', { name: 'Terminal pane 1' });
+          const secondPane = page.getByRole('group', { name: 'Terminal pane 2' });
+          await secondPane.getByRole('button', { name: 'bash 2', exact: true }).dblclick();
+          const name = secondPane.getByRole('textbox', { name: 'Terminal name' });
+          await name.fill('Server');
+          await name.press('Enter');
+          await firstPane.getByRole('button', { name: 'New terminal', exact: true }).click();
+          await firstPane
+            .getByRole('button', { name: 'bash 3', exact: true, pressed: true })
+            .waitFor();
+          await secondPane
+            .getByRole('button', { name: 'Server', exact: true, pressed: true })
+            .waitFor();
+          assert.equal(
+            await firstPane.getByRole('button', { name: 'Server', exact: true }).count(),
+            0
+          );
+          await capture('terminal-split');
+        }
         // A layout is not permission to start another shell.
         await load();
-        const restoredTerminal = page.getByRole('region', { name: 'Workbench', exact: true });
+        const restoredTerminal = page.getByRole('region', { name: 'Bottom dock', exact: true });
         await restoredTerminal.getByRole('button', { name: 'Open terminal', exact: true }).click();
         await page.locator('.xterm').waitFor();
-        await button('Dock at bottom').click();
+        await button('Resize bottom dock').press('ArrowUp');
         await page.keyboard.press(mod + '+k');
         await box.fill('checks');
         await page.keyboard.press('Enter');
@@ -531,6 +777,10 @@ try {
         await page.locator('.xterm').waitFor();
         await page.keyboard.press(mod + '+Shift+d');
         await page.getByText('src/reminders.ts', { exact: true }).first().waitFor();
+        await page.getByRole('region', { name: 'Bottom dock' }).waitFor();
+        await page.locator('.xterm').waitFor();
+        await capture('both');
+        await button('Expand inspector').click();
         const splitter = page.getByRole('separator', { name: 'Resize changed files' });
         const fileWidth = () =>
           splitter.evaluate((s) => s.parentElement!.getBoundingClientRect().width);
@@ -560,7 +810,7 @@ try {
         await load();
         await splitter.waitFor();
         assert.equal(await fileWidth(), initial + 48);
-        await button('Dock on right').click();
+        await button('Show beside chat').click();
         await splitter.waitFor({ state: 'hidden' });
         await button('Files').click();
         await page.getByLabel('Filter files').waitFor();
@@ -574,13 +824,13 @@ try {
         await page.keyboard.press('ArrowLeft');
         await page.waitForFunction(
           (expected) => document.querySelector('[aria-label=Workbench]')?.clientWidth === expected,
-          initialWidth + 24
+          initialWidth + 16
         );
         const bounds = await resize.boundingBox();
         assert(bounds);
         await page.mouse.move(bounds.x + 4, bounds.y + 20);
         await page.mouse.down();
-        await page.mouse.move(bounds.x + 28, bounds.y + 20);
+        await page.mouse.move(bounds.x + 20, bounds.y + 20);
         await page.mouse.up();
         await page.waitForFunction(
           (expected) => document.querySelector('[aria-label=Workbench]')?.clientWidth === expected,
@@ -618,10 +868,12 @@ try {
         assert.equal(await rail.getAttribute('aria-valuenow'), '372');
         await rail.dblclick();
         assert.equal(await rail.getAttribute('aria-valuenow'), '356');
-        for (const width of [1280, 1920]) {
+        for (const width of [920, 1280, 1440, 1920]) {
           await page.setViewportSize({
             width: Math.round(width / scale),
-            height: Math.round((width === 1280 ? 800 : 1080) / scale)
+            height: Math.round(
+              (width === 920 ? 740 : width === 1280 ? 800 : width === 1440 ? 900 : 1080) / scale
+            )
           });
           for (const mode of ['light', 'dark']) {
             await page.evaluate(
@@ -691,9 +943,7 @@ try {
         await page.keyboard.press('Enter');
         await page.locator('[data-density=compact]').waitFor();
         await page.keyboard.press(mod + '+Shift+p');
-        await page
-          .getByText('Open a file from chat or start a project preview to see it here.')
-          .waitFor();
+        await page.getByText('Open a local preview').waitFor();
         await page.keyboard.press(mod + '+k');
         await box.fill('revert');
         await page.getByText('Revert last turn').waitFor();
@@ -707,16 +957,18 @@ try {
         await capture('palette');
         await page.keyboard.press('Escape');
         await box.waitFor({ state: 'hidden' });
-        await button('Show beside chat').waitFor();
+        await button('Expand inspector').click();
         await load();
         await button('Show beside chat').click();
-        await button('Dock at bottom').waitFor();
+        await button('Resize workbench').waitFor();
         remote = true;
         await load();
-        await page.getByText(/Uses this host’s login/).waitFor();
+        await page.getByTitle('Project hosts').first().click();
+        await page.getByText(/uses the host’s login/).waitFor();
+        await page.keyboard.press('Escape');
         await tools.click();
-        await page.getByRole('menuitem', { name: /Project actions/ }).waitFor();
-        assert.equal(await page.getByRole('menuitem', { name: /Run tests/ }).count(), 0);
+        await page.getByRole('button', { name: /Project actions/ }).waitFor();
+        assert.equal(await page.getByRole('button', { name: /Run tests/ }).count(), 0);
         await page.keyboard.press('Escape');
         assert.equal(
           await page
@@ -730,20 +982,19 @@ try {
         await page.getByRole('option', { name: 'greenhouse Remote host', exact: true }).waitFor();
         await page.keyboard.press('Escape');
         await page.keyboard.press(mod + '+Shift+p');
-        assert.equal(
-          await page
-            .getByText('Open a file from chat or start a project preview to see it here.')
-            .isVisible(),
-          false
-        );
+        assert.equal(await page.getByText('Open a local preview').isVisible(), false);
         remote = false;
         if (mac) {
           liveApp = true;
+          await page.evaluate(() => localStorage.removeItem('uuli.workbench.chat.chat'));
           await page.setViewportSize({ width: 1440, height: 900 });
           await load();
           const app = page.getByRole('region', { name: 'App preview' });
           const gardenLink = page.getByRole('link', { name: 'Open Garden', exact: true });
-          await page.getByRole('button', { name: /Previews · 1 ready/ }).waitFor();
+          await page
+            .locator('[title="1 running servers"], [title="1 running server"]')
+            .first()
+            .waitFor({ state: 'attached' });
           await gardenLink.click();
           await app.getByRole('img', { name: 'Live' }).waitFor();
           const external = app.getByRole('link', { name: 'Open in browser' });
@@ -755,17 +1006,66 @@ try {
             pane && link && pane.width > 400 && pane.x >= link.x + link.width && pane.height > 450
           );
           await capture('app-preview');
+          await app.getByRole('combobox', { name: 'Preview width' }).click();
+          await page.getByRole('option', { name: 'Mobile', exact: true }).click();
+          await app.locator('[data-width="390"][data-height="844"]').waitFor();
+          await app.getByRole('combobox', { name: 'Preview width' }).click();
+          await page.getByRole('option', { name: 'Full', exact: true }).click();
           await button('Reload app preview').click();
           await app.getByRole('img', { name: 'Live' }).waitFor();
           assert.equal(previewRequests, 2);
           await button('Close workbench').click();
           await app.waitFor({ state: 'hidden' });
-          await page.getByRole('button', { name: /Previews · 1 ready/ }).click();
+          await button('Chat options').click();
+          await button('Servers').click();
           await button('Open Garden on port 3201').click();
           await app.getByRole('img', { name: 'Live' }).waitFor();
           assert.equal(await external.getAttribute('href'), 'http://127.0.0.1:3201/');
           assert.equal(previewRequests, 3);
+          await button('Open Garden on port 3201').waitFor();
+          await button('Close bottom dock').click();
+          await app.getByRole('img', { name: 'Live' }).waitFor();
           await button('Close workbench').click();
+          await app.waitFor({ state: 'hidden' });
+          previewAction = { action: 'open', id: 'from-tool', expires: Date.now() + 30000 };
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await app.getByRole('img', { name: 'Live' }).waitFor();
+          assert.equal(previewRequests, 4);
+          assert.equal(await external.getAttribute('href'), 'http://127.0.0.1:3201/');
+          previewAction = { action: 'close', id: 'close-from-tool', expires: Date.now() + 30000 };
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          // Closing the root app should leave the previously opened /plants tab.
+          await app.locator('a[href="http://127.0.0.1:3201/plants"]').waitFor();
+          await app.getByRole('img', { name: 'Live' }).waitFor();
+          assert.equal(previewRequests, 5);
+          previewAction = { action: 'close', id: 'close-last', expires: Date.now() + 30000 };
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await app.waitFor({ state: 'hidden' });
+          assert.equal(
+            await page.getByRole('region', { name: 'Workbench', exact: true }).count(),
+            0
+          );
+          previewAction = { action: 'open', id: 'reopen', expires: Date.now() + 30000 };
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await app.getByRole('img', { name: 'Live' }).waitFor();
+          assert.equal(previewRequests, 6);
+          await button('Split workbench').click();
+          const otherPane = page.getByRole('group', { name: 'Second inspector pane' });
+          await otherPane.getByRole('button', { name: 'Preview', exact: true }).click();
+          await otherPane
+            .getByRole('button', { name: /Garden/ })
+            .first()
+            .click();
+          await otherPane.getByRole('img', { name: 'Live' }).waitFor();
+          assert.equal(await app.count(), 2);
+          await capture('two-app-previews');
+          previewAction = { action: 'close', id: 'close-second', expires: Date.now() + 30000 };
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await otherPane.waitFor({ state: 'hidden' });
+          await app.getByRole('img', { name: 'Live' }).waitFor();
+          assert.equal(previewRequests, 7);
+          await button('Close workbench').click();
+          await app.waitFor({ state: 'hidden' });
           const thumbnail = button('Open attached image 1');
           for (let i = 0; i < 2; i++) {
             if (i) await load();
@@ -773,17 +1073,18 @@ try {
             await thumbnail.click();
             const pane = page.getByRole('region', { name: 'Workbench', exact: true });
             await pane.getByRole('img', { name: 'Attached image 1' }).waitFor();
-            await pane.getByRole('button', { name: '100%' }).click();
+            await pane.getByRole('button', { name: 'Actual size' }).click();
             await pane.getByRole('button', { name: 'Fit', exact: true }).click();
             await capture('attached-image');
             await button('Close workbench').click();
           }
+          assert.equal(previewRequests, 7);
           liveApp = false;
         }
         project = false;
         await load();
         await page.getByText('Show me the difference in my reminder schedule.').waitFor();
-        assert.equal(await page.locator('[aria-label=Workbench]').count(), 0);
+        assert.equal(await page.getByRole('region', { name: 'Workbench', exact: true }).count(), 0);
         if (mac) {
           // Parent teams use the workbench even in chats without a checkout.
           await page.route('**/agent-portraits.png', (r) =>
@@ -832,6 +1133,13 @@ try {
                   profiles: []
                 }
               });
+            if (query.has('details') && query.has('path'))
+              return r.fulfill({
+                json: {
+                  patch:
+                    'diff --git a/garden.ts b/garden.ts\n--- a/garden.ts\n+++ b/garden.ts\n@@ -4,2 +4,2 @@\n-const water = 3;\n+const water = 2;\n // days\n@@ -18 +18 @@\n-check(3);\n+check(2);\n'
+                }
+              });
             if (query.has('details'))
               return r.fulfill({
                 json: {
@@ -840,6 +1148,12 @@ try {
                   profiles: [],
                   previews: [],
                   linked: true,
+                  receipt: {
+                    changedFiles: [
+                      { path: 'garden.ts', added: 2, removed: 2 },
+                      { path: 'tools/plan.ts', added: 1, removed: 0 }
+                    ]
+                  },
                   stages: garden.stages.map((s, i) => ({
                     id: 's' + i,
                     name: s.name,
@@ -849,6 +1163,7 @@ try {
                     ...s.attempts[0],
                     stage: 's' + i,
                     task: s.attempts[0].taskId,
+                    child: i ? undefined : 'worker',
                     summary: i ? undefined : 'Basil needs water every other day.',
                     tokens: 100,
                     ms: 1000
@@ -890,27 +1205,51 @@ try {
           assert.match(await teams.innerText(), /2/);
           await parentBox.fill('Remember the mint too.');
           await teams.click();
+          const picker = button('Select team · ' + garden.title);
+          await picker.click();
+          await button('Team activity').click();
           await panel.getByRole('heading', { name: 'Team activity' }).waitFor();
           await capture('teams-list');
           assert.equal(await teams.getAttribute('aria-expanded'), 'true');
           await button('Open team chat · ' + garden.title).click();
           await panel.getByText('Basil needs water every other day.', { exact: true }).waitFor();
-          await panel.getByRole('button', { name: 'Team progress' }).waitFor();
+          await panel.getByRole('radio', { name: 'Progress', exact: true }).waitFor();
+          const face = panel.getByRole('link', { name: /^Open chat with Mira/ }).first();
+          await face.hover();
+          assert(
+            await face.evaluate((el) => {
+              const ring = el.getBoundingClientRect(),
+                portrait = el.firstElementChild!.getBoundingClientRect();
+              return (
+                getComputedStyle(el).boxShadow !== 'none' &&
+                ring.width === ring.height &&
+                ring.width === portrait.width &&
+                ring.height === portrait.height &&
+                ring.top === portrait.top &&
+                ring.left === portrait.left
+              );
+            })
+          );
           await capture('teams-parent');
           assert.equal(await parentBox.inputValue(), 'Remember the mint too.');
-          const panelGrip = button('Resize teams panel');
+          const panelGrip = button('Resize workbench');
           const panelWidth = () => panel.evaluate((el) => el.clientWidth);
           const first = await panelWidth();
           await panelGrip.press('ArrowLeft');
-          assert.equal(await panelWidth(), first + 24);
+          assert.equal(await panelWidth(), first + 16);
           // The chosen team and width also survive a restart without a linked project.
+          await picker.click();
+          await button('Open team chat · ' + companion.title).click();
+          const otherPicker = button('Select team · ' + companion.title);
+          await otherPicker.waitFor();
           await load();
-          await panel.getByRole('heading', { name: garden.title }).waitFor();
+          await otherPicker.waitFor();
           await panelGrip.waitFor();
-          assert.equal(await panelWidth(), first + 24);
+          assert.equal(await panelWidth(), first + 16);
           await panelGrip.dblclick();
           assert.equal(await panelWidth(), first);
-          await button('Back to team activity').click();
+          await otherPicker.click();
+          await button('Team activity').click();
           await load();
           await panel.getByRole('heading', { name: 'Team activity' }).waitFor();
           await button('Close teams').click();
@@ -929,7 +1268,8 @@ try {
           await teams.waitFor();
           assert.equal(await teams.getAttribute('aria-expanded'), 'false');
           await teams.click();
-          await panel.getByRole('heading', { name: garden.title }).waitFor();
+          const header = panel.getByRole('heading', { name: garden.title });
+          await header.waitFor();
           await panel.getByText('Basil needs water every other day.', { exact: true }).waitFor();
           await panelGrip.press('ArrowLeft');
           const preferred = await panelWidth();
@@ -941,22 +1281,21 @@ try {
             }, id);
           await switchChat('herbs');
           await panel.waitFor({ state: 'hidden' });
-          await button('Tools').waitFor();
+          const workbench = page.getByRole('region', { name: 'Workbench', exact: true });
+          await button('Changes').waitFor();
           await page.keyboard.press(mod + '+Shift+p');
-          await button('Dock at bottom').click();
-          await button('Dock on right').waitFor();
+          await workbench.getByRole('button', { name: 'Preview', pressed: true }).waitFor();
           await switchChat('chat');
-          await panel.getByRole('heading', { name: garden.title }).waitFor();
-          await button('Dock at bottom').waitFor();
+          await header.waitFor();
           assert.equal(await panelWidth(), preferred);
           await switchChat('herbs');
-          await button('Dock on right').waitFor();
+          await workbench.getByRole('button', { name: 'Preview', pressed: true }).waitFor();
           assert.equal(await panel.count(), 0);
           await switchChat('chat');
           await panelGrip.waitFor();
           assert.equal(await panelWidth(), preferred);
           await load();
-          await panel.getByRole('heading', { name: garden.title }).waitFor();
+          await header.waitFor();
           await panelGrip.waitFor();
           assert.equal(await panelWidth(), preferred);
           await page.evaluate(() => document.documentElement.classList.add('dark'));
@@ -964,47 +1303,124 @@ try {
           const teamBox = panel.getByRole('textbox', { name: 'Message the team' });
           const note = 'Please check the weekend reminders too.';
           await teamBox.fill(note);
-          const workbench = page.getByRole('region', { name: 'Workbench', exact: true });
-          const bounds = () => workbench.boundingBox();
-          await button('Dock at bottom').click();
-          await button('Dock on right').waitFor();
-          const bottomBounds = await bounds();
-          await capture('teams-bottom');
+          await parentBox.fill('Keep this parent draft.');
+          const member = page.locator('[data-member-window]');
+          const backToParent = member.getByRole('link', { name: 'Back to parent chat' });
+          for (const link of [
+            face,
+            panel.locator('.post h3 a').first(),
+            panel.getByRole('link', { name: /^Open chat · Mira/ }).first()
+          ]) {
+            await link.click();
+            await member.getByText('The soil is damp today.', { exact: true }).waitFor();
+            await member.locator('.chat-composer textarea:visible').first().waitFor();
+            await header.waitFor();
+            assert.equal(
+              await page.getByRole('complementary', { name: 'Workflow plan' }).count(),
+              0
+            );
+            assert.equal(await page.locator('.chat-composer textarea:visible').count(), 1);
+            assert.equal(await teamBox.inputValue(), note);
+            await capture('member-in-chat');
+            await backToParent.click();
+            await member.waitFor({ state: 'hidden' });
+            assert.equal(await parentBox.inputValue(), 'Keep this parent draft.');
+            assert.equal(await teamBox.inputValue(), note);
+          }
+          await parentBox.fill('');
+          await panel.getByRole('radio', { name: 'Diff', exact: true }).click();
+          const diff = panel.getByRole('region', { name: 'Team diff' });
+          const fileFilter = diff.getByRole('searchbox', { name: 'Filter files' });
+          await fileFilter.fill('garden');
+          assert.equal(await diff.getByText('tools/plan.ts').count(), 0);
+          await diff.getByRole('button', { name: /garden.ts/ }).click();
+          await diff.getByRole('radio', { name: 'Unified', checked: true }).waitFor();
+          await button('Expand inspector').click();
+          await diff.getByRole('radio', { name: 'Split', checked: true }).waitFor();
+          await diff.locator('.line.split .removed').first().waitFor();
+          await diff.getByRole('button', { name: 'Next change' }).click();
+          await diff.getByText('2 of 2 changes').waitFor();
+          await capture('team-diff-wide');
+          await diff.getByRole('radio', { name: 'Unified' }).click();
+          await diff.locator('.line:not(.split) .added').first().waitFor();
+          await button('Show beside chat').click();
+          await diff.getByRole('radio', { name: 'Split' }).click();
+          await diff
+            .getByRole('button', { name: 'Comment on updated line 4', exact: true })
+            .click();
+          await diff.getByRole('textbox', { name: 'Review comment' }).fill('Verify this amount.');
+          await diff.getByRole('button', { name: /Add to chat/ }).click();
+          assert.match(
+            await parentBox.inputValue(),
+            /Verify this amount\.[\s\S]*garden.ts[\s\S]*const water = 2/
+          );
+          await parentBox.fill('');
+          await panel.getByRole('radio', { name: 'Chat', exact: true }).click();
+          const split = button('Split workbench');
+          const splitGrip = button('Resize inspector panes');
+          const changes = page.getByRole('region', { name: 'Review changes' });
           const feed = panel.locator('.feed');
+          await split.click();
+          await changes.waitFor();
+          const stacked = await panel.boundingBox();
+          const lower = await changes.boundingBox();
+          assert(stacked && lower && lower.y >= stacked.y + stacked.height - 1);
           assert((await feed.evaluate((el) => el.clientHeight)) >= 140);
-          // A saved bottom dock from before Teams could be just 240px tall.
-          for (let i = 0; i < 5; i++) await panelGrip.press('ArrowDown');
-          assert((await feed.evaluate((el) => el.clientHeight)) >= 48);
-          await capture('teams-short');
-          await panelGrip.dblclick();
-          await page.locator('.chat-header').getByRole('button', { name: 'Changes' }).click();
-          await panel.waitFor({ state: 'hidden' });
-          await page.getByRole('region', { name: 'Review changes' }).waitFor();
-          await button('Dock on right').waitFor();
-          assert.deepEqual(await bounds(), bottomBounds);
-          await teams.click();
-          assert.equal(await teamBox.inputValue(), note);
-          await button('Dock on right').click();
-          await button('Dock at bottom').waitFor();
-          const rightBounds = await bounds();
-          assert.notDeepEqual(rightBounds, bottomBounds);
+          await capture('teams-stacked');
+          await page.setViewportSize({ width: 1280, height: 800 });
           await page.keyboard.press(mod + '+j');
           await page.locator('.xterm').waitFor();
+          await teamBox.waitFor();
+          await capture('teams-four-small');
+          await button('Close bottom dock').click();
+          await page.setViewportSize({ width: 1440, height: 928 });
+          for (let i = 0; i < 5; i++) await splitGrip.press('ArrowUp');
+          assert((await feed.evaluate((el) => el.clientHeight)) >= 48);
+          await capture('teams-short');
+          await splitGrip.dblclick();
+          const firstPane = workbench.getByRole('group', { name: 'First inspector pane' });
+          const secondPane = workbench.getByRole('group', { name: 'Second inspector pane' });
+          await secondPane.getByRole('button', { name: 'Team', exact: true }).click();
+          await secondPane.getByRole('radio', { name: 'Progress', exact: true }).click();
+          await firstPane.getByRole('radio', { name: 'Chat', checked: true }).waitFor();
+          await secondPane.getByRole('radio', { name: 'Progress', checked: true }).waitFor();
+          await capture('team-chat-progress');
+          await secondPane.getByRole('button', { name: 'Preview', exact: true }).click();
+          await secondPane.getByRole('button', { name: 'Team', exact: true }).click();
+          await secondPane.getByRole('radio', { name: 'Progress', checked: true }).waitFor();
+          await firstPane.getByRole('button', { name: 'Changes', exact: true }).click();
+          await secondPane.getByRole('radio', { name: 'Progress', checked: true }).waitFor();
+          await secondPane.getByRole('button', { name: 'Changes', exact: true }).click();
+          await firstPane.getByRole('region', { name: 'Review changes' }).waitFor();
+          await secondPane.getByRole('region', { name: 'Review changes' }).waitFor();
+          await button('Close second pane').click();
           await panel.waitFor({ state: 'hidden' });
-          await button('Dock at bottom').waitFor();
-          assert.deepEqual(await bounds(), rightBounds);
+          await changes.waitFor();
           await teams.click();
           assert.equal(await teamBox.inputValue(), note);
+          await page.setViewportSize({ width: 1920, height: 1080 });
+          await split.click();
+          await changes.waitFor();
+          const beside = await panel.boundingBox();
+          const rightPane = await changes.boundingBox();
+          assert(beside && rightPane && rightPane.x >= beside.x + beside.width - 1);
+          await capture('teams-side-by-side');
+          await page.keyboard.press(mod + '+j');
+          await page.locator('.xterm').waitFor();
+          await panel.waitFor();
+          await changes.waitFor();
+          assert.equal(await teamBox.inputValue(), note);
+          await capture('teams-and-terminal');
+          await button('Close bottom dock').click();
+          await button('Unsplit workbench').click();
+          await changes.waitFor({ state: 'hidden' });
           await page.setViewportSize({ width: 1100, height: 740 });
-          await page.waitForFunction(
-            () => (document.getElementById('chat-teams')?.clientWidth ?? 0) < 380
-          );
           await panelGrip.waitFor();
           await parentBox.waitFor();
           const overflow = await page.evaluate(() =>
             [
               ...document.querySelectorAll<HTMLElement>(
-                '.bench-frame,.chat-header,#chat-teams,.chat-composer,.chat-lines'
+                '.chat-header,[aria-label="Teams in this chat"],.chat-composer,.chat-lines'
               )
             ]
               .filter((el) => el.scrollWidth > el.clientWidth + 1)
@@ -1014,22 +1430,24 @@ try {
           await capture('teams-small-split');
           await page.setViewportSize({ width: 1440, height: 928 });
           await page.waitForFunction(
-            (width) => document.getElementById('chat-teams')?.clientWidth === width,
+            (width) =>
+              document.querySelector('[aria-label="Teams in this chat"]')?.clientWidth === width,
             preferred
           );
           await page.setViewportSize({ width: 820, height: 740 });
           await panelGrip.waitFor({ state: 'hidden' });
-          await page
-            .getByRole('navigation', { name: 'Project chat' })
-            .getByRole('button', { name: 'Chat', exact: true })
-            .waitFor();
+          await button('Back to chat').waitFor();
+          await face.click();
+          await backToParent.waitFor();
+          await panel.waitFor({ state: 'hidden' });
+          await backToParent.click();
+          await panel.waitFor();
           await capture('teams-narrow');
-          const narrowBounds = await bounds();
           await page.keyboard.press(mod + '+j');
           await page.locator('.xterm').waitFor();
-          await panel.waitFor({ state: 'hidden' });
-          assert.deepEqual(await bounds(), narrowBounds);
-          await teams.click();
+          await panel.waitFor();
+          assert.equal(await teamBox.inputValue(), note);
+          await button('Close bottom dock').click();
           await button('Close teams').click();
           await parentBox.waitFor();
           await page.setViewportSize({ width: 1280, height: 800 });
