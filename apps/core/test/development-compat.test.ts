@@ -17,8 +17,26 @@ mock.module('../src/lib/server/live/mac-command.ts', {
 mock.module('../src/lib/server/live/session.ts', {
   exports: { ...sessions, remainingFor: () => 30000 }
 });
-const { previewGroups, supervise, previewRows, stopPreview, readyUrl, ownsListener, groupPorts } =
-  await import('../src/lib/server/live/dev-server.ts');
+const {
+  previewGroups,
+  retryListenerProbe,
+  supervise,
+  previewRows,
+  stopPreview,
+  readyUrl,
+  ownsListener,
+  groupPorts
+} = await import('../src/lib/server/live/dev-server.ts');
+
+test('retry only an empty listener probe with the isolated simulator mount warning', () => {
+  const warning =
+    'lsof: WARNING: can\'t stat() apfs file system /Library/Developer/CoreSimulator/Volumes/watchOS_123\n      Output information may be incomplete.\n      assuming "dev=1000020" from mount table\n';
+  assert.ok(retryListenerProbe(1, '', warning));
+  assert.ok(!retryListenerProbe(1, 'n*:4245', warning));
+  assert.ok(!retryListenerProbe(2, '', warning));
+  assert.ok(!retryListenerProbe(1, '', warning + 'permission denied'));
+  assert.ok(!retryListenerProbe(1, '', warning.replace('CoreSimulator', 'Other')));
+});
 
 test('only the trusted group can own a wildcard listener, and another owner vetoes it', () => {
   const listener = 'p333\ng300\nn*:4245\n';

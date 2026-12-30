@@ -708,7 +708,19 @@ export function groupPorts(output: string, group: Owners, trusted = false) {
   }
   return ports;
 }
-async function discoverEndpoints(s: Server, online: boolean) {
+
+// A stale simulator mount can warn even when the new process has no listeners yet.
+export function retryListenerProbe(code: number | null, stdout: string, stderr: string) {
+  return (
+    code === 1 &&
+    !stdout &&
+    /^lsof: WARNING: can't stat\(\) apfs file system \/Library\/Developer\/CoreSimulator\/Volumes\/[\w.-]+\n +Output information may be incomplete\.\n +assuming "dev=[\da-fA-F]+" from mount table\n?$/.test(
+      stderr
+    )
+  );
+}
+
+async function discoverEndpoints(s: Server, online: boolean, retries = 0): Promise<void> {
   if (!s.group || !active(s)) return;
   const groups = await currentGroups(s.group);
   if (!active(s)) return;
@@ -726,6 +738,11 @@ async function discoverEndpoints(s: Server, online: boolean) {
   );
   if (!active(s)) return;
   if (!result.ok && !(result.code === 1 && !result.stdout && !result.stderr)) {
+    if (online && retries > 0 && retryListenerProbe(result.code, result.stdout, result.stderr)) {
+      await delay(250);
+      if (active(s)) await discoverEndpoints(s, online, retries - 1);
+      return;
+    }
     if (online) {
       s.exit = 'Could not verify the network listeners. Check local process access.';
       s.controller.abort();
@@ -856,11 +873,17 @@ export function supervise(
   else servers.set(s.port, s);
   const fastUntil = Date.now() + 15000;
   let probe: ReturnType<typeof setTimeout> | undefined;
+  let firstProbe = true;
   async function refresh() {
     if (!active(s)) return;
     try {
       if (process.platform !== 'darwin') return;
-      await discoverEndpoints(s, settings?.internet === true || !!settings?.grant);
+      await discoverEndpoints(
+        s,
+        settings?.internet === true || !!settings?.grant,
+        firstProbe ? 8 : 0
+      );
+      firstProbe = false;
     } catch {
       controller.abort();
     }
