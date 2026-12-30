@@ -174,6 +174,11 @@ export interface PermitAsk {
   connection?: { label: string; host: string; provider: 'Codex' | 'Claude' };
   setup?: ChatSetup;
   local?: {
+    fileReview?: import('../chats/work.svelte.ts').WorkSet & {
+      runId: string;
+      taskId: string;
+      parent: string;
+    };
     planChange?: boolean;
     orchestration?: OrchestrationReview;
     title: string;

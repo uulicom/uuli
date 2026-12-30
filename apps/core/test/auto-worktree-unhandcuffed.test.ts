@@ -403,3 +403,97 @@ test('SSR reload preserves live workers, grants, revocations and debounced notic
   );
   assert.equal(child, 'false');
 });
+
+test(
+  'Ask worker file reviews reach the HUD and parent until applied or discarded',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const { POST: post } = await import('../src/routes/api/changes/[id]/+server.ts');
+    const { orchestration } = await import('#lib/server/workflows/tools.ts');
+    const repo = join(dir, 'home', 'Review');
+    mkdirSync(repo);
+    execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-qm',
+        'Start'
+      ],
+      { cwd: repo }
+    );
+    const flags = { ...access, liveWrites: true };
+    await mem.setSetting('access', flags);
+    await mem.setSetting('maxConcurrentWorkers', 0);
+    const a = await team(t, ['running'], undefined, {
+      ...plan,
+      posture: 'ask',
+      project: { path: repo, baseBranch: 'main' }
+    });
+    const task = a.rows[0],
+      chat = task.child_chat_id!;
+    const made = await beginWork(chat, repo, 'head');
+    assert.ok(made.ok);
+    const s = made.session;
+    assert.ok(restrictWorkerSession(chat, s.id));
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const worker: Worker = { task, run: a.run, controller, turnSession: s.id };
+    workers.set(chat, worker);
+    worker.releaseGrant = activateWorkerPermissions(
+      s,
+      a.run.stages[0].permissions!,
+      controller.signal,
+      'ask'
+    );
+    assert.ok(worker.releaseGrant);
+    const { projectKey } = await import('#lib/server/folder-defaults.ts');
+    await mem.setSetting(projectKey(a.parent), repo);
+    const parent = await parentTurn(t, a.parent);
+    const turn = openTurn({
+      chat,
+      agent,
+      access: flags,
+      now: new Date(),
+      firstLine: 1,
+      question: 'Build the project',
+      signal: controller.signal
+    })!;
+    t.after(() => closeTurn(turn));
+    turn.write!.onChange = () => {};
+    for (const action of ['apply', 'discard']) {
+      const path = join(s.folder, action === 'apply' ? 'notes.txt' : 'package.json');
+      const change = await writeFile(turn, path, '{}');
+      assert.ok(change.review, JSON.stringify(change));
+      const reviewed = change.review();
+      const card = () => permitAsks().find((p) => p.chat === chat && p.tool === 'file-review');
+      for (let i = 0; i < 100 && !card(); i++) await delay(10);
+      const ask = card();
+      assert.ok(ask);
+      assert.equal((await a.tasks())[0].status, 'waiting_user');
+      assert.equal((await a.current()).status, 'needs_user');
+      const status = await orchestration(parent, 'check_workers', { runId: a.id });
+      assert.match(JSON.stringify(status), /Review file changes/);
+      const set = ask.local!.fileReview!;
+      assert.equal(set.items[0].path, path);
+      const result = await post({
+        params: { id: set.id },
+        request: new Request('http://localhost/', {
+          method: 'POST',
+          body: JSON.stringify({ [action]: set.code })
+        })
+      } as Parameters<typeof post>[0]);
+      assert.ok((await result.json()).ok);
+      assert.equal(!!(await reviewed)?.appliedFile, action === 'apply');
+      assert.equal(existsSync(path), action === 'apply');
+      assert.equal(card(), undefined);
+      assert.equal((await a.tasks())[0].status, 'running');
+      assert.equal((await a.current()).status, 'running');
+    }
+  }
+);

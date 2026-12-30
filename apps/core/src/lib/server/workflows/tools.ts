@@ -158,6 +158,8 @@ function data(value: unknown, author = 'Uuli team'): LiveRead {
   };
 }
 function pendingQuestion(t: Task) {
+  const review = permitAsks().find((a) => a.local?.fileReview?.taskId === t.id);
+  if (review) return review.local!.title;
   if (t.status === 'waiting_user')
     return t.receipt?.guidance ?? t.receipt?.summary ?? 'Waiting for a decision.';
   if (t.status !== 'running' || !t.child_chat_id) return null;

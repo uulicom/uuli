@@ -271,8 +271,12 @@ export function closeChatPermits(chat: string, run?: string) {
   forgetPermits('chat:' + chat);
   removeRecoveredQuestions(chat);
   for (const ask of state.inputs.values())
-    if (ask.chat === chat || ask.local?.workflowInput?.parent === chat)
-      syncWorkflowInputs([], ask.local!.workflowInput!.runId);
+    if (
+      ask.chat === chat ||
+      ask.local?.workflowInput?.parent === chat ||
+      ask.local?.fileReview?.parent === chat
+    )
+      syncWorkflowInputs([], (ask.local!.workflowInput ?? ask.local!.fileReview)!.runId);
   for (const ask of state.handoffs.values()) if (ask.chat === chat) removeHandoff(ask.id);
 }
 
@@ -906,13 +910,20 @@ export function syncWorkflowInputs(views: Omit<PermitAsk, 'code'>[], run?: strin
   const next = new Set(views.map((view) => view.id));
   let changed = false;
   for (const [id, ask] of state.inputs) {
-    if ((!run || ask.local?.workflowInput?.runId === run) && !next.has(id)) {
+    if (
+      (!run || (ask.local?.workflowInput ?? ask.local?.fileReview)?.runId === run) &&
+      !next.has(id)
+    ) {
       state.inputs.delete(id);
       changed = true;
     }
   }
   for (const view of views) {
-    if (state.inputs.has(view.id)) continue;
+    if (
+      state.inputs.has(view.id) &&
+      state.inputs.get(view.id)?.local?.fileReview?.code === view.local?.fileReview?.code
+    )
+      continue;
     state.inputs.set(view.id, { ...view, code: randomBytes(18).toString('base64url') });
     changed = true;
   }

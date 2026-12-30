@@ -1,7 +1,7 @@
 // Project a paused stage onto the same stream as a live worker question. No new
 // queue or saved response token, and restoring the stream never launches work.
 import { workerPermissionsCurrent } from '../live/worker-grants.ts';
-import { setsOf } from '../live/changes.ts';
+import { setsOf, codeFor, setView } from '../live/changes.ts';
 import { record } from '../diagnostics.ts';
 import { randomUUID } from 'node:crypto';
 import { memory, type Db, type Tx } from '@uuli/memory';
@@ -116,7 +116,43 @@ async function project(db: Db, id?: string) {
     const stage = run.stages[run.current_stage_index];
     if (!stage?.workers?.length || !(await visible(db, run))) continue;
     // Show the actual approval first. Offer a retry only after review.
-    if (await currentFileInput(run.child_chat_id, run.task)) continue;
+    if (run.child_chat_id && (await currentFileInput(run.child_chat_id, run.task))) {
+      const chat = run.child_chat_id;
+      const { sessionOf } = await import('../live/session.ts');
+      const session = sessionOf(chat);
+      for (const set of setsOf(chat)) {
+        if (
+          set.workerTask !== run.task ||
+          (set.sessionId && set.sessionId !== session?.id) ||
+          !set.items.some((i) => i.state === 'waiting')
+        )
+          continue;
+        const view = setView(set);
+        views.push({
+          id: 'files-' + set.id,
+          chat,
+          where: 'Workflow',
+          server: 'Workflow',
+          tool: 'file-review',
+          fields: [],
+          once: true,
+          created: Date.parse(set.at),
+          local: {
+            title: 'Review file changes',
+            detail: stage.name,
+            fileReview: {
+              ...view,
+              items: view.items.filter((i) => i.state === 'waiting'),
+              code: codeFor(set),
+              runId: run.id,
+              taskId: run.task,
+              parent: run.parent_chat_id
+            }
+          }
+        });
+      }
+      continue;
+    }
     const worker = await face(db, run, run.agent_id, 'Worker', run.target);
     const workerName = worker.spec?.model ? prettyModelLabel(worker.spec.model) : worker.name;
     const { question, detail } = guidanceFor(

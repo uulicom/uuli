@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChangeCard from '../chats/ChangeCard.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { pullSteps, merges, type PullStep } from '../chats/pull-status.ts';
@@ -124,7 +125,9 @@
   }
 </script>
 
-{#if ask.local?.planChange}
+{#if ask.local?.fileReview && ask.chat}
+  <ChangeCard set={ask.local.fileReview} chat={ask.chat} wholeSet={false} />
+{:else if ask.local?.planChange}
   <ActionCard
     {busy}
     icon="branch"
