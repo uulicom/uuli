@@ -46,6 +46,7 @@
   label="Worker request"
   title={review.action === 'set_mode' ? `Switch workers to ${mode}?` : title}
   meta={source}
+  tone={review.action === 'stop' ? 'danger' : 'review'}
 >
   {#if review.reason}<p class="text-small text-content-secondary">{review.reason}</p>{/if}
   {#if grants}
@@ -96,6 +97,9 @@
                 <span class="font-medium" title={run.id}>{run.title || run.id}</span>
                 <span class="text-caption text-content-secondary">{run.workers.join(' · ')}</span>
               </div>
+              {#if run.folder}<p class="text-caption text-content-secondary">
+                  Folder · {run.folder}
+                </p>{/if}
               {#if run.skip}<p class="text-caption text-content-secondary">{run.skip}</p>{/if}
             </li>
           {/each}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scopeLabels } from '#lib/permits/scope-labels.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   // "Let Uuli read <folder>?" under an answer whose read tool could not open that folder. One press
   // adds it the way Settings would (a folder not picked joins the picked folders; a titles-only
@@ -70,7 +71,7 @@
       <div class="action-footer">
         {#if latest}
           <Button size="sm" disabled={busy} onclick={() => void reply(a, true, true)}>
-            Allow &amp; continue
+            {scopeLabels.continue}
           </Button>
         {/if}
         <Button
@@ -83,7 +84,7 @@
           {latest ? 'Allow only' : a.kind === 'titles' ? 'Read its files' : 'Add folder'}
         </Button>
         <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(a, false)}>
-          Not now
+          {scopeLabels.no}
         </Button>
       </div>
     </ActionCard>

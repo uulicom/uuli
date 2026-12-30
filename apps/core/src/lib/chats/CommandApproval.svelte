@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scopeLabels } from '#lib/permits/scope-labels.ts';
   import { clock } from '@uuli/contract';
   import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -42,7 +43,7 @@
       onclick={() =>
         void post({ session: session.id, requestId: session.requestId, skipCommands: true })}
     >
-      Not now
+      {scopeLabels.no}
     </Button>
     <Button
       size="sm"
@@ -51,7 +52,7 @@
       onclick={() =>
         void post({ session: session.id, requestId: session.requestId, commandsFine: true })}
     >
-      Allow and continue
+      {scopeLabels.continue}
     </Button>
   </div>
 </div>

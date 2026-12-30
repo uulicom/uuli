@@ -1,3 +1,4 @@
+import { profileLabelFor } from '@uuli/funnel';
 import { queueApproval } from './ai/approval-queue.ts';
 import { desktopBoxAvailable } from './live/desktop-box.ts';
 import { claudeMessage, isClaudeStop } from '../chats/claude-recovery.ts';
@@ -1991,6 +1992,10 @@ async function answerTurn(
       ? {
           permit: {
             scope: `chat:${input.chat}`,
+            profileLabel:
+              agent.cli === 'acp'
+                ? (await registration(agent.profileDir).catch(() => undefined))?.name
+                : AI_NAME[agent.cli] + ' · ' + profileLabelFor(agent, readHome() ?? undefined),
             chat: input.chat,
             where: 'A chat',
             sessionId: activeSession?.id,

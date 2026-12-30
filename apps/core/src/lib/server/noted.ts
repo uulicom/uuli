@@ -207,6 +207,8 @@ export interface KeptNote {
    * Not now instead. docs/decisions/2026-12-08_uuli-changes-your-calendar-when-you-ask.md
    */
   calendar?: string;
+  eventTitle?: string;
+  eventWhen?: string;
   waiting?: true;
   /**
    * The note was kept tentative because a line plainly says otherwise (`[doubts n]`): its claims,

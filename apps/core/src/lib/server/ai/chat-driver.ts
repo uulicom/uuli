@@ -1,3 +1,4 @@
+import { profileLabelFor } from '@uuli/funnel';
 import { isProvider, providers, type ProviderCapabilities } from '../../chats/providers.ts';
 import { reconnectService, stillConfigured } from '../agent-tools.ts';
 import { serviceName, type LoginTarget } from './connector-login.ts';
@@ -224,7 +225,8 @@ export async function offerChatSetup(
     const reply = await askChatSetup(
       chat,
       { setting, provider: driver === 'codex-app' ? 'Codex' : 'Claude' },
-      signal
+      signal,
+      (driver === 'codex-app' ? 'Codex' : 'Claude') + ' · ' + profileLabelFor(agent)
     );
     const valid = await current();
     const outcome = !valid
