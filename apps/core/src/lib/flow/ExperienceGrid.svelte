@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Tooltip } from 'bits-ui';
   import { fade } from 'svelte/transition';
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
@@ -20,6 +21,8 @@
     preview?: PrivacyMode;
     oncontinue: (choice: PrivacyMode) => void;
   } = $props();
+  let memoryLine = $state<HTMLParagraphElement>();
+  let memoryOpen = $state(false);
   const selected = $derived(PRIVACY_MODES.find((item) => item.id === preview) ?? PRIVACY_MODES[0]);
   const team = [
     ['architect', 'Leo'],
@@ -42,8 +45,49 @@
       {/each}
     </div>
     <h1 id="privacy-title" class="font-bold tracking-tight mt-3">How should Uuli help you?</h1>
-    <p class="text-content-secondary text-body mt-1">
-      Your memory lives on this {platform.words.computer} in every mode. You can change modes anytime.
+    <p class="text-content-secondary text-body mt-1" bind:this={memoryLine}>
+      Your memory
+      <Tooltip.Provider delayDuration={180}>
+        <Tooltip.Root bind:open={memoryOpen} disableCloseOnTriggerClick>
+          <Tooltip.Trigger
+            type="button"
+            class="inline-flex min-h-6 cursor-help items-center gap-1 rounded-4 font-medium text-content-primary hover:text-accent-label"
+            onclick={() => (memoryOpen = true)}
+          >
+            <span class="local-memory">lives on this {platform.words.computer}</span>
+            <Icon name="info" size={16} class="text-accent-label" />
+          </Tooltip.Trigger>
+          <Tooltip.Portal>
+            <Tooltip.Content
+              role="tooltip"
+              side="top"
+              customAnchor={memoryLine}
+              collisionPadding={12}
+              class="bg-surface-card text-content-secondary border-border-control text-small z-50 grid w-[34rem] max-w-[calc(100vw-1.5rem)] gap-2 rounded-16 border p-4 text-start shadow-xl"
+            >
+              <strong class="text-content-primary text-body flex items-center gap-2">
+                <Icon name="shield" size={17} class="text-accent-label" />
+                Stored on this {platform.words.computer}
+              </strong>
+              <p>Uuli never uploads your memory database to our cloud or to AI providers.</p>
+              {#if selected.id === 'private'}
+                <p>In Private mode, Uuli sends nothing to an AI provider.</p>
+              {:else}
+                <p>
+                  Your AI can ask Uuli for context to help with a task.
+                  {#if selected.id === 'connected'}
+                    In Fully connected mode, Uuli can also include relevant details automatically.
+                  {/if}
+                </p>
+                <p>
+                  Your settings control what Uuli shares. Your provider may keep what it receives.
+                </p>
+              {/if}
+            </Tooltip.Content>
+          </Tooltip.Portal>
+        </Tooltip.Root>
+      </Tooltip.Provider>
+      in every mode. You can change modes anytime.
     </p>
   </header>
   <div class="options" role="group" aria-label="Choose a mode">
@@ -135,6 +179,30 @@
     font-size: clamp(1.85rem, 3.5vw, 2.65rem);
     line-height: 1.15;
     letter-spacing: -0.04em;
+  }
+  .local-memory {
+    position: relative;
+    white-space: nowrap;
+  }
+  .local-memory::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: -1px;
+    block-size: 2px;
+    border-radius: 2px;
+    background: linear-gradient(
+      90deg,
+      var(--color-mark-gold),
+      var(--color-mark-orange),
+      var(--color-mark-pink),
+      var(--color-mark-orchid)
+    );
+  }
+  @media (forced-colors: active) {
+    .local-memory {
+      text-decoration: underline;
+    }
   }
   .portrait-wrap {
     display: grid;
