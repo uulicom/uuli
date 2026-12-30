@@ -24,7 +24,7 @@ import { memberCheckoutIntent, previewIntent } from './live/preview-intent.ts';
 import { NATIVE_CLI_RULE } from './live/cli-rule.ts';
 import { macCommandsAvailable } from './live/mac-command.ts';
 import { AI_NAME } from '../chats/progress.ts';
-import { registration } from './ai/acp/registry.ts';
+import { managedTools, registration } from './ai/acp/registry.ts';
 import { useCompactPrompt } from './ai/compact.ts';
 import { permissionState, planChoice } from './permission-state.ts';
 import { desktopDev, optimizedChat, readHome } from './homes.ts';
@@ -415,7 +415,7 @@ async function chatTaintedBefore(
   return r.rows[0]?.yes === true;
 }
 
-async function gather(
+export async function gather(
   {
     question,
     context,
@@ -451,7 +451,10 @@ async function gather(
   const turns = gate.fullText ? fitHistory(history ?? [], limit) : [];
   const fromIdea = !!context?.startsWith(IDEA_CONTEXT) && !turns.some((t) => t.role === 'uuli');
   const makeIdea = fromIdea && !!context?.startsWith(MAKE_IDEA_CONTEXT);
-  const tools = gate.fullText && !!chat && !makeIdea && (await toolsAllowed(true));
+  const entry =
+    choice.cli === 'acp' && gate.fullText ? await registration(choice.profileDir) : undefined;
+  const supportsTools = choice.cli !== 'acp' || (!!entry && managedTools(entry.connection));
+  const tools = supportsTools && gate.fullText && !!chat && !makeIdea && (await toolsAllowed(true));
   // Recall is asked the user's own lines only, newest first: Uuli's answers are conversation.
   const earlier = turns
     .filter((h) => h.role === 'you')
@@ -463,8 +466,8 @@ async function gather(
   const budget = RECALL_BUDGET.chat;
   // Any message may read this Mac during the turn, a piece to write included: whether it is one is
   // the AI's to say, with its `draft` call (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).
-  const list = gate.fullText && !!chat;
-  const live = gate.fullText ? turnTools(access, list, makeIdea) : null;
+  const list = supportsTools && gate.fullText && !!chat;
+  const live = supportsTools && gate.fullText ? turnTools(access, list, makeIdea) : null;
   if (live && currentTarget()?.mode === 'plan') {
     delete live.writes;
     delete live.installs;
