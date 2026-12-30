@@ -580,10 +580,23 @@ async function change(
                       });
                   })
                 : undefined;
-            const state = await awaitReview(set, item, turn.signal).finally(() => {
+            const fileReview = set.workerTask
+              ? (await import('../workflows/runner.ts')).workerFileReview
+              : undefined;
+            let state;
+            try {
+              if (fileReview && item.state === 'waiting')
+                await fileReview(set.chat, set.workerTask!, true);
+              state = await awaitReview(set, item, turn.signal);
+            } finally {
               off?.();
               resumeBudget();
-            });
+              if (
+                fileReview &&
+                (turn.signal.aborted || !set.items.some((i) => i.state === 'waiting'))
+              )
+                await fileReview(set.chat, set.workerTask!, false);
+            }
             if (turn.signal.aborted || state === 'waiting') return;
             w.onChange?.(set);
             if (state !== 'applied')

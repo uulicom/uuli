@@ -1193,7 +1193,9 @@ export function setView(set: ChangeSet) {
             }
           : {}),
         browser: !expired && !!browserTarget(i),
-        opens: ((t) => (t ? (t.open ? 'open' : 'show') : null))(openTarget(i)),
+        opens: ((t): 'open' | 'show' | null => (t ? (t.open ? 'open' : 'show') : null))(
+          openTarget(i)
+        ),
         diff: expired ? [] : diffOf(set, i)
       };
     })

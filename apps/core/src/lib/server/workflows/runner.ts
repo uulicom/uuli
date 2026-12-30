@@ -109,6 +109,46 @@ export async function publish(tx: Tx, run: Run) {
   ]);
   await transition(tx, run, status, Math.max(0, index));
 }
+// A live file review pauses this attempt. Only its own tool may resume it.
+export async function workerFileReview(chat: string, taskId: string, waiting: boolean) {
+  const worker = workers.get(chat);
+  if (!worker || worker.task.id !== taskId) return;
+  const { task, run } = worker;
+  const db = (await memory()).db;
+  const changed = await db.transaction(async (tx) => {
+    const current = await locked(tx, run.id);
+    if (!current || ['cancelled', 'failed', 'completed'].includes(current.status)) return false;
+    const updated = await tx.query(
+      `update workflow_tasks set status=$5,workspace=case when $6 then workspace||'{"fileReview":true}'::jsonb else workspace-'fileReview' end
+       where id=$1 and child_chat_id=$2 and stage_attempt=$3 and status=$4 and ($6 or workspace ? 'fileReview') returning id`,
+      [
+        taskId,
+        chat,
+        task.stage_attempt,
+        waiting ? 'running' : 'waiting_user',
+        waiting ? 'waiting_user' : 'running',
+        waiting
+      ]
+    );
+    if (!updated.rows.length) return false;
+    await publish(tx, current);
+    return true;
+  });
+  if (changed) {
+    if (waiting)
+      notifyParent(run, {
+        ...task,
+        status: 'waiting_user',
+        receipt: receipt('Review file changes', {
+          outcome: 'blocked',
+          guidance: 'Review file changes'
+        })
+      });
+    else clearQuestion(run.id, task.id);
+  }
+  await restoreWorkflowInputs(db, run.id);
+}
+
 export async function insertWorker(tx: Tx, run: Run, step: Step) {
   const target = step.workers[0]?.target;
   if (
@@ -909,6 +949,11 @@ export async function resume(
         JSON.stringify(next)
       ]);
     }
+    if (
+      workers.get(task.child_chat_id ?? '')?.task.id === task.id &&
+      task.status === 'waiting_user'
+    )
+      return false;
     if (reply && !(await recordInput(tx, run, reply))) return false;
     if (run.status === 'interrupted' || expired) {
       for (const t of peers.filter((t) => t.status === 'interrupted')) {
