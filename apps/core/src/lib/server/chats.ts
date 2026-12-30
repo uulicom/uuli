@@ -41,6 +41,7 @@ import type { Learned as LessonLearned } from './lessons/index.ts';
 import { oneNotePerText } from './chat/own-words.ts';
 import { closeChatPermits, permitAsks } from './ai/permits.ts';
 import { clearOffers, offersOf, sessionOf, stopSessions } from './live/session.ts';
+import { cancelWorkRequest } from './live/work-wait.ts';
 import { closeChatTurns } from './live/turn.ts';
 import { stopPreview } from './live/dev-server.ts';
 import { removeChatTraces, writeTrace } from './chat/debug.ts';
@@ -497,34 +498,47 @@ export function watchSavedReplies(listener: SavedReply) {
 const live = (g.uuliChatsLive ??= new Map<string, Live>());
 export const chatsRunning = () => live.size > 0;
 
-// Run only after the delete commits. Stop answering normally keeps queued
-// messages, but deleting the chat must discard the entire queue.
-export async function stopChatWork(ids: readonly string[]) {
+// Stop the whole queue synchronously before awaiting any filesystem cleanup.
+export async function stopChatWork(
+  ids: readonly string[],
+  options: { keepHistory?: boolean } = {}
+) {
   if (!ids.length) return;
-  revokeWorkerPermissions([...ids]);
-  (await import('./workflows/wakeups.ts')).cancelParentWakes(ids);
   for (const id of ids) {
     const l = live.get(id);
     if (l) {
-      l.deleted = true;
+      if (options.keepHistory && l.stop) {
+        // The user may still cancel deletion after reviewing the stopped worktrees.
+        for (const w of l.queued.splice(0)) w.done(null);
+      } else l.deleted = true;
       l.stop?.abort(STOP_ANSWER);
     }
     closeChatTurns(id);
     closeChatPermits(id);
+    cancelWorkRequest(id);
     clearOffers(id);
   }
-  await (await import('./live/preview-session.ts')).stopProjectPreviews(ids);
+  revokeWorkerPermissions([...ids]);
   const stopped = stopSessions(new Set(ids));
-  await Promise.all(stopped.map((session) => stopPreview(session)));
+  await Promise.all([
+    import('./workflows/wakeups.ts').then(({ cancelParentWakes }) => cancelParentWakes(ids)),
+    import('./live/preview-session.ts').then(({ stopProjectPreviews }) => stopProjectPreviews(ids)),
+    ...stopped.map((session) => stopPreview(session))
+  ]);
 }
 
 export async function finishDeletedChats(ids: readonly string[]) {
   if (!ids.length) return;
-  (await import('./live/checkpoints.ts')).scheduleCheckpointPrune();
+  const stopping = stopChatWork(ids);
   chatListChanged();
   await Promise.all([
-    stopChatWork(ids),
-    (await import('./workflows/input.ts')).restoreWorkflowInputs((await memory()).db),
+    stopping,
+    import('./live/checkpoints.ts').then(({ scheduleCheckpointPrune }) =>
+      scheduleCheckpointPrune()
+    ),
+    import('./workflows/input.ts').then(async ({ restoreWorkflowInputs }) =>
+      restoreWorkflowInputs((await memory()).db)
+    ),
     forgetDeveloperThreads(ids).catch(() => {}),
     removeChatTraces(ids),
     ...ids.map(deleteChatMedia)

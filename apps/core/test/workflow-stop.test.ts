@@ -9,6 +9,7 @@ const { orchestration } = await import('#lib/server/workflows/tools.ts');
 const { startSession, sessionOf } = await import('#lib/server/live/session.ts');
 const { reservePreviewPort, portReserved } = await import('#lib/server/live/preview-ports.ts');
 const { newSet, wait, getSet } = await import('#lib/server/live/changes.ts');
+const { waitForWork, workRequest } = await import('#lib/server/live/work-wait.ts');
 const { workers } = await import('#lib/server/workflows/active.ts');
 await mem.setSetting('access', access);
 await mem.setSetting('maxConcurrentWorkers', 0);
@@ -58,6 +59,11 @@ for (const whole of [false, true]) {
         "insert into workflow_proposals(id,source,status,proposal) values($1,$1,'waiting',$2)",
         [child, JSON.stringify({ runId: a.id, change: { ids: [task.id] } })]
       );
+      const decisions = new AbortController();
+      t.after(() => decisions.abort());
+      const pending = waitForWork(child, 'start', folder, decisions.signal, () => {});
+      const other = a.rows[1].child_chat_id!;
+      const sibling = waitForWork(other, 'start', folder, decisions.signal, () => {});
       const result = await orchestration(turn, 'control_workers', {
         action: 'stop',
         runId: a.id,
@@ -69,6 +75,11 @@ for (const whole of [false, true]) {
         ['cancelled', whole ? 'cancelled' : 'running']
       );
       assert.ok(controller.signal.aborted);
+      assert.equal(workRequest(child, 'start', folder), undefined);
+      assert.equal(await pending, null);
+      assert.equal(!!workRequest(other, 'start', folder), !whole);
+      decisions.abort();
+      assert.equal(await sibling, null);
       assert.ok(!sessionOf(child));
       assert.ok(cancel.signal.aborted);
       assert.equal(portReserved(port), false);

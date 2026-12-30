@@ -9,6 +9,7 @@ import {
   projectKey,
   treeKey
 } from '../folder-defaults.ts';
+import { stopRunPreviews } from '../live/dev-server.ts';
 import { event } from './store-types.ts';
 import { cancelTasks } from './cancellation.ts';
 
@@ -42,7 +43,7 @@ export async function chatFamily(tx: Tx, ids: string[], action: Action, lock = f
   };
 }
 
-async function cancelOwned(tx: Tx, ids: string[]) {
+export async function cancelOwned(tx: Tx, ids: string[]) {
   // Don't schedule a parent summary for a chat that is disappearing.
   const { rows } = await tx.query<{ id: string }>(
     `update workflow_runs set status='cancelled',version=version+1,updated_at=now()
@@ -51,6 +52,7 @@ async function cancelOwned(tx: Tx, ids: string[]) {
     [ids]
   );
   const runs = rows.map((r) => r.id);
+  for (const run of runs) stopRunPreviews(run);
   await cancelTasks(tx, runs);
   return rows;
 }

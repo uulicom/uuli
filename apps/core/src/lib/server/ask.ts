@@ -13,7 +13,7 @@ import { fitsChat } from './attachment-limits.ts';
 import type { ChatAttachment } from './chat-attachments.ts';
 import { isLocalStop } from './ai/local-stop.ts';
 import { workerLimited } from './ai/plan-usage.ts';
-import { terminalReport } from './workflows/active.ts';
+import { terminalReport, workers as workflowWorkers } from './workflows/active.ts';
 import { providerHealth, providerMessage } from './ai/health.ts';
 import { listRow } from './truth/list.ts';
 import { IDEA_CONTEXT, MAKE_IDEA_CONTEXT } from '#lib/ideas/types.ts';
@@ -48,7 +48,7 @@ import { sharingSignal } from './mcp-grants.ts';
 import { continuationPrompt } from './chat-continuation.ts';
 import { LIVE_TOOLS, type LiveTool } from './ai/purposes.ts';
 import { waitForWork } from './live/work-wait.ts';
-import { deferGrant, sessionOf } from './live/session.ts';
+import { deferGrant, offersOf, sessionOf } from './live/session.ts';
 import { toolsAllowed } from './agent-tools.ts';
 import { callAi, type BuiltPrompt } from './ai/call.ts';
 import {
@@ -1238,7 +1238,7 @@ export async function answerQuestion(input: AskInput): Promise<AskAnswer> {
       };
     }
     const { withCheckpoint } = await import('./live/checkpoints.ts');
-    return withCheckpoint(input.chat, input.answerId, () => answerChat(input));
+    return withCheckpoint(input.chat, input.answerId, () => answerChat(input), input.signal);
   });
 }
 
@@ -1364,10 +1364,8 @@ async function answerTurn(
       failed: true
     };
   const { progress } = input;
-  const worker =
-    input.chat && input.context?.startsWith('handoff:')
-      ? (await import('./workflows/active.ts')).workers.get(input.chat)
-      : undefined;
+  const worker = input.chat ? workflowWorkers.get(input.chat) : undefined;
+  const handoff = !!worker || !!input.context?.startsWith('handoff:');
   // This turn's origin is immutable. A sibling finishing (or a local grant
   // being revoked) cannot turn a team call into a native developer session.
   const coordinating = !!(
@@ -1388,9 +1386,7 @@ async function answerTurn(
     g.live?.files &&
     gate.fullText &&
     macCommandsAvailable() &&
-    (!input.context ||
-      input.context.startsWith('handoff:') ||
-      input.context.startsWith('agent:')) &&
+    (!input.context || input.context.startsWith('agent:')) &&
     supportsAuto(agent.cli)
   ) {
     const shared = sharingSignal();
@@ -1657,6 +1653,7 @@ async function answerTurn(
     turn.webModel = currentTarget()?.model;
     turn.snapshots = input.snapshots;
     turn.attachmentLines = input.attachmentLines;
+    if (handoff) turn.handoff = true;
     if (activeWorker) turn.teamWorker = activeWorker;
   }
   if (turn && input.chat && input.teamRun) {
@@ -2286,6 +2283,7 @@ async function answerTurn(
     !workSignal.aborted &&
     gate.fullText &&
     afterWork?.offered &&
+    !handoff &&
     !sessionOf(input.chat) &&
     safeSetup
   ) {
@@ -2312,9 +2310,10 @@ async function answerTurn(
       );
     const id =
       started?.id ??
-      (await waitForWork(input.chat, 'start', afterWork.offered, workSignal, (k) =>
-        progress.waitingForWork(k)
-      ));
+      (offersOf(input.chat).includes(afterWork.offered) &&
+        (await waitForWork(input.chat, 'start', afterWork.offered, workSignal, (k) =>
+          progress.waitingForWork(k)
+        )));
     if (id && !workSignal.aborted && sessionOf(input.chat)?.id === id) {
       progress.again(g.q, true);
       await (await import('./live/checkpoints.ts')).startCheckpoint();

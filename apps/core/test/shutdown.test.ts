@@ -28,7 +28,12 @@ test('Core waits for database close before exit, up to its shutdown deadline', a
     close.mock.restore();
   });
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { waitForWork, workRequest } = await import('#lib/server/live/work-wait.ts');
+  const pending = waitForWork('chat', 'start', 'repo', new AbortController().signal, () => {});
+  assert.ok(workRequest('chat', 'start', 'repo'));
   stdin.emit('close');
+  assert.equal(workRequest('chat', 'start', 'repo'), undefined);
+  assert.equal(await pending, null);
   await setImmediate();
   assert.equal(close.mock.callCount(), 1);
   assert.equal(exit.mock.callCount(), 0);

@@ -1,5 +1,11 @@
 import { revokeWorkerPermissions } from './live/worker-grants.ts';
-import { chatFamily, deleteFamily, archiveFamily, restoreFamily } from './workflows/cascade.ts';
+import {
+  cancelOwned,
+  chatFamily,
+  deleteFamily,
+  archiveFamily,
+  restoreFamily
+} from './workflows/cascade.ts';
 import { githubKey } from './live/github-profile.ts';
 // Looking after many chats at once (select chats in the sidebar to delete,
 // archive or file them). A chat can be archived (tucked away, still found by search) and can sit
@@ -8,11 +14,20 @@ import { githubKey } from './live/github-profile.ts';
 import { error } from '@sveltejs/kit';
 import { APPLY_DEFAULTS, chatDefaults, checkDefaults, folderKey } from './folder-defaults.ts';
 import type { ChatChoice, FolderDefaults } from '../chats/models.ts';
-import { logFolderModes } from './approval-history.ts';
+import { logApproval, logFolderModes } from './approval-history.ts';
 import { sessionOf, setPreset, revokeMoved, revokeInherited } from './live/session.ts';
-import { randomUUID } from 'node:crypto';
-import { memory } from '@uuli/memory';
-import { chatListChanged, finishDeletedChats, stopChatWork, waiting } from './chats.ts';
+import { createHash, randomUUID } from 'node:crypto';
+import { previewActive } from './live/dev-server.ts';
+import { event } from './workflows/store-types.ts';
+import { workers } from './workflows/active.ts';
+import { memory, type Tx } from '@uuli/memory';
+import {
+  restartChats,
+  chatListChanged,
+  finishDeletedChats,
+  stopChatWork,
+  waiting
+} from './chats.ts';
 import { ACTIVE_MOVE, hasSeparateWorker, WORKER_MOVE } from '../chats/chat-move.ts';
 import { record } from './diagnostics.ts';
 
@@ -156,6 +171,50 @@ export async function deleteFolder(
   if (done.ok) revokeMoved([], [id]);
   await finishDeletedChats(gone);
   return done;
+}
+
+// A stop is separate from deletion. A new worker, turn or session needs another review.
+export async function familyStopToken(tx: Tx, ids: string[], lock = false) {
+  const { rows } = await tx.query<{ id: string; version: number }>(
+    `select id,version from workflow_runs where parent_chat_id=any($1::text[])
+      and status not in ('completed','failed','cancelled') order by id ${lock ? 'for update' : ''}`,
+    [ids]
+  );
+  const selected = new Set(ids);
+  const turns = restartChats()
+    .filter((t) => selected.has(t.chat))
+    .map((t) => [t.chat, t.line, t.queued]);
+  const previews = ids.filter(previewActive);
+  if (!rows.length && !turns.length && !previews.length) return;
+  return createHash('sha256')
+    .update(JSON.stringify([ids, rows, turns, previews, ids.map((id) => sessionOf(id)?.id)]))
+    .digest('hex');
+}
+
+export async function stopForTreeReview(roots: string[], token: string) {
+  const { db } = await memory();
+  const family = await db.transaction(async (tx) => {
+    const family = await chatFamily(tx, roots, 'delete', true);
+    if (token !== (await familyStopToken(tx, family.ids, true)))
+      error(409, 'The selected work changed. Review the chats again.');
+    const sessions = family.ids.filter((id) => sessionOf(id));
+    for (const run of await cancelOwned(tx, family.ids))
+      await event(tx, run.id, 'cancelled', { reason: 'cleanup' });
+    return { ...family, sessions };
+  });
+  await stopChatWork(family.ids, { keepHistory: true });
+  for (const chat of family.sessions) await logApproval(chat, 'work-session', 'revoked', 'session');
+  await (await import('./workflows/input.ts')).restoreWorkflowInputs(db);
+  chatListChanged();
+  // Closing a provider may still be finishing a checkpoint or a worker snapshot.
+  // A checkout that stays busy remains locked during cleanup.
+  const until = performance.now() + 3000;
+  while (
+    family.ids.some((id) => waiting(id).thinking || workers.has(id)) &&
+    performance.now() < until
+  )
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  return family;
 }
 
 /** Archives chats: they leave the main list and stay searchable. Returns how many changed. */

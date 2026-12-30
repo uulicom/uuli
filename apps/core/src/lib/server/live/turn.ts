@@ -130,6 +130,7 @@ export interface LiveTurn {
   guide?: import('../ai/chat-instructions.ts').ChatGuide;
   snapshots?: import('../chat-files.ts').ChatFile[];
   attachmentLines?: string[];
+  handoff?: boolean;
   teamWorker?: import('../workflows/active.ts').Worker;
   native?: import('../ai/native-work.ts').NativeWork;
   connectedOutput?: (command: string, tail: string) => void;
