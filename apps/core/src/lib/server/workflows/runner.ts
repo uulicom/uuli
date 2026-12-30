@@ -17,7 +17,7 @@ import { workflowUsage } from '../ai/ledger.ts';
 import { providerHealth } from '../ai/health.ts';
 import { AI_NAME } from '../../chats/progress.ts';
 import { workerLimited } from '../ai/plan-usage.ts';
-import { stopRunPreviews } from '../live/dev-server.ts';
+import { previewActive, stopRunPreviews } from '../live/dev-server.ts';
 import { watchPermits, removeHandoff, syncWorkflowInputs } from '../ai/permits.ts';
 import { watchDecisions } from '../decision-time.ts';
 import { record } from '../diagnostics.ts';
@@ -33,7 +33,7 @@ import { projectLink } from '../live/scope.ts';
 import { addable } from '../live/write-scope.ts';
 
 import { envelopePermissions } from '../live/worker-grants.ts';
-import { sessionOf } from '../live/session.ts';
+import { sessionOf, stopSession } from '../live/session.ts';
 import { visibleRun } from './autonomy.ts';
 import { workers, terminalReport, type Worker } from './active.ts';
 import { event, locked, transition, type Run, type Step, type Task } from './store-types.ts';
@@ -592,7 +592,17 @@ async function execute(worker: Worker) {
     worker.releaseGrant?.();
     unwatch?.();
     unlisten?.();
-    if (child && workers.get(child) === worker) workers.delete(child);
+    if (child && workers.get(child) === worker) {
+      workers.delete(child);
+      // An approved live preview still needs its session to serve the result.
+      if (
+        worker.turnSession &&
+        ['completed', 'failed', 'cancelled'].includes(task.status) &&
+        sessionOf(child)?.id === worker.turnSession &&
+        !previewActive(child)
+      )
+        stopSession(child);
+    }
   }
 }
 let active = 0,

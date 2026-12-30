@@ -1219,6 +1219,7 @@ async function create(
     after: null
   });
   let ok = false;
+  let checkout: { branch: string; identity: NonNullable<Worktree['identity']> } | undefined;
   try {
     await markWorktreeRoot(root);
     const r = await git(tree, source, [
@@ -1246,9 +1247,10 @@ async function create(
       common: checkoutIdentity(tree.common)
     };
     if (!identity.folder || !identity.common) return failure(missing);
+    checkout = { branch: tree.branch, identity };
     return { ok: true as const, tree: { ...tree, identity, initial: sha, base } };
   } finally {
-    recordDone(step.id, ok);
+    recordDone(step.id, ok && !!checkout, { checkout });
   }
 }
 
@@ -1344,7 +1346,8 @@ export async function mergedTrees(
       source: project.path,
       common,
       folder: s.path,
-      branch: 'uuli/' + slug
+      branch: s.checkout?.branch ?? 'uuli/' + slug,
+      identity: s.checkout?.identity
     };
     if (linked(tree))
       candidates.set(s.path, { worktree: tree, id: null, chat: s.chat, folder: s.path });

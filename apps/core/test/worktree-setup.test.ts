@@ -604,3 +604,38 @@ test('new copies skip indexing alongside a resumable legacy checkout with local 
     stopSession(other);
   }
 });
+
+for (const action of ['folder', 'parent']) {
+  test(
+    'Settings can review a team checkout after deleting its ' + action,
+    { skip: process.platform !== 'darwin' },
+    async () => {
+      const { provisionWorker } = await import('#lib/server/workflows/git-handoff.ts');
+      const { deleteChat } = await import('#lib/server/chats.ts');
+      const { deleteFolder } = await import('#lib/server/chat-folders.ts');
+      const { sessionOf } = await import('#lib/server/live/session.ts');
+      const { chat, folder, project, git } = await fixture('Team-' + action);
+      const child = (await createChat({ folder: folder.id, context: 'handoff:' + chat })).id;
+      const session = await provisionWorker({
+        chat: child,
+        runId: crypto.randomUUID(),
+        workerId: crypto.randomUUID(),
+        project: { path: project, baseBranch: 'main' }
+      });
+      assert.ok(sessionOf(child));
+      if (action === 'folder') assert.ok((await deleteFolder(folder.id, { chats: 'delete' })).ok);
+      else await deleteChat(chat);
+      assert.equal(sessionOf(child), null);
+      assert.ok(existsSync(session.folder));
+      const { ready } = await mergedTrees(project, () => false);
+      assert.equal(ready.length, 1);
+      const trash = async (paths: string[]) => {
+        const dest = join(home, 'Trash-' + action);
+        renameSync(paths[0], dest);
+        return [dest];
+      };
+      assert.equal((await mergedTrees(project, () => false, [ready[0].token], trash)).moved, 1);
+      assert.ok(!git('worktree', 'list', '--porcelain').includes(session.folder));
+    }
+  );
+}
