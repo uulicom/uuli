@@ -32,6 +32,42 @@ async function until(predicate: () => boolean) {
   }
   assert.fail('Worker queue did not reach the expected state.');
 }
+test('six workers can start by default and a seventh waits for capacity', async (t) => {
+  const { GET } = await import('../src/routes/api/agents/+server.ts');
+  const { initialAccess } = await import('#lib/permits/run-access.ts');
+  const response = await GET({
+    url: new URL('http://localhost/api/agents?worker-limit')
+  } as Parameters<typeof GET>[0]);
+  assert.equal(await response.json(), 6);
+  const { maxConcurrency } = initialAccess({}, []);
+  assert.equal(maxConcurrency, 6);
+  assert.equal(initialAccess({ maxWorkers: 3 }, []).maxConcurrency, 3);
+  const run = await team(t, Array(7).fill('queued'), undefined, { ...plan, maxConcurrency: 7 });
+  const gate = Promise.withResolvers<void>();
+  const started = new Set<string>();
+  useCliRunner(
+    fakeCli(async () => {
+      const task = workflowUsage.getStore()?.taskId;
+      if (task) {
+        started.add(task);
+        await gate.promise;
+      }
+      return { text: 'Checked.' };
+    }).runner
+  );
+  try {
+    await drain();
+    await until(() => started.size === 6);
+    assert.equal(workerCapacity().active, 6);
+    assert.equal((await run.tasks()).filter((task) => task.status === 'queued').length, 1);
+  } finally {
+    gate.resolve();
+  }
+  await until(() => started.size === 7 && workerCapacity().active === 0);
+  cancelWake(run.id);
+  await until(queueIdle);
+});
+
 test('the queue observes the global and folder caps, records worker usage and settles prose without a report tool', async (t) => {
   const folder = (await createFolder('Orchard'))!.id;
   await mem.setSetting(folderKey(folder), { maxConcurrentWorkers: 1 });

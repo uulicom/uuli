@@ -174,6 +174,8 @@ export function teamProfiles(profiles: ChatProfile[]) {
     .map((p) => ({ cli: p.cli, profileId: p.id, label: p.label }));
 }
 
+export const DEFAULT_WORKER_LIMIT = 6;
+
 export function initialAccess(
   library: { project?: string; canElevate?: boolean; maxWorkers?: number },
   preferences: (string | undefined)[],
@@ -191,7 +193,7 @@ export function initialAccess(
     posture,
     approvedProviders: [],
     allowLocalPreviews: true,
-    maxConcurrency: library.maxWorkers ?? 3
+    maxConcurrency: library.maxWorkers ?? DEFAULT_WORKER_LIMIT
   };
 }
 

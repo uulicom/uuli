@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { memory, type Db, type Tx } from '@uuli/memory';
 import type { AccessChoice, WorkflowAttribution, TaskStatus, HandoffReceipt } from '@uuli/contract';
+import { DEFAULT_WORKER_LIMIT } from '../../permits/run-access.ts';
 import { remaining } from '../../chats/context.ts';
 import { supportsAuto } from '../../chats/models.ts';
 import { activeChats, createChat, say } from '../chats.ts';
@@ -691,6 +692,11 @@ let active = 0,
   again = false;
 const perFolder = new Map<string, number>();
 export const queueIdle = () => !active && !draining && !again && summariesIdle() && wakesIdle();
+export async function workerLimit() {
+  return (
+    (await (await memory()).getSetting<number>('maxConcurrentWorkers')) ?? DEFAULT_WORKER_LIMIT
+  );
+}
 export const workerCapacity = () => ({ active, perFolder: new Map(perFolder) });
 
 export function runnable(run: Run, task: Task, peers: Task[]) {
@@ -735,7 +741,7 @@ export async function drain() {
   try {
     const mem = await memory();
     await startSummaries(mem.db);
-    const limit = (await mem.getSetting<number>('maxConcurrentWorkers')) ?? 3;
+    const limit = await workerLimit();
     const { rows } = await mem.db.query<
       Task & { folder_id: string }
     >(`select t.*,r.folder_id from workflow_tasks t join workflow_runs r on r.id=t.run_id

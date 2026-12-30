@@ -210,14 +210,19 @@
   function place(pos: number, id: string) {
     cleared = undefined;
     destination = -1;
-    const matches = slots.flatMap((t, i) => (i !== pos && t?.current.id === id ? [t.current] : []));
-    const peer = matches[0] ?? (slots[pos]?.id === id ? slots[pos] : undefined);
+    // Drafts belong to the chat across pages. Only visible cards reserve a view.
+    const drafts = mounted(slots).find((t) => t.id === id)?.drafts ?? teamDrafts.get(id);
+    const matches = slots
+      .slice(start, start + size)
+      .flatMap((t, i) =>
+        start + i !== pos && t && !t.concealed && t.current.id === id ? [t.current] : []
+      );
     const tile = new Tile(
       id,
-      peer?.drafts ?? teamDrafts.get(id),
-      peer
+      drafts,
+      matches.length
         ? nextView(
-            peer.available,
+            matches[0].available,
             matches.map((t) => t.view)
           )
         : 'chat'

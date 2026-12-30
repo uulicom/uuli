@@ -7,6 +7,7 @@
     close,
     locked = false,
     wide = false,
+    bodyClass = '',
     children,
     footer
   }: {
@@ -14,6 +15,7 @@
     close: () => void;
     locked?: boolean;
     wide?: boolean;
+    bodyClass?: string;
     children: Snippet;
     footer?: Snippet;
   } = $props();
@@ -46,7 +48,7 @@
           <Icon name="x" />
         </Dialog.Close>
       </div>
-      <div class="min-h-0 overflow-y-auto overscroll-contain {wide ? 'flex-1' : ''}">
+      <div class="min-h-0 overflow-y-auto overscroll-contain {wide ? 'flex-1' : ''} {bodyClass}">
         {@render children()}
       </div>
       {@render footer?.()}

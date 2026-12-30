@@ -98,8 +98,9 @@
       : 'Open an existing folder'}
   {close}
   locked={busy}
+  bodyClass={step === 'choose' ? 'flex flex-col max-h-[34rem]' : ''}
 >
-  <div class="flex flex-col gap-4 p-5">
+  <div class="flex min-h-0 flex-col gap-4 p-5">
     {#if step === 'choose'}
       {#if previous}
         <p class="text-small text-content-secondary wrap-anywhere">
@@ -123,12 +124,12 @@
       {/if}
       <input
         type="search"
-        class="field h-9 px-3"
+        class="field h-9 shrink-0 px-3"
         placeholder="Search by name or path…"
         aria-label="Search projects"
         bind:value={query}
       />
-      <div class="grid gap-1">
+      <div class="grid min-h-0 grid-cols-1 gap-1 overflow-y-auto overscroll-contain">
         {#each options as p (p.id)}
           <button
             class="flex items-center gap-3 rounded-10 p-2 text-start hover:bg-surface-inset"
@@ -153,24 +154,6 @@
                   ? 'Choose a Git folder or create a local project.'
                   : 'Open a working folder or start a project here.')}
           </p>{/each}
-      </div>
-      <div class="flex flex-wrap justify-end gap-2">
-        <Button
-          variant="secondary"
-          onclick={() => {
-            step = 'open';
-            problem = '';
-          }}
-        >
-          <Icon name="folder" />Open folder
-        </Button><Button
-          onclick={() => {
-            step = 'create';
-            problem = '';
-          }}
-        >
-          <Icon name="plus" />New project
-        </Button>
       </div>
     {:else}
       <form
@@ -247,4 +230,28 @@
     {/if}
     {#if problem}<p role="alert" class="text-status-danger-label">{problem}</p>{/if}
   </div>
+  {#snippet footer()}
+    {#if step === 'choose'}
+      <div
+        class="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border-subtle px-5 py-4"
+      >
+        <Button
+          variant="secondary"
+          onclick={() => {
+            step = 'open';
+            problem = '';
+          }}
+        >
+          <Icon name="folder" />Open folder
+        </Button><Button
+          onclick={() => {
+            step = 'create';
+            problem = '';
+          }}
+        >
+          <Icon name="plus" />New project
+        </Button>
+      </div>
+    {/if}
+  {/snippet}
 </WorkflowDialog>
