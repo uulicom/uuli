@@ -377,6 +377,7 @@ async function execute(
     // Start writing as soon as the scan has its topics, while the door and projections run.
     let fast: Promise<Written | null> = Promise.resolve(null);
     let retrySummary = false;
+    let reportPortrait: ((recovered: boolean) => void) | undefined;
     let claudeFailure: Reveal['claudeFailure'];
     let reasonForFallback: 'failed' | 'limit' | 'sign-in' | 'timeout' | 'unreadable' = 'failed';
     const onFailure = (reason: string) => {
@@ -433,6 +434,9 @@ async function execute(
       attemptedStory = true;
       const w = await writeReveal(agent, packs, {
         study,
+        deferValidation(report) {
+          reportPortrait = report;
+        },
         onFailure,
         diagnostics,
         now,
@@ -817,6 +821,8 @@ async function execute(
     await showing;
     // A reveal already shown stands if the AI then failed: what the person saw is what is saved.
     const body = asked?.reveal ?? shownEarly ?? localReveal(findings);
+    // Keep the rejection counts, but only escalate an unrecovered portrait.
+    reportPortrait?.(!!(asked || shownEarly) && body.observations.length > 0);
     const by = asked || shownEarly ? choice.agent!.cli : 'local';
     record(
       'reveal.result',
