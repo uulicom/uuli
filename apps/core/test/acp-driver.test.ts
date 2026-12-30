@@ -736,34 +736,51 @@ test('a Windows provider stuck starting its stdio child never receives the promp
   assert.equal(frames.length, 2);
 });
 
-test('only a completed single ACP chat message can stand in for a structured answer', async () => {
+test('completed ACP and Antigravity chat replies recover Markdown and ignore pre-tool narration while rejecting fragments', async () => {
   const { agyAnswer } = await import('#lib/server/ai/antigravity.ts');
   async function run(
     text: string,
-    opts: { strict?: boolean; stop?: string; tool?: boolean; prior?: boolean } = {}
+    opts: {
+      cli?: 'acp' | 'agy';
+      strict?: boolean;
+      stop?: string;
+      tool?: boolean;
+      toolOnlyAfterText?: boolean;
+      prior?: boolean;
+      sameMessageId?: boolean;
+    } = {}
   ) {
     const h = mockServer((frame, send) => {
-      if (opts.tool)
-        send(update({ sessionUpdate: 'tool_call', toolCallId: 'tool', status: 'completed' }));
+      if (frame.method === 'session/set_mode' || frame.method === 'session/close')
+        return send({ id: frame.id, result: {} });
       if (opts.prior)
         send(
           update({
             sessionUpdate: 'agent_message_chunk',
-            messageId: 'first',
-            content: { type: 'text', text: 'Progress' }
+            ...(opts.sameMessageId ? {} : { messageId: 'first' }),
+            content: { type: 'text', text: 'Checking files now...' }
           })
         );
-      for (const part of [text.slice(0, 3), text.slice(3)])
+      if (opts.tool) {
+        send(update({ sessionUpdate: 'tool_call', toolCallId: 'tool', status: 'in_progress' }));
         send(
-          update({
-            sessionUpdate: 'agent_message_chunk',
-            messageId: 'last',
-            content: { type: 'text', text: part }
-          })
+          update({ sessionUpdate: 'tool_call_update', toolCallId: 'tool', status: 'completed' })
         );
+      }
+      if (!opts.toolOnlyAfterText) {
+        for (const part of [text.slice(0, 3), text.slice(3)])
+          send(
+            update({
+              sessionUpdate: 'agent_message_chunk',
+              ...(opts.sameMessageId ? {} : { messageId: 'last' }),
+              content: { type: 'text', text: part }
+            })
+          );
+      }
       send({ id: frame.id, result: { stopReason: opts.stop ?? 'end_turn' } });
     });
-    await acpDriver({ ...turn, schema: '{}', acpChatReply: !opts.strict })(h.host);
+    const base = opts.cli === 'agy' ? { ...turn, agent: { cli: 'agy' as const } } : turn;
+    await acpDriver({ ...base, schema: '{}', acpChatReply: !opts.strict })(h.host);
     return agyAnswer(h.summary.stdout(), true);
   }
   assert.deepEqual(await run('Hello there.'), {
@@ -772,13 +789,33 @@ test('only a completed single ACP chat message can stand in for a structured ans
   });
   const value = { answer: 'Hi', sources: [1], permissions: [] };
   assert.deepEqual(await run('```json\n' + JSON.stringify(value) + '\n```'), { ok: true, value });
-  for (const opts of [
-    { strict: true },
-    { tool: true },
-    { prior: true },
-    { stop: 'cancelled' },
-    { stop: 'max_tokens' }
-  ])
+
+  // Antigravity technical review in Markdown with code fences and braces after tool calls.
+  const review =
+    '## Technical Review\n\nLooks solid.\n\n```json\n{"enabled": true}\n```\n\nShip it.';
+  assert.deepEqual(await run(review, { cli: 'agy', tool: true, prior: true }), {
+    ok: true,
+    value: { answer: review, sources: [] }
+  });
+
+  // Pre-tool commentary without a messageId rotation never corrupts the final JSON reply.
+  assert.deepEqual(
+    await run(JSON.stringify(value), {
+      cli: 'agy',
+      tool: true,
+      prior: true,
+      sameMessageId: true
+    }),
+    { ok: true, value }
+  );
+
+  // Pre-tool commentary followed by a tool call and no final reply must still fail.
+  assert.equal(
+    (await run('', { cli: 'agy', prior: true, tool: true, toolOnlyAfterText: true })).ok,
+    false
+  );
+
+  for (const opts of [{ strict: true }, { stop: 'cancelled' }, { stop: 'max_tokens' }])
     assert.equal((await run('Hello there.', opts)).ok, false);
   for (const text of [
     '',

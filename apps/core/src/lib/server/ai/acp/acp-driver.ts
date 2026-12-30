@@ -194,8 +194,7 @@ export function acpDriver(
       prompting = false,
       success = false,
       failedStream = false,
-      multipleMessages = false,
-      sawTool = false;
+      afterTool = false;
     const cancel = () => {
       bridge?.session.prompt(false);
       if (sid) front.send({ method: 'session/cancel', params: { sessionId: sid } });
@@ -237,7 +236,7 @@ export function acpDriver(
             id: frame.id,
             error: { code: -32601, message: 'Unsupported request' }
           });
-        sawTool = true;
+        if (answer) afterTool = true;
         const tool = obj(params.toolCall);
         const options = Array.isArray(params.options) ? params.options.map(obj) : [];
         const once = options.find((o) => o.kind === 'allow_once');
@@ -298,19 +297,19 @@ export function acpDriver(
       if (kind === 'agent_message_chunk' && content.type === 'text') {
         // Commentary before a tool belongs to progress, not the final JSON reply.
         const next = str(update.messageId);
-        if (next && messageId && next !== messageId) {
-          multipleMessages = true;
+        const text = str(content.text);
+        if ((next && messageId && next !== messageId) || (afterTool && text)) {
           answer = '';
+          afterTool = false;
         }
         messageId = next || messageId;
-        const text = str(content.text);
         if (answer.length + text.length > 2_000_000) return cancel();
         answer += text;
         if (text) step({ step_type: 'AGENT_RESPONSE', text_delta: text });
       } else if (kind === 'agent_thought_chunk') {
         step({ step_type: 'AGENT_RESPONSE', thinking_delta: '…' });
       } else if (kind === 'tool_call' || kind === 'tool_call_update') {
-        sawTool = true;
+        if (answer) afterTool = true;
         const id = str(update.toolCallId);
         if (!id) return;
         if (id.length > 512 || tools.size > 512 || reviewed.size > 8192) return cancel();
@@ -428,7 +427,7 @@ export function acpDriver(
               ? 'Use uuli-local request_permission for missing permissions when offered. In Plan mode request switchToAsk for edits. Respect refusals.'
               : '',
             resume ? t.native?.thread?.prompt : t.prompt,
-            !preset && t.acpChatReply && t.schema
+            t.acpChatReply && t.schema
               ? 'Return one JSON object with answer and sources' +
                 (JSON.parse(t.schema).properties?.permissions
                   ? ', and permissions (an empty array unless needed)'
@@ -458,23 +457,41 @@ export function acpDriver(
       const usage = obj(result.usage);
       const finished =
         result.stopReason === 'end_turn' && !permissions.size && !bridge?.session.pending;
-      const fenced = answer.trimStart().startsWith('```');
-      if (t.schema) answer = answer.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
-      // ACP can return a complete Markdown message without a JSON envelope.
-      // Never infer an answer from tool progress, fragments or a broken envelope.
-      if (
-        !preset &&
-        t.acpChatReply &&
-        t.schema &&
-        finished &&
-        !sawTool &&
-        !multipleMessages &&
-        !failedStream &&
-        !fenced &&
-        answer &&
-        !/[{}]|```|^\[|^"/.test(answer)
-      ) {
-        answer = JSON.stringify({ answer, sources: [] });
+      if (afterTool && t.schema) answer = '';
+      const rawAnswer = answer.trim();
+      const wholeFence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(rawAnswer);
+      if (t.schema) answer = wholeFence ? wholeFence[1] : rawAnswer;
+      // ACP and Antigravity have no native JSON-schema enforcement and may reply
+      // in Markdown after reading files. Recover complete chat replies without
+      // accepting fragments, truncated JSON envelopes or pre-tool narration.
+      if (t.acpChatReply && t.schema && finished && !failedStream && answer) {
+        let parsed: unknown = null;
+        try {
+          parsed = JSON.parse(answer);
+        } catch {
+          parsed = null;
+        }
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          let extracted: string | null = null;
+          for (const match of rawAnswer.matchAll(/```(?:json)?\s*([\s\S]*?)\s*```/gi)) {
+            try {
+              const candidate = JSON.parse(match[1]) as Record<string, unknown> | null;
+              if (
+                candidate &&
+                typeof candidate === 'object' &&
+                !Array.isArray(candidate) &&
+                typeof candidate.answer === 'string' &&
+                Array.isArray(candidate.sources)
+              )
+                extracted = JSON.stringify(candidate);
+            } catch {
+              // Ignore ordinary code blocks inside a Markdown reply.
+            }
+          }
+          if (extracted) answer = extracted;
+          else if (!wholeFence && !/^[[{"]/.test(rawAnswer) && !/\{\s*"answer"\s*:/.test(rawAnswer))
+            answer = JSON.stringify({ answer: rawAnswer, sources: [] });
+        }
       }
       emit({
         event: 'result',
