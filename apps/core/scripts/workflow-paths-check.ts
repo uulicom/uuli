@@ -353,6 +353,10 @@ try {
       },
       { template, agents, batch, chat, variant, windows }
     );
+    if (chat && !windows) {
+      const customize = page.getByText('Customize teammates & access', { exact: true });
+      if (await customize.isVisible()) await customize.click();
+    }
   }
   await mountReview(false);
   await page.getByPlaceholder(/Describe the task/).fill('Fix double orders');
@@ -365,10 +369,14 @@ try {
   ])
     assert.equal(await page.locator('summary').filter({ hasText: label }).count(), 1, label);
   const launch = page.getByRole('button', { name: 'Approve & start' });
-  const auto = page.getByRole('radio', { name: 'Auto in worktree' });
-  const plan = page.getByRole('radio', { name: 'Plan' });
+  const access = page.getByRole('combobox', { name: 'Team access' });
+  const mode = async (name: string) => {
+    await access.click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  const automatic = 'Auto in isolated copies';
   const previews = page.getByRole('switch', { name: 'Local previews' });
-  await auto.click();
+  await mode(automatic);
   if (process.env.UULI_TEAM_PREVIEW)
     await page.screenshot({
       animations: 'disabled',
@@ -389,7 +397,7 @@ try {
       await page.getByLabel('Task 1', { exact: true }).fill('Add keyboard controls.');
       await page.getByLabel('Task 2', { exact: true }).fill('Test small screens.');
     }
-    await auto.click();
+    await mode(automatic);
     if (process.env.UULI_TEAM_PREVIEW)
       await page.screenshot({
         animations: 'disabled',
@@ -425,7 +433,7 @@ try {
     { marker: '[#File 2]', sent: '2026-01-01T08:00:00Z', current: false }
   ];
   await mountReview(true);
-  const fast = page.getByRole('switch', { name: 'Auto for all', exact: true });
+  const fast = page.getByRole('switch', { name: 'Include future teammates', exact: true });
   assert(!(await fast.isChecked()));
   assert(await launch.isDisabled());
   const picture = page.getByRole('checkbox', { name: /Image 1/ });
@@ -438,9 +446,9 @@ try {
   assert(await page.getByText('0 of 2 selected').isVisible());
   await picture.check();
   await priorFile.check();
-  assert(await auto.isChecked());
+  await access.getByText(automatic).waitFor();
   assert(await previews.isChecked());
-  assert(await page.getByText(/Unnamed worker/).isVisible());
+  assert(await page.locator('summary').filter({ hasText: 'Review accessibility' }).isVisible());
   assert.equal(await page.getByLabel(/^Profile for /).count(), 1);
   const profile = page.getByRole('combobox', { name: 'Profile for Review accessibility' });
   await profile.click();
@@ -455,7 +463,7 @@ try {
   await page.getByText('Build the calculator', { exact: true }).click();
   assert(await page.getByText(/keyboard-friendly/).isVisible());
   await page.getByText('Build the calculator', { exact: true }).click();
-  await page.getByText('Providers & limits', { exact: true }).click();
+  assert(await page.getByRole('heading', { name: 'Providers & limits' }).isVisible());
   const concurrency = page.getByRole('spinbutton', { name: 'At once' });
   await concurrency.fill('17');
   assert(await launch.isDisabled());
@@ -509,22 +517,24 @@ try {
   await mountReview(true);
   assert(await launch.isEnabled());
   const beforeAuto = handoffAnswers;
-  await plan.click();
+  await mode('Plan only');
+  assert.equal(await fast.count(), 0);
+  await mode(automatic);
   await fast.click();
-  assert(await auto.isChecked());
+  await access.getByText(automatic).waitFor();
   assert(await fast.isChecked());
   assert(await launch.isDisabled());
   await fast.click();
-  assert(await plan.isChecked());
+  await access.getByText(automatic).waitFor();
   assert(await launch.isEnabled());
   await fast.focus();
   await fast.press('Space');
   assert(await fast.isChecked());
-  assert(await auto.isChecked());
-  await page.getByRole('combobox', { name: 'Codex login for Auto for all' }).click();
+  await access.getByText(automatic).waitFor();
+  await page.getByRole('combobox', { name: 'Codex login for future teammates' }).click();
   await page.getByRole('option', { name: 'Default', exact: true }).click();
   assert(await launch.isDisabled());
-  await page.getByRole('combobox', { name: /Antigravity login for Auto for all/ }).click();
+  await page.getByRole('combobox', { name: /Antigravity login for future teammates/ }).click();
   await page.getByRole('option', { name: 'Lab', exact: true }).click();
   assert(await launch.isEnabled());
   assert(await picture.isChecked());
@@ -672,15 +682,15 @@ try {
 
   await mountReview(true);
   await previews.click();
-  await plan.click();
+  await mode('Plan only');
   assert.equal(await previews.count(), 0);
-  await auto.click();
+  await mode(automatic);
   assert(!(await previews.isChecked()));
   await previews.click();
   await fast.click();
   assert(await fast.isChecked());
-  await plan.click();
-  assert(!(await fast.isChecked()));
+  await mode('Plan only');
+  assert.equal(await fast.count(), 0);
   const planning = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
   await launch.click();
   const readOnly = (await planning).postDataJSON().selection.envelope;
@@ -699,7 +709,7 @@ try {
   await mountReview(true);
   assert.equal(await card.getByText('Needs profile approval', { exact: true }).count(), 2);
   assert.equal(await card.getByText(/Profile already approved/).count(), 1);
-  assert(await page.getByText(/New · Auto in worktree/).isVisible());
+  assert(await page.getByText(/New · Auto in isolated copies/).isVisible());
   if (process.env.UULI_TEAM_PREVIEW)
     await card.screenshot({
       animations: 'disabled',
@@ -729,7 +739,7 @@ try {
     (await card.innerText()).replace(/\s+/g, ' '),
     /The previous Claude profile is unavailable/
   );
-  await page.getByText('Providers & limits', { exact: true }).click();
+  assert(await page.getByRole('heading', { name: 'Providers & limits' }).isVisible());
   assert.equal(await page.getByText('Required', { exact: true }).count(), 1);
   assert.match(
     await page.getByText('Required', { exact: true }).locator('..').innerText(),
@@ -763,7 +773,7 @@ try {
   };
   await mountReview(true);
   assert(await page.getByText('Plan only').isVisible());
-  assert.equal(await auto.count(), 0);
+  assert.equal(await access.count(), 0);
   assert.equal(await previews.count(), 0);
   batch.offerProject = true;
   batch.projectName = 'Web calculator';
@@ -796,7 +806,9 @@ try {
   const draft = page.getByRole('combobox', { name: 'Start with' });
   await draft.waitFor();
   assert.match(await draft.innerText(), /Web calculator/);
-  assert.equal(await auto.count(), 0);
+  await access.click();
+  assert.equal(await page.getByRole('option', { name: automatic }).count(), 0);
+  await page.keyboard.press('Escape');
   if (process.env.UULI_TEAM_PREVIEW)
     await card.screenshot({
       animations: 'disabled',
