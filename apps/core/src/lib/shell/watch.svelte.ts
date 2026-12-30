@@ -10,11 +10,13 @@ export interface WatchView {
   taskLimit?: import('#lib/no-ai.ts').TextLimit;
   provider?: {
     id: string;
-    cli: 'claude' | 'codex' | 'agy' | 'grok';
+    cli: 'claude' | 'codex' | 'agy' | 'grok' | 'acp';
     issue: 'sign-in' | 'limit' | 'unavailable';
     accessFailed?: boolean;
     failures: number;
     retryAt: number;
+    since?: number;
+    stalled?: boolean;
   };
   on: boolean;
   daySource?: ReturnType<typeof linuxDaySource>;

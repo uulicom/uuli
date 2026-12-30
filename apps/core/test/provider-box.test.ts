@@ -371,6 +371,91 @@ test(
 );
 
 test(
+  'Claude prompt sandbox lets Apple security persist OAuth token refreshes while keeping status read-only',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const home = join(root, 'claude-refresh');
+    const profile = join(home, '.claude');
+    const folder = join(root, 'uuli-ai-refresh');
+    const directory = join(home, 'Library/Keychains');
+    mkdirSync(directory, { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    const db = join(directory, 'login.keychain-db');
+    const unrelated = join(directory, 'unrelated');
+    writeFileSync(unrelated, 'dummy text');
+    const sec = (args: string[]) =>
+      spawnSync('/usr/bin/security', args, {
+        encoding: 'utf8',
+        timeout: 5000,
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+    assert.equal(sec(['create-keychain', '-p', 'fixture-pass', db]).status, 0);
+    assert.equal(
+      sec([
+        'add-generic-password',
+        '-a',
+        'fixture-user',
+        '-s',
+        'Claude Code-credentials',
+        '-w',
+        'tok-before',
+        '-A',
+        db
+      ]).status,
+      0
+    );
+    const runIn = (command: string[], tool: string, args: string[]) =>
+      spawnSync(
+        '/usr/bin/sandbox-exec',
+        [...providerBox('claude', home, profile, folder, { command }), tool, ...args],
+        {
+          env: { HOME: home, PATH: '/usr/bin:/bin', TMPDIR: folder },
+          cwd: folder,
+          encoding: 'utf8',
+          timeout: 5000,
+          stdio: ['ignore', 'pipe', 'pipe']
+        }
+      );
+    const updateArgs = [
+      'add-generic-password',
+      '-U',
+      '-a',
+      'fixture-user',
+      '-s',
+      'Claude Code-credentials',
+      '-w',
+      'tok-after',
+      db
+    ];
+    const readArgs = [
+      'find-generic-password',
+      '-a',
+      'fixture-user',
+      '-s',
+      'Claude Code-credentials',
+      '-w',
+      db
+    ];
+    // Status checks stay strictly read-only.
+    assert.notEqual(runIn(['auth', 'status', '--json'], '/usr/bin/security', updateArgs).status, 0);
+    assert.equal(
+      runIn(['auth', 'status', '--json'], '/usr/bin/security', readArgs).stdout.trim(),
+      'tok-before'
+    );
+    // Prompt calls allow Apple security to persist a refreshed token to login.keychain-db.
+    assert.equal(runIn(['-p'], '/usr/bin/security', updateArgs).status, 0);
+    assert.equal(runIn(['-p'], '/usr/bin/security', readArgs).stdout.trim(), 'tok-after');
+    // Other binaries still cannot read or write the Keychain database or lock files.
+    assert.notEqual(runIn(['-p'], '/bin/cat', [db]).status, 0);
+    assert.notEqual(runIn(['-p'], '/usr/bin/touch', [join(directory, '.fl12345678')]).status, 0);
+    assert.notEqual(
+      runIn(['-p'], '/usr/bin/security', ['verify-cert', '-L', '-c', unrelated]).status,
+      0
+    );
+  }
+);
+
+test(
   'a version check may read its own executable but cannot read a profile or write a file',
   { skip: process.platform !== 'darwin' },
   () => {

@@ -111,7 +111,13 @@ import {
 } from './permits.ts';
 import { AI_PURPOSES, LIVE_PURPOSES, type AiPurpose } from './purposes.ts';
 import { deleteCodexRollout, NoAiInSandbox, runCli, type CliOut } from './run.ts';
-import { claudeToolsUsed, codexToolsUsed, jsonEvents, parseObject } from './tools-used.ts';
+import {
+  claudeToolsUsed,
+  codexToolsUsed,
+  jsonEvents,
+  parseClaudeJson,
+  parseObject
+} from './tools-used.ts';
 import { readableTurn, turnSteps, turnText } from './turn-text.ts';
 
 // A deleted chat can refer to a different login from the current default.
@@ -2036,11 +2042,14 @@ async function send<T>(
                 onLine,
                 signal: req.signal
               });
-      const events = stream ? jsonEvents(out.stdout) : [];
+      const parsed = stream ? null : parseClaudeJson(out.stdout);
+      const events = stream ? jsonEvents(out.stdout) : (parsed?.events ?? []);
       const retries = events.filter((e) => e.type === 'system' && e.subtype === 'api_retry').length;
       if (retries) record('provider.retries', { provider: req.agent.cli, retries }, 'warn');
       if (debugDir()) clock.outline = outlineOf(events);
-      const result = stream ? events.findLast((e) => e.type === 'result') : parseObject(out.stdout);
+      const result = stream
+        ? events.findLast((e) => e.type === 'result')
+        : (parsed?.result ?? null);
       if (grokThread && !sessionSeen) {
         const id =
           result?.session_id ??
@@ -2408,7 +2417,7 @@ function providerIssue(
   claude = false
 ) {
   const errors = [out.stderr];
-  if (!events.length && !result && out.code !== 0) errors.push(out.stdout);
+  if (!events.length && !result) errors.push(out.stdout);
   for (const event of events.length ? events : result ? [result] : []) {
     if (claude) {
       if (event.type === 'error' && typeof event.error === 'string' && isClaudeStop(event.error))

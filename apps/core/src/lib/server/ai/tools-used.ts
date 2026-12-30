@@ -76,6 +76,8 @@ export function codexToolsUsed(stdout: string): ToolUse[] | null {
   return used.list();
 }
 
+export type StdoutJsonFormat = 'empty' | 'object' | 'array' | 'lines' | 'invalid';
+
 /** Each line of an app's output that is a JSON object, in order; any other line is skipped. */
 export function jsonEvents(stdout: string): Record<string, unknown>[] {
   const events: Record<string, unknown>[] = [];
@@ -84,6 +86,51 @@ export function jsonEvents(stdout: string): Record<string, unknown>[] {
     if (event) events.push(event);
   }
   return events;
+}
+
+const isClaudeResult = (event: Record<string, unknown>) =>
+  event.type === 'result' ||
+  'structured_output' in event ||
+  'result' in event ||
+  event.is_error === true;
+
+/**
+ * Parses a non-stream Claude CLI response. Accepts a single JSON object, a JSON event array,
+ * or JSON lines surrounded by non-JSON CLI warnings, returning the final result object and any
+ * parsed events along with a closed format label for diagnostics.
+ */
+export function parseClaudeJson(stdout: string): {
+  result: Record<string, unknown> | null;
+  events: Record<string, unknown>[];
+  format: StdoutJsonFormat;
+} {
+  const trimmed = stdout.trim();
+  if (!trimmed) return { result: null, events: [], format: 'empty' };
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    const obj = asObject(parsed);
+    if (obj) return { result: obj, events: [obj], format: 'object' };
+    if (Array.isArray(parsed)) {
+      const items = parsed.map(asObject).filter((e): e is Record<string, unknown> => e !== null);
+      const result =
+        items.findLast((e) => e.type === 'result') ?? items.findLast(isClaudeResult) ?? null;
+      return { result, events: items, format: 'array' };
+    }
+    return { result: null, events: [], format: 'invalid' };
+  } catch {
+    const events = jsonEvents(stdout);
+    if (events.length) {
+      const result =
+        events.findLast((e) => e.type === 'result') ?? events.findLast(isClaudeResult) ?? null;
+      return { result, events, format: 'lines' };
+    }
+    return { result: null, events: [], format: 'invalid' };
+  }
+}
+
+/** Classifies CLI stdout as JSON without retaining any of its contents. */
+export function classifyStdoutJson(stdout: string): StdoutJsonFormat {
+  return parseClaudeJson(stdout).format;
 }
 
 /** `text` as a JSON object, or null when it is not one. */

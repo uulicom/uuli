@@ -2,13 +2,15 @@
 // most the daily cap, only promises marked due soon whose due ends within a day, never in protected
 // time. A banner may be seen by others, so it adds the promise's words only when the user wrote
 // them, and gives none for words the never-say rules hold. The shell posts it; nothing leaves.
-import { dayOf, dueFrom, userDayStart } from '@uuli/contract';
+import { dayOf, dueFrom, userDayStart, type AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
+import { sortingAlert, sortingStalled } from './ai/health.ts';
 import { judgedOf, openMatcher } from './gate/match.ts';
 import { orderList } from './order/index.ts';
 import { dueEndsSoon } from './order/rank.ts';
 import { visibleName } from './organize/plan.ts';
 import { titleIsUsersOwn } from './watch/context.ts';
+import { watchState } from './watch/state.ts';
 
 /** The setting's key: the user's choice and what was told today, each saved apart. */
 const SETTING = 'notices';
@@ -112,14 +114,32 @@ export async function noticesDue(now = new Date()): Promise<Notice[]> {
 
 /** One poll at a time, so two never both take the cap's last place. */
 let queue: Promise<unknown> = Promise.resolve();
+/** The last sorting-stall outage notified in this process, so one outage notifies at most once. */
+let notifiedStallId: string | null = null;
 
 /**
  * The one banner this poll gets, or null, counted against today's cap. A named promise is
- * forgotten once no longer due soon, so a new date can be told.
+ * forgotten once no longer due soon, so a new date can be told. Also sends one silent alert per
+ * outage when background sorting has been stopped for over an hour.
  */
 export function nextNotice(now = new Date()): Promise<Banner | null> {
   const run = queue.then(async (): Promise<Banner | null> => {
     const s = await stored();
+    if (choiceOf(s).on) {
+      const mem = await memory();
+      const access = await mem.getSetting<AccessChoice>('access');
+      const stalled = sortingStalled(access, await watchState(), now.getTime());
+      if (!stalled) {
+        notifiedStallId = null;
+      } else if (stalled.id !== notifiedStallId) {
+        const { ordered } = await orderList(now);
+        if (ordered.protected === null && !ordered.partial.includes('picture')) {
+          notifiedStallId = stalled.id;
+          const alert = sortingAlert(stalled);
+          return { title: alert.title, body: alert.body, silent: true };
+        }
+      }
+    }
     const { notices, marked } = await pick(s, now);
     const [first] = notices;
     if (!first) return null;
