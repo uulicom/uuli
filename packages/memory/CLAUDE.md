@@ -60,3 +60,6 @@ Every open goes through `prepare`: the session's zone is set to this computer's 
 Tests: `npm test -w @uuli/memory` (in-memory PGlite databases); `UULI_TEST_DB=postgres npm test -w @uuli/memory` runs the same tests on Uuli's own Postgres.
 
 - `turn_checkpoints` in `src/schema.ts` records the checkout identity, tree IDs, turn counts and cleanup location. The checkpoint collector removes the row after cleaning up an archived or deleted chat.
+
+- Run `node packages/memory/benchmark.ts 1000` for a synthetic passage smoke test. Use UULI_DB=postgres with a native build for 100000, 500000, 1000000 and 5000000 rows. The timed insert includes index creation work. Self matches check nearest-neighbour plumbing only. Measure cold restore and human recall separately.
+- PGlite runs ordinary daily vacuum on frequently replaced data. Native PostgreSQL maintains itself. This reuses space without a blocking table rewrite.

@@ -130,10 +130,11 @@ async function writeChunk(
           `insert into events (id, at, seen, source, kind, handles, body)
          values ($1, $2, $3, $4, $5, $6, $7::jsonb)
          on conflict (id) do update set body = excluded.body
+         where events.body is distinct from excluded.body
          returning (xmax = 0) as inserted`,
           [e.id, e.at, e.seen, e.source, e.kind, e.handles, JSON.stringify(e.body)]
         );
-        if (r.rows[0].inserted) inserted++;
+        if (r.rows[0]?.inserted) inserted++;
       } catch (error) {
         if (failure) {
           failure.event = e;

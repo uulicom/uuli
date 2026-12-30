@@ -1,3 +1,4 @@
+export { vacuumMemory } from './maintenance.ts';
 export { prepareBatch } from './prepare-batch.ts';
 import { measure, monitored } from './diagnostics.ts';
 export { observeDatabase } from './diagnostics.ts';

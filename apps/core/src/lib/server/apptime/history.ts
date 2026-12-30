@@ -223,7 +223,7 @@ async function copyScreenTime(now: Date, readUsage: typeof readBiomeUsage): Prom
   }
   const names = state.names;
   const { store } = await guardRules();
-  const rows = historyRows(
+  const spans = historyRows(
     read.value,
     cutoff,
     (id) => appName(id, names),
@@ -233,7 +233,32 @@ async function copyScreenTime(now: Date, readUsage: typeof readBiomeUsage): Prom
   // from before are the archive macOS no longer has, and stay.
   const first = read.value.reduce((m, s) => Math.min(m, s.start), Infinity);
   await mem.db.transaction(async (tx) => {
-    await tx.query(`delete from app_history where start_at >= $1`, [new Date(first).toISOString()]);
+    // Compare only the refreshed window. Never rewrite thousands of identical intervals.
+    const incoming = new Map(spans.map((span) => [span.id, span]));
+    const existing = await tx.query<{
+      id: string;
+      start_at: Date;
+      end_at: Date;
+      bundle: string;
+      app: string;
+    }>(`select id, start_at, end_at, bundle, app from app_history where start_at >= $1`, [
+      new Date(first).toISOString()
+    ]);
+    const removed: string[] = [];
+    for (const old of existing.rows) {
+      const span = incoming.get(old.id);
+      if (!span) removed.push(old.id);
+      else if (
+        old.start_at.getTime() === Math.trunc(span.start) &&
+        old.end_at.getTime() === Math.trunc(span.end) &&
+        old.bundle === span.bundle &&
+        old.app === span.app
+      )
+        incoming.delete(old.id);
+    }
+    if (removed.length)
+      await tx.query('delete from app_history where id = any($1::text[])', [removed]);
+    const rows = [...incoming.values()];
     for (let i = 0; i < rows.length; i += 400) {
       const chunk = rows.slice(i, i + 400);
       const params: unknown[] = [];
@@ -250,7 +275,7 @@ async function copyScreenTime(now: Date, readUsage: typeof readBiomeUsage): Prom
       });
       await tx.query(
         `insert into app_history (id, start_at, end_at, bundle, app) values ${values.join(', ')}
-         on conflict (id) do update set end_at = excluded.end_at, app = excluded.app`,
+         on conflict (id) do update set start_at = excluded.start_at, end_at = excluded.end_at, bundle = excluded.bundle, app = excluded.app`,
         params
       );
     }

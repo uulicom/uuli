@@ -526,3 +526,35 @@ test('a question for each month gets one line per calendar month from the first 
     await tidy();
   }
 });
+
+test('repeated Screen Time refreshes keep unchanged intervals in place', async () => {
+  const { importAppHistory } = await import('../src/lib/server/apptime/history.ts');
+  const mem = await withFullDisk();
+  const spans = Array.from({ length: 850 }, (_, i) => ({
+    bundleId: 'dev.warp.Warp-Stable',
+    start: at(19, 8) + i * 2000,
+    end: at(19, 8) + i * 2000 + 1000
+  }));
+  const refresh = () =>
+    importAppHistory(NOW, { force: true, read: async () => ({ ok: true, value: spans }) });
+  const stats = async () =>
+    (
+      await mem.db.query(
+        "select count(*)::int n, count(distinct xmin::text)::int versions, max(xmin::text) latest, pg_total_relation_size('app_history') bytes from app_history where id like 'dev.warp.Warp-Stable:%'"
+      )
+    ).rows[0];
+  try {
+    await refresh();
+    const before = await stats();
+    assert.equal(before.n, 850);
+    for (let i = 0; i < 12; i++) await refresh();
+    assert.deepEqual(await stats(), before);
+    spans.pop();
+    spans[5].end += 250;
+    await refresh();
+    assert.equal((await stats()).n, 849);
+    assert.equal(await copied("end_at = '" + new Date(spans[5].end).toISOString() + "'"), 1);
+  } finally {
+    await tidy();
+  }
+});

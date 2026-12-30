@@ -16,7 +16,7 @@ import { environment, sampleResources, consumeNative } from '#lib/server/diagnos
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { updateGate } from '#lib/server/updates.ts';
 import { maintainMemory, expireText } from '#lib/server/expire.ts';
-import { memory, observeDatabase, memoryEngine } from '@uuli/memory';
+import { vacuumMemory, memory, observeDatabase, memoryEngine } from '@uuli/memory';
 import { startAbilities } from '#lib/server/abilities/run.ts';
 import { primeOwnSetup } from '#lib/server/agent-tools.ts';
 import { foreignHost } from '#lib/server/local-only.ts';
@@ -209,9 +209,17 @@ if (!g.uuliPruneClock) {
       scheduleCheckpointPrune()
     );
   };
+  const maintain = () => {
+    if (memoryEngine() === 'pglite' && process.env.UULI_NO_WATCH !== '1')
+      void memory()
+        .then((m) => vacuumMemory(m.db))
+        .catch(() => console.error('uuli: database maintenance failed'));
+  };
+  setTimeout(maintain, 5 * 60_000).unref();
   pruneChanges();
   g.uuliPruneClock = setInterval(() => {
     pruneChanges();
+    maintain();
     void expireText().catch(() => console.error('uuli: could not expire old source text'));
   }, 86_400_000);
   g.uuliPruneClock.unref();
