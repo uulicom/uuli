@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Portal } from 'bits-ui';
   import { send } from '../api.ts';
   import CheckoutFile from './CheckoutFile.svelte';
   import { renderFilePreview } from '../ui/markdown.ts';
@@ -188,31 +189,38 @@
 {/snippet}
 
 {#if active && confirmingReview && confirmingReview === session.review && !stale}
-  <Confirm
-    title={'Commit ' +
-      selected.size +
-      ' ' +
-      (selected.size === 1 ? 'file' : 'files') +
-      (session.branch ? ' on ' + session.branch : '') +
-      '?'}
-    confirm={commitLabel}
-    {busy}
-    danger={false}
-    disabled={!message.trim()}
-    oncancel={() => (confirmingReview = undefined)}
-    onconfirm={() => commit(true)}
-  >
-    <input class="field text-small h-9 px-3" aria-label="Commit subject" bind:value={message} />
-    {#if extra.length}<p>
-        Some files may contain earlier edits or partial command results. The commit includes their
-        current contents.
-      </p>{/if}
-    <ul
-      class="text-caption bg-surface-page rounded-10 max-h-[25vh] overflow-y-auto p-3 font-mono break-all"
+  <Portal>
+    <Confirm
+      title={'Commit ' +
+        selected.size +
+        ' ' +
+        (selected.size === 1 ? 'file' : 'files') +
+        (session.branch ? ' on ' + session.branch : '') +
+        '?'}
+      contained
+      confirm={commitLabel}
+      {busy}
+      danger={false}
+      disabled={!message.trim()}
+      oncancel={() => (confirmingReview = undefined)}
+      onconfirm={() => commit(true)}
     >
-      {#each [...selected] as path (path)}<li><bdi>{path}</bdi></li>{/each}
-    </ul>
-  </Confirm>
+      <input
+        class="field text-small h-9 min-w-0 shrink-0 px-3"
+        aria-label="Commit subject"
+        bind:value={message}
+      />
+      {#if extra.length}<p>
+          Some files may contain earlier edits or partial command results. The commit includes their
+          current contents.
+        </p>{/if}
+      <ul
+        class="text-caption bg-surface-page rounded-10 max-h-[25vh] overflow-y-auto p-3 font-mono break-all"
+      >
+        {#each [...selected] as path (path)}<li><bdi>{path}</bdi></li>{/each}
+      </ul>
+    </Confirm>
+  </Portal>
 {/if}
 
 {#if active && (session.unavailable || total)}

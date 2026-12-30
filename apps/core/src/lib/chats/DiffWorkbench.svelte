@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Portal } from 'bits-ui';
   import { onDestroy, untrack, type Snippet } from 'svelte';
   import Button from '../ui/Button.svelte';
   import Dropdown from '../ui/Dropdown.svelte';
@@ -712,49 +713,53 @@
     {/key}
   {/if}
   {#if active && preview && !listing?.remote}
-    <Confirm
-      wide
-      contained
-      title="Revert to before this turn?"
-      confirm="Revert turn"
-      disabled={!!manual && !overwrite}
-      {busy}
-      oncancel={() => (preview = undefined)}
-      onconfirm={() => apply('revert')}
-    >
-      <p>These files will return to their earlier versions. New files will be set aside.</p>
-      <ul class="overflow-y-auto text-small divide-y divide-border-subtle">
-        {#each preview.files as item}
-          <li class="py-2 wrap-anywhere">
-            {item.status === 'A' ? 'Set aside' : item.status === 'D' ? 'Restore' : 'Replace'}
-            <strong>{item.path}</strong>{#if item.manual}
-              <span class="ms-2 inline-block text-status-caution-label">
-                Changed since this turn
-              </span>{/if}
-          </li>
-        {/each}
-      </ul>
-      {#if manual}
-        <label class="flex items-center gap-2 text-status-caution-label">
-          <input type="checkbox" bind:checked={overwrite} /> Replace later edits too
-        </label>
-      {/if}
-    </Confirm>
+    <Portal>
+      <Confirm
+        wide
+        contained
+        title="Revert to before this turn?"
+        confirm="Revert turn"
+        disabled={!!manual && !overwrite}
+        {busy}
+        oncancel={() => (preview = undefined)}
+        onconfirm={() => apply('revert')}
+      >
+        <p>These files will return to their earlier versions. New files will be set aside.</p>
+        <ul class="overflow-y-auto text-small divide-y divide-border-subtle">
+          {#each preview.files as item}
+            <li class="py-2 wrap-anywhere">
+              {item.status === 'A' ? 'Set aside' : item.status === 'D' ? 'Restore' : 'Replace'}
+              <strong>{item.path}</strong>{#if item.manual}
+                <span class="ms-2 inline-block text-status-caution-label">
+                  Changed since this turn
+                </span>{/if}
+            </li>
+          {/each}
+        </ul>
+        {#if manual}
+          <label class="flex items-center gap-2 text-status-caution-label">
+            <input type="checkbox" bind:checked={overwrite} /> Replace later edits too
+          </label>
+        {/if}
+      </Confirm>
+    </Portal>
   {:else if active && discard && file}
-    <Confirm
-      title="Discard unstaged changes?"
-      confirm="Discard changes"
-      {busy}
-      oncancel={() => (discard = false)}
-      onconfirm={() => apply('discard')}
-    >
-      <p class="wrap-anywhere">{file.path}</p>
-      <p>
-        {file.status === 'U'
-          ? 'This new file will be set aside.'
-          : 'The file will return to the staged version.'}
-      </p>
-    </Confirm>
+    <Portal>
+      <Confirm
+        title="Discard unstaged changes?"
+        confirm="Discard changes"
+        {busy}
+        oncancel={() => (discard = false)}
+        onconfirm={() => apply('discard')}
+      >
+        <p class="wrap-anywhere">{file.path}</p>
+        <p>
+          {file.status === 'U'
+            ? 'This new file will be set aside.'
+            : 'The file will return to the staged version.'}
+        </p>
+      </Confirm>
+    </Portal>
   {/if}
 </section>
 

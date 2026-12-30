@@ -146,6 +146,16 @@ try {
       const run = { ...row, id: 'worker', title: 'Check soil', context: 'handoff:chat' };
       const archived = { ...row, id: 'past', title: 'Old plan', archived_at: row.updated_at };
       let twoChats = false;
+      let reviewing = false;
+      const commitFiles = [
+        'src/reminders.ts',
+        'src/dates.ts',
+        'src/watering.ts',
+        'src/plants.ts',
+        'src/soil.ts',
+        'src/weather.ts'
+      ];
+      const commits: unknown[] = [];
       let project = true;
       let multipleFiles = false;
       let remote = false;
@@ -319,6 +329,7 @@ try {
         if (key === '/api/chats/chat/work' || key === '/api/chats/herbs/work') {
           if (req.method() === 'POST') {
             const body = req.postDataJSON();
+            if (body.commit) commits.push({ key, ...body });
             if (body.workspace)
               return json({
                 ok: true,
@@ -343,7 +354,20 @@ try {
             return json({ ok: true, expires: Date.now() + 60000 });
           }
           return json({
-            session: null,
+            session:
+              reviewing && key === '/api/chats/chat/work'
+                ? {
+                    id: 'reminders',
+                    folder: '/Garden',
+                    branch: 'uuli/watering-reminders-589ae79c86d4',
+                    ends: new Date(Date.now() + 3600000).toISOString(),
+                    checks: [],
+                    review: 'v1',
+                    files: commitFiles,
+                    excluded: 0,
+                    exclusions: []
+                  }
+                : null,
             offers: [],
             project: project ? { path: '/Garden', shown: 'Garden' } : null
           });
@@ -377,7 +401,11 @@ try {
                 { op: '+', old: null, new: 1, text: 'const basil = 2;' }
               ]
             });
-          const files = multipleFiles ? ['src/reminders.ts', 'src/dates.ts'] : ['src/reminders.ts'];
+          const files = reviewing
+            ? commitFiles
+            : multipleFiles
+              ? ['src/reminders.ts', 'src/dates.ts']
+              : ['src/reminders.ts'];
           return json({
             git: true,
             files: files.map((path) => ({
@@ -491,6 +519,7 @@ try {
         }
         if (mac) {
           twoChats = true;
+          reviewing = true;
           await page.setViewportSize({ width: 1920, height: 1080 });
           await load();
           await button('Terminal').waitFor();
@@ -578,6 +607,46 @@ try {
           };
           await drag('Watering reminders', 1);
           await slots.nth(1).getByRole('button', { name: 'View · Changes' }).waitFor();
+          // Force the same rounded clip as the macOS webview even in headless browsers.
+          await tile.evaluate((el) => ((el as HTMLElement).style.clipPath = 'inset(0 round 12px)'));
+          const subject = tile.getByLabel('Commit message', { exact: true });
+          await subject.fill('Adjust watering schedule');
+          const review = tile.getByRole('button', { name: 'Commit 6 files locally' });
+          await review.click();
+          const confirmation = page.getByRole('alertdialog', { name: /Commit 6 files/ });
+          const cancel = confirmation.getByRole('button', { name: 'Cancel' });
+          await cancel.waitFor();
+          await capture('multi-commit');
+          // Check actual hit targets. A clipped button still has a valid bounding box.
+          await cancel.click({ trial: true });
+          await page.keyboard.press('Escape');
+          await confirmation.waitFor({ state: 'detached' });
+          assert.equal(await subject.inputValue(), 'Adjust watering schedule');
+          assert.equal(commits.length, 0);
+          await review.click();
+          await confirmation.getByRole('button', { name: 'Commit 6 files locally' }).click();
+          await confirmation.waitFor({ state: 'detached' });
+          assert.deepEqual(commits, [
+            {
+              key: '/api/chats/chat/work',
+              session: 'reminders',
+              review: 'v1',
+              files: commitFiles,
+              commit: 'Adjust watering schedule'
+            }
+          ]);
+          assert.equal(await subject.inputValue(), '');
+          await tile.getByRole('button', { name: 'Discard', exact: true }).click();
+          const dialog = page.getByRole('alertdialog');
+          await dialog.getByRole('button', { name: 'Cancel' }).click();
+          await dialog.waitFor({ state: 'detached' });
+          await tile.getByLabel('Compare changes').click();
+          await page.getByRole('option', { name: /Turn 1/ }).click();
+          await tile.getByRole('button', { name: 'Revert to before this turn' }).click();
+          await dialog.getByRole('button', { name: 'Cancel' }).click();
+          await dialog.waitFor({ state: 'detached' });
+          assert.equal(writes, 0);
+          await tile.evaluate((el) => (el as HTMLElement).style.removeProperty('clip-path'));
           await drag('Kitchen herbs', 2);
           const second = slots.nth(2).locator('.chat-composer textarea:visible').first();
           await second.fill('Different question');
@@ -711,6 +780,7 @@ try {
           await button('Multi Chat').waitFor();
           assert.equal(await input.inputValue(), 'Shared draft');
           await input.fill('');
+          reviewing = false;
           twoChats = false;
           await page.setViewportSize({ width: 1280, height: 800 });
         }
