@@ -1059,6 +1059,10 @@ async function claimRetry(id: string, answer: string) {
       return result.rows[0];
     });
     if (!removed) return null;
+    // Keep waiting reviews and undo records pending for the replacement,
+    // including when the next attempt also fails.
+    linkSets(id, null, answer);
+    linkInstalls(id, null, answer);
     if (removed.trail?.images) await removeImages(id, removed.trail.images).catch(() => {});
   }
   const keptOnce = new Set(lines.filter((m) => m.noted?.length).map((m) => m.id));
