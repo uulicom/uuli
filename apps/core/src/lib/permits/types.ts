@@ -199,6 +199,7 @@ export interface PermitAsk {
     setupPreview?: { save?: boolean };
     commit?: true;
     install?: true;
+    installId?: string;
     setting?: 'liveReads' | 'liveWrites' | 'liveInstalls';
     command?: true;
     skills?: true;

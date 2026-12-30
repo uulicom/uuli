@@ -704,6 +704,7 @@ export async function installTool(
         call,
         {
           install: true,
+          installId: item.id,
           title: `Install ${item.name} with ${words.name}?`,
           detail:
             'This runs on your Mac with your access and an internet connection. Uninstall removes the package but cannot undo everything its scripts do.'
