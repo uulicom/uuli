@@ -83,6 +83,7 @@
     followAnswer,
     forgetNote,
     openChat,
+    mountedThread,
     removeChat,
     send,
     sendNow,
@@ -318,7 +319,9 @@
   $effect(() => {
     const current = id;
     videoOpenedAt = Date.now();
-    if (current) void loadThread(current);
+    if (!current) return;
+    void loadThread(current);
+    return mountedThread(current);
   });
 
   const all = $derived(chats.lines[id] ?? []);

@@ -61,6 +61,7 @@ The app's routes. Paths are from `apps/core/`. The UI is a single-page app (`+la
 - `api/chats/[id]/checkpoints/[turnId]/revert/CLAUDE.md` covers preview and confirmation for restoring a turn.
 - `api/hosts/CLAUDE.md`. Project SSH discovery and connection.
 
+- [Dashboard events](api/events/CLAUDE.md) carries list notifications, approvals and chat progress.
 - [Runtime](api/runtime/CLAUDE.md) provides counts for the native tray.
 
 - `api/terminal-start/CLAUDE.md` describes the desktop review, revocation and dedicated shell launch route.

@@ -1,6 +1,7 @@
-// The tools waiting for the user's yes, heard from `/api/permits` while the dashboard is open. A
+// The tools waiting for the user's yes, heard from `/api/events` while the dashboard is open. A
 // chat shows its own in the chat; the rest show over whatever screen is open (`PermitLayer`).
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
+import { followPermitEvents } from '#lib/events/stream.svelte.ts';
 import { SvelteMap } from 'svelte/reactivity';
 import { toast } from '#lib/ui/toast.svelte.ts';
 import { send } from '#lib/api.ts';
@@ -19,40 +20,23 @@ export const permits = $state<{ asks: PermitAsk[]; shownIn: string | null }>({
 
 /** Listens for waiting tools; returns the way to stop. Best effort: a dropped stream reconnects. */
 export function followPermits(): () => void {
-  let source: EventSource | null = null;
-  let stopped = false;
-  let retry: ReturnType<typeof setTimeout> | undefined;
-  const connect = () => {
-    if (stopped || typeof EventSource === 'undefined') return;
-    const s = new EventSource('/api/permits');
-    source = s;
-    s.onmessage = (e: MessageEvent<string>) => {
-      try {
-        const next = JSON.parse(e.data) as PermitAsk[];
-        const removed = permits.asks.filter(
-          (a) => a.local?.workflowInput && !next.some((n) => n.id === a.id)
-        );
-        permits.asks = next;
-        if (removed.length) {
-          void import('#lib/chats/sidebar-runs.svelte.ts').then((m) => m.refreshRuns());
-          const chat = permits.shownIn;
-          if (chat && removed.some((a) => a.chat === chat)) void refreshChat(chat);
-        }
-      } catch {
-        // A message it cannot read: the next one says it all again.
+  function receive(e: Event) {
+    try {
+      const next = JSON.parse((e as MessageEvent).data) as PermitAsk[];
+      const removed = permits.asks.filter(
+        (a) => a.local?.workflowInput && !next.some((n) => n.id === a.id)
+      );
+      permits.asks = next;
+      if (removed.length) {
+        void import('#lib/chats/sidebar-runs.svelte.ts').then((m) => m.refreshRuns());
+        const chat = permits.shownIn;
+        if (chat && removed.some((a) => a.chat === chat)) void refreshChat(chat);
       }
-    };
-    s.onerror = () => {
-      if (s.readyState !== EventSource.CLOSED) return;
-      retry = setTimeout(connect, 1_000);
-    };
-  };
-  connect();
-  return () => {
-    stopped = true;
-    clearTimeout(retry);
-    source?.close();
-  };
+    } catch {
+      // A message it cannot read: the next one says it all again.
+    }
+  }
+  return followPermitEvents(receive);
 }
 
 /** The user's answer to one card. Throws when the core refuses, so the card can say so. */

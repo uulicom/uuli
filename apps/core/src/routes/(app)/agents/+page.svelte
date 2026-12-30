@@ -45,27 +45,28 @@
   );
   let library = $state<TeamLibrary>();
   let problem = $state('');
-  let generation = 0;
+  let request: AbortController;
   async function refresh() {
-    const request = ++generation;
+    request?.abort();
+    request = new AbortController();
+    const { signal } = request;
     problem = '';
     try {
       const data = await get<TeamLibrary>(
-        '/api/agents?library&folder=' + encodeURIComponent(folder)
+        '/api/agents?library&folder=' + encodeURIComponent(folder),
+        signal
       );
-      if (request !== generation) return;
+      if (signal.aborted) return;
       library = data;
     } catch {
-      if (request === generation) problem = 'Couldn’t load your team.';
+      if (!signal.aborted) problem = 'Couldn’t load your team.';
     }
   }
   $effect(() => {
     library = undefined;
     active = 0;
     void refresh();
-    return () => {
-      generation++;
-    };
+    return () => request.abort();
   });
 </script>
 

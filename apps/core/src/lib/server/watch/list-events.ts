@@ -13,6 +13,11 @@ export function listUpdated() {
 export function chatUpdated(model = false) {
   for (const wake of listeners) wake(model ? 'model' : 'chat');
 }
+export function watchList(wake: (event?: 'chat' | 'model' | 'awake') => void) {
+  listeners.add(wake);
+  return () => listeners.delete(wake);
+}
+
 export function listEvents(signal: AbortSignal) {
   const encoder = new TextEncoder();
   let stop: () => void;

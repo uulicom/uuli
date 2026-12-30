@@ -20,7 +20,7 @@
   import RunGuidance from './RunGuidance.svelte';
   import ReviewChanges from './ReviewChanges.svelte';
   import RunMode from './RunMode.svelte';
-  import { tick, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { hudRequest } from './workflow-ui.ts';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -184,7 +184,8 @@
   let switchProfile = $state('');
   let details = $state<Details>();
   let approvedFiles = $state(false);
-  let request = 0;
+  let review: AbortController | undefined;
+  onDestroy(() => review?.abort());
   let drawer = $state<ReturnType<typeof Drawer>>();
   let panel = $state<'overview' | 'save' | 'diff' | 'usage'>('overview');
   let nameField = $state<HTMLInputElement>();
@@ -213,7 +214,7 @@
   let blockerNote = $state('');
   const stop = (t: Ticket) => void stopRun(t.id);
   function closed() {
-    request++;
+    review?.abort();
     selected = undefined;
     details = undefined;
     if (trigger?.isConnected) trigger.focus();
@@ -230,7 +231,6 @@
     trigger = event?.currentTarget as HTMLElement;
     changes = '';
     blockerNote = '';
-    const token = ++request;
     switchProfile = '';
     refining = false;
     guidance = '';
@@ -241,13 +241,19 @@
     selected = t;
     slices = [];
     content = '';
-    issue = '';
     details = undefined;
+    await loadDetails(t, section);
+  }
+  async function loadDetails(t: Ticket, section?: ReviewSection) {
+    issue = '';
+    review?.abort();
+    review = new AbortController();
+    const { signal } = review;
     await tick();
-    if (token !== request || !dialog) return;
+    if (signal.aborted || !dialog) return;
     try {
-      const data = await get<Details>('/api/agents?details=' + encodeURIComponent(t.task));
-      if (token !== request) return;
+      const data = await get<Details>('/api/agents?details=' + encodeURIComponent(t.task), signal);
+      if (signal.aborted) return;
       if (data.version !== t.version) throw Error();
       details = data;
       if (t.runstate === 'waiting_alignment') {
@@ -258,7 +264,7 @@
       }
       if (section === 'changes') {
         await tick();
-        if (token !== request) return;
+        if (signal.aborted) return;
         const target = dialog?.querySelector<HTMLDetailsElement>('[data-section="changes"]');
         if (target) {
           target.open = true;
@@ -266,10 +272,10 @@
         }
       } else if (section === 'save') {
         await tick();
-        if (token === request) nameField?.focus();
+        if (!signal.aborted) nameField?.focus();
       }
     } catch {
-      if (token === request) issue = 'Review this task in its chat.';
+      if (!signal.aborted) issue = 'Couldn’t load this task.';
     }
   }
   async function decide(decision: string, note = changes, renewAccess = false) {
@@ -427,6 +433,7 @@
     ).join(' · ');
   });
   const shown = $derived(openChat ? inputFirst(runs, needsReview) : runs);
+  let reload: () => void;
   $effect(() => {
     const only = onlyRun;
     const ids: string[] = JSON.parse(sources);
@@ -440,40 +447,45 @@
           ...(only ? { workerRun: only } : {})
         })
     );
-    let stale = false;
+    let request: AbortController;
     let timer: ReturnType<typeof setTimeout>;
     // Keep matching cards mounted while the next snapshot loads, including unsent replies.
     tickets = untrack(() =>
       tickets.filter((t) => ids.includes(t.parent) && (!only || t.id === only))
     );
     loading = true;
+    fault = false;
     untrack(() => void drawer?.close());
     async function refresh() {
-      const currentRequest = ++requestId;
-      try {
-        const data = (await Promise.all(paths.map((path) => get<Ticket[]>(path)))).flat();
-        if (!stale && requestId === currentRequest) {
-          const next = only ? data.filter((t) => t.id === only) : data;
-          if (JSON.stringify(next) !== JSON.stringify(tickets)) tickets = next;
-          fault = false;
-          now = Date.now();
-        }
-      } catch {
-        if (!stale) fault = true;
-      }
-      if (!stale) loading = false;
-      if (!stale && requestId === currentRequest) timer = setTimeout(refresh, 3000);
-    }
-    let requestId = 0;
-    const reload = () => {
       clearTimeout(timer);
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
+      try {
+        const data = (await Promise.all(paths.map((path) => get<Ticket[]>(path, signal)))).flat();
+        if (signal.aborted) return;
+        const next = only ? data.filter((t) => t.id === only) : data;
+        if (JSON.stringify(next) !== JSON.stringify(tickets)) tickets = next;
+        fault = false;
+        now = Date.now();
+      } catch {
+        if (signal.aborted) return;
+        request.abort();
+        fault = true;
+      }
+      loading = false;
+      timer = setTimeout(refresh, 3000);
+    }
+    reload = () => {
+      loading = !tickets.length;
+      fault = false;
       void refresh();
     };
-    window.addEventListener('uuli-run-stopped', reload);
+    window.addEventListener('uuli-run-stopped', refresh);
     void refresh();
     return () => {
-      window.removeEventListener('uuli-run-stopped', reload);
-      stale = true;
+      window.removeEventListener('uuli-run-stopped', refresh);
+      request.abort();
       clearTimeout(timer);
     };
   });
@@ -715,9 +727,19 @@
   </article>
 {/snippet}
 
-{#if fault}<p role="alert">
-    Couldn’t refresh the pipeline. The last update may be out of date.
-  </p>{/if}
+{#snippet loadError()}
+  <p role="alert" class="p-4 text-status-danger-label">
+    {tickets.length
+      ? 'Couldn’t refresh activity. The last update may be out of date.'
+      : runId
+        ? 'Couldn’t load this task.'
+        : 'Couldn’t load activity.'}
+    <Button variant="secondary" size="sm" onclick={() => reload()}>Reload</Button>
+  </p>
+{/snippet}
+{#if fault && (!runId || (current && !current.private))}
+  {@render loadError()}
+{/if}
 {#if runId}
   {#if current && !current.private}
     {#key current.id}
@@ -739,13 +761,17 @@
     {@render teamHeader?.()}
     <div class="p-6">
       {#if !docked}<a class="text-content-link" href={activity}>Back to Activity</a>{/if}
-      <p class="mt-4 text-content-secondary">
-        {loading
-          ? 'Loading task…'
-          : current?.private
-            ? 'Open the private chat to see this task.'
-            : 'This task isn’t available here.'}
-      </p>
+      {#if fault}
+        {@render loadError()}
+      {:else}
+        <p class="mt-4 text-content-secondary">
+          {loading
+            ? 'Loading task…'
+            : current?.private
+              ? 'Open the private chat to see this task.'
+              : 'This task isn’t available here.'}
+        </p>
+      {/if}
     </div>
   {/if}
 {:else if !parent}
@@ -842,8 +868,17 @@
       {#if staleReview}
         <p role="status">This run changed. Close and reopen it to review the latest step.</p>
       {:else if !details}
-        <p role="status">{issue || 'Loading results…'}</p>
-        {#if issue}<a class="text-content-link" href={'/chats/' + selected.child}>Open chat</a>{/if}
+        {#if issue}
+          <p role="alert">
+            {issue}
+            <Button variant="secondary" size="sm" onclick={() => selected && loadDetails(selected)}>
+              Reload
+            </Button>
+          </p>
+          <a class="text-content-link" href={'/chats/' + selected.child}>Open chat</a>
+        {:else}
+          <p role="status">Loading results…</p>
+        {/if}
       {:else if panel === 'usage'}
         <RunUsage {details} ticket={selected} {library} {now} />
       {:else if panel === 'save'}

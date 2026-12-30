@@ -188,7 +188,8 @@ try {
           );
         const json = (value: unknown) => route.fulfill({ json: value });
         // The fixture injects approvals directly. Keep the event stream idle between them.
-        if (key === '/api/permits')
+        if (key === '/api/events' && req.method() === 'POST') return route.fulfill({ status: 204 });
+        if (key === '/api/events')
           return route.fulfill({ contentType: 'text/event-stream', body: 'retry: 60000\n\n' });
         if (key.startsWith('/api/permits/card-')) {
           assert.equal(req.postDataJSON().allow, true);
@@ -484,7 +485,6 @@ try {
             host: remote ? { alias: 'greenhouse', folder: '~/Garden' } : null
           });
         if (key === '/api/watch') return json({ on: false, paused: false, collecting: false });
-        if (key === '/api/keepers/events') return route.abort();
         return route.fulfill({ status: 404, json: {} });
       });
       async function load(path = 'chats/chat') {

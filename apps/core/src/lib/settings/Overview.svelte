@@ -26,21 +26,28 @@
   };
   let info = $state<Summary | null>(null);
   let failed = $state(false);
+  const screen = new AbortController();
   async function load() {
     failed = false;
     try {
-      info = await get<Summary>('/api/settings');
+      const data = await get<Summary>('/api/settings', screen.signal);
+      if (!screen.signal.aborted) info = data;
     } catch {
-      failed = true;
+      if (!screen.signal.aborted) failed = true;
     }
   }
-  onMount(load);
+  onMount(() => {
+    void load();
+    return () => screen.abort();
+  });
   onMount(watchLearning);
   const v = $derived(watch.view);
   const tracking = $derived(!v ? 'Checking…' : !v.on ? 'Off' : v.paused ? 'Paused' : 'On');
   const sorting = $derived(
     !v || !info
-      ? 'Checking…'
+      ? failed
+        ? 'Unavailable'
+        : 'Checking…'
       : !v.aiSort
         ? 'Off'
         : !info.agent
@@ -101,7 +108,7 @@
   </div>
 {/snippet}
 {#if failed}<p role="alert">
-    {READ_FAILED} <button class="underline" onclick={load}>Try again</button>
+    {READ_FAILED} <button class="underline" onclick={load}>Reload</button>
   </p>{/if}
 <div class="card divide-y divide-border-subtle">
   <section

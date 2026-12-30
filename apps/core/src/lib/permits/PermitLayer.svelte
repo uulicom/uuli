@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { Portal } from 'bits-ui';
   import { fly } from 'svelte/transition';
   import { page } from '$app/state';
@@ -13,7 +14,7 @@
    * The tools waiting for the user's yes, over whatever screen is open: Make something's, a
    * Change's, and a chat's when that chat is not the one on screen (it shows its own in the chat).
    */
-  $effect(() => followPermits());
+  onMount(followPermits);
 
   const here = $derived(
     permits.asks.filter(

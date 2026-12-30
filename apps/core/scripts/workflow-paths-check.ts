@@ -2046,7 +2046,7 @@ try {
   outage = 503;
   await team.getByText('Reconnecting…').waitFor();
   assert.ok(await originalPost.evaluate((el) => el.isConnected));
-  assert.equal(await team.getByText(/Couldn.t load this team/).count(), 0);
+  assert.equal(await page.getByText(/Couldn.t load this team/).count(), 0);
   outage = 0;
   skew = false;
   version = 2;
@@ -2162,9 +2162,11 @@ try {
     });
   outage = 403;
   await originalPost.waitForElementState('hidden');
-  await team
+  // The recovery banner belongs to all team tabs, including Map and Diff.
+  await page
     .getByRole('alert')
     .filter({ hasText: /Couldn.t load this team/ })
+    .getByRole('button', { name: 'Reload' })
     .waitFor();
   // Seven workers share one changed starting copy. Review and approve it once.
   const recoveryTasks = Array.from({ length: 7 }, (_, i) => 'start-' + i);

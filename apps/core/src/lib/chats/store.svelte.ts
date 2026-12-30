@@ -2,6 +2,7 @@
 // answered while you were elsewhere shows a dot. Within one chat Uuli answers one turn at a time:
 // what is sent while it answers waits its turn, unless the user sends it now, and then it joins the
 // answer being written. The server keeps the turns; the page shows them.
+import { followProgress } from '#lib/events/stream.svelte.ts';
 import { archivedFamilies } from './chat-move.ts';
 import { withMarkers, type Attachment } from './attachments.ts';
 import { dropChatTyping, unfinished } from '#lib/unfinished.svelte.ts';
@@ -60,7 +61,7 @@ export const chats = $state<
 });
 
 // One snapshot for all running chats. The full progress stream stays in the open chat.
-export function watchActivity(events: EventSource | null = null) {
+export function watchActivity(events: EventTarget | null = null) {
   let busy = false;
   let pending = false;
   const abort = new AbortController();
@@ -105,7 +106,12 @@ export function watchActivity(events: EventSource | null = null) {
   }
   let interrupted = false;
   function reconnect() {
-    if (interrupted) changed();
+    if (interrupted) {
+      changed();
+      for (const id of new Set([...visible.keys(), ...streams.keys()])) {
+        if (id !== chats.open) void refresh(chats, id);
+      }
+    }
     interrupted = false;
   }
   function lost() {
@@ -160,18 +166,12 @@ function refreshNewRow(id: string) {
   if (!chats.list.find((c) => c.id === id)?.count) void loadChats().catch(() => {});
 }
 
-/**
- * Hears what the answer a chat is making is doing: its real steps and the answer as the AI writes
- * it, from `/api/chats/<id>/progress`. Best effort: when the stream fails, the chat waits for its
- * answer. Returns the way to stop listening.
- */
-// The desktop webview also needs connections for global events, message sends and approvals.
-const streams = new Map<string, { count: number; persistent: boolean; close: () => void }>();
+// Tiles showing the same chat share one subscription.
+const streams = new Map<string, { count: number; close: () => void }>();
 export function followAnswer(id: string): () => void {
   let stream = streams.get(id);
   if (!stream) {
-    const persistent = [...streams.values()].filter((entry) => entry.persistent).length < 2;
-    stream = { count: 0, persistent, close: connectAnswer(id, persistent) };
+    stream = { count: 0, close: connectAnswer(id) };
     streams.set(id, stream);
   }
   stream.count++;
@@ -182,13 +182,12 @@ export function followAnswer(id: string): () => void {
     }
   };
 }
-function connectAnswer(id: string, persistent: boolean): () => void {
-  let source: EventSource | null = null;
+function connectAnswer(id: string): () => void {
+  let unsubscribe: (() => void) | undefined;
   let stopped = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const again = async () => {
-    source?.close();
-    source = null;
+    unsubscribe?.();
     if ((await refresh(chats, id)) && !chats.thinking[id]) {
       void loadChats().catch(() => {});
       refreshFolders();
@@ -207,75 +206,33 @@ function connectAnswer(id: string, persistent: boolean): () => void {
     )
       void refresh(chats, id);
   };
-  const controller = new AbortController();
-  let firstSnapshot = true;
-  const snapshot = async () => {
-    if (stopped) return;
-    try {
-      const response = await fetch(`/api/chats/${id}/progress?snapshot=1`, {
-        signal: controller.signal
-      });
-      if (!response.ok) return void again();
-      const { view, active } = (await response.json()) as {
-        view: ProgressView | null;
-        active: boolean;
-      };
-      if (stopped) return;
-      if (!active) return void again();
-      if (view) {
-        if (firstSnapshot) refreshNewRow(id);
-        firstSnapshot = false;
-        apply(view);
-      }
-    } catch {
-      if (!stopped) return void again();
-    }
-    if (!stopped) retry = setTimeout(snapshot, 1000);
-  };
-  const connect = () => {
-    if (stopped) return;
-    if (!persistent || typeof EventSource === 'undefined') return void snapshot();
-    const key = 'answer-cursor:' + id;
-    let cursor = '';
-    try {
-      cursor = sessionStorage.getItem(key) ?? '';
-    } catch {}
-    const s = new EventSource(
-      `/api/chats/${id}/progress` + (cursor ? '?lastEventSeq=' + encodeURIComponent(cursor) : '')
-    );
-    source = s;
+  function connect() {
     let first = true;
-    s.onmessage = (e: MessageEvent<string>) => {
-      if (first) {
+    unsubscribe = followProgress(id, {
+      view(next) {
+        if (first) refreshNewRow(id);
         first = false;
-        refreshNewRow(id);
-      }
-      try {
-        const next = JSON.parse(e.data) as ProgressView;
         apply(next);
-        try {
-          if (e.lastEventId) sessionStorage.setItem(key, e.lastEventId);
-        } catch {}
-      } catch {
-        // A message it cannot read: the next one says it all again.
-      }
-    };
-    s.addEventListener('end', () => {
-      try {
-        sessionStorage.removeItem(key);
-      } catch {}
-      void again();
+      },
+      end: () => void again()
     });
-    s.onerror = () => {
-      if (s.readyState === EventSource.CLOSED) void again();
-    };
-  };
+  }
   connect();
   return () => {
     stopped = true;
-    controller.abort();
     clearTimeout(retry);
-    source?.close();
+    unsubscribe?.();
+  };
+}
+
+// Idle tiles have no progress subscription, but a phone may have sent a message while offline.
+const visible = new Map<string, number>();
+export function mountedThread(id: string) {
+  visible.set(id, (visible.get(id) ?? 0) + 1);
+  return () => {
+    const left = (visible.get(id) ?? 1) - 1;
+    if (left) visible.set(id, left);
+    else visible.delete(id);
   };
 }
 
