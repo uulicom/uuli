@@ -405,7 +405,7 @@ function describe(ask: PermitAsk) {
         connection.host +
         ' for this ' +
         connection.provider +
-        ' profile across chats? This includes pending requests in this turn and future reads, edits and deletions without asking. Revoke in Settings → Clients.'
+        ' profile across chats? This includes pending requests in this turn and future reads, edits and deletions without asking. Revoke in Settings → AI providers.'
     });
   if (!choices.length) return;
   const proposal = proposalFor(ask)?.kind;

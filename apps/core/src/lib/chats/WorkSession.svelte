@@ -470,6 +470,16 @@
         </p>
       </div>
       <div class="ms-auto flex flex-wrap gap-1">
+        {#if canContinue}
+          <Button size="sm" disabled={busy} onclick={() => void post({ ...allow, continue: true })}>
+            Allow &amp; continue
+          </Button>
+          <Button variant="secondary" size="sm" disabled={busy} onclick={() => void post(allow)}>
+            Allow only
+          </Button>
+        {:else}
+          <Button size="sm" disabled={busy} onclick={() => void post(allow)}>Allow</Button>
+        {/if}
         <Button
           variant="quiet"
           size="sm"
@@ -478,16 +488,6 @@
         >
           Not now
         </Button>
-        {#if canContinue}
-          <Button variant="quiet" size="sm" disabled={busy} onclick={() => void post(allow)}>
-            Allow only
-          </Button>
-          <Button size="sm" disabled={busy} onclick={() => void post({ ...allow, continue: true })}>
-            Allow &amp; continue
-          </Button>
-        {:else}
-          <Button size="sm" disabled={busy} onclick={() => void post(allow)}>Allow</Button>
-        {/if}
       </div>
     </div>
   {:else if pending}

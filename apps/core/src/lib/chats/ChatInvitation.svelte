@@ -72,7 +72,7 @@
     <p class="mt-1.5 wrap-anywhere">
       {AI_NAME[to.target.cli]} receives your question. If needed, {to.name} can search this chat once
       for up to three short excerpts.
-      {from.name} can see {to.name}’s reply on the next turn. With live reads on, guests can check
+      {from.name} can see {to.name}’s reply on the next turn. With file access on, guests can check
       run results and read project files. Starting work requires your approval.
     </p>
   </details>
@@ -100,7 +100,6 @@
       </span>
     </label>
     <div class="ms-auto flex min-w-0 max-w-full items-center gap-1">
-      <Button variant="quiet" disabled={busy} onclick={decline}>Not now</Button>
       <Button
         {busy}
         class="min-w-0 shrink!"
@@ -109,6 +108,7 @@
       >
         <span class="truncate">{always ? 'Always allow' : 'Invite ' + to.name}</span>
       </Button>
+      <Button variant="quiet" disabled={busy} onclick={decline}>Not now</Button>
     </div>
   </div>
 </section>

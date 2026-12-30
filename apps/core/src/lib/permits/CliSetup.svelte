@@ -176,19 +176,19 @@
   {/if}
   {#if error}<p role="alert" class="text-status-danger-label">{error}</p>{/if}
   <div class="flex flex-wrap gap-2 justify-end">
-    <Button variant="quiet" disabled={busy} onclick={cancel}>Not now</Button>
     {#if setup.native}
-      <Button variant="secondary" disabled={busy} onclick={() => save()}>Save only</Button>
       <Button {busy} onclick={() => save(false, true)}>Save and use</Button>
+      <Button variant="secondary" disabled={busy} onclick={() => save()}>Save only</Button>
     {:else if setup.check}
-      {#if !setup.existing}<Button variant="secondary" disabled={busy} onclick={() => save()}>
-          Save only
-        </Button>{/if}
       <Button {busy} onclick={() => save(true)}>
         {setup.existing ? 'Check connection' : 'Save and check'}
       </Button>
+      {#if !setup.existing}<Button variant="secondary" disabled={busy} onclick={() => save()}>
+          Save only
+        </Button>{/if}
     {:else}
       <Button {busy} onclick={() => save()}>Save to Keychain</Button>
     {/if}
+    <Button variant="quiet" disabled={busy} onclick={cancel}>Not now</Button>
   </div>
 </div>

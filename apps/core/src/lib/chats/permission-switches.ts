@@ -24,7 +24,7 @@ export const scope: Record<Permission, string> = {
   files: 'Include names and dates from the folders you picked in future scans.',
   documents: 'Read document text in your selected folders, including PDFs and scans.',
   agentTools:
-    'Claude can use its connected tools. Each tool asks for approval before its first use in a chat.',
+    'Your AI can use its connected tools. Each tool asks for approval before its first use in a chat.',
   writingStudy:
     'Uuli keeps up to a year of sent messages from allowed sources on this computer and sends samples to your AI. Turning this off clears the examples and style guide.',
   noteDay:
