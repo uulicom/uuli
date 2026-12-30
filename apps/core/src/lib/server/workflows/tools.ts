@@ -853,6 +853,7 @@ export async function prepareTeam(line: string, proposal: Proposal, choice: Chat
           if (change.messages) {
             for (const task of selected) {
               const message = change.messages[task.id];
+              if (!message && change.mode) continue;
               if (!message || pendingQuestion(task)) throw new WorkflowError('worker_busy');
               await steer(tx, run, task, message);
             }
@@ -1232,63 +1233,63 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
         (elevate && (!scope.project || (requestedMode === 'auto' && !where.developer?.isolated)))
       )
         throw deny();
-      const roster = await availableAgents(where.folder, where.choice.profile);
-      const batch = await makeBatch(where, roster, steps, roster.agents, scope);
-      if (elevate && requestedMode) {
-        batch.envelope!.posture = requestedMode === 'auto' ? 'auto_worktree' : requestedMode;
-        batch.tasks.forEach((task) => (task.mode = requestedMode));
-      } else {
-        batch.envelope!.posture = scope.posture;
-      }
-      showReferences(batch, current, offer);
-      const proposal: Proposal = {
-        parent,
-        where,
-        batch,
-        agents: [],
-        additions: [],
-        runId: id,
-        references: offer?.references,
-        change: { ids: steps.map((s) => s.id), mode: requestedMode, message: request?.message }
-      };
-      if (offer && request) {
-        // Parallel follow-ups on one upload share one review. Never change a visible card.
-        await serial(line, async () => {
-          if (turn.closed || turn.signal.aborted) throw deny();
-          const saved = await pending(line);
-          const previous = saved?.proposal;
-          const messages = { ...previous?.change?.messages };
-          if (
-            saved &&
-            (!previous?.change?.messages ||
-              previous.parent !== parent ||
-              previous.runId !== id ||
-              previous.change.mode !== requestedMode ||
-              previous.batch.previousEnvelope?.version !== scope.version ||
-              !isDeepStrictEqual(previous.references, offer.references))
-          )
-            throw new WorkflowError('worker_busy');
-          if (messages[request.workerId]) {
-            if (messages[request.workerId] !== request.message)
-              throw new WorkflowError('worker_busy');
-            return;
-          }
+      // All changes to one envelope share a draft, with or without uploads.
+      // Rebuild the batch from unique stages so overlaps remain one decision.
+      await serial(line, async () => {
+        if (turn.closed || turn.signal.aborted) throw deny();
+        const saved = await pending(line);
+        const previous = saved?.proposal;
+        if (
+          saved &&
+          (!previous?.change ||
+            previous.parent !== parent ||
+            previous.runId !== id ||
+            previous.change.mode !== requestedMode ||
+            previous.batch.previousEnvelope?.version !== scope.version ||
+            !isDeepStrictEqual(previous.references, offer?.references) ||
+            !isDeepStrictEqual(previous.where, JSON.parse(JSON.stringify(where))))
+        )
+          throw new WorkflowError('worker_busy');
+        const messages = { ...previous?.change?.messages };
+        if (request) {
+          const prior = messages[request.workerId];
+          if (prior && prior !== request.message) throw new WorkflowError('worker_busy');
           messages[request.workerId] = request.message;
-          proposal.change = { ids: Object.keys(messages), mode: requestedMode, messages };
-          if (saved) {
-            batch.tasks.unshift(...saved.proposal.batch.tasks);
-            batch.specialists!.unshift(...saved.proposal.batch.specialists!);
-            if (!(await appendProposal(saved, proposal, turn.proposalOwner ?? turn.signal)))
-              throw new WorkflowError('worker_busy');
-          } else {
-            turn.handoffProposal = await saveProposal(
-              line,
-              proposal,
-              turn.proposalOwner ?? turn.signal
-            );
-          }
+        }
+        const ids = [...new Set([...(previous?.change?.ids ?? []), ...steps.map((s) => s.id)])];
+        const combined = ids.map((id) => {
+          const stage = current.stages.find((s) => s.id === id);
+          if (!stage) throw new WorkflowError('worker_busy');
+          return stage;
         });
-      } else turn.handoffProposal = await saveProposal(line, proposal);
+        const roster = await availableAgents(where.folder, where.choice.profile);
+        const batch = await makeBatch(where, roster, combined, roster.agents, scope);
+        if (elevate && requestedMode) {
+          batch.envelope!.posture = requestedMode === 'auto' ? 'auto_worktree' : requestedMode;
+          batch.tasks.forEach((task) => (task.mode = requestedMode));
+        } else batch.envelope!.posture = scope.posture;
+        showReferences(batch, current, offer);
+        const proposal: Proposal = {
+          parent,
+          where,
+          batch,
+          agents: [],
+          additions: [],
+          runId: id,
+          references: offer?.references,
+          change: { ids, mode: requestedMode, messages }
+        };
+        if (turn.closed || turn.signal.aborted) throw deny();
+        if (saved) {
+          if (!(await appendProposal(saved, proposal, turn.proposalOwner ?? turn.signal)))
+            throw new WorkflowError('worker_busy');
+        } else
+          turn.handoffProposal = await saveProposal(
+            line,
+            proposal,
+            turn.proposalOwner ?? turn.signal
+          );
+      });
       return waitingFor(waiting);
     }
     const result = await db.transaction(async (tx) => {
