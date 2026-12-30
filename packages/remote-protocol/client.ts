@@ -47,6 +47,7 @@ import type {
 type Lease = { socketId: string; expiresAt: number; offline?: boolean };
 type Link = {
   lease?: Lease;
+  stable?: ReturnType<typeof setTimeout>;
   renewal?: ReturnType<typeof setTimeout>;
   fallback?: ReturnType<typeof setTimeout>;
   synced?: boolean;
@@ -213,6 +214,7 @@ export class RemoteClient {
   private close(link: Link) {
     if (link.closed) return;
     link.closed = true;
+    clearTimeout(link.stable);
     clearTimeout(link.renewal);
     clearTimeout(link.fallback);
     this.links.delete(link);
@@ -323,7 +325,10 @@ export class RemoteClient {
     check(!link.closed && this.active());
     this.links.add(link);
     this.fault = undefined;
-    this.failures = 0;
+    // An open socket can still be rejected immediately by the relay.
+    link.stable = setTimeout(() => {
+      if (this.active() && !link.closed) this.failures = 0;
+    }, 15000);
     return link;
   }
   private reconcile(link: Link, offline?: boolean) {
