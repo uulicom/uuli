@@ -95,7 +95,7 @@
           : undefined
       },
       required,
-      platform.macDesktop
+      platform.projectDesktop
     )
   );
   const autoAvailable = $derived(

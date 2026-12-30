@@ -395,9 +395,10 @@ export function snapshotWorker(session: Session, signal?: AbortSignal) {
       }
       if (unresolved || row[1] !== ' ') paths.push(file);
     }
-    if (paths.length) await execute(session, { action: 'add', paths }, signal);
+    if (paths.length && process.platform !== 'win32')
+      await execute(session, { action: 'add', paths }, signal);
     if (dirty.length || merging) {
-      await execute(session, { action: 'commit' }, signal);
+      await execute(session, { action: 'commit', paths }, signal);
       if (merging) await (await memory()).setSetting(conflictKey(tree), null);
       if (await execute(session, { action: 'status' }, signal))
         throw new WorkflowError(
@@ -439,7 +440,8 @@ export function mergeBranches(session: Session, inputs: GitSnapshot[], signal?: 
     }
     for (const { commit } of inputs) {
       try {
-        await execute(session, { action: 'merge', commit }, signal);
+        const output = await execute(session, { action: 'merge', commit }, signal);
+        if (process.platform === 'win32' && output) return blocked(entries(output));
       } catch (error) {
         const files = await conflicts();
         if (!files.length) throw error;

@@ -91,15 +91,15 @@ fn set_limit<T>(job: HANDLE, class: JOBOBJECTINFOCLASS, value: &T) -> io::Result
 
 // This is a single-use helper. All handles (including the job) and the SID
 // belong to this process and are released at exit, including on cancellation.
-pub fn run(root: &Path, cwd: &Path, command: &str) -> io::Result<i32> {
-    launch(root, cwd, Some(command))
+pub fn run(root: &Path, cwd: &Path, command: &str, checkout: Option<&Path>) -> io::Result<i32> {
+    launch(root, cwd, Some(command), checkout)
 }
 
 pub fn prepare(root: &Path) -> io::Result<i32> {
     if std::env::args_os().nth(2).is_some_and(|s| s == "--claude") {
         return claude::supervise();
     }
-    launch(root, root, None)
+    launch(root, root, None, None)
 }
 
 struct Profile(Vec<u16>);
@@ -111,14 +111,45 @@ impl Drop for Profile {
     }
 }
 
-fn launch(root: &Path, cwd: &Path, command: Option<&str>) -> io::Result<i32> {
+// Each job has its own AppContainer SID. Remove just this grant on
+// shutdown, even when starting cmd fails or another preview is active.
+struct CheckoutGrant<'a> {
+    tool: std::path::PathBuf,
+    path: &'a Path,
+    sid: String,
+}
+impl Drop for CheckoutGrant<'_> {
+    fn drop(&mut self) {
+        let _ = Command::new(&self.tool)
+            .arg(self.path)
+            .args(["/remove:g", &self.sid, "/L", "/Q"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .status();
+    }
+}
+
+fn launch(
+    root: &Path,
+    cwd: &Path,
+    command: Option<&str>,
+    checkout: Option<&Path>,
+) -> io::Result<i32> {
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| io::ErrorKind::Other)?;
     let purpose = if command.is_none() { "Claude" } else { "Run" };
-    let name = wide(&format!(
-        "Uuli.{purpose}.{:032x}",
-        u128::from_be_bytes(nonce)
-    ));
+    let profile_name = format!("Uuli.{purpose}.{:032x}", u128::from_be_bytes(nonce));
+    let name = wide(&profile_name);
+    if checkout.is_some() {
+        // Windows redirects the linker's GetTempPath into the job's
+        // package profile beneath our isolated LOCALAPPDATA.
+        std::fs::create_dir_all(
+            root.join("home/Packages")
+                .join(profile_name)
+                .join("AC/Temp"),
+        )?;
+    }
     let _profile;
     let mut capabilities = SECURITY_CAPABILITIES::default();
     let mut string = null_mut();
@@ -166,7 +197,28 @@ fn launch(root: &Path, cwd: &Path, command: Option<&str>) -> io::Result<i32> {
     };
     let system = std::env::var("SystemRoot").map_err(|_| io::ErrorKind::NotFound)?;
     let system32 = Path::new(&system).join("System32");
-    // Grant writable access only to scratch. Projects never get access to a login.
+    // The helper grants no network capability or access to the source project.
+    let _grant = if let Some(path) = checkout {
+        let grant = CheckoutGrant {
+            tool: system32.join("icacls.exe"),
+            path,
+            sid: format!("*{sid}"),
+        };
+        if !Command::new(&grant.tool)
+            .arg(path)
+            .args(["/grant", &format!("*{sid}:(OI)(CI)M"), "/L", "/Q"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .status()?
+            .success()
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Some(grant)
+    } else {
+        None
+    };
     let acl = Command::new(system32.join("icacls.exe"))
         .arg(root)
         .args(["/grant", &format!("*{sid}:(OI)(CI)M"), "/L", "/Q"])

@@ -251,7 +251,8 @@ test("the reveal's packs: the person's evidence lines carry their item's aside, 
       conversation: 'mural-club'
     }))
   ]);
-  const due = new Date(now.getTime() + 2 * 86_400_000);
+  const due = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);
+  const year = due.getFullYear() === now.getFullYear() ? '' : ` ${due.getFullYear()}`;
   const dueDay = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`;
   await db.query(
     `insert into keepers (id, kind, title, confidence, title_by, evidence, committed, due_day, status)
@@ -276,7 +277,9 @@ test("the reveal's packs: the person's evidence lines carry their item's aside, 
     [...heads].find(([w]) => w.includes(words))?.[1] ?? `(no line: ${words})`;
   assert.match(
     headOf("I'll draft it tonight"),
-    /their list \[L\d\]: open, they said they would, due \w{3} \d+ \w{3}, 2 days ahead$/
+    new RegExp(
+      String.raw`their list \[L\d\]: open, they said they would, due \w{3} \d+ \w{3}${year}, 2 days ahead$`
+    )
   );
   assert.match(headOf('Sent it this morning'), /their list \[L\d\]: done /);
   assert.ok(heads.has('Lovely weather at the yard today'));

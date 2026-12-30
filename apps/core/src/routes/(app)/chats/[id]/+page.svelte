@@ -1,4 +1,5 @@
 <script lang="ts">
+  import StopRun from '#lib/chats/StopRun.svelte';
   import ChatProject from '#lib/chats/ChatProject.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import FirstChatSetup from '#lib/chats/FirstChatSetup.svelte';
@@ -2541,6 +2542,9 @@
             {/if}
           </div>
         {/if}
+        {#each delegatedRuns as run (run.id)}
+          <StopRun {run} />
+        {/each}
         <div class="more flex items-center">
           {#if workerRun && !workerRun.finished}<RunAlerts ticket={workerRun} />{/if}
           <ChatMenu
@@ -3644,7 +3648,10 @@
           {#if liveLine}
             {@const line = liveLine}
             <Button size="sm" variant="quiet" onclick={() => void stopAnswer(line)}>
-              Stop answering
+              {workerRun
+                ? 'Stop ' +
+                  (workerRun.stages.find((s) => s.children.includes(id))?.agent ?? 'worker')
+                : 'Stop answering'}
             </Button>
           {/if}
         {/snippet}

@@ -232,7 +232,7 @@
       )
     )
   );
-  const scope = $derived(access && reviewedScope(access, required, platform.macDesktop));
+  const scope = $derived(access && reviewedScope(access, required, platform.projectDesktop));
   const basesInUse = $derived([
     ...new Set(items.map((item) => item.selection?.sha ?? item.base ?? (branch || 'HEAD')))
   ]);

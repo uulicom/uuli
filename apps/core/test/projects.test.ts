@@ -243,21 +243,6 @@ test(
       orchestration(turn, 'spawn_worker', { who, task: 'Build it', mode: 'ask' });
     const result = await spawn('builtin-builder');
     const spec = { provider: 'codex', model: 'gpt-5.4', reasoning: 'xhigh' };
-    if (process.platform === 'win32') {
-      // Windows supports individual worktrees, but team Git is unavailable.
-      for (const denied of [result, await spawn(spec)]) {
-        assert.ok(denied.refused, JSON.stringify(denied));
-        assert.match(JSON.stringify(denied), /worktree_create_failed/);
-      }
-      closeTurn(turn);
-      assert.equal(read(), undefined);
-      assert.equal(calls.size, 0);
-      const runs = await mem.db.query('select id from workflow_runs where parent_chat_id=$1', [
-        parent
-      ]);
-      assert.equal(runs.rows.length, 0);
-      return;
-    }
     assert.ok(result.waiting, JSON.stringify(result));
     assert.equal(read(), undefined);
     const next = await spawn(spec);

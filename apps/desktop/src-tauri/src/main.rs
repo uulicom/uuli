@@ -39,6 +39,8 @@ mod phone_power;
 #[cfg(target_os = "macos")]
 mod pill;
 #[cfg(any(windows, target_os = "linux"))]
+mod preview_inspect;
+#[cfg(any(windows, target_os = "linux"))]
 mod project_box;
 mod pty;
 #[cfg(target_os = "linux")]
@@ -145,6 +147,17 @@ fn shell_log() -> &'static std::path::Path {
 }
 
 fn main() {
+    #[cfg(any(windows, target_os = "linux"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--uuli-preview-inspect")
+    {
+        std::process::exit(if preview_inspect::run().is_some() {
+            0
+        } else {
+            1
+        });
+    }
     #[cfg(windows)]
     if std::env::args_os()
         .nth(1)

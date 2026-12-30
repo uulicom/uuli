@@ -533,6 +533,59 @@ pub async fn artifact(
     rx.recv().await.ok_or(())
 }
 
+pub fn inspect(input: &crate::preview_inspect::Request) -> Option<(serde_json::Value, Vec<u8>)> {
+    use javascriptcore::ValueExt;
+    // Offscreen GTK windows have no GL context, including on Wayland.
+    std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+    gtk::init().ok()?;
+    gtk::Settings::default()?.set_gtk_application_prefer_dark_theme(input.color_scheme == "dark");
+    let state = Rc::new(Cell::new(1));
+    let window = gtk::OffscreenWindow::new();
+    let page = isolated_page(Source::App(input.url.clone()), state.clone())?;
+    page.set_size_request(input.width, input.height);
+    window.add(&page);
+    window.show_all();
+    let until = Instant::now() + Duration::from_secs(18);
+    let pump = || {
+        glib::MainContext::default().iteration(false);
+        std::thread::sleep(Duration::from_millis(3));
+        (Instant::now() < until && state.get() > 0).then_some(())
+    };
+    while state.get() == 1 {
+        pump()?
+    }
+    let context = glib::MainContext::default();
+    let report = input.report(
+        |script| {
+            let result = context
+                .block_on(page.evaluate_javascript_future(script, None, None))
+                .ok()?;
+            Some(result.to_str().to_string())
+        },
+        pump,
+    )?;
+    let (height, scale) = input.size(&report);
+    // Resize a bounded visible region instead of allocating an unbounded document snapshot.
+    if height != input.height {
+        page.set_size_request(input.width, height);
+        window.resize(input.width, height);
+        let resized = Instant::now() + Duration::from_millis(160);
+        while Instant::now() < resized {
+            pump()?
+        }
+    }
+    let surface = context
+        .block_on(page.snapshot_future(SnapshotRegion::Visible, SnapshotOptions::empty()))
+        .ok()?;
+    let pixels = gtk::gdk::pixbuf_get_from_surface(&surface, 0, 0, input.width, height)?;
+    let pixels = pixels.scale_simple(
+        (input.width as f64 * scale) as i32,
+        (height as f64 * scale) as i32,
+        gtk::gdk_pixbuf::InterpType::Bilinear,
+    )?;
+    Some((report, pixels.save_to_bufferv("png", &[]).ok()?))
+}
 #[cfg(test)]
 mod tests {
     use super::*;

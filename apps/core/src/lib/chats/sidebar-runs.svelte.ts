@@ -1,6 +1,7 @@
 import { resourceFamilies } from './resources.ts';
 import { refresh } from './thread.ts';
-import { get } from '#lib/api.ts';
+import { toast } from '#lib/ui/toast.svelte.ts';
+import { get, send } from '#lib/api.ts';
 import { chats, loadChats, workflowReviews, showSummaries } from './store.svelte.ts';
 import { groupRuns, missingRunChat, type SidebarRun } from './sidebar-runs.ts';
 
@@ -73,4 +74,27 @@ export function watchRuns(child: string) {
     clearTimeout(timer);
     window.removeEventListener('focus', refreshRuns);
   };
+}
+
+export const stops = $state<Record<string, 'stopping' | 'stopped'>>({});
+export function canStop(run: { runstate: string; previewRunning?: boolean }) {
+  return run.previewRunning || !['completed', 'failed', 'cancelled'].includes(run.runstate);
+}
+
+export async function stopRun(id: string) {
+  if (stops[id]) return;
+  stops[id] = 'stopping';
+  try {
+    await send('/api/agents', 'POST', { action: 'stop_run', id });
+    stops[id] = 'stopped';
+    toast('Stopped run. Your files are still in place.');
+    window.dispatchEvent(new Event('uuli-run-stopped'));
+    void refreshRuns();
+    setTimeout(() => {
+      delete stops[id];
+    }, 3000);
+  } catch {
+    delete stops[id];
+    toast('Couldn’t stop the run. Try again.');
+  }
 }

@@ -55,7 +55,7 @@
     <div class="py-3 grid gap-1">
       <h4 class="font-semibold text-body">{mode}</h4>
       <p class="text-small text-content-secondary">
-        <TeamPermissionText posture={scope.posture} setup={scope.allowDependencySetup} />
+        <TeamPermissionText posture={scope.posture} setup={scope.allowPackageInstalls} />
       </p>
     </div>
     <dl class="text-small">

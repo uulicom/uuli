@@ -6,12 +6,12 @@ import { useThrowawayHome } from './home.ts';
 import { projectFixture } from './preset-fixture.ts';
 import * as platform from '@uuli/platform';
 useThrowawayHome('team-windows', { scan: true, tmp: true });
-// Exercise the actual Windows capability for teams. Keep all other I/O on the host.
+// Simulate a desktop without a team Git backend.
 mock.module('@uuli/platform', {
   exports: {
     ...platform,
     available: (id: platform.FeatureId, os?: platform.Os) =>
-      platform.available(id, id === 'team-git' ? 'win32' : os)
+      id !== 'team-git' && platform.available(id, os)
   }
 });
 const { parentTurn, mem, db, access } = await import('./worker-fixture.ts');
@@ -28,7 +28,7 @@ const { provisionWorker } = await import('#lib/server/workflows/git-handoff.ts')
 const path = projectFixture('Orchard');
 await mem.setSetting('access', { ...access, liveWrites: true });
 const request = { who: { provider: 'claude' }, task: 'Inspect the orchard.' };
-test('Windows preflights project requests before a launch card, checkout or run', async (t) => {
+test('An unsupported desktop preflights project requests before a launch card, checkout or run', async (t) => {
   const { id } = await createChat({});
   const turn = await parentTurn(t, id);
   assert.equal(await destination(id, turn.list!.line!, turn, path), undefined);
@@ -57,7 +57,7 @@ test('Windows preflights project requests before a launch card, checkout or run'
   assert.equal((await db.query('select id from workflow_runs')).rows.length, 0);
   assert.equal(existsSync(join(process.env.UULI_SCAN_HOME!, 'Uuli Worktrees')), false);
 });
-test('Windows keeps Plan teams available with a linked project and no project access', async (t) => {
+test('An unsupported desktop keeps Plan teams available with a linked project and no project access', async (t) => {
   const { id } = await createChat({});
   await mem.setSetting(projectKey(id), '~/Orchard');
   const turn = await parentTurn(t, id);

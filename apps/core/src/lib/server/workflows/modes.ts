@@ -88,7 +88,7 @@ export async function setRunMode(
       runId: z.string(),
       version: z.number().int().optional(),
       mode: z.enum(modes),
-      allowDependencySetup: z.literal(true).optional()
+      allowPackageInstalls: z.boolean().optional()
     })
     .safeParse(input);
   if (!parsed.success) error(400);
@@ -136,9 +136,9 @@ export async function setRunMode(
       }
       scope.posture = mode === 'auto' ? 'auto_worktree' : mode;
       if (mode !== 'auto') delete scope.autoForAll;
-      if (!current && mode === 'auto' && parsed.data.allowDependencySetup)
-        scope.allowDependencySetup = true;
-      else delete scope.allowDependencySetup;
+      delete scope.allowDependencySetup;
+      if (mode !== 'auto') delete scope.allowPackageInstalls;
+      else scope.allowPackageInstalls = !current && parsed.data.allowPackageInstalls === true;
       scope.version++;
       const grant = envelopePermissions(run.parent_chat_id, p.folders, scope);
       for (const stage of run.stages) stage.permissions = grant;

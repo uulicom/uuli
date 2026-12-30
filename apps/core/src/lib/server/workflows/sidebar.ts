@@ -153,6 +153,7 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
     for (const task of r.tasks ?? []) if (task.child) ids.add(task.child);
   }
   if (!ids.size) return [];
+  const { runHasPreview } = await import('../live/dev-server.ts');
   const { parentState } = await import('../chats.ts');
   const chats = await db.query<TitledChat>(
     'select id,title,title_private,created_at from chats where id=any($1::text[])',
@@ -236,6 +237,7 @@ export async function sidebarRuns(db: Db, capacity: Capacity, child: string | nu
       title: r.title,
       folder: r.folder,
       idx: r.idx,
+      ...(runHasPreview(r.id) && { previewRunning: true }),
       runstate: r.runstate,
       orchestrated: r.orchestrated || undefined,
       status: task.status,

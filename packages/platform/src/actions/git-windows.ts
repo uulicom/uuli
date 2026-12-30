@@ -16,12 +16,13 @@ export async function windowsWorktreeGit(
   args: string[],
   mode: GitMode,
   scratch?: string,
-  prefix?: number
+  prefix?: number,
+  signal?: AbortSignal
 ): Promise<string | null> {
-  if (mode === 'worker' || !windowsWorktreeAvailable()) return null;
+  if (!windowsWorktreeAvailable()) return null;
   try {
     const { localGit } = await import('./git-windows-local.ts');
-    return await localGit(tree, cwd, args, mode, scratch, prefix);
+    return await localGit(tree, cwd, args, mode, scratch, prefix, signal);
   } catch {
     return null;
   }

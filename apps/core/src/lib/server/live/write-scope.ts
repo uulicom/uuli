@@ -200,7 +200,8 @@ export function checkWrite(
   access: Pick<AccessChoice, 'folders' | 'writeFolders'> | null,
   writable: WriteRoot[],
   any: boolean | 'move' = false,
-  bytes?: number
+  bytes?: number,
+  autoFolder?: string
 ): WriteChecked {
   const home = readHome();
   if (!home) return { ok: false, why: 'none' };
@@ -219,7 +220,8 @@ export function checkWrite(
   const parts = relative(root.path, path).split(sep);
   // Any depth, any case: on a Mac's disk ".GIT" is the same folder.
   if (parts.some((p) => p.toLowerCase() === '.git')) return { ok: false, why: 'git' };
-  if (parts.some((p) => NOT_WALKED.has(p))) return { ok: false, why: 'built' };
+  if (!(root.session && root.path === autoFolder) && parts.some((p) => NOT_WALKED.has(p)))
+    return { ok: false, why: 'built' };
   // The path as written must not be a link either: a link inside the folder to a file inside it
   // would still be written through.
   const written = resolve(expand(asked, home));

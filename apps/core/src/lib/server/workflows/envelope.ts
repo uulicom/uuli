@@ -7,6 +7,8 @@ export const envelopeSchema = z.object({
   project: z.object({ path: z.string().min(1), baseBranch: z.string().min(1) }).optional(),
   posture: z.enum(['plan', 'ask', 'auto_worktree']),
   autoForAll: z.literal(true).optional(),
+  // Absent on older approvals. Never infer network access from a stored posture.
+  allowPackageInstalls: z.boolean().optional(),
   allowDependencySetup: z.literal(true).optional(),
   // A saved agent may use a different login from future unnamed workers.
   workerLogins: z.record(z.string(), z.string().min(1)).optional(),
@@ -70,7 +72,8 @@ export function reviewEnvelope(
     scope.project?.baseBranch !== proposal.project?.baseBranch ||
     (!scope.project && scope.posture !== 'plan') ||
     (!auto && scope.posture === 'auto_worktree') ||
-    ((scope.autoForAll || scope.allowDependencySetup) && scope.posture !== 'auto_worktree') ||
+    ((scope.autoForAll || scope.allowPackageInstalls || scope.allowDependencySetup) &&
+      scope.posture !== 'auto_worktree') ||
     Object.entries(scope.workerLogins ?? {}).some(
       ([cli, profileId]) => !allows(scope, { cli, profileId })
     ) ||

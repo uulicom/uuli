@@ -522,8 +522,10 @@ test('team preview resolves a saved launch on the worker path and requests setup
     assert.match((await start()).notes.join(' '), /run_command for npm install/);
     assert.equal(permitAsks().length, 0);
     mkdirSync(join(session.folder, 'node_modules'));
-    // The preview can now reach its own review, never running setup itself.
-    await decline(start(), 'dev-server');
+    // The reviewed offline launch can now run in the worker checkout.
+    const launched = await start();
+    assert.equal(launched.actionOutcome, 'changed', JSON.stringify(launched));
+    assert.equal(permitAsks().length, 0);
   } finally {
     controller.abort();
     release?.();

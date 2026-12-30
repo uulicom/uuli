@@ -46,7 +46,7 @@
         runId: t.id,
         version: t.version,
         stageRole: 'all',
-        ...(mode === 'auto' && platform.macDesktop && { allowDependencySetup: true }),
+        ...(mode === 'auto' && platform.projectDesktop && { allowPackageInstalls: true }),
         mode,
         restart: false
       });
@@ -89,12 +89,11 @@
     <p class="font-medium text-content-primary wrap-anywhere">{pending.ticket.title}</p>
     {#if pending.mode === 'auto'}
       <p>
-        Teammates can create, change or delete files and run offline checks in isolated copies. Uuli
-        saves local Git snapshots.
-        {#if platform.macDesktop}
-          Auto includes one project dependency install per step with package scripts off when
-          install requests are enabled. Other downloads, publishing and external changes still need
-          approval.
+        Teammates can create, change or delete files and run sandboxed commands in isolated copies.
+        Uuli saves local Git snapshots.
+        {#if platform.projectDesktop}
+          Auto includes installs and package scripts with access to approved registries. Other
+          downloads, publishing and external changes still need approval.
         {:else}
           Downloads, publishing and external changes still need approval.
         {/if}

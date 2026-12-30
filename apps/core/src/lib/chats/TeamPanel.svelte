@@ -7,6 +7,7 @@
   import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
   import WorkerIdentity from './WorkerIdentity.svelte';
   import AgentFace from './AgentFace.svelte';
+  import StopRun from './StopRun.svelte';
   import MissionControl from './MissionControl.svelte';
   import { runActivityLink, runBadge, runProgress, type SidebarRun } from './sidebar-runs.ts';
   import type { TeamLibrary } from './team.ts';
@@ -91,6 +92,9 @@
     >
       {current?.title ?? 'Team activity'}
     </h2>
+    {#each current ? [current] : teams as run (run.id)}
+      <StopRun {run} />
+    {/each}
     {#if current}
       <a
         class="tool"
