@@ -465,7 +465,7 @@ export class RemoteClient {
       await this.save();
     }
   }
-  async revoke(deviceId: string) {
+  async revoke(deviceId: string, options?: { allowPending?: boolean }) {
     uuid(deviceId);
     check(!this.stopped);
     if (!this.peer(deviceId)) {
@@ -492,7 +492,12 @@ export class RemoteClient {
     }
     this.notify();
     await this.save();
-    await this.syncRevocations();
+    // Local trust is durably removed. Reconnect retries pending relay cleanup.
+    try {
+      await this.syncRevocations();
+    } catch (error) {
+      if (!options?.allowPending) throw error;
+    }
   }
   readonly pairingLimit = 10;
   get pairingFull() {

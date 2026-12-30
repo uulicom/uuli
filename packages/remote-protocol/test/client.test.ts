@@ -316,6 +316,35 @@ test('revoking while off removes trust first and retries relay cleanup after rec
   assert.deepEqual(JSON.parse(state).pendingRevocations, []);
 });
 
+test('startup revocation persists locally even if relay is unavailable', async (t) => {
+  const config = options('desktop');
+  config.mode = 'relay';
+  const deviceId = crypto.randomUUID();
+  const peer = identity(generate(), deviceId, 'Phone');
+  await config.save(
+    JSON.stringify({
+      id: crypto.randomUUID(),
+      keys: generate(),
+      peers: [peer],
+      receipts: {},
+      credentials: { accessToken: 'fixture', expiresAt: Date.now() + 600000 }
+    })
+  );
+  config.io.connect = async () => {
+    throw Error('offline');
+  };
+  config.io.request = async () => {
+    throw Error('offline');
+  };
+  const client = new RemoteClient(config);
+  t.after(() => client.stop());
+  await client.start();
+  await client.revoke(deviceId, { allowPending: true });
+  const state = JSON.parse((await config.load())!);
+  assert.deepEqual(state.peers, []);
+  assert.deepEqual(state.pendingRevocations, [deviceId]);
+});
+
 test('renewal rotates the token without replacing the socket or rewriting offline preferences', async (t) => {
   const now = 1900000000000;
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
