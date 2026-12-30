@@ -470,6 +470,18 @@ test(
       const path = join(s.folder, action === 'apply' ? 'notes.txt' : 'package.json');
       const change = await writeFile(turn, path, '{}');
       assert.ok(change.review, JSON.stringify(change));
+      const changes = await import('#lib/server/live/changes.ts');
+      if (action === 'apply') {
+        changes.wait(turn.write!.set!, {
+          kind: 'create',
+          path: join(s.folder, 'extra.txt'),
+          shown: 'extra.txt',
+          root: s.folder,
+          base: null,
+          baseText: null,
+          text: 'More'
+        });
+      }
       const reviewed = change.review();
       const card = () => permitAsks().find((p) => p.chat === chat && p.tool === 'file-review');
       for (let i = 0; i < 100 && !card(); i++) await delay(10);
@@ -479,7 +491,23 @@ test(
       assert.equal((await a.current()).status, 'needs_user');
       const status = await orchestration(parent, 'check_workers', { runId: a.id });
       assert.match(JSON.stringify(status), /Review file changes/);
-      const set = ask.local!.fileReview!;
+      let set = ask.local!.fileReview!;
+      if (action === 'apply') {
+        assert.equal(set.items.length, 2);
+        assert.equal(set.message, null);
+        const result = await post({
+          params: { id: set.id },
+          request: new Request('http://localhost/', {
+            method: 'POST',
+            body: JSON.stringify({ apply: set.code, only: [set.items[1].id] })
+          })
+        } as Parameters<typeof post>[0]);
+        assert.ok((await result.json()).ok);
+        const next = card()!.local!.fileReview!;
+        assert.notEqual(next.code, set.code);
+        assert.equal(next.items.length, 1);
+        set = next;
+      }
       assert.equal(set.items[0].path, path);
       const result = await post({
         params: { id: set.id },

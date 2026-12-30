@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { permits } from '#lib/permits/permits.svelte.ts';
   import { get, send } from '#lib/api.ts';
   import { chats, readAgain } from '#lib/chats/store.svelte.ts';
   import { refresh } from '#lib/chats/thread.ts';
@@ -16,7 +17,7 @@
   const chat = $derived(row.id);
   const path = $derived('/api/chats/' + encodeURIComponent(chat) + '/work');
   const reviews = $derived(
-    reviewsIn(hudLines(chats.lines[chat] ?? [], row.round), chats.liveSets?.[chat])
+    reviewsIn(hudLines(chats.lines[chat] ?? [], row.round), chats.liveSets?.[chat], permits.asks)
   );
   let view = $state<WorkView>();
   let busy = $state(false);

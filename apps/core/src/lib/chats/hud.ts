@@ -14,6 +14,7 @@ export type HudChat = {
   title: string;
   status: 'running' | 'waiting' | 'blocked' | 'finished';
   reviews: number;
+  fileReviewIds?: string[];
   workflow?: boolean;
   round?: 'open' | 'closed';
   blocker?: { key: string; title: string; help: string };
@@ -31,10 +32,15 @@ export function pendingFiles(sets: WorkSet[]) {
   });
 }
 
-export function reviewsIn(lines: Line[], live: WorkSet[] = []) {
+export function reviewsIn(
+  lines: Line[],
+  live: WorkSet[] = [],
+  asks: Pick<PermitAsk, 'local'>[] = []
+) {
   const sets = new Map(
     [...lines.flatMap((l) => l.sets ?? []), ...live].map((set) => [set.id, set])
   );
+  for (const ask of asks) if (ask.local?.fileReview) sets.delete(ask.local.fileReview.id);
   const files = pendingFiles([...sets.values()]);
   const folders = lines.flatMap((l) =>
     readAsksIn(l.trail)
@@ -144,8 +150,9 @@ export function hudChat(
       pull
     ) ?? (unresolved ? { group: 'Needs you', label: 'Blocked' } : undefined);
   if (!state) return;
-  const reviews =
-    reviewsIn(lines).count + (active?.fileReviews ?? 0) + Number(!!active?.workApproval);
+  const saved = reviewsIn(lines);
+  const fileReviewIds = [...saved.files.map((set) => set.id), ...(active?.fileReviewIds ?? [])];
+  const reviews = saved.count + (active?.fileReviews ?? 0) + Number(!!active?.workApproval);
   const status =
     reviews || permit
       ? 'waiting'
@@ -170,6 +177,7 @@ export function hudChat(
     status: blocked ? 'blocked' : status,
     ...(blocker && { blocker }),
     reviews,
+    ...(fileReviewIds.length ? { fileReviewIds } : {}),
     ...(round && { round }),
     revision: active?.fileRevision,
     work: active?.workApproval
@@ -210,11 +218,19 @@ export function hudWorkflowParents(
   );
 }
 
-export function hudCounts(rows: HudChat[], asks: Pick<PermitAsk, 'chat'>[]) {
+type Pending = Pick<PermitAsk, 'chat' | 'local'>;
+export function remainingReviews(row: HudChat, asks: Pending[]) {
+  const represented = new Set(
+    asks.filter((a) => a.chat === row.id).map((a) => a.local?.fileReview?.id)
+  );
+  return row.reviews - (row.fileReviewIds?.filter((id) => represented.has(id)).length ?? 0);
+}
+
+export function hudCounts(rows: HudChat[], asks: Pending[]) {
   const counts = { running: 0, waiting: 0, blocked: 0, finished: 0, decisions: asks.length };
   const pending = new Set(asks.flatMap((a) => (a.chat ? [a.chat] : [])));
   for (const row of rows) {
-    counts.decisions += row.reviews;
+    counts.decisions += remainingReviews(row, asks);
     if (row.blocker && !pending.has(row.id) && !row.reviews) counts.decisions++;
     if (pending.delete(row.id) || row.reviews) counts.waiting++;
     else if (row.status !== 'waiting') counts[row.status]++;

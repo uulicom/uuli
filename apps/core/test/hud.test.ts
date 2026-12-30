@@ -44,7 +44,7 @@ test('count decisions separately from waiting chats and keep blocked and finishe
   });
   assert.ok(!JSON.stringify(rows).includes(line.text));
 });
-test('only outstanding actions, once each, survive a file handoff', () => {
+test('only outstanding actions, once each, survive a file handoff', async () => {
   const file = {
     id: 'a',
     kind: 'create',
@@ -76,6 +76,17 @@ test('only outstanding actions, once each, survive a file handoff', () => {
       ]
     }
   ];
+  const { withCards } = await import('#lib/chats/timeline.ts');
+  const permit = {
+    id: 'files-f',
+    chat: 'a',
+    created: 1,
+    local: { fileReview: set }
+  } as unknown as import('#lib/permits/types.ts').PermitAsk;
+  const entries = withCards([], [set], [permit]);
+  assert.equal(entries.length, 1);
+  const worker = hudChat('a', 'Worker', false, false, [{ ...line, sets: [set] }], undefined, true)!;
+  assert.equal(hudCounts([worker], [permit]).decisions, 1);
   const list = reviewsIn(lines, [set]);
   assert.equal(list.count, 3);
   assert.deepEqual(
