@@ -20,17 +20,28 @@
 
   let {
     idle,
+    canContinue,
     requested,
     chat,
     line,
     answered
-  }: { idle: boolean; requested: Permission[]; chat: string; line: string; answered: string[] } =
-    $props();
+  }: {
+    canContinue: boolean;
+    idle: boolean;
+    requested: Permission[];
+    chat: string;
+    line: string;
+    answered: string[];
+  } = $props();
   let current = $state<PermissionState>({});
   let pending = $state<Permission | 'refresh'>();
   const busy = $derived(pending !== undefined);
   let error = $state('');
   const visible = $derived(offeredPermissions(requested, current, answered));
+
+  export function count() {
+    return visible.length;
+  }
 
   function titleFor(id: Permission, grants: Permission[]) {
     if (id === 'switchToAsk')
@@ -130,11 +141,15 @@
             size="sm"
             class="max-w-full whitespace-normal! h-auto! min-h-8 py-2"
             disabled={busy || !idle}
-            onclick={() => void refresh(id, true, true)}
+            onclick={() => void refresh(id, true, canContinue)}
           >
-            {combined ? 'Allow file changes & switch to Ask mode' : permissionChoices[id][0]}
+            {combined
+              ? 'Allow file changes & switch to Ask mode'
+              : canContinue
+                ? permissionChoices[id][0]
+                : 'Switch to Ask mode'}
           </Button>
-        {:else if idle && canContinuePermission(id)}
+        {:else if idle && canContinue && canContinuePermission(id)}
           <Button size="sm" disabled={busy} onclick={() => void refresh(id, true, true)}>
             Allow &amp; continue
           </Button>

@@ -127,7 +127,7 @@
   import { unseenPosts, atChatTail } from '#lib/chats/activity.ts';
   import { newestChatPath, noteCard, updateReads } from '#lib/chats/store.svelte.ts';
   import PermissionCard from '#lib/chats/PermissionCard.svelte';
-  import { permissionsIn } from '#lib/chats/permissions.ts';
+  import { permissionsIn, postTurn } from '#lib/chats/permissions.ts';
   import LiveReadsAsk from '#lib/chats/LiveReadsAsk.svelte';
   import LiveWritesAsk from '#lib/chats/LiveWritesAsk.svelte';
   import SaveCsv from '#lib/chats/SaveCsv.svelte';
@@ -1597,6 +1597,32 @@
   });
   const hostReady = $derived(hostChoice?.chat === id);
   const remote = $derived(terminalAvailable && hostReady && !!hostChoice?.alias);
+  let permissionCard = $state<PermissionCard>();
+  const cards = $derived.by(() => {
+    const line = lastLine;
+    const view = localProject && work.chat === id ? work.view : null;
+    const session = view?.session;
+    const workCount = session
+      ? Number(!!session.grant && !session.requestId && session.grant.answerId === line?.id)
+      : (view?.offers ?? []).filter((o) => !!o.answerId && !o.requestId && o.answerId === line?.id)
+          .length;
+    const folders = readAsksIn(line?.trail).filter((ask) => !ask.answer).length;
+    const waiting = line
+      ? installs.for(id, line.id).filter((i) => i.state === 'waiting').length
+      : 0;
+    const checks =
+      line?.sets?.filter((set) => set.items.some((i) => i.state === 'waiting')).length ?? 0;
+    return postTurn(
+      {
+        permissions: requested.length ? (permissionCard?.count() ?? requested.length) : 0,
+        folders,
+        installs: waiting,
+        checks,
+        work: workCount
+      },
+      thinking || line?.role !== 'uuli' || !!line.failed || !!line.trail?.stopped
+    );
+  });
   const localProject = $derived(
     !platform.projectDesktop ||
       (work.chat === id && !!work.view && (!terminalAvailable || (hostReady && !remote)))
@@ -2812,7 +2838,7 @@
                   sets={[l.change]}
                   chat={id}
                   drafts={draftsIn(l.trail)}
-                  latest={l.change.id === checkSet}
+                  latest={cards.canContinue && l.change.id === checkSet}
                 />
               {:else if 'permit' in l}
                 <div
@@ -3071,13 +3097,15 @@
                     )}
                     {#if l === lastLine && requested.length}
                       {#key l.id}<PermissionCard
+                          bind:this={permissionCard}
+                          canContinue={cards.canContinue}
                           idle={!thinking && !l.failed}
                           {requested}
                           chat={id}
                           line={l.id}
                           answered={l.trail?.cardActions?.map((a) => a.key) ?? []}
                         />{/key}
-                    {:else if l === lastLine && !thinking && !l.failed && !l.trail?.handledAccess && !l.trail?.stopped}
+                    {:else if l === lastLine && cards.showSetup && !l.trail?.handledAccess}
                       {#key l.id}
                         {#await get<{ choice: string | null }>('/api/settings/permissions?setup') then setup}
                           {#if setup.choice === 'liveReads'}
@@ -3280,7 +3308,7 @@
                   <!-- A folder this answer could not read, with one press to add it (2026-12-10). -->
                   {#if readAsksIn(l.trail).length}
                     <ReadAskCard
-                      latest={l === lastLine && !thinking && !l.failed}
+                      latest={l === lastLine && cards.canContinue}
                       asks={readAsksIn(l.trail)}
                       chat={id}
                       answer={l.id}
@@ -3288,11 +3316,7 @@
                   {/if}
                   <!-- A tool this answer asked to install, with Install or Uninstall (2026-12-07). -->
                   {#each installs.for(id, l.id) as item (item.id)}
-                    <InstallCard
-                      latest={l === lastLine && !thinking && !l.failed}
-                      {item}
-                      chat={id}
-                    />
+                    <InstallCard latest={l === lastLine && cards.canContinue} {item} chat={id} />
                   {/each}
                   {#if held}
                     <p class="text-content-muted text-caption">
@@ -3694,6 +3718,7 @@
         {/if}
         <div hidden={!localProject && work.failed !== id}>
           <WorkBar
+            continueAnswer={cards.canContinue ? lastLine?.id : undefined}
             bind:this={workBar}
             headerStart={terminalAvailable && localProject}
             chat={id}

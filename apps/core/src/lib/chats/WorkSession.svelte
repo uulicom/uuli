@@ -18,6 +18,7 @@
 
   let {
     chat,
+    canContinue = false,
     session,
     post,
     busy,
@@ -26,6 +27,7 @@
     read
   }: {
     chat: string;
+    canContinue?: boolean;
     session: WorkSession;
     post: (body: Record<string, unknown>) => Promise<boolean>;
     busy: boolean;
@@ -475,12 +477,16 @@
         >
           Not now
         </Button>
-        <Button variant="quiet" size="sm" disabled={busy} onclick={() => void post(allow)}>
-          Allow only
-        </Button>
-        <Button size="sm" disabled={busy} onclick={() => void post({ ...allow, continue: true })}>
-          Allow &amp; continue
-        </Button>
+        {#if canContinue}
+          <Button variant="quiet" size="sm" disabled={busy} onclick={() => void post(allow)}>
+            Allow only
+          </Button>
+          <Button size="sm" disabled={busy} onclick={() => void post({ ...allow, continue: true })}>
+            Allow &amp; continue
+          </Button>
+        {:else}
+          <Button size="sm" disabled={busy} onclick={() => void post(allow)}>Allow</Button>
+        {/if}
       </div>
     </div>
   {:else if pending}

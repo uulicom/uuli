@@ -73,7 +73,7 @@ export async function POST({ request, fetch }) {
     const switching = choice === 'switchToAsk';
     if (
       switching &&
-      (answer.trail?.stopped || waiting(chat).thinking || (allow && proceed !== true))
+      (answer.trail?.stopped || waiting(chat).thinking || (allow && typeof proceed !== 'boolean'))
     )
       error(409);
     // A changed setting may add a prerequisite. Never grant more than the card showed.
