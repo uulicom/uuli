@@ -1,3 +1,4 @@
+import { queueApproval } from '../ai/approval-queue.ts';
 // read_page: one web page's text, for the chat's question. A page Uuli read in the last week comes
 // from what it keeps on the Mac; otherwise the page is got from its site (`ai/page.ts`, recorded
 // first), turned into readable passages and fenced as third-party text.
@@ -258,48 +259,50 @@ export function pageWait(
     if (typedAddresses(turn.typed).has(address)) return null;
     const chat = turn.chat;
     if (!chat) return offerPage(turn, address);
-    const profile = idOf(turn.agent);
-    const call = turn.pagePermit;
-    const active = async () =>
-      !turn.signal.aborted && !call?.closed && (await current(chat, turn.agent));
-    if (!(await active())) return said('Page access changed. This page was not opened.');
-    if (await pageAccess(profile, chat)) return null;
-    if (
-      turn.mode === 'auto' &&
-      (await chatTarget(chat))?.mode === 'auto' &&
-      (await active()) &&
-      (await logApproval(chat, 'web-page', 'allowed', 'request', turn.agent))
-    )
-      return null;
-    if (!call || call.chat !== chat) return offerPage(turn, address);
+    return queueApproval('web-page:' + chat, async () => {
+      const profile = idOf(turn.agent);
+      const call = turn.pagePermit;
+      const active = async () =>
+        !turn.signal.aborted && !call?.closed && (await current(chat, turn.agent));
+      if (!(await active())) return said('Page access changed. This page was not opened.');
+      if (await pageAccess(profile, chat)) return null;
+      if (
+        turn.mode === 'auto' &&
+        (await chatTarget(chat))?.mode === 'auto' &&
+        (await active()) &&
+        (await logApproval(chat, 'web-page', 'allowed', 'request', turn.agent))
+      )
+        return null;
+      if (!call || call.chat !== chat) return offerPage(turn, address);
 
-    // Leave the tool call open so an approval returns the page to this answer.
-    const allowed = await askLocal(
-      call,
-      {
-        pages: true,
-        title: 'Read ' + address + '?',
-        detail:
-          'Allow public pages for this chat or always for this AI profile. Sites receive the full address, which could include private details.'
-      },
-      {},
-      turn.signal,
-      async (pending, chatOnly) => {
-        if (!(await active())) return false;
-        const scope = chatOnly ? 'chat' : 'always';
-        const saved = await allowPages(profile, chat, scope, pending);
-        if (saved)
-          call.decision?.(
-            chatOnly
-              ? 'You allowed public web pages for this chat with this AI profile.'
-              : 'You always allow public web pages for this AI profile.'
-          );
-        return saved;
-      }
-    );
-    if (!allowed || !(await active()))
-      return said('The page was declined, expired or is no longer available. Do not retry it.');
-    return null;
+      // Leave the tool call open so an approval returns the page to this answer.
+      const allowed = await askLocal(
+        call,
+        {
+          pages: true,
+          title: 'Read ' + address + '?',
+          detail:
+            'Allow public pages for this chat or always for this AI profile. Sites receive the full address, which could include private details.'
+        },
+        {},
+        turn.signal,
+        async (pending, chatOnly) => {
+          if (!(await active())) return false;
+          const scope = chatOnly ? 'chat' : 'always';
+          const saved = await allowPages(profile, chat, scope, pending);
+          if (saved)
+            call.decision?.(
+              chatOnly
+                ? 'You allowed public web pages for this chat with this AI profile.'
+                : 'You always allow public web pages for this AI profile.'
+            );
+          return saved;
+        }
+      );
+      if (!allowed || !(await active()))
+        return said('The page was declined, expired or is no longer available. Do not retry it.');
+      return null;
+    });
   };
 }
 

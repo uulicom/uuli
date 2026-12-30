@@ -1,3 +1,4 @@
+import { queueApproval } from '../ai/approval-queue.ts';
 import { createHash } from 'node:crypto';
 import { fullTextAllowed } from '../mcp-grants.ts';
 import { memory } from '@uuli/memory';
@@ -62,33 +63,36 @@ async function approve(turn: LiveTurn, a: Scope, tool: string, args: Record<stri
     .update(JSON.stringify([a.folder, a.id, a.updated_at, tool]))
     .digest('hex');
   const key = 'connection-write:' + a.id + ':' + hash;
-  const session = hash + ':' + chat + ':' + (sessionOf(chat)?.id ?? 'chat');
-  const mem = await memory();
-  if ((sessions.get(session) ?? 0) > Date.now() || (await mem.getSetting(key)) === true)
-    return true;
-  const permit = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
-  const choice: { selected?: 'session' | 'always' } = {};
-  try {
-    const yes = await withPausedIdle(turn, () =>
-      askLocal(
-        permit,
-        {
-          title: a.label + ' · ' + tool,
-          detail: 'Allow this tool to make changes?',
-          connectionWrite: true,
-          privatePreview: choice
-        },
-        { Arguments: JSON.stringify(args, null, 2) },
-        turn.signal
-      )
-    );
-    if (!yes || turn.closed) return false;
-    if (choice.selected === 'session') sessions.set(session, Date.now() + 8 * 60 * 60 * 1000);
-    if (choice.selected === 'always') await mem.setSetting(key, true);
-    return true;
-  } finally {
-    closePermitCall(permit);
-  }
+  return queueApproval(key, async () => {
+    if (turn.closed || turn.signal.aborted) return false;
+    const session = hash + ':' + chat + ':' + (sessionOf(chat)?.id ?? 'chat');
+    const mem = await memory();
+    if ((sessions.get(session) ?? 0) > Date.now() || (await mem.getSetting(key)) === true)
+      return true;
+    const permit = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+    const choice: { selected?: 'session' | 'always' } = {};
+    try {
+      const yes = await withPausedIdle(turn, () =>
+        askLocal(
+          permit,
+          {
+            title: a.label + ' · ' + tool,
+            detail: 'Allow this tool to make changes?',
+            connectionWrite: true,
+            privatePreview: choice
+          },
+          { Arguments: JSON.stringify(args, null, 2) },
+          turn.signal
+        )
+      );
+      if (!yes || turn.closed) return false;
+      if (choice.selected === 'session') sessions.set(session, Date.now() + 8 * 60 * 60 * 1000);
+      if (choice.selected === 'always') await mem.setSetting(key, true);
+      return true;
+    } finally {
+      closePermitCall(permit);
+    }
+  });
 }
 
 async function confirmGoogle(

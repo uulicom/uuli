@@ -420,14 +420,26 @@ test('simulated notes: navigation never approves press or fill, and each decisio
         const act = (id: string, key?: string) =>
           rpc(turn.token, 'use_control', { control: id, ...(key ? { key } : {}) });
         const pending = inspect();
+        const parallel = chat === 'first' ? inspect() : undefined;
         if (chat === 'first' || chatOnly) {
           const ask = await card();
           assert.ok(ask.local?.navigation);
+          await new Promise((r) => setTimeout(r, 50));
+          assert.equal(permitAsks().length, 1);
           if (chat === 'first')
             assert.equal(await rememberPermit(ask.id, ask.code, chatOnly), true);
           else answerPermit(ask.id, ask.code, true);
         }
         let view = await pending;
+        if (parallel) {
+          const duplicate = await parallel;
+          assert.match(duplicate, /select [a-f0-9]{16}/);
+          assert.deepEqual(
+            duplicate.match(/select [a-f0-9]{16}/g),
+            view.match(/select [a-f0-9]{16}/g)
+          );
+          assert.equal(permitAsks().length, 0);
+        }
         const id = (action: string, i = 0) => {
           const value = [...view.matchAll(new RegExp(action + ' ([a-f0-9]{16})', 'g'))][i]?.[1];
           assert.ok(value, view.slice(0, 200));

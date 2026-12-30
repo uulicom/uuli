@@ -74,7 +74,9 @@ export interface ConnectionPermission {
   save: (stillPending: () => boolean) => Promise<boolean>;
 }
 
-export type SavePermission = (pending: () => boolean, chatOnly: boolean) => Promise<boolean>;
+export type SavePermission = ((pending: () => boolean, chatOnly: boolean) => Promise<boolean>) & {
+  navigationKey?: string;
+};
 
 interface Pending {
   credential?: (selection: unknown) => boolean;
@@ -828,9 +830,16 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
         p.settle(false, NO_ANSWER);
         return false;
       }
-      if (p.view.local?.pages) {
+      const navigation = p.view.local?.navigation && p.saveLocal.navigationKey;
+      if (p.view.local?.pages || navigation) {
         for (const other of [...state.pending.values()]) {
-          if (other.call === p.call && other.view.local?.pages)
+          if (
+            other.call === p.call &&
+            ((p.view.local?.pages && other.view.local?.pages) ||
+              (navigation &&
+                other.view.local?.navigation &&
+                other.saveLocal?.navigationKey === navigation))
+          )
             other.settle(true, undefined, undefined, chatOnly ? 'chat' : 'always');
         }
       } else p.settle(true, undefined, undefined, chatOnly ? 'chat' : 'always');

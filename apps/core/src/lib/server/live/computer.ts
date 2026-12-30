@@ -73,9 +73,14 @@ export function computer(
       busy = false;
     }
   }
+  // Identical reads can share one snapshot and its single-use controls.
+  // A different request or any action must still respect the busy guard.
+  let reading: { app: string; visual: boolean; result: Promise<LiveRead> } | undefined;
   return {
-    inspect: ({ app, visual = false }: { app: string; visual?: boolean }) =>
-      once(async () => {
+    inspect: ({ app, visual = false }: { app: string; visual?: boolean }) => {
+      if (!signal.aborted && reading?.app === app && reading.visual === visual)
+        return reading.result;
+      const result = once(async () => {
         snapshot?.session.close();
         snapshot = undefined;
         const unavailable = () =>
@@ -179,7 +184,12 @@ export function computer(
         } finally {
           if (!snapshot) session.close();
         }
-      }),
+      }).finally(() => {
+        if (reading?.result === result) reading = undefined;
+      });
+      if (!reading) reading = { app, visual, result };
+      return result;
+    },
     act: ({ control, text, key }: { control: string; text?: string; key?: string }) =>
       once(async () => {
         const held = snapshot;
