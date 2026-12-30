@@ -7,6 +7,7 @@ import { posixStdioBridge, type AnyAcpBridge } from './stdio-bridge.ts';
 import { providerTemp, releaseProviderTemp } from '../provider-temp.ts';
 import type { Fields } from '../../diagnostic-events.ts';
 import {
+  AcpBinaryChangedError,
   acpCategory,
   registration,
   agentSignal,
@@ -48,7 +49,12 @@ export async function registeredTurn(
   const stage = (reason: Fields<'acp.failure'>['reason']) =>
     progress?.(acpCategory(entry), reason, { phase: 'turn', transport });
   stage('verify');
-  await verifyLaunch(entry);
+  try {
+    await verifyLaunch(entry);
+  } catch (error) {
+    if (error instanceof AcpBinaryChangedError) stage('binary_changed');
+    throw error;
+  }
   stage('start');
   const current = () =>
     !signal.aborted &&

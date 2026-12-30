@@ -63,9 +63,14 @@ export const linuxAcpLauncher =
 import json
 exe = sys.argv[1]
 grant(exe, execute | read)
-for path in json.loads(sys.argv[2]):
+payload = json.loads(sys.argv[2])
+reads = payload if isinstance(payload, list) else payload.get('reads', [])
+write_files = [] if isinstance(payload, list) else payload.get('writeFiles', [])
+for path in reads:
     if os.path.isdir(path): grant(path, read | listing)
     elif os.path.isfile(path): grant(path, read)
+for path in write_files:
+    if os.path.isfile(path): grant(path, read | write | truncate)
 ` +
   runtime();
 export const linuxAcpBridgeLauncher =
@@ -82,6 +87,8 @@ for path in payload['execs']:
     if os.path.isfile(path): grant(path, execute | read)
 for path in payload.get('writes', []):
     if os.path.isdir(path): grant(path, read | listing | write | mkdir | create | rmdir | unlink | link | refer | truncate)
+for path in payload.get('writeFiles', []):
+    if os.path.isfile(path): grant(path, read | write | truncate)
 ` +
   runtime();
 function runtime() {

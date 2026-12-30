@@ -245,8 +245,16 @@ export async function repinLaunch(
   }
 }
 
+export class AcpBinaryChangedError extends Error {
+  constructor(message = 'Test this agent again.') {
+    super(message);
+    this.name = 'AcpBinaryChangedError';
+  }
+}
+
 export async function verifyLaunch(program: AcpLaunch) {
   const muse = checkedMuse(program);
+  if (programChanged(program)) throw new AcpBinaryChangedError('Test this agent again.');
   if (macKiro(program) || (muse && process.platform === 'darwin')) {
     // An executable with the same name on PATH must not receive a login.
     const signed = await runTool(
@@ -268,9 +276,9 @@ export async function verifyLaunch(program: AcpLaunch) {
     );
     if (!signed.ok) throw Error('Could not verify ACP program.');
   }
-  if (!unchanged(program)) throw Error('Test this agent again.');
   for (const pin of program.pins) {
-    if ((await pinFile(pin.path)).hash !== pin.hash) throw Error('Agent changed.');
+    if ((await pinFile(pin.path)).hash !== pin.hash)
+      throw new AcpBinaryChangedError('Agent changed.');
   }
 }
 

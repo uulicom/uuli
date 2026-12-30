@@ -316,10 +316,13 @@ test(
     if (process.platform === 'darwin') {
       assert.ok(prefix.includes('MUSE_AUTH=' + auth));
       const profile = prefix[prefix.indexOf('-p') + 1];
-      assert.match(profile, /allow file-read\* \(literal \(param "MUSE_AUTH"/);
-      assert.doesNotMatch(profile, /file-write.*MUSE_AUTH/);
+      assert.match(profile, /allow file-read\* file-write\* \(literal \(param "MUSE_AUTH"/);
+      assert.match(profile, /MUSE_AUTH_DIR/);
     } else {
-      assert.deepEqual(JSON.parse(prefix[prefix.indexOf(binary) + 1]), [binary, auth]);
+      assert.deepEqual(JSON.parse(prefix[prefix.indexOf(binary) + 1]), {
+        reads: [binary],
+        writeFiles: [auth]
+      });
     }
     assert.throws(() => acpLaunch({ ...program, args: ['acp'] }, scratch, env));
     unlinkSync(auth);
@@ -360,11 +363,161 @@ test(
     assert.equal(readlinkSync(join(env.HOME, data, 'data.sqlite3')), db);
     assert.ok(prefix.includes('KIRO_DB=' + db));
     const profile = prefix[prefix.indexOf('-p') + 1];
-    assert.match(profile, /allow file-read\* \(literal \(param "KIRO_DB"/);
-    assert.doesNotMatch(profile, /file-write.*KIRO_DB/);
+    assert.match(profile, /allow file-read\* file-write\* \(literal \(param "KIRO_DB"/);
+    assert.match(profile, /KIRO_DB_DIR/);
     unlinkSync(db);
     symlinkSync(binary, db);
     assert.throws(() => acpLaunch(preset, scratch, env));
+  }
+);
+
+test(
+  'ACP presets allow OAuth token refresh only on verified user-owned credential files',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const { acpLaunch } = await import('#lib/server/ai/acp/launch.ts');
+    const { pinLaunch } = await import('#lib/server/ai/acp/registry.ts');
+    const folder = realpathSync(join(home, 'login'));
+    const scratch = realpathSync(mkdtempSync(join(home, 'scratch-')));
+    const geminiDir = join(folder, '.gemini');
+    const codexDir = join(folder, '.codex');
+    mkdirSync(geminiDir, { recursive: true });
+    mkdirSync(codexDir, { recursive: true });
+    const oauth = join(geminiDir, 'oauth_creds.json');
+    const accounts = join(geminiDir, 'google_accounts.json');
+    const codexAuth = join(codexDir, 'auth.json');
+    const codexCfg = join(codexDir, 'config.toml');
+    writeFileSync(oauth, '{"access_token":"old"}', { mode: 0o600 });
+    writeFileSync(accounts, '{"active":"a@example.invalid"}', { mode: 0o600 });
+    writeFileSync(codexAuth, '{"tok":"old"}', { mode: 0o600 });
+    writeFileSync(codexCfg, 'model="fixture"', { mode: 0o600 });
+    const binary = join(folder, 'acp-refresh-bin');
+    writeFileSync(binary, 'fixture', { mode: 0o700 });
+    const custom = await pinLaunch({ name: 'Custom', binary, args: ['acp'] });
+    const gemini = { ...custom, preset: 'gemini' as const };
+    const codex = { ...custom, preset: 'codex-acp' as const };
+
+    // Custom agents never receive credential write access.
+    assert.ok(!acpLaunch(custom, scratch, { HOME: folder }).prefix.join(' ').includes(oauth));
+    assert.ok(!acpLaunch(custom, scratch, { HOME: folder }).prefix.join(' ').includes(codexAuth));
+
+    const gemLaunch = acpLaunch(gemini, scratch, { HOME: folder });
+    const codexLaunch = acpLaunch(codex, scratch, { HOME: folder });
+    if (process.platform === 'darwin') {
+      assert.ok(gemLaunch.prefix.includes('REFRESH0=' + oauth));
+      const gemProfile = gemLaunch.prefix[gemLaunch.prefix.indexOf('-p') + 1];
+      assert.match(gemProfile, /allow file-read\* file-write\* \(literal \(param "REFRESH0"/);
+      assert.ok(gemLaunch.prefix.includes('READ1=' + accounts));
+      assert.doesNotMatch(gemProfile, /file-write.*READ1/);
+      assert.ok(codexLaunch.prefix.includes('REFRESH0=' + codexAuth));
+    } else {
+      assert.deepEqual(JSON.parse(gemLaunch.prefix[gemLaunch.prefix.indexOf(binary) + 1]), {
+        reads: [binary, accounts],
+        writeFiles: [oauth]
+      });
+      assert.deepEqual(JSON.parse(codexLaunch.prefix[codexLaunch.prefix.indexOf(binary) + 1]), {
+        reads: [binary],
+        writeFiles: [codexAuth]
+      });
+    }
+
+    // A symlinked credential file is ignored and never granted refresh write access.
+    unlinkSync(oauth);
+    symlinkSync(accounts, oauth);
+    assert.ok(!acpLaunch(gemini, scratch, { HOME: folder }).prefix.join(' ').includes('REFRESH0='));
+    // A group-writable credential file is also ignored.
+    const { chmodSync } = await import('node:fs');
+    chmodSync(codexAuth, 0o620);
+    assert.ok(!acpLaunch(codex, scratch, { HOME: folder }).prefix.join(' ').includes('REFRESH0='));
+  }
+);
+
+test(
+  'Mac ACP sandbox persists SQLite and atomic JSON OAuth refreshes while blocking sibling files',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { spawnSync } = await import('node:child_process');
+    const { DatabaseSync } = await import('node:sqlite');
+    const { acpLaunch } = await import('#lib/server/ai/acp/launch.ts');
+    const { pinLaunch } = await import('#lib/server/ai/acp/registry.ts');
+    const folder = realpathSync(join(home, 'login'));
+    const scratch = realpathSync(mkdtempSync(join(home, 'scratch-')));
+    const node = realpathSync(process.execPath);
+
+    // 1. Kiro SQLite refresh (rollback + WAL) through symlinked DB, sibling file blocked.
+    const kiroData = 'Library/Application Support/kiro-cli';
+    const kiroDir = join(folder, kiroData);
+    mkdirSync(kiroDir, { recursive: true });
+    const kiroDb = join(kiroDir, 'data.sqlite3');
+    const kiroSibling = join(kiroDir, 'bunfig.toml');
+    const { chmodSync, rmSync } = await import('node:fs');
+    rmSync(kiroDb, { force: true });
+    writeFileSync(kiroSibling, 'private', { mode: 0o600 });
+    const initDb = new DatabaseSync(kiroDb);
+    initDb.exec("create table tok (v text); insert into tok values ('old');");
+    initDb.close();
+    chmodSync(kiroDb, 0o600);
+    const kiroPin = await pinLaunch({
+      name: 'Kiro',
+      binary: node,
+      args: ['acp', '--agent-engine', 'v2']
+    });
+    const kiroEnv: NodeJS.ProcessEnv = { HOME: folder };
+    const kiroLaunch = acpLaunch({ ...kiroPin, preset: 'kiro-cli' }, scratch, kiroEnv);
+    const kiroBox = kiroLaunch.prefix.slice(0, kiroLaunch.prefix.indexOf(node));
+    const linkDb = join(kiroEnv.HOME!, kiroData, 'data.sqlite3');
+    const kiroRun = spawnSync(
+      kiroLaunch.file,
+      [
+        ...kiroBox,
+        node,
+        '-e',
+        `const { DatabaseSync } = require('node:sqlite');
+         const fs = require('node:fs');
+         const d = new DatabaseSync(${JSON.stringify(linkDb)});
+         d.exec("update tok set v = 'refreshed-1'");
+         d.exec("pragma journal_mode = WAL; update tok set v = 'refreshed-wal'");
+         const v = d.prepare('select v from tok').get().v;
+         d.close();
+         let denied = false;
+         try { fs.readFileSync(${JSON.stringify(kiroSibling)}); } catch { denied = true; }
+         console.log(JSON.stringify({ v, denied }));`
+      ],
+      { env: kiroEnv, cwd: scratch, encoding: 'utf8' }
+    );
+    assert.equal(kiroRun.status, 0, kiroRun.stderr);
+    assert.deepEqual(JSON.parse(kiroRun.stdout.trim()), { v: 'refreshed-wal', denied: true });
+
+    // 2. Codex ACP atomic JSON rename refresh, sibling config.toml blocked.
+    const codexDir = join(folder, '.codex');
+    mkdirSync(codexDir, { recursive: true });
+    const codexAuth = join(codexDir, 'auth.json');
+    const codexCfg = join(codexDir, 'config.toml');
+    rmSync(codexAuth, { force: true });
+    writeFileSync(codexAuth, '{"tok":"old"}', { mode: 0o600 });
+    writeFileSync(codexCfg, 'private', { mode: 0o600 });
+    const codexPin = await pinLaunch({ name: 'Codex ACP', binary: node, args: [] });
+    const codexEnv: NodeJS.ProcessEnv = { HOME: folder };
+    const codexLaunch = acpLaunch({ ...codexPin, preset: 'codex-acp' }, scratch, codexEnv);
+    const codexBox = codexLaunch.prefix.slice(0, codexLaunch.prefix.indexOf(node));
+    const codexRun = spawnSync(
+      codexLaunch.file,
+      [
+        ...codexBox,
+        node,
+        '-e',
+        `const fs = require('node:fs');
+         const tmp = ${JSON.stringify(join(codexDir, '.auth-fresh99'))};
+         fs.writeFileSync(tmp, '{"tok":"new"}');
+         fs.renameSync(tmp, ${JSON.stringify(codexAuth)});
+         let denied = false;
+         try { fs.writeFileSync(${JSON.stringify(codexCfg)}, 'x'); } catch { denied = true; }
+         console.log(JSON.stringify({ tok: JSON.parse(fs.readFileSync(${JSON.stringify(codexAuth)}, 'utf8')).tok, denied }));`
+      ],
+      { env: codexEnv, cwd: scratch, encoding: 'utf8' }
+    );
+    assert.equal(codexRun.status, 0, codexRun.stderr);
+    assert.deepEqual(JSON.parse(codexRun.stdout.trim()), { tok: 'new', denied: true });
   }
 );
 
@@ -1194,7 +1347,58 @@ test(
     // Simulate Homebrew/npm updating the binary on disk.
     writeFileSync(path, 'version-2-longer', { mode: 0o700 });
     assert.equal(programChanged(saved), true);
-    await assert.rejects(verifyLaunch(saved));
+    const { AcpBinaryChangedError } = await import('#lib/server/ai/acp/registry.ts');
+    await assert.rejects(verifyLaunch(saved), AcpBinaryChangedError);
+
+    // Calling the updated ACP agent records binary_changed without leaking the binary path and tells the user to Re-verify.
+    const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+    const { withHistory } = await import('#lib/server/diagnostics.ts');
+    const { bundle } = await import('#lib/server/diagnostic-export.ts');
+    const { unzipSync, strFromU8 } = await import('fflate');
+    const { callAi } = await import('#lib/server/ai/call.ts');
+    const { openGate } = await import('#lib/server/gate/index.ts');
+    const { providerMessage } = await import('#lib/server/ai/health.ts');
+    const diagDir = mkdtempSync(join(home, 'diag-bin-'));
+    const diagDb = openHistory(diagDir);
+    const agent = asAgent(saved.id);
+    const prevAccess = await (await memory()).getSetting('access');
+    await (
+      await memory()
+    ).setSetting('access', { agent, aiReadsText: true, sources: {}, folders: [] });
+    try {
+      const res = await withHistory(diagDb, async () => {
+        const gate = await openGate('chat');
+        const sealed = await gate.seal({ system: ['s'], prompt: ['p'] });
+        return callAi({ ...sealed, agent, ms: 5000 });
+      });
+      assert.ok(!res.ok);
+      assert.equal(res.why, 'binary_changed');
+      assert.match(providerMessage(agent, res.why), /Re-verify/);
+      const rows = diagDb.read(0);
+      assert.ok(
+        rows.some(
+          (r) =>
+            r.event === 'acp.failure' &&
+            'reason' in r.data &&
+            String(r.data.reason) === 'binary_changed'
+        )
+      );
+      assert.ok(
+        rows.some(
+          (r) =>
+            r.event === 'ai.ended' &&
+            'reason' in r.data &&
+            String(r.data.reason) === 'binary_changed'
+        )
+      );
+      const report = await bundle(diagDb, { action: 'export', range: 'day' });
+      assert.ok(report);
+      for (const bytes of Object.values(unzipSync(report.bytes)))
+        assert.ok(!strFromU8(bytes).includes('updatable-agent'));
+    } finally {
+      diagDb.close();
+      await (await memory()).setSetting('access', prevAccess);
+    }
 
     // Re-prepare in place succeeds with changed=true and preserves the profile UUID.
     const second = await prepare(saved.id);

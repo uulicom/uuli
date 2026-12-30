@@ -2,6 +2,7 @@ import { WORKER_SCOPE } from '../workflows/assignment.ts';
 import { storyWatch, STORY_CEILING_MS } from '../reveal/request.ts';
 import { here } from '../words.ts';
 import { registeredTurn } from './acp/turn.ts';
+import { AcpBinaryChangedError } from './acp/registry.ts';
 import { providers } from '../../chats/providers.ts';
 import { isCloudProvider, isLocalProvider } from '../gate/provider.ts';
 import { observePlan, foregroundCall, workerLimited } from './plan-usage.ts';
@@ -296,7 +297,14 @@ interface Asked extends CallOptions {
 const interactiveChat = (req: Asked) => req.purpose === 'chat' && !!req.permit;
 
 type AiFailure =
-  LocalStop | ClaudeStop | 'permission_denied' | 'canceled' | 'failed' | 'timeout' | 'unreadable';
+  | LocalStop
+  | ClaudeStop
+  | 'permission_denied'
+  | 'canceled'
+  | 'binary_changed'
+  | 'failed'
+  | 'timeout'
+  | 'unreadable';
 export type AiResult<T> =
   | {
       ok: true;
@@ -2330,6 +2338,8 @@ async function send<T>(
     if (e instanceof GrokSignInRequired) return { ok: false, why: 'sign-in', tokens: null };
     // Keep paths, prompts and provider output out of the Dev log.
     providerFailure(req.agent.cli, 'startup');
+    if (e instanceof AcpBinaryChangedError)
+      return { ok: false, why: 'binary_changed', tokens: null };
     if (req.agent.cli === 'claude' && interactiveChat(req))
       return {
         ok: false,

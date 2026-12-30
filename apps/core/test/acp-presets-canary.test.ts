@@ -14,6 +14,7 @@ import {
   presetCategory,
   presetIcon,
   presetLoginPaths,
+  presetRefreshPaths,
   presetSignInCommand,
   presetTier
 } from '#lib/server/ai/acp/presets.ts';
@@ -41,6 +42,7 @@ test('ACP preset manifests are unique, complete and aligned with closed diagnost
     for (const os of ['darwin', 'linux', 'win32'] as const) {
       assert.ok(Array.isArray(preset.args(os)));
       assert.ok(Array.isArray(preset.loginPaths(os)));
+      assert.ok(Array.isArray(preset.refreshPaths(os)));
     }
   }
   assert.equal(ACP_PRESET_IDS.length, ACP_PRESETS.length);
@@ -50,6 +52,13 @@ test('ACP preset manifests are unique, complete and aligned with closed diagnost
   assert.equal(presetTier('codex-acp'), 'community');
   assert.equal(presetTier('claude-agent-acp'), 'community');
   assert.deepEqual(presetLoginPaths('goose', 'darwin'), ['.config/goose']);
+  assert.deepEqual(presetRefreshPaths('unknown', 'darwin'), []);
+  assert.equal(presetRefreshPaths('gemini', 'darwin')[0]?.path, '.gemini/oauth_creds.json');
+  assert.equal(presetRefreshPaths('codex-acp', 'darwin')[0]?.path, '.codex/auth.json');
+  assert.equal(
+    presetRefreshPaths('kiro-cli', 'darwin')[0]?.path,
+    'Library/Application Support/kiro-cli/data.sqlite3'
+  );
 });
 
 test(

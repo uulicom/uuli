@@ -131,12 +131,13 @@ export function trackRequest(agent: AgentChoice) {
       result.why !== 'sign-in'
     )
       return;
-    // A chat setting or one declined request says nothing about background availability.
+    // A chat setting, a changed ACP binary or one declined request says nothing about background availability.
     if (
       !result.ok &&
-      result.why.startsWith('claude-') &&
-      result.why !== 'claude-startup' &&
-      result.why !== 'claude-stopped'
+      (result.why === 'binary_changed' ||
+        (result.why.startsWith('claude-') &&
+          result.why !== 'claude-startup' &&
+          result.why !== 'claude-stopped'))
     )
       return;
     // A late result must not undo a newer success, failure or browser login.
@@ -200,6 +201,8 @@ export function providerMessage(
 ) {
   if (agent.cli === 'claude' && isClaudeStop(why)) return claudeMessage(why);
   if (isLocalStop(why)) return localStops[why];
+  if (why === 'binary_changed')
+    return 'This ACP agent changed on your computer. Open Settings, AI providers and choose Re-verify.';
   if (why === 'sign-in') return signInMessage(agent.cli);
   const name = AI_NAME[agent.cli];
   if (why === 'limit')
