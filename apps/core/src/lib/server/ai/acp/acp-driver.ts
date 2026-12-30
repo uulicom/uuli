@@ -383,7 +383,7 @@ export function acpDriver(
       sid = resume || str(session.sessionId);
       if (!sid || (resume && session.sessionId && session.sessionId !== sid)) return false;
       stage?.('model');
-      const wanted = model && effort ? model + '-' + effort : model;
+      const wanted = model;
       const catalog = !preset ? capabilities(undefined, front.capabilities, session) : undefined;
       if (catalog && wanted && !catalog.models.includes(wanted)) return false;
       if (wanted && catalog?.modelConfig) {
@@ -395,7 +395,7 @@ export function acpDriver(
           });
       } else if (wanted && obj(session.models).currentModelId !== wanted)
         await front.request('session/set_model', { sessionId: sid, modelId: wanted });
-      else if (!wanted && effort)
+      if (effort)
         await front.request('session/set_config_option', {
           sessionId: sid,
           configId: 'thought_level',
