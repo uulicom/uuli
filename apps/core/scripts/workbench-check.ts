@@ -1682,7 +1682,14 @@ try {
           await teams.waitFor();
           assert.match(await teams.innerText(), /2/);
           await parentBox.fill('Remember the mint too.');
-          await teams.click();
+          const watch = (title: string) =>
+            page
+              .getByRole('article', { name: 'Workflow · ' + title })
+              .getByRole('link', { name: /Watch the work/ });
+          await watch(companion.title).click();
+          await button('Select team · ' + companion.title).waitFor();
+          await parentBox.waitFor();
+          await watch(garden.title).click();
           const picker = button('Select team · ' + garden.title);
           await picker.click();
           await button('Team activity').click();
@@ -1739,6 +1746,56 @@ try {
           assert.ok(await teams.evaluate((b) => b === document.activeElement));
           assert.equal(legacyPolls, 0);
 
+          // Watch the work keeps a dedicated Team view and its selected subtab.
+          await page.setViewportSize({ width: 1920, height: 1080 });
+          await button('Multi Chat').click();
+          const cards = page.locator('.board > .tile:visible');
+          const thread = cards.first();
+          const teamCard = cards.nth(1);
+          const laterTeam = cards.nth(4);
+          for (const card of [laterTeam, teamCard]) {
+            await card.getByRole('button', { name: 'Choose chat' }).click();
+            await card.getByRole('button', { name: /Watering reminders/ }).click();
+            await card.getByTitle('Rename chat').waitFor();
+            if (
+              !(await card.getByRole('button', { name: 'View · Team', exact: true }).isVisible())
+            ) {
+              await card.getByRole('button', { name: /View · / }).click();
+              await page
+                .getByRole('dialog', { name: /View/ })
+                .getByRole('button', { name: 'Team', exact: true })
+                .click();
+            }
+            await card.getByRole('button', { name: 'Select team · ' + garden.title }).waitFor();
+          }
+          await teamCard.getByRole('radio', { name: 'Map', exact: true }).click();
+          await thread
+            .getByRole('textbox', { name: 'Message Uuli', exact: true })
+            .fill('Keep my draft');
+          await thread
+            .getByRole('article', { name: 'Workflow · ' + companion.title })
+            .getByRole('link')
+            .click();
+          await teamCard
+            .getByRole('button', { name: 'Select team · ' + companion.title })
+            .waitFor();
+          await teamCard.getByRole('radio', { name: 'Map', checked: true }).waitFor();
+          await laterTeam.getByRole('button', { name: 'Select team · ' + garden.title }).waitFor();
+          assert.equal(
+            await thread.getByRole('textbox', { name: 'Message Uuli', exact: true }).inputValue(),
+            'Keep my draft'
+          );
+          assert.equal(await thread.getAttribute('data-current'), '');
+          await capture('watch-team');
+          for (const card of [laterTeam, teamCard])
+            await card.getByRole('button', { name: 'Remove from grid' }).click();
+          await watch(companion.title).click();
+          await thread.getByRole('button', { name: 'Select team · ' + companion.title }).waitFor();
+          await thread.getByRole('button', { name: 'View · Team', exact: true }).waitFor();
+          await button('Exit Multi Chat').click();
+          await button('Multi Chat').waitFor();
+          await page.evaluate(() => localStorage.removeItem('uuli.multi-chat.v1'));
+          await page.setViewportSize({ width: 1440, height: 928 });
           project = true;
           twoChats = true;
           parentRuns = [garden];

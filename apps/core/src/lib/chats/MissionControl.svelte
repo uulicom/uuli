@@ -66,6 +66,7 @@
     docked = false,
     teamHeader,
     openChat,
+    watchTeam,
     library,
     startTask,
     onWaiting
@@ -78,6 +79,7 @@
     docked?: boolean;
     teamHeader?: import('svelte').Snippet<[import('svelte').Snippet?]>;
     openChat?: (id: string, target: string) => void;
+    watchTeam?: (event: MouseEvent, run: string) => void;
     library?: TeamLibrary;
     startTask?: () => void;
     onWaiting?: (count: number) => void;
@@ -690,6 +692,7 @@
           {#if !t.private}<a
               class="text-small text-content-link"
               href={activity + '&run=' + encodeURIComponent(t.id)}
+              onclick={(event) => watchTeam?.(event, t.id)}
             >
               {parentId && !workerRun ? 'Watch the work' : 'Watch team'}
             </a>{/if}

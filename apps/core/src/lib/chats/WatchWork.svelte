@@ -4,7 +4,10 @@
   import { land } from '#lib/ui/motion.ts';
   import { runActivityLink, runBadge, type SidebarRun } from './sidebar-runs.ts';
 
-  let { run }: { run: SidebarRun } = $props();
+  let {
+    run,
+    watchTeam
+  }: { run: SidebarRun; watchTeam?: (event: MouseEvent, run: string) => void } = $props();
   const badge = $derived(runBadge(run));
   const started = $derived(new Date(run.started));
 </script>
@@ -16,6 +19,7 @@
 >
   <a
     href={runActivityLink(run)}
+    onclick={(event) => watchTeam?.(event, run.id)}
     class="bg-surface-card border-border-subtle hover:bg-surface-card-hover flex min-w-0 items-start gap-3 rounded-16 rounded-es-4 border px-4 py-3"
   >
     <span

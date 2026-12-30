@@ -46,7 +46,7 @@
   const teams = $derived(runs.filter((run) => run.parent === parent));
   const running = $derived(teams.filter((run) => run.runstate === 'running'));
   // Choose only on open. Polls must never switch the conversation under a draft.
-  let choice = $state(
+  let localChoice = $state(
     untrack(() => {
       const saved = previews?.layout.right[teamKey];
       if (teams.length === 1) return teams[0].id;
@@ -55,8 +55,10 @@
       return (attention ?? running[0] ?? teams[0])?.id ?? '';
     })
   );
+  // Watch the work can select a different run in an already mounted pane.
+  const choice = $derived(previews?.layout.right[teamKey] ?? localChoice);
   onMount(() => {
-    if (previews) previews.layout.right[teamKey] = choice;
+    if (previews) previews.layout.right[teamKey] = localChoice;
   });
   const current = $derived(teams.find((run) => run.id === choice));
   const folder = $derived(current?.folder ?? '');
@@ -82,7 +84,7 @@
   async function choose(id: string) {
     picking = false;
     const previous = choice;
-    choice = id;
+    localChoice = id;
     if (previews) previews.layout.right[teamKey] = id;
     await tick();
     const row = Array.from(list?.querySelectorAll<HTMLButtonElement>('[data-team]') ?? []).find(

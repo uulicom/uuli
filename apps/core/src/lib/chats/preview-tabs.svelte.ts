@@ -132,18 +132,33 @@ export class PreviewTabs {
   }
   // A drag changes the grid order without remounting the cards. Choose at
   // open time, after any approval, and keep focus in the originating chat.
-  private destination() {
+  private destination(view: 'preview' | 'teams') {
     const source = visiblePanes.get(this);
     if (!this.multi || !source) return this;
     let first = Infinity;
     let target: PreviewTabs = this;
     for (const [pane, { chat, slot }] of visiblePanes) {
-      if (slot < first && chat === source.chat && pane.multi && pane.previewing) {
+      if (slot < first && chat === source.chat && pane.multi && pane.has(view)) {
         target = pane;
         first = slot;
       }
     }
     return target;
+  }
+  watchTeam(run: string) {
+    const target = this.destination('teams');
+    const right = target.layout.right;
+    // In a split, reuse the Team pane without replacing the adjacent view.
+    const teams = target.panes.filter((pane) => target.view(pane) === 'teams');
+    const pane =
+      teams.find((p) => (p === target.panes[0] ? right.team : right.secondaryTeam) === run) ??
+      (teams.includes(target.active) ? target.active : teams[0]) ??
+      target.active;
+    if (pane === target.panes[0]) right.team = run;
+    else right.secondaryTeam = run;
+    right.expanded = false;
+    target.layout.bottom.expanded = false;
+    target.showRight('teams', pane);
   }
   closeView(request: PreviewRequest) {
     const matches = (tab?: Preview) =>
@@ -247,7 +262,7 @@ export class PreviewTabs {
   }
 
   openView(app: AppView) {
-    const target = this.destination();
+    const target = this.destination('preview');
     target.layout.bottom.expanded = false;
     target.showRight('preview');
     target.active.openView(app);
@@ -258,7 +273,7 @@ export class PreviewTabs {
       this.log = tab.id;
       this.showBottom('servers');
     } else {
-      const target = this.destination();
+      const target = this.destination('preview');
       target.showRight('preview');
       const previous = this.host(tab.id);
       if (previous !== target) this.close(tab.id);

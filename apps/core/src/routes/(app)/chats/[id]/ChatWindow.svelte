@@ -515,6 +515,22 @@
     previews.closeTab('teams');
     teamButton?.focus({ preventScroll: true });
   }
+  function watchTeam(event: MouseEvent, run: string) {
+    if (
+      event.defaultPrevented ||
+      event.button ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      !teamCount ||
+      !delegatedRuns.some((r) => r.id === run)
+    )
+      return;
+    event.preventDefault();
+    missionOpen = false;
+    previews.watchTeam(run);
+  }
   async function toggleTeams() {
     if (previews.teams) return closeTeams();
     if (!teamCount) return;
@@ -3117,7 +3133,7 @@
               </summary>
               {#if missionOpen && !previews.teams}
                 <div class="max-h-64 overflow-auto">
-                  <MissionControl parent={id} folder={chat?.folder_id ?? ''} />
+                  <MissionControl parent={id} folder={chat?.folder_id ?? ''} {watchTeam} />
                 </div>
               {/if}
               <div class="flex flex-wrap gap-x-4 gap-y-2 pt-2 max-h-32 overflow-y-auto">
@@ -3216,7 +3232,7 @@
                   {@render decisions([l.decision.text])}
                 </div>
               {:else if 'workflow' in l}
-                <WatchWork run={l.workflow} />
+                <WatchWork run={l.workflow} {watchTeam} />
               {:else if 'action' in l}
                 {@render decisions([l.action], true)}
               {:else if 'delivery' in l}
