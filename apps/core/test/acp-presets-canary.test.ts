@@ -172,5 +172,131 @@ rl.on('line', async (line) => {
     assert.equal(stdioReport.rows[0].status, 'pass');
     assert.equal(stdioReport.rows[0].transport, 'stdio');
     assert.equal(stdioReport.rows[0].stdioVerified, true);
+    assert.equal(stdioReport.summary.status, 'passed');
+
+    // 3. Sentinel env var and real HOME profile file must be inaccessible to probed CLIs.
+    const fakeRealHome = realpathSync(mkdtempSync(join(tmpdir(), 'uuli-canary-realhome-')));
+    t.after(() => rmSync(fakeRealHome, { recursive: true, force: true }));
+    const sentinelFile = join(fakeRealHome, 'private-profile.txt');
+    writeFileSync(sentinelFile, 'top-secret-profile-data', { mode: 0o600 });
+
+    const isolationMock = join(dir, 'mock-isolation-acp.mjs');
+    writeFileSync(
+      isolationMock,
+      `
+import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') {
+    const sawEnv = Boolean(process.env.CANARY_SENTINEL_SECRET);
+    const sameHome = process.env.HOME === ${JSON.stringify(fakeRealHome)};
+    let sawRealProfile = false;
+    try {
+      readFileSync(${JSON.stringify(sentinelFile)}, 'utf8');
+      sawRealProfile = true;
+    } catch {
+      // Expected on sandboxed macOS; disposable HOME also prevents discovery.
+    }
+    const leaked = sawEnv || sameHome || (process.platform === 'darwin' && sawRealProfile);
+    if (leaked) {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: f.id,
+        error: { code: -32603, message: 'isolation failed' }
+      }) + '\\n');
+      return;
+    }
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: f.id,
+      result: { protocolVersion: 1, agentCapabilities: {} }
+    }) + '\\n');
+  } else if (f.method === 'session/new') {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: f.id,
+      result: { sessionId: 'isolated-ok' }
+    }) + '\\n');
+  }
+});
+`,
+      { mode: 0o700 }
+    );
+    const isolatedRun = await execFileAsync(
+      process.execPath,
+      [canaryScript, '--json', '--strict', '--binary', process.execPath, '--args', isolationMock],
+      {
+        env: {
+          ...process.env,
+          HOME: fakeRealHome,
+          CANARY_SENTINEL_SECRET: 'do-not-leak-secret'
+        }
+      }
+    );
+    const isolatedReport = JSON.parse(isolatedRun.stdout);
+    assert.equal(isolatedReport.rows[0].status, 'pass');
+    assert.ok(!isolatedRun.stdout.includes('do-not-leak-secret'));
+    assert.ok(!isolatedRun.stdout.includes('top-secret-profile-data'));
+
+    // 4. Failing mock must exit non-zero under --strict.
+    const failingMock = join(dir, 'mock-failing-acp.mjs');
+    writeFileSync(
+      failingMock,
+      `
+import { createInterface } from 'node:readline';
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const f = JSON.parse(line);
+  process.stdout.write(JSON.stringify({
+    jsonrpc: '2.0',
+    id: f.id,
+    error: { code: -32603, message: 'broken agent' }
+  }) + '\\n');
+});
+`,
+      { mode: 0o700 }
+    );
+    let strictFailed = false;
+    try {
+      await execFileAsync(process.execPath, [
+        canaryScript,
+        '--json',
+        '--strict',
+        '--binary',
+        process.execPath,
+        '--args',
+        failingMock
+      ]);
+    } catch (err) {
+      strictFailed = true;
+      const out = JSON.parse((err as { stdout: string }).stdout);
+      assert.equal(out.summary.status, 'failed');
+      assert.equal(out.summary.failed, 1);
+    }
+    assert.equal(strictFailed, true);
+
+    // 5. Zero-install run reports "Not tested" explicitly.
+    const emptyJsonRun = await execFileAsync(
+      process.execPath,
+      [canaryScript, '--json', '--strict'],
+      {
+        env: { ...process.env, PATH: '' }
+      }
+    );
+    const emptyJson = JSON.parse(emptyJsonRun.stdout);
+    assert.deepEqual(emptyJson.summary, {
+      tested: 0,
+      passed: 0,
+      failed: 0,
+      status: 'not_tested'
+    });
+    const emptyMdRun = await execFileAsync(
+      process.execPath,
+      [canaryScript, '--markdown', '--strict'],
+      { env: { ...process.env, PATH: '' } }
+    );
+    assert.match(emptyMdRun.stdout, /Not tested/);
   }
 );

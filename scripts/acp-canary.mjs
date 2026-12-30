@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Pre-release and nightly ACP real-CLI canary smoke runner.
-// Probes installed ACP CLIs in an isolated scratch directory with zero user data,
-// verifies ACP initialize + session/new + zero-data MCP handshakes, and prints a closed scorecard.
+// Probes installed ACP CLIs in an isolated disposable profile with an allowlisted
+// environment (and macOS sandbox-exec isolation), zero user data, and a closed scorecard.
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   accessSync,
   chmodSync,
   constants,
+  mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
@@ -15,13 +16,14 @@ import {
 } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
-import { tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HELPER_SCRIPT = realpathSync(
   fileURLToPath(new URL('../apps/core/src/lib/server/ai/acp/stdio-helper.mjs', import.meta.url))
 );
+const HELPER_NODE = realpathSync(process.execPath);
 
 const PRESETS = [
   {
@@ -284,12 +286,13 @@ async function startPosixStdioProbe() {
     });
   });
   return {
+    sockDir,
     get ready() {
       return ready;
     },
     mcpServer: {
       name: 'uuli-local',
-      command: realpathSync(process.execPath),
+      command: HELPER_NODE,
       args: [HELPER_SCRIPT, sockPath],
       env: []
     },
@@ -301,9 +304,109 @@ async function startPosixStdioProbe() {
   };
 }
 
+function allowlistedEnv(scratch) {
+  const home = join(scratch, 'home');
+  const config = join(scratch, 'config');
+  const cache = join(scratch, 'cache');
+  const data = join(scratch, 'data');
+  for (const dir of [home, config, cache, data]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform === 'win32') {
+    return {
+      USERPROFILE: home,
+      HOME: home,
+      TEMP: scratch,
+      TMP: scratch,
+      APPDATA: config,
+      LOCALAPPDATA: data,
+      PATH: process.env.SystemRoot
+        ? `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`
+        : '',
+      SystemRoot: process.env.SystemRoot ?? ''
+    };
+  }
+  return {
+    HOME: home,
+    TMPDIR: scratch,
+    XDG_CONFIG_HOME: config,
+    XDG_CACHE_HOME: cache,
+    XDG_DATA_HOME: data,
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    LANG: process.env.LANG ?? 'C.UTF-8',
+    TERM: 'dumb'
+  };
+}
+
+function isolatedCommand(binary, args, scratch, stdioProbe) {
+  const target = realpathSync(binary);
+  if (process.platform !== 'darwin') {
+    return { file: target, args };
+  }
+  const realHome = realpathSync(homedir());
+  const readTargets = [target, HELPER_SCRIPT];
+  const resolvedArgs = [...args];
+  if (resolvedArgs[0] && isAbsolute(resolvedArgs[0]) && /\.[cm]?js$/i.test(resolvedArgs[0])) {
+    try {
+      const script = realpathSync(resolvedArgs[0]);
+      resolvedArgs[0] = script;
+      readTargets.push(script);
+    } catch {
+      // Leave unresolved paths rejected by sandbox.
+    }
+  }
+  const constraints = [
+    '(version 1)',
+    '(allow default)',
+    '(deny process-exec file-write*)',
+    '(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath (param "REAL_HOME")))',
+    '(allow file-write* file-read* (subpath (param "PRIVATE")) (literal "/dev/null"))',
+    '(allow process-exec file-read* (literal (param "PROGRAM")))',
+    '(allow process-exec file-read* (literal (param "BRIDGE_NODE")))'
+  ];
+  const params = [
+    '-D',
+    'REAL_HOME=' + realHome,
+    '-D',
+    'PRIVATE=' + scratch,
+    '-D',
+    'PROGRAM=' + target,
+    '-D',
+    'BRIDGE_NODE=' + HELPER_NODE
+  ];
+  const meta = new Set(['/Users']);
+  for (const p of [target, HELPER_NODE, ...readTargets]) {
+    let dir = dirname(p);
+    while (dir && dir !== '/' && dir !== '.') {
+      meta.add(dir);
+      const next = dirname(dir);
+      if (next === dir) break;
+      dir = next;
+    }
+  }
+  let metaIdx = 0;
+  for (const dir of meta) {
+    const key = 'META' + metaIdx++;
+    params.push('-D', key + '=' + dir);
+    constraints.push(`(allow file-read-metadata (literal (param "${key}")))`);
+  }
+  for (const [i, file] of readTargets.entries()) {
+    const key = 'READ' + i;
+    params.push('-D', key + '=' + file);
+    constraints.push(`(allow file-read* (literal (param "${key}")))`);
+  }
+  if (stdioProbe?.sockDir) {
+    params.push('-D', 'BRIDGE_SOCK=' + stdioProbe.sockDir);
+    constraints.push('(allow file-write* file-read* (subpath (param "BRIDGE_SOCK")))');
+  }
+  return {
+    file: '/usr/bin/sandbox-exec',
+    args: [...params, '-p', constraints.join('\n'), target, ...resolvedArgs]
+  };
+}
+
 async function probeTarget({ id, label, tier, binary, args, timeoutMs }) {
   const started = performance.now();
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'uuli-acp-canary-')));
+  chmodSync(scratch, 0o700);
   const httpProbe = await startHttpProbe();
   const stdioProbe = await startPosixStdioProbe();
   let stage = 'start';
@@ -319,8 +422,11 @@ async function probeTarget({ id, label, tier, binary, args, timeoutMs }) {
   let child = null;
 
   try {
-    child = spawn(binary, args, {
+    const env = allowlistedEnv(scratch);
+    const launch = isolatedCommand(binary, args, scratch, stdioProbe);
+    child = spawn(launch.file, launch.args, {
       cwd: scratch,
+      env,
       stdio: ['pipe', 'pipe', 'ignore']
     });
 
@@ -484,9 +590,25 @@ async function probeTarget({ id, label, tier, binary, args, timeoutMs }) {
   };
 }
 
-function renderMarkdown(rows) {
+function summarize(rows) {
+  const installed = rows.filter((r) => r.installed);
+  const passed = installed.filter((r) => r.status === 'pass').length;
+  const failed = installed.length - passed;
+  const status = installed.length === 0 ? 'not_tested' : failed > 0 ? 'failed' : 'passed';
+  return { tested: installed.length, passed, failed, status };
+}
+
+function renderMarkdown(rows, summary) {
+  const statusLine =
+    summary.status === 'not_tested'
+      ? '**Status: Not tested** (0 installed ACP CLIs found on this runner)'
+      : summary.status === 'failed'
+        ? `**Status: Failed** (${summary.passed}/${summary.tested} installed ACP CLIs passed)`
+        : `**Status: Passed** (${summary.passed}/${summary.tested} installed ACP CLIs passed)`;
   const header = [
     '### ACP Canary Scorecard',
+    '',
+    statusLine,
     '',
     '| Agent | Tier | Installed | Status | Transport | Verified MCP | Version | Models | Noise | Time |',
     '| --- | --- | --- | --- | --- | --- | --- | ---: | --- | ---: |'
@@ -559,21 +681,25 @@ async function main() {
     }
   }
 
+  const summary = summarize(rows);
+
   if (opts.json) {
-    process.stdout.write(JSON.stringify({ os: process.platform, rows }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ os: process.platform, summary, rows }, null, 2) + '\n');
   } else if (opts.markdown) {
-    process.stdout.write(renderMarkdown(rows) + '\n');
+    process.stdout.write(renderMarkdown(rows, summary) + '\n');
   } else {
     for (const r of rows) {
       process.stdout.write(
         `${r.preset.padEnd(18)} ${r.status.padEnd(15)} transport=${r.transport.padEnd(5)} models=${String(r.modelCount).padEnd(3)} ${r.ms}ms\n`
       );
     }
+    if (summary.status === 'not_tested') {
+      process.stdout.write('Not tested (0 installed ACP CLIs found)\n');
+    }
   }
 
-  if (opts.strict) {
-    const failed = rows.some((r) => r.installed && r.status !== 'pass');
-    if (failed) process.exit(1);
+  if (opts.strict && summary.failed > 0) {
+    process.exit(1);
   }
 }
 

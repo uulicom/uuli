@@ -48,11 +48,13 @@ jobs:
           test/acp-presets-canary.test.ts
 
       - name: Probe installed ACP CLIs and publish scorecard
+        shell: bash
         env:
           PRESET_FILTER: ${{ inputs.presets }}
         run: |
+          set -euo pipefail
           if [ -n "$PRESET_FILTER" ]; then
-            node scripts/acp-canary.mjs --markdown --preset "$PRESET_FILTER" | tee -a "$GITHUB_STEP_SUMMARY"
+            node scripts/acp-canary.mjs --markdown --strict --preset "$PRESET_FILTER" | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            node scripts/acp-canary.mjs --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+            node scripts/acp-canary.mjs --markdown --strict | tee -a "$GITHUB_STEP_SUMMARY"
           fi
