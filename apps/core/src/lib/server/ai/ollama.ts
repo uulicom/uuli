@@ -28,6 +28,7 @@ import {
 } from './local-http.ts';
 import type { TurnTime } from './turn-time.ts';
 
+import { questionInstruction } from './questions.ts';
 export const OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
 export const OLLAMA_DEFAULT_CTX = 32_768;
 export const OLLAMA_MIN_CTX = 8_192;
@@ -513,6 +514,11 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
       }
     }
     const tools = catalog?.spec.tools ?? [];
+    if (tools.some((t) => t.name === 'ask_question') && t.live) {
+      const rule = questionInstruction(t.live.agent.cli, true);
+      if (messages[0].role === 'system') messages[0].content += '\n\n' + rule;
+      else messages.unshift({ role: 'system', content: rule });
+    }
     const deferred = tools.filter((tool) => tool.deferLoading);
     const functions = tools.filter((tool) => !tool.deferLoading).map(localFunction);
     const loaded = new Set(functions.map((entry) => entry.function.name));

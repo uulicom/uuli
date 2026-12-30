@@ -1300,7 +1300,18 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   // Headless drivers without a question transport use the same chat
   // cards. The handler rechecks sharing and records replies before return.
   const ask = turn.ask;
-  if (ask && (turn.agent.cli === 'agy' || turn.agent.cli === 'acp' || turn.agent.cli === 'grok')) {
+  if (ask && ['agy', 'acp', 'grok', 'ollama', 'lmstudio'].includes(turn.agent.cli)) {
+    const title = z.string().trim().min(1).max(2000);
+    const label = z.string().trim().min(1).max(400);
+    const options = z
+      .array(
+        z.union([
+          label,
+          z.strictObject({ label, description: z.string().trim().max(1500).optional() })
+        ])
+      )
+      .max(12);
+
     server.registerTool(
       'ask_question' satisfies LiveTool,
       {
@@ -1308,13 +1319,34 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         description:
           'Call this Uuli tool for a missing decision and wait for the answer. Never request a password, key or code.',
         inputSchema: {
-          question: z.string().trim().min(1).max(2000),
-          options: z.array(z.string().trim().min(1).max(400)).max(12).optional()
+          question: title.optional(),
+          options: options.optional(),
+          questions: z
+            .array(
+              z.strictObject({
+                question: title,
+                detail: title.optional(),
+                multiple: z.boolean().optional(),
+                options: options.min(2)
+              })
+            )
+            .min(1)
+            .max(4)
+            .optional()
         }
       },
-      async ({ question, options }) => {
-        const { asyncQuestions } = await import('../ai/questions.ts');
-        const questions = asyncQuestions([{ title: question, options }], turn.native?.trusted);
+      async ({ question, options, questions: batch }) => {
+        const { questionsOf } = await import('../ai/questions.ts');
+        const rows = batch ? (question || options ? [] : batch) : [{ question, options }];
+        const questions = questionsOf(
+          'MCP',
+          rows.map((row, i) => ({
+            ...row,
+            id: String(i + 1),
+            options: row.options?.map((o) => (typeof o === 'string' ? { label: o } : o))
+          })),
+          turn.native?.trusted
+        );
         const replies =
           questions && !turn.signal.aborted && turn.ask === ask
             ? await ask(questions, turn.signal)

@@ -45,6 +45,7 @@ const codingDescriptions: Record<string, string> = {
 function codingTool(tool: Tool): Tool[] {
   if (
     tool.name === 'request_permission' ||
+    tool.name === 'ask_question' ||
     workerTools.has(tool.name) ||
     handoffTools.has(tool.name)
   )
@@ -96,6 +97,7 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
   const ready = new Set([
     ...workerTools,
     'request_permission',
+    'ask_question',
     'show_image',
     'search_memory',
     'read_file',
