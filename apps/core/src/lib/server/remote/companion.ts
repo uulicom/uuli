@@ -119,50 +119,107 @@ const selection = (c: ChatChoice): PickModel => ({
   model: c.override?.model ?? '',
   effort: c.override?.effort ?? ''
 });
+// Leave space below the bridge limit for framing. Only reorder an oversized catalog.
+function cappedOptions(o: PhoneOptions, folder?: string, agent?: string): PhoneOptions {
+  const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
+  const limit = 104 * 1024;
+  if (bytes(o) <= limit) return o;
+  const result: PhoneOptions = { ...o, profiles: [], folders: [], agents: [], truncated: true };
+  let remaining = limit - bytes(result);
+  function add<T>(list: T[], value: T, reserve = 0) {
+    const cost = bytes(value) + 1;
+    if (cost > remaining - reserve) return false;
+    remaining -= cost;
+    list.push(value);
+    return true;
+  }
+  const preferred = (id: string) => id === o.primary || id === o.choice?.profile;
+  const primary = o.profiles.filter((p) => preferred(p.id));
+  for (const p of primary) add(result.profiles, { ...p, models: [] });
+  for (const f of o.folders) if (f.id === folder) add(result.folders, f);
+  const priority = (a: PhoneOptions['agents'][number]) =>
+    a.id === agent ? 0 : a.folder && a.folder === folder ? 1 : !a.folder ? 2 : 3;
+  const agents = o.agents.slice().sort((a, b) => priority(a) - priority(b));
+  for (const a of agents)
+    if (priority(a) < 3) add(result.agents, { ...a, summary: a.summary.slice(0, 80) }, 32 * 1024);
+  for (const [i, p] of result.profiles.entries()) {
+    const reserve = remaining - Math.floor((remaining - 12 * 1024) / (result.profiles.length - i));
+    const source = primary.find((item) => item.id === p.id)!;
+    for (const model of source.models) add(p.models, model, reserve);
+  }
+  for (const f of o.folders) if (f.id !== folder) add(result.folders, f);
+  for (const p of o.profiles) if (!preferred(p.id)) add(result.profiles, p);
+  const folders = new Set(result.folders.map((f) => f.id));
+  for (const a of agents)
+    if (priority(a) === 3 && a.folder && folders.has(a.folder))
+      add(result.agents, { ...a, summary: a.summary.slice(0, 80) });
+  return result;
+}
 async function options(chat?: string): Promise<PhoneOptions> {
   const c = await phoneCatalog(chat);
   const db = (await memory()).db;
   const team = await roster(db, undefined, targets(c));
-  // Show all folder specialists in Agents. Resolve the exact roster again on send.
+  const current = chat
+    ? (
+        await db.query<{ folder_id: string | null; context: string | null }>(
+          'select folder_id,context from chats where id=$1',
+          [chat]
+        )
+      ).rows[0]
+    : undefined;
+  const folder = current?.folder_id ?? undefined;
+  const agent = current?.context?.startsWith('agent:') ? current.context.slice(6) : undefined;
+  // Resolve the exact roster again on send. Fetch one extra row to detect truncation.
   const local = await db.query<
     Pick<AgentDefinition, 'id' | 'name' | 'summary' | 'icon' | 'folderId' | 'target'>
   >(
-    'select id,name,summary,icon,folder_id as "folderId",target from agents where folder_id is not null and scope<>\'global\' and deleted_at is null order by name'
+    'select id,name,summary,icon,folder_id as "folderId",target from agents where folder_id is not null and scope<>\'global\' and deleted_at is null order by (id=$1) desc,(folder_id=$2) desc,name,id limit 751',
+    [agent ?? null, folder ?? null]
   );
-  return {
-    canCreateChat: true,
-    ...(chat ? { settings: await chatSettings(chat, c) } : {}),
-    folders: await folders(),
-    primary: c.primary,
-    ...(c.choice ? { choice: selection(c.choice) } : {}),
-    profiles: c.profiles.map((p) => ({
-      id: p.id,
-      provider: AI_NAME[p.cli] ?? p.cli,
-      name: p.label,
-      model: p.saved.model || p.inherited.model,
-      effort: p.saved.effort || p.inherited.effort,
-      limited: p.limited,
-      needsLogin: !!p.signInId,
-      models: p.models.map((m) => ({
-        id: m.id,
-        label: m.label,
-        efforts: m.efforts,
-        defaultEffort: m.defaultEffort
+  return cappedOptions(
+    {
+      ...(local.rows.length > 750 ? { truncated: true } : {}),
+      canCreateChat: true,
+      ...(chat ? { settings: await chatSettings(chat, c) } : {}),
+      folders: await folders(),
+      primary: c.primary,
+      ...(c.choice ? { choice: selection(c.choice) } : {}),
+      profiles: c.profiles.map((p) => ({
+        id: p.id,
+        provider: AI_NAME[p.cli] ?? p.cli,
+        name: p.label,
+        model: p.saved.model || p.inherited.model,
+        effort: p.saved.effort || p.inherited.effort,
+        limited: p.limited,
+        needsLogin: !!p.signInId,
+        models: p.models.map((m) => ({
+          id: m.id,
+          label: m.label,
+          efforts: m.efforts,
+          defaultEffort: m.defaultEffort
+        }))
+      })),
+      agents: [
+        ...team,
+        ...local.rows
+          .slice(0, 750)
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+      ].map((a) => ({
+        id: a.id,
+        name: a.name,
+        summary: a.summary.slice(0, 240),
+        icon: agentIcon.test(a.icon) || avatarIcon.test(a.icon) ? a.icon : '',
+        folder: a.folderId || undefined,
+        choice: {
+          profile: a.target.profileId ?? '',
+          model: a.target.model ?? '',
+          effort: a.target.effort ?? ''
+        }
       }))
-    })),
-    agents: [...team, ...local.rows].map((a) => ({
-      id: a.id,
-      name: a.name,
-      summary: a.summary.slice(0, 240),
-      icon: agentIcon.test(a.icon) || avatarIcon.test(a.icon) ? a.icon : '',
-      folder: a.folderId || undefined,
-      choice: {
-        profile: a.target.profileId ?? '',
-        model: a.target.model ?? '',
-        effort: a.target.effort ?? ''
-      }
-    }))
-  };
+    },
+    folder,
+    agent
+  );
 }
 // Agent portraits are normalized 256px PNGs. Send a thumbnail only when that
 // face is visible on the phone, keeping each reply below the frame budget.
