@@ -13,6 +13,20 @@ import {
 } from './ai/purposes.ts';
 
 const count = z.int().nonnegative();
+const acpAgent = z.enum([
+  'acp-agy',
+  'acp-opencode',
+  'acp-cursor',
+  'acp-gemini',
+  'acp-kiro',
+  'acp-muse',
+  'acp-pi',
+  'acp-goose',
+  'acp-codex',
+  'acp-claude',
+  'acp-other'
+]);
+const acpTransport = z.enum(['http', 'stdio', 'none']);
 const provider = z.enum(['claude', 'codex', 'grok', 'agy', 'acp', 'ollama', 'lmstudio']);
 const purpose = z.enum(Object.keys(AI_PURPOSES) as AiPurpose[]);
 const model = z.enum([
@@ -248,15 +262,7 @@ export const aiEvents = {
     ])
   }),
   'acp.failure': z.strictObject({
-    agent: z.enum([
-      'acp-agy',
-      'acp-opencode',
-      'acp-cursor',
-      'acp-gemini',
-      'acp-kiro',
-      'acp-pi',
-      'acp-other'
-    ]),
+    agent: acpAgent,
     reason: z.enum([
       'verify',
       'start',
@@ -267,8 +273,23 @@ export const aiEvents = {
       'model',
       'prompt',
       'reply',
-      'timeout'
+      'timeout',
+      'mcp_handshake',
+      'binary_changed'
     ]),
+    phase: z.enum(['connect', 'turn']).optional(),
+    transport: acpTransport.optional(),
+    startupNoise: z.boolean().optional(),
+    ms: count
+  }),
+  'acp.connect': z.strictObject({
+    agent: acpAgent,
+    transport: acpTransport,
+    httpVerified: z.boolean(),
+    images: z.boolean(),
+    modelCount: count,
+    updated: z.boolean(),
+    startupNoise: z.boolean(),
     ms: count
   }),
   'provider.check': z.strictObject({

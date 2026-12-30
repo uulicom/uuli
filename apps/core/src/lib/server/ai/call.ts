@@ -1657,8 +1657,8 @@ async function send<T>(
               runCli,
               t?.write?.session,
               req.workerTurn,
-              (agent, reason) => {
-                clock.acp = { agent, reason };
+              (agent, reason, meta) => {
+                clock.acp = { agent, reason, ...meta };
               }
             )
           : await agyTurn(options, runCli);

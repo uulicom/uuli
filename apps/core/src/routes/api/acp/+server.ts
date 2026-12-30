@@ -48,12 +48,19 @@ export async function POST({ request }: { request: Request }) {
   const data = parsed.data;
   try {
     if (data.action === 'prepare') return reply(await prepare(data.input));
-    if (data.action === 'remove') await disconnect(data.id);
-    else await connect(data.token, request.signal);
-    return reply({ ok: true });
+    if (data.action === 'remove') {
+      await disconnect(data.id);
+      return reply({ ok: true });
+    }
+    const report = await connect(data.token, request.signal);
+    return reply({ ok: true, report });
   } catch (cause) {
     if (data.action === 'connect' && cause instanceof ConnectionFailure)
-      return reply({ ok: false, issue: cause.issue });
+      return reply({
+        ok: false,
+        issue: cause.issue,
+        ...(cause.report ? { report: cause.report } : {})
+      });
     error(
       409,
       data.action === 'prepare'

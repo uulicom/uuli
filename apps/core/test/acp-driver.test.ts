@@ -293,7 +293,7 @@ test(
     ]);
     await assert.rejects(pinLaunch({ ...spec, args: ['acp'] }));
     const program = await pinLaunch(spec);
-    assert.equal(acpCategory(program), 'acp-other');
+    assert.equal(acpCategory(program), 'acp-muse');
     const custom = await pinLaunch({ name: spec.name, binary, args: ['acp'] });
     assert.equal(acpCategory(custom), 'acp-other');
     assert.equal(sessionFolder(custom, scratch, project), project);
@@ -998,7 +998,8 @@ test('ACP MCP permissions accept alternate uuli-local tool naming and permission
 
   for (const [name, optionKind, expectApproved] of [
     ['uuli-local/read_file', 'allow_once', true],
-    ['uuli-local:read_file', 'allow_always', true],
+    ['uuli-local:read_file', 'allow_once', true],
+    ['uuli-local:read_file', 'allow_always', false],
     ['mcp__uuli_local__read_file', 'allow_once', true],
     ['other-server/read_file', 'allow_once', false],
     ['run_command', 'allow_always', false]

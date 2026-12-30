@@ -38,6 +38,8 @@ export function acpCategory(program: AcpLaunch) {
       return 'acp-gemini';
     case 'kiro-cli':
       return 'acp-kiro';
+    case 'muse':
+      return 'acp-muse';
     case 'pi':
       return 'acp-pi';
     default:

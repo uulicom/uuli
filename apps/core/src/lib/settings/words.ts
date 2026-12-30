@@ -2,7 +2,8 @@
 // name the computer, each component passes in the computer's words from the page's store.
 import type { AgentCli, DeepChoice } from '@uuli/contract';
 import type { Words } from '#lib/platform.ts';
-import type { ConnectionIssue } from '#lib/server/ai/acp/connect.ts';
+import type { ConnectionIssue, ConnectReport, DoctorStepId } from '#lib/server/ai/acp/connect.ts';
+import type { AcpSpec } from '#lib/server/ai/acp/registry.ts';
 
 const acpIssues: Record<ConnectionIssue, string> = {
   review: 'This review expired. Review the agent again.',
@@ -14,6 +15,46 @@ const acpIssues: Record<ConnectionIssue, string> = {
   auth: 'The agent needs you to sign in. Sign in through its CLI, then try again.',
   save: 'The agent responded, but Uuli couldn’t save the connection. Check for a duplicate name.'
 };
+
+export const ACP_DOCTOR_STEP_LABEL: Record<DoctorStepId, string> = {
+  verify: 'Program verified',
+  start: 'Sandbox started',
+  initialize: 'ACP handshake',
+  session: 'Sign-in & session',
+  tools: 'Uuli tools'
+};
+
+const acpSignInHints: Partial<Record<NonNullable<AcpSpec['preset']>, string>> = {
+  agy: 'agy auth login',
+  opencode: 'opencode auth login',
+  'cursor-agent': 'cursor-agent login',
+  gemini: 'gemini',
+  'kiro-cli': 'kiro-cli login',
+  muse: 'muse login',
+  pi: 'pi auth login'
+};
+
+export function acpSignInHint(preset?: AcpSpec['preset']): string | null {
+  return preset ? (acpSignInHints[preset] ?? null) : null;
+}
+
+// Closed, privacy-safe plain-text summary suitable for bug reports.
+export function formatAcpReport(report: ConnectReport): string {
+  const steps = report.steps.map((s) => `${s.id}:${s.status}`).join(', ');
+  return [
+    'Uuli ACP compatibility report',
+    `Result: ${report.ok ? 'connected' : `failed (${report.issue ?? 'unknown'})`}`,
+    `Agent: ${report.agent}`,
+    `OS: ${report.platform}`,
+    `Version: ${report.version || 'unknown'}`,
+    `Tools: ${report.transport}${report.transport === 'http' ? (report.httpVerified ? ' (verified)' : ' (advertised)') : ''}`,
+    `Images: ${report.images ? 'yes' : 'no'}`,
+    `Models: ${report.modelCount}`,
+    `Startup noise: ${report.startupNoise ? 'yes' : 'no'}`,
+    `Duration: ${report.ms} ms`,
+    `Steps: ${steps}`
+  ].join('\n');
+}
 
 // Each Windows connection runs in a new sandbox without the CLI’s saved login.
 export function acpConnectionIssue(issue: ConnectionIssue, windows: boolean): string {
