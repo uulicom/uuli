@@ -1,3 +1,4 @@
+import { cancelWorkRequest } from './work-wait.ts';
 import type { PreviewPurpose } from '../../chats/checkout.ts';
 // A work session: the user's yes, given in a chat, for Uuli to work in one repo for that chat for
 // 8 hours per temporary approval or until the developer grant ends. Changes then apply as they are made, each with Undo, and the AI may run the repo's
@@ -704,7 +705,10 @@ export const offerAnswer = (chat: string, folder: string) =>
   offers.get(chat)?.get(folder)?.answerId;
 
 /** Drops the chat's offers: a session started, or the user said not now. */
-export const clearOffers = (chat: string): void => void offers.delete(chat);
+export function clearOffers(chat: string) {
+  offers.delete(chat);
+  cancelWorkRequest(chat);
+}
 
 // A session toggle by itself never asks the AI to continue. Remember only a
 // missed request from the exact answer and checkout, never the command or text.

@@ -1,3 +1,4 @@
+import { windowLifetime } from '../runtime.ts';
 import { pauseForDecision } from '../decision-time.ts';
 
 type Request = { kind: 'start' | 'commands'; target: string; id: string };
@@ -16,6 +17,14 @@ export function finishWorkRequest(chat: string, id: unknown, session: string | n
   if (p && p.id === id) p.finish(session);
 }
 
+export function cancelWorkRequest(chat: string) {
+  pending.get(chat)?.finish(null);
+}
+
+export function cancelWorkRequests() {
+  for (const request of pending.values()) request.finish(null);
+}
+
 export function waitForWork(
   chat: string,
   kind: Request['kind'],
@@ -23,6 +32,7 @@ export function waitForWork(
   signal: AbortSignal,
   show: (kind?: Request['kind']) => void
 ) {
+  signal = AbortSignal.any([signal, windowLifetime()]);
   if (signal.aborted || pending.has(chat)) return Promise.resolve(null);
   return new Promise<string | null>((resolve) => {
     const id = crypto.randomUUID();
@@ -33,8 +43,8 @@ export function waitForWork(
       resume();
       signal.removeEventListener('abort', stop);
       pending.delete(chat);
-      show();
       resolve(session);
+      show();
     }
     pending.set(chat, { kind, target, id, finish });
     signal.addEventListener('abort', stop, { once: true });

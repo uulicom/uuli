@@ -616,7 +616,6 @@ async function change(
       selection
     );
     if (!r.ok) return r;
-    clearOffers(chat);
     const mem = await memory();
     const choice = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
     const commands = body.commands === true && !boxMissing();
@@ -634,6 +633,7 @@ async function change(
       if (downloads) setFetchesFine(chat, true);
     }
     if (id) finishWorkRequest(chat, id, body.requestId === id ? r.session.id : null);
+    clearOffers(chat);
     return {
       ok: true,
       grant: id ? undefined : { session: r.session.id, kind: 'start', answerId },

@@ -12,6 +12,9 @@ type Tree = {
 
 type Review = {
   action: 'Archive' | 'Delete';
+  ids: string[];
+  folder?: string;
+  stop?: string;
   trees: Tree[];
   count: number;
   workers: number;
@@ -45,12 +48,15 @@ export async function reviewTrees(
   cleanup.busy = true;
   cleanup.error = '';
   try {
-    const { trees, workers, count }: { trees: Tree[]; workers: number; count: number } =
+    const { trees, workers, count, stop }: Pick<Review, 'trees' | 'workers' | 'count' | 'stop'> =
       await request({ action: 'review-trees', ids, folder, operation: action });
     if (!trees.length && !workers) return true;
     return new Promise((resolve) => {
       cleanup.review = {
         action,
+        ids: [...ids],
+        folder,
+        stop,
         count,
         workers,
         completed: 0,
@@ -83,6 +89,19 @@ export async function confirmCleanup() {
   cleanup.busy = true;
   cleanup.error = '';
   try {
+    if (review.stop) {
+      const { ids, folder, stop } = review;
+      const fresh = await request({
+        action: 'stop-review',
+        ids,
+        folder,
+        stop,
+        operation: 'Delete'
+      });
+      review.trees = fresh.trees.map((tree: Tree) => ({ ...tree, choice: 'keep' }));
+      review.stop = undefined;
+      return;
+    }
     for (const tree of [...review.trees]) {
       const mode = tree.choice;
       if (mode === 'keep' || 'reason' in tree) continue;
@@ -105,7 +124,9 @@ export async function confirmCleanup() {
     review.resolve(true);
     cleanup.review = null;
   } catch {
-    cleanup.error = 'Cleanup interrupted. Check the folders before trying again.';
+    cleanup.error = review.stop
+      ? 'Couldn’t finish stopping work. Cancel and review the chats again.'
+      : 'Cleanup interrupted. Check the folders before trying again.';
   } finally {
     cleanup.busy = false;
   }

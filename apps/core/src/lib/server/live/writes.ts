@@ -147,6 +147,8 @@ function denied(message: string): LiveRead {
   };
 }
 
+const workspaceNeeded = 'Use the assigned team workspace or ask the parent chat to assign one.';
+
 function refused(
   turn: LiveTurn,
   w: WriteTurn,
@@ -164,6 +166,7 @@ function refused(
       'An isolated worktree is active. Use a relative path inside it. The original checkout is outside this session.'
     );
   if (c.why === 'notAdded') {
+    if (turn.handoff) return denied(workspaceNeeded);
     const r = check(asked, turn.access);
     const repo = r.ok ? repoOf(r.path, r.homeReal) : null;
     if (repo) {
@@ -1074,6 +1077,7 @@ export function offerSession(turn: LiveTurn, asked: string, purpose?: PreviewPur
   const w = writer(turn);
   if (typeof w === 'string') return said(w);
   if (w.session) return said(`A work session is on already, in ${w.session.shown}.`);
+  if (turn.handoff) return denied(workspaceNeeded);
   const r = check(asked, turn.access);
   if (!r.ok) return said(WRITE_REFUSED[r.why]);
   const repo = repoOf(r.path, r.homeReal);

@@ -50,14 +50,21 @@ export async function startCheckpoint() {
     failed();
   }
 }
-async function finish(attempt: Attempt) {
+async function finish(attempt: Attempt, signal?: AbortSignal) {
   if (!attempt.start) return;
   const { space, before } = attempt.start;
   const { chat, turn } = attempt;
   let after: Shot | undefined, tip: string | undefined;
   try {
     const latest = await checkpointSpace(chat);
-    requireState(space.current() && latest?.writable && latest.stamp === space.stamp);
+    // Stop still keeps a checkpoint in a live session. A revoked or deleted
+    // checkout no longer belongs to this turn, so do not capture it again.
+    const current = space.current();
+    if (signal?.aborted && (!current || !latest)) {
+      if (!space.git) await removeCopy(before.tree);
+      return;
+    }
+    requireState(current && latest?.writable && latest.stamp === space.stamp);
     after = await capture(latest);
     const { total, added, removed } = await describe(latest, before, after);
     tip = await space.git?.retain(chat, turn, before.tree, after.tree);
@@ -90,14 +97,19 @@ async function finish(attempt: Attempt) {
     }
   }
 }
-export async function withCheckpoint<T>(chat: string, turn: string, run: () => Promise<T>) {
+export async function withCheckpoint<T>(
+  chat: string,
+  turn: string,
+  run: () => Promise<T>,
+  signal?: AbortSignal
+) {
   const attempt: Attempt = { chat, turn };
   return attempts.run(attempt, async () => {
     await startCheckpoint();
     try {
       return await run();
     } finally {
-      await finish(attempt).catch(failed);
+      await finish(attempt, signal).catch(failed);
     }
   });
 }

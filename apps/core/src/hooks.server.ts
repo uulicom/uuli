@@ -14,6 +14,7 @@ import { history, record, framesOf } from '#lib/server/diagnostics.ts';
 import { prepareTelemetry } from '#lib/server/telemetry.ts';
 import { environment, sampleResources, consumeNative } from '#lib/server/diagnostic-environment.ts';
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
+import { cancelWorkRequests } from '#lib/server/live/work-wait.ts';
 import { updateGate } from '#lib/server/updates.ts';
 import { maintainMemory, expireText } from '#lib/server/expire.ts';
 import { closeMemoryIfOpen, memory, observeDatabase, memoryEngine } from '@uuli/memory';
@@ -69,6 +70,7 @@ if (process.env.UULI_APP === '1') {
     shell.uuliClosingHooks = true;
     let closing: Promise<unknown> | undefined;
     const shutdown = async () => {
+      cancelWorkRequests();
       disconnectPhones();
       await Promise.allSettled([shutdownPreviews(), connectionLifetime.shutdown?.()]);
       await closeMemoryIfOpen();
@@ -351,7 +353,8 @@ export const handle: Handle = async ({ event, resolve }) => {
       if (mode !== 'detached' && mode !== 'attached' && mode !== 'replace')
         return new Response(null, { status: 400 });
       const { setDetached } = await import('#lib/server/runtime.ts');
-      if (mode !== 'replace') setDetached(mode === 'detached');
+      if (mode === 'replace') cancelWorkRequests();
+      else setDetached(mode === 'detached');
       if (mode === 'attached') return new Response('busy');
       const { chatsRunning } = await import('#lib/server/chats.ts');
       const { previewsRunning } = await import('#lib/server/live/dev-server.ts');

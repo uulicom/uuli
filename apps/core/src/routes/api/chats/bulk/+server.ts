@@ -2,7 +2,8 @@ import { error, json } from '@sveltejs/kit';
 import { chatFamily } from '#lib/server/workflows/cascade.ts';
 import { memory } from '@uuli/memory';
 import { logApproval } from '#lib/server/approval-history.ts';
-import { BULK_MAX } from '#lib/server/chat-folders.ts';
+import { workers as activeWorkers } from '#lib/server/workflows/active.ts';
+import { BULK_MAX, familyStopToken, stopForTreeReview } from '#lib/server/chat-folders.ts';
 import { reviewChatTrees, cleanChatTree } from '#lib/server/live/worktree.ts';
 import { finishWorkRequest, workRequest } from '#lib/server/live/work-wait.ts';
 import { waiting } from '#lib/server/chats.ts';
@@ -20,6 +21,7 @@ export async function POST({ request }) {
     mode?: unknown;
     operation?: unknown;
     token?: unknown;
+    stop?: unknown;
     open?: unknown;
     name?: unknown;
     ids?: unknown;
@@ -35,17 +37,22 @@ export async function POST({ request }) {
       if (body.ids.length > 1 || (body.ids.length && typeof body.ids[0] !== 'string')) error(400);
       return json(await worktreeDetails(body.name, body.ids[0], body.open === true));
     }
+    case 'stop-review':
     case 'review-trees':
     case 'clean-tree': {
       if (body.ids.length > BULK_MAX || body.ids.some((id) => typeof id !== 'string'))
         error(400, 'Invalid chat list');
       const db = (await memory()).db;
-      const busy = (id: string) => waiting(id).thinking;
+      const busy = (id: string) => waiting(id).thinking || activeWorkers.has(id);
+      const stop = body.action === 'stop-review';
+      if (stop && (body.operation !== 'Delete' || typeof body.stop !== 'string'))
+        error(400, 'Invalid stop review');
       // A direct review in Settings concerns one checkout only. Expand the
       // selection only for the corresponding chat action.
       if (
-        body.action === 'review-trees' &&
-        (body.operation === 'Archive' || body.operation === 'Delete')
+        stop ||
+        (body.action === 'review-trees' &&
+          (body.operation === 'Archive' || body.operation === 'Delete'))
       ) {
         const roots =
           typeof body.folder === 'string'
@@ -56,13 +63,17 @@ export async function POST({ request }) {
                 )
               ).rows.map((row) => row.id)
             : body.ids;
-        const { ids, workers } = await chatFamily(
-          db,
-          roots,
-          body.operation === 'Archive' ? 'archive' : 'delete'
-        );
+        const { ids, workers } =
+          stop && typeof body.stop === 'string'
+            ? await stopForTreeReview(roots, body.stop)
+            : await chatFamily(db, roots, body.operation === 'Archive' ? 'archive' : 'delete');
+        const trees = await reviewChatTrees(ids, busy);
         return json({
-          trees: await reviewChatTrees(ids, busy),
+          stop:
+            !stop && trees.length && body.operation === 'Delete'
+              ? await familyStopToken(db, ids)
+              : undefined,
+          trees,
           workers,
           count: ids.length - workers
         });

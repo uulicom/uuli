@@ -50,34 +50,51 @@
   <Confirm
     wide={review.trees.length > 0}
     contained={review.trees.length > 0}
-    title={review.action + (review.count === 1 ? ' this chat?' : ' ' + review.count + ' chats?')}
-    confirm={!review.trees.length
-      ? review.action
-      : permanent
-        ? review.action === 'Archive'
-          ? 'Archive and delete files'
-          : 'Delete chats and files'
-        : removing
-          ? review.action + ' and trash files'
-          : review.action + ' and keep files'}
+    title={review.stop
+      ? 'Stop work before deleting?'
+      : review.action + (review.count === 1 ? ' this chat?' : ' ' + review.count + ' chats?')}
+    confirm={review.stop
+      ? 'Stop work and review'
+      : !review.trees.length
+        ? review.action
+        : permanent
+          ? review.action === 'Archive'
+            ? 'Archive and delete files'
+            : 'Delete chats and files'
+          : removing
+            ? review.action + ' and trash files'
+            : review.action + ' and keep files'}
     danger={permanent > 0 || review.action === 'Delete'}
     busy={cleanup.busy}
     oncancel={cancelCleanup}
     onconfirm={confirmCleanup}
   >
-    {#if review.workers}
+    {#if review.workers && !review.stop}
       <p>
         This will also {review.action.toLowerCase()}
         {review.workers} worker {review.workers === 1 ? 'chat' : 'chats'}.
         <span class="inline-block">Any active runs will stop.</span>
       </p>
     {/if}
-    {#if review.trees.length}
+    {#if review.stop}
+      <p>
+        This stops answers, team runs, sessions and previews in
+        {review.count === 1 ? 'this chat' : review.count + ' selected chats'}{#if review.workers}
+          and {review.workers} worker {review.workers === 1 ? 'chat' : 'chats'}{/if}. Nothing will
+        be deleted yet. Next, review
+        {review.trees.length}
+        {review.trees.length === 1 ? 'worktree' : 'worktrees'} and choose which files to keep.
+      </p>
+    {:else if review.trees.length}
       <p>
         {review.trees.length === 1
           ? 'Review 1 worktree.'
           : 'Review ' + review.trees.length + ' worktrees.'}
         {#if !review.trees.some((t) => t.orphan)}Git keeps branches and commits.{/if}
+        {#if review.trees.length > available.length}
+          Uuli will keep {review.trees.length - available.length} locked
+          {review.trees.length - available.length === 1 ? 'worktree' : 'worktrees'}.
+        {/if}
       </p>
       {#if available.length >= 2}
         <div

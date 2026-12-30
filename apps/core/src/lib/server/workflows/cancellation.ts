@@ -1,5 +1,5 @@
 import type { Tx } from '@uuli/memory';
-import { stopSessions } from '../live/session.ts';
+import { clearOffers, stopSessions } from '../live/session.ts';
 import { stopPreview } from '../live/dev-server.ts';
 import { closeChatPermits, removeHandoff } from '../ai/permits.ts';
 import { revokeWorkerPermissions } from '../live/worker-grants.ts';
@@ -55,7 +55,10 @@ export async function cancelTasks(tx: Tx, runs: string[], selected?: string[]) {
     void stopPreview(id).catch(() => console.error('uuli: preview cleanup failed'));
   }
   revokeWorkerPermissions([...children]);
-  for (const child of children) closeChatPermits(child);
+  for (const child of children) {
+    closeChatPermits(child);
+    clearOffers(child);
+  }
   if (children.size)
     await tx.query(
       'delete from chat_questions where source in (select id from chat_messages where chat_id=any($1::text[]))',

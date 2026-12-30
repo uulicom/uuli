@@ -250,3 +250,29 @@ for (const flag of ['commandsFine', 'fetchesFine'] as const)
       assert.equal(await pending, true);
     }
   );
+
+test('a handoff without a workspace reports the blocker instead of waiting for a local grant', async (t) => {
+  let receipt = '';
+  const fake = fakeCli(async (run) => {
+    receipt = await toolThrough(run, 'offer_work_session', { path });
+    return { text: 'I need the parent to assign a workspace.' };
+  });
+  useCliRunner(fake.runner);
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const question = 'Run the project checks';
+  const progress = new AnswerProgress(question, []);
+  let done = false;
+  const answer = answerQuestion({
+    chat: id,
+    context: 'handoff:parent',
+    question,
+    progress,
+    signal: stop.signal
+  }).finally(() => (done = true));
+  await waitUntil(() => done || !!progress.view().workApproval);
+  assert.equal(progress.view().workApproval, undefined);
+  await answer;
+  assert.match(receipt, /parent/i);
+  assert.equal((await read()).offers.length, 0);
+});
