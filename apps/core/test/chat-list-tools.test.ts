@@ -124,7 +124,7 @@ beforeEach(async () => {
 });
 
 describe('a chat has its list tools in every turn', () => {
-  test("with the read switch off, only the list, rule, note, day, draft, control, earlier chat, Uuli's own search and public web search tools are offered", async () => {
+  test("with the read switch off, only permission suggestions, list, rule, note, day, draft, control, earlier chat, Uuli's own search and public web search tools are offered", async () => {
     const turn = turnFor('Move the quince to Sunday at 11:30');
     const body = (await (await rpc(turn.token, 'tools/list')).json()) as {
       result: { tools: { name: string }[] };
@@ -153,6 +153,7 @@ describe('a chat has its list tools in every turn', () => {
       'read_day',
       'read_text',
       'remove_rule',
+      'request_permission',
       'scam_steps',
       'search_chats',
       'search_memory',

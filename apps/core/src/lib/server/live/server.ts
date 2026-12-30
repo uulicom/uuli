@@ -4,6 +4,7 @@ import { desktopBoxAvailable } from './desktop-box.ts';
 import { workerRead, workerStatus, type WorkerRead } from '../workflows/telemetry.ts';
 import { registerAgyReceipts } from '../ai/agy-receipts.ts';
 import { available, os } from '@uuli/platform';
+import { permissionIds } from '#lib/chats/permissions.ts';
 import { here } from '../words.ts';
 import { catalogSize, metricsEnabled } from '../ai/token-metrics.ts';
 import { readService } from './service-read.ts';
@@ -89,7 +90,6 @@ import { actionResult, said, type LiveRead } from './lines.ts';
 import { withReadOffer } from './read-asks.ts';
 import { repoHistory } from './repo.ts';
 import { searchFiles } from './search.ts';
-import { permissionIds } from '#lib/chats/permissions.ts';
 import { ENDED, turnOf, type LiveTurn } from './turn.ts';
 import type { ToolCallTrace } from '#lib/chats/turn-trace.ts';
 import {
