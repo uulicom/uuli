@@ -10,6 +10,7 @@ import { ChildProcess, spawn, type SpawnOptions } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { getSystemErrorMap } from 'node:util';
+import { isSandboxed } from './sandbox.ts';
 import { windowsDesktopClaude } from './claude-desktop.ts';
 import { rootedWithoutDrive } from './exec.ts';
 import { os, type Os } from './os.ts';
@@ -71,6 +72,22 @@ export function toolIn(dir: string, name: string, o: Os = os): Tool | null {
   return null;
 }
 
+// A running desktop may have inherited PATH before the Windows CLI was installed.
+// Resolve just the official launcher each time, including after an installer update.
+export function windowsStandaloneCodex(
+  dirs: readonly string[],
+  env: NodeJS.ProcessEnv = process.env
+) {
+  const home = env.USERPROFILE;
+  if (isSandboxed(env) || !home || !/^[a-z]:\\/i.test(home)) return null;
+  const standard = win32.join(home, '.local', 'bin').toLowerCase();
+  if (!dirs.some((dir) => dir.toLowerCase() === standard)) return null;
+  const local = env.LOCALAPPDATA || win32.join(home, 'AppData', 'Local');
+  if (!/^[a-z]:\\/i.test(local)) return null;
+  const file = win32.join(local, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe');
+  return isFile(file) ? file : null;
+}
+
 /**
  * The first folder in `dirs` holding `name`. On Windows a folder from the drive's root with no
  * drive named (`/usr/bin`, `\tools`) is skipped: any account may create it (`rootedWithoutDrive`).
@@ -80,6 +97,10 @@ export function findTool(name: string, dirs: readonly string[], o: Os = os): Too
     if (!dir || rootedWithoutDrive(dir, o)) continue;
     const tool = toolIn(dir, name, o);
     if (tool) return tool;
+  }
+  if (o === 'win32' && name === 'codex') {
+    const file = windowsStandaloneCodex(dirs);
+    if (file) return { file, args: [] };
   }
   // Re-resolve on every launch. Desktop replaces its version and build folders
   // during updates. Never put those directories on PATH for other programs.

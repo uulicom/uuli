@@ -101,6 +101,7 @@ Windows reads a path that starts with `/` (`/usr/bin/mdls`), or with a single `\
 
 - `run` never starts such a path (`rootedWithoutDrive` in `src/exec.ts`). It answers as for a program that is not there (`ok: false`, `code: null`) and logs one line per path. The funnel's runner is this `run`; the core's Mac-only helpers (Defender, People, the agent icon's Mac commands, setup) call it too.
 - `findTool` skips a PATH folder from the drive's root, and `spawnTool` starts only what `findTool` found. A tool not found gets the `error` (ENOENT) and `close` Node gives for a missing program, without Windows searching the working folder.
+- For Codex, check the standalone CLI at `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe` if the normal Windows search misses it. The installer can change the bin junction while Uuli is running. Keep restricted searches and sandboxes isolated.
 - For Claude Code only, when the normal Windows search misses, Uuli checks Claude Desktop's versioned runtimes in local app data (Claude-Data and the package cache) and roaming app data. Pick the newest complete version again at launch. Never add its folder to PATH or start the graphical app. The CLI checks its own sign-in.
 - macOS and Linux are unchanged: there `/` is the one root, and only an administrator writes to it.
 

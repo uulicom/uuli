@@ -90,6 +90,9 @@
   );
   const pageStart = $derived(page * pageSize);
   const visible = $derived(matches.slice(pageStart, pageStart + pageSize));
+  const missingCodex = $derived(
+    platform.os === 'win32' && !profiles.some((p) => p.agent.cli === 'codex')
+  );
   const needsFix = $derived(visible.some((p) => p.issue?.revision));
   const manual = $derived(visible.some((p) => p.issue && !p.issue.revision));
   const blocked = $derived(locked || !!busy || batch || installing || !!provider);
@@ -114,6 +117,20 @@
   });
   const pause = (duration: number) => new Promise<void>((done) => setTimeout(done, duration));
 
+  async function checkCodex() {
+    await discover();
+    if (loadFailed) return;
+    const index = profiles.findIndex((p) => p.agent.cli === 'codex');
+    if (index < 0) {
+      message =
+        'Codex still wasn’t found. If you installed it in a custom location, restart Uuli after adding it to PATH.';
+      return;
+    }
+    search = '';
+    page = Math.floor(index / pageSize);
+    message = 'Codex found. Select its profile to connect.';
+  }
+
   async function discover() {
     requested = true;
     loading = true;
@@ -129,7 +146,10 @@
             registered[key] = !issue && !agent.install && (registered[key] || connected);
             checked[key] = !issue && !agent.install && (checked[key] || connected);
             return {
-              agent,
+              agent:
+                platform.os === 'win32' && agent.cli === 'codex'
+                  ? { ...agent, label: 'Codex (ChatGPT)' }
+                  : agent,
               dir,
               key,
               setup,
@@ -528,6 +548,28 @@
             </div>
           {/each}
         </div>
+        {#if !loading && !loadFailed && missingCodex}
+          <div class="mb-4 rounded-12 border border-border-subtle p-4 text-small">
+            <p class="font-semibold">Use ChatGPT with Codex</p>
+            <p class="mt-1 text-content-secondary">
+              Uuli couldn’t find the Codex CLI. Install it for Windows, then run <code>codex</code> in
+              PowerShell and choose Sign in with ChatGPT.
+            </p>
+            <div class="mt-3 flex flex-wrap items-center gap-3">
+              <a
+                href="https://developers.openai.com/codex/cli/"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-content-link underline underline-offset-2"
+              >
+                Windows setup guide
+              </a>
+              <Button size="sm" variant="secondary" disabled={blocked} onclick={checkCodex}>
+                Check again
+              </Button>
+            </div>
+          </div>
+        {/if}
         <div class="actions">
           {#if !loading && !loadFailed && (batch || queue.length > 0)}
             <button
@@ -580,7 +622,7 @@
               Uuli couldn’t check for AI profiles. <button class="underline" onclick={discover}>
                 Try again
               </button>
-            {:else if !profiles.length}
+            {:else if !profiles.length && !message}
               {#if platform.os === 'linux'}
                 No AI found. Install and sign in to Codex, Claude Code, Antigravity or Grok Build,
                 or start a local model.
