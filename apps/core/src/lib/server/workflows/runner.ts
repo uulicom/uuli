@@ -306,6 +306,7 @@ async function execute(worker: Worker) {
   const mem = await memory();
   const db = mem.db;
   const stop = (worker.controller = new AbortController());
+  let completed: NonNullable<Task['receipt']> | undefined;
   let unwatch: (() => void) | undefined;
   let unlisten: (() => void) | undefined;
   let child = task.child_chat_id;
@@ -600,6 +601,7 @@ async function execute(worker: Worker) {
     await collectReceipt(id, session ?? null, result);
     if (state === 'completed' && session && workerMode(session) !== 'plan') {
       reason = 'worktree_create_failed';
+      completed = result;
       task.workspace.snapshot = await snapshotWorker(session, writeSignal());
       withSnapshot(result, task.workspace.snapshot);
     }
@@ -614,7 +616,7 @@ async function execute(worker: Worker) {
           )
         : interrupted;
     const result = {
-      ...receipt(problem.userMessage),
+      ...(completed ?? receipt(problem.userMessage)),
       outcome: 'failed' as const,
       error: problem.toJSON()
     };

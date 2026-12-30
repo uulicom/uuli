@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   mkdtempSync,
+  mkdirSync,
+  linkSync,
   readFileSync,
   writeFileSync,
   renameSync,
@@ -260,10 +262,14 @@ test('Native Git: parallel worker snapshots, forks, conflicts, shared fixes and 
   writeFileSync(join(integration.folder, 'theme.css'), 'later unreviewed edits');
   assert.equal(await previewTarget(parent, 'fruit-summary', 'review'), undefined);
   writeFileSync(join(a.folder, '.env'), 'DEMO=true');
-  await assert.rejects(snapshotWorker(a), { code: 'permission_denied' });
+  const protectedFile = await snapshotWorker(a);
+  assert.equal(protectedFile.skipped?.length, 1);
+  assert.ok(!protectedFile.diffStats.files.includes('.env'));
   unlinkSync(join(a.folder, '.env'));
   symlinkSync(join(source, 'notes.txt'), join(a.folder, 'linked'));
-  await assert.rejects(snapshotWorker(a), { code: 'permission_denied' });
+  const linkedFile = await snapshotWorker(a);
+  assert.equal(linkedFile.skipped?.length, 1);
+  assert.ok(!linkedFile.diffStats.files.includes('linked'));
   unlinkSync(join(a.folder, 'linked'));
   // The sandbox must never follow a redirected Git object directory.
   const objects = join(source, '.git', 'objects');
@@ -382,3 +388,73 @@ test('Native Git: a worker checkout stays intact until a fresh cleanup review, e
   assert.equal(git('rev-parse', s.worktree.branch), git('rev-parse', 'HEAD'));
   await deleteChat(parent);
 });
+
+for (const scenario of ['caches', 'many paths', 'tracked link']) {
+  test('Native Git snapshot with ' + scenario, async (t) => {
+    if (worktreeMissing() || process.platform === 'win32') return t.skip('Needs native Git');
+    const home = realpathSync(process.env.UULI_SCAN_HOME!);
+    const source = mkdtempSync(join(home, 'Seed'));
+    const git = (...args: string[]) =>
+      execFileSync('/usr/bin/git', ['-C', source, ...args], { encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(source, 'a'), 'one');
+    writeFileSync(join(source, 'b'), 'two');
+    if (scenario === 'tracked link') symlinkSync('a', join(source, 'current'));
+    git('add', '.');
+    git(
+      '-c',
+      'user.name=Garden',
+      '-c',
+      'user.email=sample@example.invalid',
+      'commit',
+      '-qm',
+      'Base'
+    );
+    const mem = await memory();
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      liveReads: true,
+      liveWrites: true,
+      folders: [],
+      sources: {},
+      agent: { cli: 'codex' }
+    });
+    const chat = (await createChat({})).id;
+    const session = await provisionWorker({
+      chat,
+      runId: randomUUID(),
+      workerId: randomUUID(),
+      project: { path: source, baseBranch: 'main' }
+    });
+    t.after(() => {
+      stopSession(chat);
+    });
+    const path = (name: string) => join(session.folder, name);
+    writeFileSync(path('a'), 'updated');
+    if (scenario === 'caches') {
+      mkdirSync(path('node_modules/.bin'), { recursive: true });
+      symlinkSync('../../a', path('node_modules/.bin/tool'));
+      mkdirSync(path('target/.uuli-cargo'), { recursive: true });
+      writeFileSync(path('target/.uuli-cargo/data'), 'cache');
+      linkSync(path('target/.uuli-cargo/data'), path('target/.uuli-cargo/cached.bin'));
+      linkSync(path('target/.uuli-cargo/data'), path('other'));
+      writeFileSync(path('private.pem'), 'fixture');
+      const snap = await snapshotWorker(session);
+      assert.ok(snap.skipped?.length);
+      assert.deepEqual(snap.diffStats.files, ['a']);
+      assert.equal(git('show', snap.commit + ':a'), 'updated');
+      assert.equal((await snapshotWorker(session)).commit, snap.commit);
+    } else if (scenario === 'many paths') {
+      for (let i = 0; i < 1500; i++) writeFileSync(path('sample' + i + 'x'.repeat(180)), 'data');
+      assert.equal((await snapshotWorker(session)).diffStats.files.length, 1501);
+    } else {
+      unlinkSync(path('current'));
+      symlinkSync('b', path('current'));
+      const snap = await snapshotWorker(session);
+      assert.equal(git('show', snap.commit + ':current'), 'b');
+      unlinkSync(path('current'));
+      symlinkSync(join(source, 'a'), path('current'));
+      await assert.rejects(snapshotWorker(session), { code: 'permission_denied' });
+    }
+  });
+}

@@ -30,6 +30,8 @@ export interface GroupedOptions {
   renewFor?: () => number;
   /** How much of the output to keep, from the end. */
   keep?: number;
+  /** Supply bounded input to a command that reads from stdin. */
+  input?: string;
   /** Classify output in memory instead of keeping its contents. */
   observe?: (chunk: string) => void;
 }
@@ -64,8 +66,15 @@ export function runGrouped(
       cwd: opts.cwd,
       env: opts.env,
       detached: true,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']
     });
+    let inputFailed = false;
+    if (opts.input !== undefined) {
+      child.stdin?.on('error', () => {
+        inputFailed = true;
+      });
+      child.stdin?.end(opts.input);
+    }
     const hear = (s: string) => {
       opts.onOutput?.(s);
       printed += s.length;
@@ -135,6 +144,6 @@ export function runGrouped(
       });
     };
     child.on('error', () => finish(false, null, null));
-    child.on('close', (code, signal) => finish(true, code, signal));
+    child.on('close', (code, signal) => finish(true, inputFailed ? null : code, signal));
   });
 }

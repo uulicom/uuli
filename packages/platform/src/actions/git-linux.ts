@@ -162,14 +162,8 @@ export function linuxWorktreeCommand(
         'merge.verifySignatures=false'
       ];
       if (!worker || !prefix.every((word, i) => args[i] === word)) return null;
-      const files = args.slice(prefix.length + 3);
       const sha = args.at(-1) ?? '';
-      const stage =
-        files.length &&
-        same(...prefix, 'add', '-A', '--', ...files) &&
-        files.every((path) =>
-          path.split('/').every((p) => !!p && p !== '.' && p !== '..' && p.toLowerCase() !== '.git')
-        );
+      const stage = same(...prefix, 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul');
       const commit = same(
         ...prefix,
         'commit',

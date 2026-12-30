@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { available } from '@uuli/platform';
 import { treeKey } from '../folder-defaults.ts';
-import { check, titlesOnlyAt } from '../live/scope.ts';
+import { check, inside, titlesOnlyAt } from '../live/scope.ts';
 import { addable } from '../live/write-scope.ts';
 import { gitFileName } from '../live/worktree-paths.ts';
 import { validRef } from '../live/repo.ts';
@@ -27,6 +27,7 @@ export type GitSnapshot = {
   branch: string;
   worktreePath: string;
   commit: string;
+  skipped?: string[];
   diffStats: { files: string[]; binary: string[]; added: number; removed: number };
 };
 type WorkerSession = Session & { worktree: Worktree };
@@ -256,9 +257,12 @@ export async function provisionWorker({
   }
 }
 
-function safeFile(tree: Worktree, file: string, access: AccessChoice) {
+function validName(file: string) {
   if (!gitFileName(file) || file.split('/').some((p) => p.toLowerCase() === '.git'))
     throw new WorkflowError('permission_denied');
+}
+function safeFile(tree: Worktree, file: string, access: AccessChoice) {
+  validName(file);
   const path = join(tree.folder, file);
   const info = lstatSync(path, { throwIfNoEntry: false });
   const result = check(path, access, info?.size);
@@ -273,6 +277,37 @@ function safeFile(tree: Worktree, file: string, access: AccessChoice) {
       'permission_denied',
       'A protected or linked file cannot be included in the worker snapshot.'
     );
+  return path;
+}
+
+async function trackedFile(
+  session: Session,
+  tree: Worktree,
+  file: string,
+  access: AccessChoice,
+  signal?: AbortSignal
+) {
+  validName(file);
+  const path = join(tree.folder, file);
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
+    return safeFile(tree, file, access);
+  const link = readlinkSync(path);
+  const target = resolve(dirname(path), link);
+  const checked = check(path, access);
+  if (
+    isAbsolute(link) ||
+    !inside(tree.folder, target) ||
+    realpathSync(dirname(path)) !== dirname(path) ||
+    !checked.ok ||
+    checked.path !== target ||
+    realpathSync(path) !== target ||
+    titlesOnlyAt(path, access) ||
+    titlesOnlyAt(join(tree.source, file), access) ||
+    titlesOnlyAt(target, access) ||
+    titlesOnlyAt(join(tree.source, relative(tree.folder, target)), access) ||
+    !(await execute(session, { action: 'index', file }, signal)).startsWith('120000 ')
+  )
+    throw new WorkflowError('permission_denied');
   return path;
 }
 
@@ -319,7 +354,7 @@ async function result(
   )) {
     const [added, removed, ...parts] = line.split('\t');
     const file = parts.join('\t');
-    safeFile(tree, file, access);
+    await trackedFile(session, tree, file, access, signal);
     diffStats.files.push(file);
     if (added === '-' && removed === '-') diffStats.binary.push(file);
     else if (/^\d+$/.test(added) && /^\d+$/.test(removed)) {
@@ -373,13 +408,28 @@ export function snapshotWorker(session: Session, signal?: AbortSignal) {
     const conflicts = merging
       ? await (await memory()).getSetting<Record<string, string | null>>(conflictKey(tree))
       : undefined;
+    const skipped = new Set<string>();
     const paths: string[] = [];
     for (const row of dirty) {
       const file = row.slice(3);
-      const path = safeFile(tree, file, access);
+      if (row.startsWith('?? ')) {
+        validName(file);
+        if (/(^|\/)(node_modules|target\/\.uuli-cargo|\.venv\/uuli-packages)(\/|$)/.test(file)) {
+          skipped.add(row);
+          continue;
+        }
+        try {
+          safeFile(tree, file, access);
+          paths.push(file);
+        } catch (error) {
+          if (!(error instanceof WorkflowError) || error.code !== 'permission_denied') throw error;
+          skipped.add(row);
+        }
+        continue;
+      }
       const unresolved = /^(?:DD|AU|UD|UA|DU|AA|UU) /.test(row);
       if (unresolved) {
-        const current = image(path);
+        const current = image(safeFile(tree, file, access));
         if (
           !conflicts ||
           !Object.hasOwn(conflicts, file) ||
@@ -387,26 +437,34 @@ export function snapshotWorker(session: Session, signal?: AbortSignal) {
           conflicts[file] === (current?.hash ?? null)
         )
           throw new WorkflowError('git_merge_conflict');
-      } else if (!merging && row[0] !== '?' && row[0] !== ' ') {
+      } else if (!merging && row[0] !== ' ') {
         throw new WorkflowError(
           'worker_busy',
           'This working copy already has staged changes. Review them before taking a snapshot.'
         );
       }
+      if (!unresolved) await trackedFile(session, tree, file, access, signal);
       if (unresolved || row[1] !== ' ') paths.push(file);
     }
     if (paths.length && process.platform !== 'win32')
       await execute(session, { action: 'add', paths }, signal);
-    if (dirty.length || merging) {
+    if (paths.length || merging) {
       await execute(session, { action: 'commit', paths }, signal);
       if (merging) await (await memory()).setSetting(conflictKey(tree), null);
-      if (await execute(session, { action: 'status' }, signal))
+      if (
+        entries(await execute(session, { action: 'status' }, signal)).some(
+          (row) => !skipped.has(row)
+        )
+      )
         throw new WorkflowError(
           'worker_busy',
           'The files changed during the snapshot. Check this worker’s copy before merging.'
         );
     }
-    return result(session, access, signal);
+    const snapshot = await result(session, access, signal);
+    if (skipped.size)
+      snapshot.skipped = [`Skipped ${skipped.size} untracked cache, linked or protected entries.`];
+    return snapshot;
   });
 }
 
