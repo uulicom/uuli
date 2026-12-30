@@ -756,10 +756,21 @@ export function codexApp(turn: Turn): ChatDriver {
             capabilities: { experimentalApi: true }
           }
         });
+      function fail(
+        reason: Fields<'codex.failed'>['reason'] = 'protocol-mismatch',
+        info?: Fields<'codex.failed'>['info']
+      ): false {
+        record(
+          'codex.failed',
+          { reason: signal.aborted ? 'aborted' : reason, ...(info ? { info } : {}) },
+          'error'
+        );
+        return false;
+      }
       while (!signal.aborted) {
         const { value: line, done } = await reader.next();
         if (done) break;
-        if (signal.aborted) return false;
+        if (signal.aborted) return fail();
         if (!line.trim()) continue;
         const frame = obj(JSON.parse(line));
         const method = name(frame.method),
@@ -767,20 +778,20 @@ export function codexApp(turn: Turn): ChatDriver {
         const p = obj(frame.params);
         if (method && (typeof id === 'number' || typeof id === 'string')) {
           lease?.block(method === 'item/tool/call' ? 'tool' : 'request');
-          if (seen.has(id)) return false;
+          if (seen.has(id)) return fail();
           void request(id, method, p).catch(() => child.stdin.end());
           continue;
         }
         if (!method) {
           if (checkingSignIn) {
-            if (id !== 'uuli-sign-in') return false;
+            if (id !== 'uuli-sign-in') return fail();
             checkingSignIn = false;
             const data = obj(frame.result);
             // Only an explicit missing login is conclusive. Non-OpenAI providers can run
             // with no OpenAI account. Keep identity, plan and errors out of every event.
             if (!frame.error && data.requiresOpenaiAuth === true && data.account === null) {
               emit({ type: 'error', message: 'login required' });
-              return false;
+              return fail('sign-in');
             }
             readConfig();
             continue;
@@ -806,7 +817,7 @@ export function codexApp(turn: Turn): ChatDriver {
             write(fresh);
             continue;
           }
-          if (id !== (phase === 3 ? startId : phase) || frame.error || !frame.result) return false;
+          if (id !== (phase === 3 ? startId : phase) || frame.error || !frame.result) return fail();
           if (phase < 3) {
             const now = performance.now();
             record('codex.startup', {
@@ -837,9 +848,9 @@ export function codexApp(turn: Turn): ChatDriver {
                   shell.include_only.length > 0 &&
                   !shell.include_only.includes('GH_CONFIG_DIR')))
             )
-              return false;
+              return fail();
             if (turn.native?.trusted) {
-              if (!turn.native.current()) return false;
+              if (!turn.native.current()) return fail();
               const names = Object.entries(obj(config.mcp_servers))
                 .filter(([, s]) => obj(s).enabled !== false)
                 .map(([id]) => id);
@@ -847,10 +858,10 @@ export function codexApp(turn: Turn): ChatDriver {
                 turn.native.unavailable?.(
                   'Your profile has active MCP servers. Check Connected tools for this chat.'
                 );
-                return false;
+                return fail();
               }
               turn.native.status?.configure(names);
-            } else if (!promptsForApps(config)) return false;
+            } else if (!promptsForApps(config)) return fail();
             if (
               turn.native &&
               !turn.native.trusted &&
@@ -860,7 +871,7 @@ export function codexApp(turn: Turn): ChatDriver {
                 shell.inherit !== 'all' ||
                 obj(obj(config.apps)._default).approvals_reviewer !== 'user')
             )
-              return false;
+              return fail();
             // A resumed thread may have been started under different profile defaults.
             const mode = {
               approvalPolicy: 'on-request',
@@ -926,7 +937,7 @@ export function codexApp(turn: Turn): ChatDriver {
               (resuming && resuming !== thread) ||
               (!turn.native?.trusted && obj(data.thread).ephemeral !== true)
             )
-              return false;
+              return fail();
             if (
               link?.recordCodex &&
               obj(data.thread).ephemeral !== true &&
@@ -935,10 +946,10 @@ export function codexApp(turn: Turn): ChatDriver {
               owned = thread;
               onStop?.(archive);
               signal.addEventListener('abort', stopArchive, { once: true });
-              if (signal.aborted) return false;
+              if (signal.aborted) return fail();
             }
             if (turn.native) {
-              if (!turn.native.current() || data.cwd !== turn.cwd) return false;
+              if (!turn.native.current() || data.cwd !== turn.cwd) return fail();
               if (
                 data.approvalPolicy !== 'on-request' ||
                 !nativePolicy(data, !!turn.native.trusted, turn.native.reviewMode)
@@ -946,7 +957,7 @@ export function codexApp(turn: Turn): ChatDriver {
                 turn.native.unavailable?.(
                   'Codex did not start in the selected mode. Check your profile.'
                 );
-                return false;
+                return fail();
               }
             } else if (
               data.approvalPolicy !== 'on-request' ||
@@ -954,11 +965,11 @@ export function codexApp(turn: Turn): ChatDriver {
               obj(data.sandbox).type !== 'readOnly' ||
               obj(data.sandbox).networkAccess !== false
             )
-              return false;
+              return fail();
             // A batch picker has no user prompt. End after one fixed connector read.
             if (turn.linearList) {
               const server = turn.linearList.server;
-              if (obj(turn.servers?.[server]).url !== 'https://mcp.linear.app/mcp') return false;
+              if (obj(turn.servers?.[server]).url !== 'https://mcp.linear.app/mcp') return fail();
               write({
                 id: 3,
                 method: 'mcpServer/tool/call',
@@ -977,14 +988,14 @@ export function codexApp(turn: Turn): ChatDriver {
             readPlan();
           } else if (phase === 3) {
             if (turn.linearList) {
-              if (data.isError) return false;
+              if (data.isError) return fail();
               turn.linearList.receive(data);
               return true;
             }
             const next = name(obj(data.turn).id);
-            if (!next || (active && active !== next)) return false;
+            if (!next || (active && active !== next)) return fail();
             active = next;
-          } else return false;
+          } else return fail();
           phase++;
           continue;
         }
@@ -1016,7 +1027,7 @@ export function codexApp(turn: Turn): ChatDriver {
         }
         if (method === 'turn/started') {
           const next = name(obj(p.turn).id);
-          if (!next || (active && active !== next)) return false;
+          if (!next || (active && active !== next)) return fail();
           active = next;
           turn.bindInput?.(steer);
           emit({ type: 'turn.started' });
@@ -1031,9 +1042,17 @@ export function codexApp(turn: Turn): ChatDriver {
             if (info === 'unauthorized') emit({ type: 'turn.failed', message: 'login required' });
             if (info === 'usageLimitExceeded')
               emit({ type: 'turn.failed', message: 'usage limit' });
-            return false;
+            return fail(
+              'turn-failed',
+              info === 'unauthorized' ||
+                info === 'usageLimitExceeded' ||
+                info === 'contextWindowExceeded'
+                ? info
+                : 'other'
+            );
           }
-          if (obj(p.turn).status !== 'completed' || pending.size) return false;
+          if (obj(p.turn).status !== 'completed') return fail('turn-interrupted');
+          if (pending.size) return fail('pending-at-complete');
           answerId = '';
           if (answers.length) {
             active = '';
@@ -1042,7 +1061,7 @@ export function codexApp(turn: Turn): ChatDriver {
             for (const finish of preparing.values()) finish(null);
             const replies = await Promise.all(answers.splice(0));
             if (questionSignal.aborted || !child.stdin.writable || replies.includes(null))
-              return false;
+              return fail('question-interrupted');
             const input = replies
               .filter(Boolean)
               .map((text) => ({ type: 'text', text, text_elements: [] }));
@@ -1058,7 +1077,7 @@ export function codexApp(turn: Turn): ChatDriver {
             active = '';
             turn.bindInput?.();
             await finishReads();
-            if (signal.aborted) return false;
+            if (signal.aborted) return fail();
           }
           emit({ type: 'turn.completed', usage });
           if (lease?.possible && usage && detach && !signal.aborted) {
@@ -1232,7 +1251,7 @@ export function codexApp(turn: Turn): ChatDriver {
                 method: 'turn/interrupt',
                 params: { threadId: thread, turnId: active }
               });
-              return false;
+              return fail('handoff-interrupt');
             }
             let type = method.replace('/', '.');
             // Each helper update can be a separate, completed item. Track the helper until it stops.
@@ -1273,7 +1292,7 @@ export function codexApp(turn: Turn): ChatDriver {
             const key = name(item.id);
             if (method === 'item/started' || !key || questionIds.has(key)) continue;
             const questions = asyncQuestions(item.questions, turn.native?.trusted);
-            if (!questions || running.has(key)) return false;
+            if (!questions || running.has(key)) return fail('async-question-invalid');
             questionIds.add(key);
             answers.push(answerAsync(questions, questionIds.size).catch(() => null));
             continue;
@@ -1398,7 +1417,7 @@ export function codexApp(turn: Turn): ChatDriver {
           });
         }
       }
-      return false;
+      return fail('eof');
     } finally {
       lines.off('close', disconnect);
       child.stdout.off('close', disconnect);
