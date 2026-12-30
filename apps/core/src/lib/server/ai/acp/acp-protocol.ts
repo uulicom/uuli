@@ -11,11 +11,25 @@ export const obj = (x: unknown): Row =>
 export const str = (x: unknown) => (typeof x === 'string' ? x : '');
 export const idle = new Map<string, Front>();
 const failure = () => new Error('ACP session ended.');
+const STARTUP_NOISE_BYTES = 16 * 1024;
+const STARTUP_NOISE_LINES = 64;
+
+// Classify authentication errors without surfacing or logging raw provider messages.
+export function isAuthError(error: unknown): boolean {
+  const row = obj(error);
+  if (row.code === -32000) return true;
+  const text = [str(row.message), str(obj(row.data).message), str(obj(row.data).reason)].join(' ');
+  return /\b(?:unauthenticated|unauthorized|not logged in|login required|sign in|authentication required|auth(?:entication)? failed|invalid api key|missing api key|no credentials|token expired)\b/i.test(
+    text
+  );
+}
 
 export class Front {
   child: ReturnType<DriverHost['start']>;
   capabilities?: Row;
   stopped = false;
+  receivedFrame = false;
+  sawStartupNoise = false;
   closeProcess?: () => void;
   timer?: NodeJS.Timeout;
   sharing?: AbortSignal;
@@ -29,10 +43,28 @@ export class Front {
   message?: (frame: Row) => void;
   constructor(host: DriverHost) {
     this.child = host.start();
-    const lineReceived = (line: string) => {
+    let noiseBytes = 0;
+    let noiseLines = 0;
+    const lineReceived = (raw: string) => {
       try {
+        const line = raw.replace(/\r$/, '');
+        if (!line.trim()) return;
         const frame = parseObject(line);
-        if (!frame || frame.jsonrpc !== '2.0' || !this.message) return this.stop();
+        if (!frame || frame.jsonrpc !== '2.0') {
+          if (
+            !this.receivedFrame &&
+            noiseLines < STARTUP_NOISE_LINES &&
+            noiseBytes + line.length <= STARTUP_NOISE_BYTES
+          ) {
+            noiseLines++;
+            noiseBytes += line.length;
+            this.sawStartupNoise = true;
+            return;
+          }
+          return this.stop();
+        }
+        if (!this.message) return this.stop();
+        this.receivedFrame = true;
         if (frame.method) return this.message(frame);
         const waiting = this.waiting;
         if (!waiting || waiting.id !== frame.id) return this.stop();

@@ -7,9 +7,9 @@ import { LIVE_TOOLS } from '../purposes.ts';
 import { LIVE_SERVER } from '../../agent-tools.ts';
 import type { AgyTurn } from '../antigravity.ts';
 import type { ChatDriver } from '../chat-driver.ts';
-import type { WindowsBridge } from './windows.ts';
+import { isWindowsBridge, type AnyAcpBridge } from './stdio-bridge.ts';
 import { capabilities } from './registry.ts';
-import { Front, idle, initialize, obj, str, type Row } from './acp-protocol.ts';
+import { Front, idle, initialize, isAuthError, obj, str, type Row } from './acp-protocol.ts';
 
 import { record } from '../../diagnostics.ts';
 import type { Fields } from '../../diagnostic-events.ts';
@@ -20,12 +20,47 @@ const active = (t: AgyTurn) =>
   (!t.native || t.native.current()) &&
   (!t.workerSession || !!autoWorktree(t.workerSession));
 type Reason = Fields<'acp.permissionDenied'>['reason'];
+const mcpPrefixes = () => [
+  'mcp__' + LIVE_SERVER + '__',
+  'mcp__' + LIVE_SERVER.replace(/-/g, '_') + '__',
+  LIVE_SERVER + '/',
+  LIVE_SERVER + ':',
+  LIVE_SERVER + '__'
+];
+
+export function uuliMcpToolName(tool: Row, cli: 'acp' | 'agy'): string | null {
+  const name = str(tool.name);
+  const args = obj(tool.rawInput);
+  if (name === 'call_mcp_tool') {
+    const target = str(args.ToolName);
+    if (
+      args.ServerName === LIVE_SERVER &&
+      !!target &&
+      (cli === 'agy' || Object.hasOwn(LIVE_TOOLS, target)) &&
+      Object.keys(args).every((k) => ['ServerName', 'ToolName', 'Arguments'].includes(k))
+    )
+      return target;
+    return null;
+  }
+  if (cli === 'acp') {
+    for (const prefix of mcpPrefixes()) {
+      if (name.startsWith(prefix)) {
+        const target = name.slice(prefix.length);
+        return Object.hasOwn(LIVE_TOOLS, target) ? target : null;
+      }
+    }
+  }
+  return null;
+}
+
 function denied(tool: Row, reason: Reason) {
   const name = str(tool.name);
   const category: Fields<'acp.permissionDenied'>['tool'] =
     name === 'read_file' || name === 'write_file' || name === 'edit_file' || name === 'run_command'
       ? name
-      : name === 'call_mcp_tool' || name.startsWith('mcp__')
+      : name === 'call_mcp_tool' ||
+          name.startsWith('mcp__') ||
+          mcpPrefixes().some((p) => name.startsWith(p))
         ? 'mcp'
         : 'other';
   record('acp.permissionDenied', { tool: category, reason });
@@ -63,6 +98,24 @@ function localPath(folder: string, path: unknown, creating: boolean) {
 async function permission(t: AgyTurn, tool: Row, previous: Row | undefined, signal: AbortSignal) {
   const deny = (reason: Reason) => denied(tool, reason);
   if (!active(t) || signal.aborted) return deny('inactive');
+  const cli = t.agent.cli === 'acp' || t.agent.cli === 'agy' ? t.agent.cli : null;
+  if (!cli) return deny('unsupported');
+  const uuliTool = uuliMcpToolName(tool, cli);
+  if (cli === 'acp' && uuliTool) {
+    if (
+      previous &&
+      (tool.name !== previous.name ||
+        (previous.rawInput !== undefined && !isDeepStrictEqual(previous.rawInput, tool.rawInput)))
+    )
+      return deny('mismatch');
+    if (
+      tool.args !== undefined &&
+      tool.rawInput !== undefined &&
+      !isDeepStrictEqual(tool.args, tool.rawInput)
+    )
+      return deny('mismatch');
+    return !!t.live || deny('unsupported');
+  }
   if (
     !previous ||
     !tool.name ||
@@ -72,23 +125,9 @@ async function permission(t: AgyTurn, tool: Row, previous: Row | undefined, sign
     (tool.args !== undefined && !isDeepStrictEqual(tool.args, tool.rawInput))
   )
     return deny('mismatch');
-  const args = obj(tool.rawInput);
-  const prefix = 'mcp__' + LIVE_SERVER + '__';
-  if (t.agent.cli === 'acp' && str(tool.name).startsWith(prefix))
-    return (
-      (!!t.live && Object.hasOwn(LIVE_TOOLS, str(tool.name).slice(prefix.length))) ||
-      deny('unsupported')
-    );
-  if (tool.name === 'call_mcp_tool')
-    return (
-      (!!t.live &&
-        args.ServerName === LIVE_SERVER &&
-        !!str(args.ToolName) &&
-        (t.agent.cli === 'agy' || Object.hasOwn(LIVE_TOOLS, str(args.ToolName))) &&
-        Object.keys(args).every((k) => ['ServerName', 'ToolName', 'Arguments'].includes(k))) ||
-      deny('unsupported')
-    );
+  if (uuliTool) return !!t.live || deny('unsupported');
   if (t.agent.cli !== 'agy') return deny('unsupported');
+  const args = obj(tool.rawInput);
   const n = t.native;
   const worker = t.workerSession;
   if (
@@ -162,7 +201,7 @@ export function acpDriver(
   model?: string,
   effort?: string,
   currentSession = () => true,
-  bridge?: WindowsBridge,
+  bridge?: AnyAcpBridge,
   stage?: (reason: 'initialize' | 'session' | 'model' | 'prompt' | 'auth' | 'reply') => void
 ): ChatDriver {
   return async (host) => {
@@ -220,7 +259,7 @@ export function acpDriver(
     front.message = (frame) => {
       const params = obj(frame.params);
       if (frame.error) {
-        if (obj(frame.error).code === -32000) stage?.('auth');
+        if (isAuthError(frame.error)) stage?.('auth');
         return streamError(frame.error);
       }
       const current =
@@ -239,7 +278,10 @@ export function acpDriver(
         if (answer) afterTool = true;
         const tool = obj(params.toolCall);
         const options = Array.isArray(params.options) ? params.options.map(obj) : [];
+        const acpUuliTool = t.agent.cli === 'acp' && !!uuliMcpToolName(tool, 'acp');
         const once = options.find((o) => o.kind === 'allow_once');
+        const chosen =
+          once ?? (acpUuliTool ? options.find((o) => o.kind === 'allow_always') : undefined);
         const rejectOnce = options.find((o) => o.kind === 'reject_once');
         const refusal = () =>
           !signal.aborted &&
@@ -249,33 +291,38 @@ export function acpDriver(
             ? { outcome: 'selected', optionId: rejectOnce?.optionId }
             : { outcome: 'cancelled' };
         const id = str(tool.toolCallId);
-        const previous = tools.get(id)?.tool;
-        if (!current || !previous || reviewed.has(id)) {
+        const observed = tools.get(id)?.tool;
+        if (!current || (!observed && !acpUuliTool) || !id || reviewed.has(id)) {
           denied(tool, current ? 'mismatch' : 'inactive');
           front.send({ id: frame.id, result: { outcome: refusal() } });
           return;
         }
+        const baseline = observed ?? tool;
+        if (!observed) tools.set(id, { index: ++index, tool });
         reviewed.add(id);
         const approval = new AbortController();
         permissions.set(id, approval);
         const allowed =
-          str(once?.optionId) && options.filter((o) => o.optionId === once?.optionId).length === 1
-            ? permission(t, tool, previous, AbortSignal.any([signal, approval.signal]))
+          str(chosen?.optionId) &&
+          options.filter((o) => o.optionId === chosen?.optionId).length === 1
+            ? permission(t, tool, observed, AbortSignal.any([signal, approval.signal]))
             : Promise.resolve(denied(tool, 'options'));
         void allowed
           .catch(() => denied(tool, 'unavailable'))
           .then((ok) => {
             if (approval.signal.aborted || !permissions.delete(id) || !prompting) return;
+            const currentTool = tools.get(id)?.tool;
             const outcome =
               ok &&
-              tools.get(id)?.tool.name === previous.name &&
-              isDeepStrictEqual(tools.get(id)?.tool.rawInput, previous.rawInput) &&
+              currentTool?.name === baseline.name &&
+              (baseline.rawInput === undefined ||
+                isDeepStrictEqual(currentTool?.rawInput, baseline.rawInput)) &&
               active(t) &&
               currentSession() &&
               !signal.aborted
-                ? { outcome: 'selected', optionId: once?.optionId }
+                ? { outcome: 'selected', optionId: chosen?.optionId }
                 : refusal();
-            if (ok && outcome.optionId !== once?.optionId) denied(tool, 'inactive');
+            if (ok && outcome.optionId !== chosen?.optionId) denied(tool, 'inactive');
             front.send({ id: frame.id, result: { outcome } });
           });
         return;
@@ -361,7 +408,11 @@ export function acpDriver(
       const session = await front.request(
         resume ? 'session/load' : 'session/new',
         {
-          cwd: bridge?.cwd ?? t.workerSession?.folder ?? t.native?.folder ?? t.cwd,
+          cwd:
+            (isWindowsBridge(bridge) ? bridge.cwd : undefined) ??
+            t.workerSession?.folder ??
+            t.native?.folder ??
+            t.cwd,
           ...(resume ? { sessionId: resume } : {}),
           mcpServers: t.live
             ? bridge

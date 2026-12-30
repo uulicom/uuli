@@ -925,3 +925,272 @@ test(
     assert.match(h.summary.stdout(), /green/);
   }
 );
+
+test('ACP protocol tolerates CRLF, blank lines and bounded startup banners before the first frame', async () => {
+  const { isAuthError } = await import('#lib/server/ai/acp/acp-protocol.ts');
+  assert.equal(isAuthError({ code: -32000, message: 'err' }), true);
+  assert.equal(
+    isAuthError({ code: -32603, message: 'Authentication required: not logged in' }),
+    true
+  );
+  assert.equal(isAuthError({ code: -32603, message: 'Invalid API key provided' }), true);
+  assert.equal(isAuthError({ code: -32603, message: 'Internal server error' }), false);
+
+  const summary = new DriverSummary();
+  const host: DriverHost = {
+    executable: 'noisy',
+    env: {},
+    signal: new AbortController().signal,
+    emit: (e) => summary.add(e),
+    start() {
+      const stdout = new PassThrough();
+      let sentBanner = false;
+      const send = (d: Frame) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...d }) + '\r\n');
+      const stdin = new Writable({
+        write(chunk, _, done) {
+          const frame = JSON.parse(String(chunk));
+          queueMicrotask(() => {
+            if (!sentBanner) {
+              sentBanner = true;
+              stdout.write('dotenv: loaded local config\r\n\nExperimentalWarning: test\n');
+            }
+            if (frame.method === 'initialize')
+              send({
+                id: frame.id,
+                result: {
+                  protocolVersion: 1,
+                  agentCapabilities: { mcpCapabilities: { http: true } }
+                }
+              });
+            else if (frame.method === 'session/new')
+              send({ id: frame.id, result: { sessionId: 's' } });
+            else {
+              stdout.write('\r\n');
+              success(frame, send);
+            }
+          });
+          done();
+        }
+      });
+      return Object.assign(new EventEmitter(), { stdout, stdin }) as unknown as ReturnType<
+        DriverHost['start']
+      >;
+    }
+  };
+  assert.equal(await acpDriver(turn)(host), true);
+  assert.match(summary.stdout(), /green/);
+});
+
+test('ACP MCP permissions accept alternate uuli-local tool naming and permission-first calls while denying non-Uuli tools', async () => {
+  const { uuliMcpToolName } = await import('#lib/server/ai/acp/acp-driver.ts');
+  for (const name of [
+    'mcp__uuli-local__read_file',
+    'mcp__uuli_local__read_file',
+    'uuli-local/read_file',
+    'uuli-local:read_file',
+    'uuli-local__read_file'
+  ]) {
+    assert.equal(uuliMcpToolName({ name, rawInput: { path: 'a' } }, 'acp'), 'read_file');
+  }
+  for (const bad of ['uuli-local/not_a_live_tool', 'other/read_file', 'run_command']) {
+    assert.equal(uuliMcpToolName({ name: bad, rawInput: {} }, 'acp'), null);
+  }
+
+  for (const [name, optionKind, expectApproved] of [
+    ['uuli-local/read_file', 'allow_once', true],
+    ['uuli-local:read_file', 'allow_always', true],
+    ['mcp__uuli_local__read_file', 'allow_once', true],
+    ['other-server/read_file', 'allow_once', false],
+    ['run_command', 'allow_always', false]
+  ] as const) {
+    let promptId: unknown;
+    const h = mockServer((frame, send) => {
+      if (frame.method === 'session/prompt') {
+        promptId = frame.id;
+        // Send session/request_permission without a preceding tool_call notification.
+        send({
+          method: 'session/request_permission',
+          id: 'req-1',
+          params: {
+            sessionId: 's',
+            toolCall: { toolCallId: 'tc-1', name, rawInput: { path: 'notes.md' } },
+            options: [{ kind: optionKind, optionId: 'yes-1' }]
+          }
+        });
+      } else {
+        assert.deepEqual(frame.result, {
+          outcome: expectApproved
+            ? { outcome: 'selected', optionId: 'yes-1' }
+            : { outcome: 'cancelled' }
+        });
+        send(
+          update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-1', status: 'completed' })
+        );
+        success({ id: promptId, method: 'session/prompt' }, send);
+      }
+    });
+    assert.equal(await acpDriver(turn)(h.host), true);
+  }
+});
+
+test(
+  'POSIX stdio MCP bridge forwards gated tools over a private Unix socket and isolates sandbox rules',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { spawn } = await import('node:child_process');
+    const { existsSync } = await import('node:fs');
+    const { posixStdioBridge, httpProbeServer } =
+      await import('#lib/server/ai/acp/stdio-bridge.ts');
+    const { managedTools, pinLaunch } = await import('#lib/server/ai/acp/registry.ts');
+    const { acpLaunch } = await import('#lib/server/ai/acp/launch.ts');
+
+    assert.equal(
+      managedTools(
+        { http: false, stdio: true, current: '', models: [], images: false, version: '' },
+        'darwin'
+      ),
+      true
+    );
+    assert.equal(
+      managedTools(
+        { http: false, stdio: true, current: '', models: [], images: false, version: '' },
+        'linux'
+      ),
+      true
+    );
+
+    const scratch = realpathSync(mkdtempSync(join(home, 'uuli-ai-')));
+    const ac = new AbortController();
+    const sent: string[] = [];
+    const bridge = await posixStdioBridge(scratch, ac.signal, turn.live, async (request) => {
+      const body = (await request.json()) as { id: number; method: string; params: Frame };
+      sent.push(body.method);
+      assert.equal(request.headers.get('authorization'), 'Bearer one-turn-secret');
+      if (body.method === 'tools/list')
+        return Response.json({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: { tools: [{ name: 'read_file' }] }
+        });
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { content: [] } });
+    });
+    t.after(() => {
+      bridge.close();
+      ac.abort();
+    });
+
+    // Sandbox allows the helper only when the POSIX bridge is attached.
+    const bin = join(home, 'stdio-agent');
+    writeFileSync(bin, 'fixture', { mode: 0o700 });
+    const prog = await pinLaunch({ name: 'Stdio Agent', binary: bin, args: ['acp'] });
+    const withoutBridge = acpLaunch(prog, scratch, { HOME: home });
+    assert.ok(!withoutBridge.prefix.join(' ').includes('stdio-helper.mjs'));
+    const withBridge = acpLaunch(prog, scratch, { HOME: home }, bridge);
+    assert.ok(withBridge.prefix.join(' ').includes('stdio-helper.mjs'));
+
+    // Exercise the actual stdio-helper.mjs over the Unix socket.
+    const helper = spawn(bridge.server.command, bridge.server.args, {
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    t.after(() => helper.kill());
+    const readReply = () =>
+      new Promise<Frame>((resolve, reject) => {
+        let buf = '';
+        const onData = (chunk: Buffer) => {
+          buf += chunk.toString('utf8');
+          const idx = buf.indexOf('\n');
+          if (idx >= 0) {
+            helper.stdout.off('data', onData);
+            resolve(JSON.parse(buf.slice(0, idx)));
+          }
+        };
+        helper.stdout.on('data', onData);
+        helper.once('exit', () => reject(new Error('helper exited early')));
+      });
+
+    helper.stdin.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18' }
+      }) + '\n'
+    );
+    const initReply = await readReply();
+    assert.equal(initReply.id, 1);
+    assert.equal(existsSync(join(bridge.socketDir ?? scratch, 'm.tok')), false);
+
+    helper.stdin.write(
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n'
+    );
+    const listReply = await readReply();
+    assert.deepEqual((listReply.result as Frame).tools, [{ name: 'read_file' }]);
+    assert.equal(bridge.session.ready, true);
+
+    bridge.session.prompt(true);
+    helper.stdin.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'read_file', arguments: { path: 'x' } }
+      }) + '\n'
+    );
+    const callReply = await readReply();
+    assert.equal(callReply.id, 3);
+    assert.deepEqual(sent, ['tools/list', 'tools/call']);
+
+    // Verify ephemeral HTTP probe server confirms tools/list and rejects missing auth.
+    const httpProbe = await httpProbeServer(ac.signal);
+    t.after(() => httpProbe.close());
+    const unauth = await fetch(httpProbe.server.url, { method: 'POST', body: '{}' });
+    assert.equal(unauth.status, 401);
+    const okList = await fetch(httpProbe.server.url, {
+      method: 'POST',
+      headers: {
+        authorization: httpProbe.server.headers[0].value,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+    });
+    assert.equal(okList.status, 200);
+    assert.equal(httpProbe.ready, true);
+  }
+);
+
+test(
+  'updated ACP binary can be re-verified in place without deleting the registration',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const { programChanged } = await import('#lib/server/ai/acp/registry.ts');
+    const path = join(home, 'updatable-agent');
+    writeFileSync(path, 'version-1', { mode: 0o700 });
+    useCliRunner(async (run) => {
+      const h = mockServer(success);
+      const ok = await run.driver!(h.host);
+      return { code: ok ? 0 : 1, stdout: h.summary.stdout(), stderr: '', timedOut: false };
+    });
+    const signal = new AbortController().signal;
+    const first = await prepare({ name: 'Updatable', binary: path, args: ['acp'] });
+    assert.equal(first.changed, false);
+    await connect(first.token, signal);
+    const [saved] = (await registrations()).filter((r) => r.name === 'Updatable');
+    assert.ok(saved);
+    assert.equal(programChanged(saved), false);
+
+    // Simulate Homebrew/npm updating the binary on disk.
+    writeFileSync(path, 'version-2-longer', { mode: 0o700 });
+    assert.equal(programChanged(saved), true);
+    await assert.rejects(verifyLaunch(saved));
+
+    // Re-prepare in place succeeds with changed=true and preserves the profile UUID.
+    const second = await prepare(saved.id);
+    assert.equal(second.changed, true);
+    await connect(second.token, signal);
+    const [refreshed] = (await registrations()).filter((r) => r.id === saved.id);
+    assert.ok(refreshed);
+    assert.equal(programChanged(refreshed), false);
+    await verifyLaunch(refreshed);
+    await disconnect(saved.id);
+  }
+);

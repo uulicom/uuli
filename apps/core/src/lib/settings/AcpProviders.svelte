@@ -23,6 +23,7 @@
     name: string;
     badge?: string;
     connection: AcpConnection;
+    needsReview?: boolean;
   };
   type Catalog = { windows: boolean; presets: AcpSpec[]; connected: Saved[] };
   let catalog = $state<Catalog | null>(null);
@@ -33,7 +34,9 @@
     binary = $state(''),
     badge = $state(''),
     args = $state('');
-  let review = $state<(AcpSpec & { token: string; runtime?: string }) | null>(null);
+  let review = $state<(AcpSpec & { token: string; runtime?: string; changed?: boolean }) | null>(
+    null
+  );
   let remove = $state<Saved | null>(null);
   const api = '/api/acp';
   type ConnectionIssue = import('#lib/server/ai/acp/connect.ts').ConnectionIssue;
@@ -119,15 +122,21 @@
           <div class="min-w-0 flex-1">
             <div class="font-medium wrap-anywhere">{item.name}</div>
             <div class="text-small text-content-secondary">
-              {item.connection.version || 'Version unknown'} · {(
-                catalog.windows ? item.connection.stdio : item.connection.http
-              )
-                ? 'Uuli tools'
-                : 'Chat only'}{item.connection.images ? ' · Images' : ''}
+              {item.connection.version || 'Version unknown'} · {catalog.windows
+                ? item.connection.stdio
+                  ? 'Uuli tools'
+                  : 'Chat only'
+                : item.connection.http
+                  ? 'Uuli tools'
+                  : item.connection.stdio
+                    ? 'Uuli tools (stdio)'
+                    : 'Chat only'}{item.connection.images ? ' · Images' : ''}{item.needsReview
+                ? ' · Updated, review again'
+                : ''}
             </div>
           </div>
           <Button variant="secondary" size="sm" disabled={busy} onclick={() => prepare(item.id)}>
-            Test
+            {item.needsReview ? 'Re-verify' : 'Test'}
           </Button>
           <Button variant="quiet" size="sm" disabled={busy} onclick={() => (remove = item)}>
             Remove
@@ -220,8 +229,8 @@
 
 {#if review}
   <Confirm
-    title={'Trust ' + review.name + '?'}
-    confirm="Test & connect"
+    title={(review.changed ? 'Review updated ' : 'Trust ') + review.name + '?'}
+    confirm={review.changed ? 'Update & test' : 'Test & connect'}
     danger={false}
     {busy}
     oncancel={() => {
@@ -229,11 +238,18 @@
     }}
     onconfirm={apply}
   >
-    <p>
-      Uuli will run this program now to test the connection, then when you use this agent. It may
-      contact its own services. Only connect software you trust. This agent uses your existing AI
-      sharing settings.
-    </p>
+    {#if review.changed}
+      <p>
+        This program changed on disk since you connected it. Confirm the path and arguments below to
+        update your saved connection without losing your agent settings.
+      </p>
+    {:else}
+      <p>
+        Uuli will run this program now to test the connection, then when you use this agent. It may
+        contact its own services. Only connect software you trust. This agent uses your existing AI
+        sharing settings.
+      </p>
+    {/if}
     {#if catalog?.windows}<p>
         Windows runs a separate copy with internet access. It can’t read your existing sign-in or
         personal files directly.

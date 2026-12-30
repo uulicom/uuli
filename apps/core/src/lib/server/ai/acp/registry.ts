@@ -113,6 +113,7 @@ const connection = z.strictObject({
   version: z.string().max(64),
   images: z.boolean(),
   http: z.boolean(),
+  httpVerified: z.boolean().optional(),
   stdio: z.boolean().optional(),
   models: z.array(modelName).max(100),
   current: modelName.or(z.literal('')),
@@ -242,6 +243,43 @@ export function unchanged(program: AcpLaunch) {
   );
 }
 
+export function programChanged(program: AcpLaunch) {
+  try {
+    return !unchanged(program);
+  } catch {
+    return true;
+  }
+}
+
+export async function repinLaunch(
+  existing: Registration
+): Promise<{ program: AcpLaunch; changed: boolean }> {
+  try {
+    await verifyLaunch(existing);
+    return { program: existing, changed: false };
+  } catch {
+    // Re-hash an updated binary at the reviewed path or matching preset for user re-review.
+    let nextBinary = existing.binary;
+    let nextArgs = [...existing.args];
+    if (existing.preset) {
+      const found = (await detectAcp()).find((p) => p.preset === existing.preset && p.binary);
+      if (found) {
+        nextBinary = found.binary;
+        nextArgs = [...found.args];
+      }
+    }
+    const updated = await pinLaunch({
+      ...(existing.preset ? { preset: existing.preset } : {}),
+      name: existing.name,
+      binary: nextBinary,
+      args: nextArgs,
+      ...(existing.badge ? { badge: existing.badge } : {})
+    });
+    await verifyLaunch(updated);
+    return { program: updated, changed: true };
+  }
+}
+
 export async function verifyLaunch(program: AcpLaunch) {
   const muse = checkedMuse(program);
   if (macKiro(program) || (muse && process.platform === 'darwin')) {
@@ -295,7 +333,7 @@ export async function registration(id?: string) {
   if (value.success && value.data.id === id) return value.data;
 }
 export const managedTools = (connection: AcpConnection, os = process.platform) =>
-  os === 'win32' ? connection.stdio === true : connection.http;
+  os === 'win32' ? connection.stdio === true : connection.http || connection.stdio === true;
 export async function acpModels(id?: string) {
   const data = (await registration(id))?.connection;
   const models: ModelOption[] = (data?.models ?? []).map((id) => ({
@@ -328,4 +366,9 @@ export async function saveRegistration(program: AcpLaunch, details: AcpConnectio
     throw Error('Name already in use.');
   const item = entry.parse({ ...program, id: randomUUID(), connection: details });
   await (await memory()).setSetting(key(item.id), item);
+}
+export async function updateRegistration(id: string, program: AcpLaunch, details: AcpConnection) {
+  if (!enabled() || !z.uuid().safeParse(id).success) throw Error();
+  const item = entry.parse({ ...program, id, connection: details });
+  await (await memory()).setSetting(key(id), item);
 }
