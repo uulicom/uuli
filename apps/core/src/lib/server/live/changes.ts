@@ -241,9 +241,13 @@ export function newSet(
 }
 
 /** Ties the chat's sets that have no answer yet to the answer just saved. */
-export function linkSets(chat: string, message: string): void {
+export function linkSets(
+  chat: string,
+  message: string | null,
+  previous: string | null = null
+): void {
   for (const set of setsOf(chat))
-    if (!set.message) {
+    if (set.message === previous) {
       set.message = message;
       saveSet(set);
     }
