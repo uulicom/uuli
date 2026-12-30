@@ -37,7 +37,12 @@ let beforeCheckout: Promise<void> | undefined;
 let beforeGit: Promise<void> | undefined;
 let checkoutStarted = false;
 let operation: { kind: string; signal: AbortSignal } | undefined;
+let conflict = false;
 const write = async (kind: string, signal: AbortSignal) => {
+  if (conflict) {
+    const { WorkflowError } = await import('#lib/server/workflows/errors.ts');
+    throw new WorkflowError('git_merge_conflict');
+  }
   operation = { kind, signal };
   await beforeGit;
   signal.throwIfAborted();
@@ -143,3 +148,19 @@ for (const kind of ['merge', 'snapshot']) {
     }
   );
 }
+
+test('a snapshot conflict keeps the completed report with the error', async (t) => {
+  conflict = true;
+  t.after(() => {
+    conflict = false;
+  });
+  const a = await team(t, ['queued'], undefined, scope);
+  await setRunMode({ runId: a.id, version: a.run.version, mode: 'auto' });
+  await drain();
+  await until(() => workerCapacity().active === 0);
+  cancelWake(a.id);
+  const [task] = await a.tasks();
+  assert.equal(task.status, 'failed');
+  assert.equal(task.receipt?.error?.code, 'git_merge_conflict');
+  assert.equal(task.receipt?.summary, 'Checked.');
+});

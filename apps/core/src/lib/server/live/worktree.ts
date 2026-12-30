@@ -345,7 +345,8 @@ async function git(
   mode: GitMode = 'create',
   scratch?: string,
   prefix?: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  input?: string
 ) {
   const worker = workerBranch.test(tree.branch);
   if (worker && !workerMetadataSafe(tree)) return null;
@@ -377,6 +378,8 @@ async function git(
       cwd,
       signal,
       ms: 120_000,
+      input,
+      keep: worker && mode === 'inspect' ? 16 * 1024 * 1024 : undefined,
       observe:
         prefix === undefined
           ? undefined
@@ -428,6 +431,7 @@ export function inspectProjectGit(folder: string, common: string, args: string[]
 // operations accepts a Git subcommand, destination, message or option from a model.
 export type WorkerOperation =
   | { action: 'status' | 'conflicts' }
+  | { action: 'index'; file: string }
   | { action: 'add' | 'commit'; paths: string[] }
   | { action: 'merge' | 'changes'; commit: string };
 export async function workerGit(tree: Worktree, operation: WorkerOperation, signal?: AbortSignal) {
@@ -435,7 +439,7 @@ export async function workerGit(tree: Worktree, operation: WorkerOperation, sign
     return null;
   const inspect = (args: string[]) =>
     git(tree, tree.folder, [...checkoutArgs, ...args], 'inspect', undefined, undefined, signal);
-  const update = (args: string[]) =>
+  const update = (args: string[], input?: string) =>
     git(
       tree,
       tree.folder,
@@ -458,9 +462,15 @@ export async function workerGit(tree: Worktree, operation: WorkerOperation, sign
       'worker',
       undefined,
       undefined,
-      signal
+      signal,
+      input
     );
   switch (operation.action) {
+    case 'index':
+      return gitFileName(operation.file) &&
+        !operation.file.split('/').some((part) => part.toLowerCase() === '.git')
+        ? inspect(['ls-files', '--stage', '-z', '--', operation.file])
+        : null;
     case 'status':
       return inspect([
         'status',
@@ -500,7 +510,10 @@ export async function workerGit(tree: Worktree, operation: WorkerOperation, sign
           (file) =>
             gitFileName(file) && !file.split('/').some((part) => part.toLowerCase() === '.git')
         )
-        ? update(['add', '-A', '--', ...operation.paths])
+        ? update(
+            ['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'],
+            operation.paths.join('\0') + '\0'
+          )
         : null;
     case 'commit':
       if (os === 'win32')
