@@ -4,86 +4,117 @@
 
 # Uuli
 
-Uuli builds your personal memory on your Mac.
+Uuli is a personal AI workspace for **macOS, Windows and Linux**. It builds a searchable memory on your computer from the sources you choose. Find a file you worked on last week, ask what you promised a teammate, or take a project from a plan to a reviewed change.
 
-Setup downloads about 85 MB for local search. Voice, dictation and reactions download more model data as needed. Uuli keeps these files on your Mac across updates. These downloads send no personal content.
+## Install Uuli
 
-Uuli runs on the Mac only: Apple Silicon, macOS 13 or later. The repo holds Windows code too; it is experimental and unsupported, and no Windows release ships (`docs/decisions/2026-12-10_uuli-launches-mac-only.md`).
+[Download Uuli from GitHub Releases](https://github.com/uulicom/uuli/releases/latest). Choose the file for your operating system and processor.
 
-Press one button and Uuli reads your Mac: the apps you use and how often, your code history, what you browse and search, your documents, and, only if you switch them on, your messages and your calendar. It sorts what it finds into connected memory on your Mac, then your own AI (Claude Code, Codex or Grok Build, on your plan) writes a reveal of who you are.
+| Desktop                                   | Intel or AMD (64-bit) | Arm64                |
+| ----------------------------------------- | --------------------- | -------------------- |
+| [macOS 13 or later](#macos-permissions)   | Unavailable           | Apple silicon `.dmg` |
+| [Windows 11](docs/windows-preview.md)     | `x64` setup `.exe`    | `arm64` setup `.exe` |
+| [Ubuntu or Debian](docs/linux-preview.md) | `amd64` DEB           | `arm64` DEB          |
+| [Fedora](docs/linux-preview.md)           | `x86_64` RPM          | `aarch64` RPM        |
 
-After that, Uuli is a dashboard:
+For Windows in Parallels on Apple silicon, choose Arm64. On Linux, install the package with your distribution’s package manager. The Linux app requires glibc and WebKitGTK 4.1.
 
-- **Chats.** Ask Uuli anything about you, in as many chats at once as you like.
-- **Your day and your list.** With "Note my day" on, Uuli notes messages, chat alerts, pages, files and the app in front as they happen, and keeps what matters: what people asked of you, what you said you would do, problems reported to you, and dates ahead, kept true as plans change. Replay any day, discard anything, or take a breather and Uuli reads nothing until you are back.
-- **Uuli in other apps.** Control Option U, or the menu bar icon, opens Uuli over any app: draft a reply to what you selected and put it in the text box (you press send), explain something, or remember it.
-- **Organize, People, Defender.** A tidy plan for your folders with Undo; the people in your Photos; and a read-only security check of your Mac with plain fix steps.
-- **Your AI, connected.** Claude Code, Codex and Grok Build on Mac can ask Uuli for context through MCP. Choose Connect for each profile you want to use. If you connected Codex before, reconnect once in Settings and restart Codex.
+On macOS and Windows, allow about 85 MB for the first local search download. Linux packages include the search models. Voice and dictation may need additional downloads.
 
-- **Local first.** Memory is Postgres with pgvector, running inside the app. Embeddings and speech to text run on your Mac.
-- **Guardrails first.** Uuli screens for recognizable passwords, keys and one-time codes before storage and sharing. Filters can miss secrets. Leave out a folder, an app, a person or a source, and nothing from it is kept. A rule such as "never tell my team about the surgery" is a topic your AI leaves out of what it writes for the people the rule names.
-- **Its voice, on your Mac.** Uuli uses its bundled Pocket TTS voice by default. You can select ElevenLabs with your own key. Only then do the words spoken go to ElevenLabs.
-- **Open source.** Apache-2.0.
+## Choose what your AI can see
 
-**What leaves your Mac.** Your memory database lives on your Mac. Sharing diagnostic reports with New Altitude is optional and off by default. You can inspect the last report in Settings → Diagnostics. You choose whether to connect an AI. Depending on your choices, a provider can receive passages, names, window images you request and background requests such as sorting messages or suggesting next steps. Private skips the AI connection. The Mac updater can still contact GitHub.
+Before the first scan, review which folders and sources Uuli can read. These can include documents, browser history and Git activity. You can change your choices later in Settings.
 
-Review [privacy settings and destinations](PRIVACY.md), the [generated sharing inventory](docs/sharing.md) and [how to report a security problem](SECURITY.md).
+- **Private** builds a local summary and lets you search your memory without an AI login.
+- **Balanced** keeps the first summary local. Ask your AI a question and choose the text to share.
+- **Fully connected** lets your AI write your summary and include relevant passages in its answers. Review the [preselected sources and tools](PRIVACY.md#before-your-first-scan) before you start.
 
-## Run it on your Mac
+For connected chat, choose an AI profile in setup or **Settings → AI providers**. Uuli works with providers such as Claude Code, Codex, Antigravity and Grok Build, local models through Ollama or LM Studio, and compatible Agent Client Protocol (ACP) agents. Availability varies by platform.
 
-### What you need
+**Using ChatGPT on Windows?** Install the Codex CLI in the same Windows account as Uuli, run `codex` in PowerShell and choose **Sign in with ChatGPT**. Choose **Check again** if available. On older builds, quit Uuli from the tray and reopen it. Uuli can’t see a copy installed only inside WSL.
 
-- An Apple Silicon Mac on macOS 13 or later.
-- Xcode Command Line Tools: `xcode-select --install`.
-- Node 24 or later: `node --version` should print `v24` or higher.
-- Rust from [rustup](https://rustup.rs), with the Apple Silicon target: `rustup target add aarch64-apple-darwin`.
-- Claude Code, Codex or Grok Build 1.0.77 or later, installed and signed in. Uuli uses your own AI for the reveal, chats and drafts.
+## What you can do
 
-### Get the code
+These features reflect the current `main` branch. Check the [release notes](https://github.com/uulicom/uuli/releases) for your installed version.
 
-1. `git clone https://github.com/uulicom/uuli.git`
-2. `cd Uuli`
-3. `npm install`
-4. `npm run fetch -w @uuli/models`. This downloads the bundled models from the private `uulicom/uuli-models` repo and Parakeet V2 from Hugging Face, with models.uuli.com as a fallback. It needs the GitHub CLI signed in (`gh auth login`) with access to that repo.
+- **Find something you remember.** Press **Command+K** on Mac or **Ctrl+K** on Windows and Linux to search. Explore connections in Memory, keep details private or forget them.
+- **Catch up on your day.** Turn on **Note my day** to build a timeline. Review requests, promises and deadlines in Tasks. Pause collection when you need a break.
+- **Work across chats.** Multi Chat shows up to six panes, depending on screen size. Keep a conversation beside its team’s progress or its file changes, then return to the saved layout later.
+- **Run a team of agents.** Choose agents and review assignments before starting. Follow the team chat, see dependencies on the map, and track progress, time and token usage. Save workflows for repeat tasks.
+- **Review project changes.** Start a chat in an isolated Git worktree, compare edits in a unified or side-by-side diff and choose what to commit. On Mac, run checks, open a terminal or preview a local app alongside the chat.
+- **Make something you can reuse.** Draft a document, save an interactive checklist in My Artifacts or ask Organize for a folder cleanup plan. Review proposed moves and undo them if needed.
+- **Ask from another app.** Open the floating panel with **Control+Option+U** on Mac or **Ctrl+Alt+U** on Windows and Linux X11. Ask for an explanation or draft a reply. You decide when to send it.
+- **Bring memory into your tools.** Connect a supported profile through the Model Context Protocol (MCP) so your AI can ask Uuli for context. In **Connections**, choose which apps and tools your agents can use.
 
-### Run the desktop app while you work on it
+On Mac, you can also let Uuli read Apple Mail, Messages and Calendar, or explore the people in Photos. Windows can use saved chat notification previews. Defender offers system checks on Mac and Linux. See the [Windows data guide](docs/windows-data.md) and [Linux desktop guide](docs/linux-preview.md) for source coverage and project requirements.
 
-The Mac window shows the dev server, so code changes appear without a rebuild.
+## Privacy and local storage
 
-1. `npm run dev -w @uuli/core`. Leave it running. It serves Uuli on http://127.0.0.1:4600.
-2. In a second terminal, in the same folder: `npm run shell -w @uuli/desktop`. The first Rust build takes a few minutes; then the Uuli window opens.
+Your memory database and search index live on your computer. Uuli uses PostgreSQL with pgvector on Mac and PGlite on Windows and Linux. Connected providers can receive your questions, selected text, relevant passages, files or requested window images, depending on your choices. Background tasks can also use your AI. [Passwords and sign-in codes](PRIVACY.md#passwords-and-sign-in-codes) in enabled sources or chat text can be stored or shared. Review sources and selections before sharing. Private mode turns off AI requests.
 
-You can also skip step 2 and open http://127.0.0.1:4600 in a browser. The menu bar item and Control Option U only work in the window.
+Dictation runs locally. Uuli can speak replies locally with Pocket TTS. If you select ElevenLabs and supply a key, the words to be spoken go to ElevenLabs.
+
+Uuli can contact GitHub for updates and download models. Failure and performance reporting are optional. The daily usage count has its own switch, preselected for new Fully connected setups. Review these choices in Settings.
+
+| Desktop | Default profile folder                         |
+| ------- | ---------------------------------------------- |
+| macOS   | `~/Library/Application Support/Uuli`           |
+| Windows | `%APPDATA%\Uuli`                               |
+| Linux   | `$XDG_DATA_HOME/Uuli` or `~/.local/share/Uuli` |
+
+To report a problem, open **Settings → Help & support → Export diagnostics** and choose a time range. Review the ZIP before sharing it privately.
+
+See [privacy settings and destinations](PRIVACY.md), the [sharing inventory](docs/sharing.md) and [how to report a security problem](SECURITY.md).
+
+### macOS permissions
+
+In **System Settings → Privacy & Security**, grant Full Disk Access for Messages, Safari history and Calendar, and Accessibility for the floating panel and inserting drafts into other apps. Mac drafts live in `~/Documents/Uuli Drafts` or, when Documents syncs to iCloud, `~/Library/Application Support/Uuli/Drafts`.
+
+## Build from source
+
+Clone the repository and use Node 24.
+
+```sh
+git clone https://github.com/uulicom/uuli.git
+cd uuli
+```
+
+For **Windows**, follow [Build from Windows](docs/windows-preview.md#build-from-windows) for the MSVC toolchain, WebView2 and installer steps. For **Linux**, follow [Build from source](docs/linux-preview.md#build-from-source) for native dependencies and package commands.
+
+### Develop on macOS
+
+Install Xcode Command Line Tools (`xcode-select --install`) and [Rust](https://rustup.rs). The model fetch requires the GitHub CLI signed in with access to the private `uulicom/uuli-models` repository.
+
+```sh
+rustup target add aarch64-apple-darwin
+npm ci
+npm run fetch -w @uuli/models
+npm run dev -w @uuli/core
+```
+
+Leave the server running. Open the sign-in link it prints to use the browser, or run `npm run shell -w @uuli/desktop` in a second terminal in the same folder for the desktop window, menu bar and global shortcut. The first Rust build takes a few minutes. In development, macOS may request permissions for the terminal. The dev server uses a separate profile in `~/Library/Application Support/Uuli (dev)`.
 
 ### Build Uuli.app
 
-1. Stop the dev server if it is running. The app quits at launch if anything already answers on port 4600.
-2. `npm run bundle -w @uuli/desktop`.
-3. `open apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Uuli.app`. Drag it to Applications to keep it.
+Stop the dev server to free port 4600. Then run the following commands.
 
-The build is signed ad hoc, for your own Mac. It is not notarized, so a copy sent to another Mac is blocked by Gatekeeper. A release is signed with a Developer ID, with the hardened runtime and library validation on, and notarized by Apple: see "Signing a release" in `apps/desktop/CLAUDE.md`.
+```sh
+npm run bundle -w @uuli/desktop
+open apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Uuli.app
+```
 
-### Permissions
-
-Setup walks you through these in System Settings, Privacy & Security:
-
-- **Full Disk Access**, to read Messages, Safari history and Calendar.
-- **Accessibility**, for Control Option U and putting a draft into another app.
-
-In `npm run shell`, macOS asks about your terminal app instead of Uuli, so grant them to the terminal while you develop.
-
-### Where things are kept
-
-- Memory: `~/Library/Application Support/Uuli` for the app, and `~/Library/Application Support/Uuli (dev)` for the dev server, so the two never mix.
-- To report a problem, open **Settings → Help & support → Export diagnostics**. Choose a time range. Uuli saves a ZIP in Downloads for you to share privately. An interrupted chat can export just that request and nearby activity.
-- Drafts: `~/Documents/Uuli Drafts`, or `~/Library/Application Support/Uuli/Drafts` when Documents syncs to iCloud.
+The local build is signed ad hoc for your Mac. See [desktop signing and packaging](apps/desktop/CLAUDE.md) for details.
 
 ## Layout
 
-See `CLAUDE.md` for the layout, the hard rules and where each part is documented.
+See [CLAUDE.md](CLAUDE.md) for the layout, the hard rules and where each part is documented.
 
 ## Review chat actions
 
 [Open the chat action lab](https://supreme-dollop-jkynqyr.pages.github.io/) with your repository access. Search for a card, try its different states and switch to Compact to check a narrow layout. Copy link points to the selected example. Propose a change opens a GitHub issue for you to edit before submitting. Please use fictional details.
 
 The lab simulates actions with sample data. To preview your edits, run `python3 -m http.server 4770 --bind 127.0.0.1 --directory apps/chat-lab/site` and open [the local lab](http://127.0.0.1:4770/).
+
+## License
+
+[Apache-2.0](LICENSE).
