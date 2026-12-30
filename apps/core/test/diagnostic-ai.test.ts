@@ -284,3 +284,46 @@ test('a foreground CLI timeout preserves provider health and only records timing
   assert.ok(!rows.some((r) => r.event === 'provider.health'));
   assert.ok(!JSON.stringify(rows).includes(secret));
 });
+
+test('cli.ended records stdout size and closed JSON format without retaining stdout content', async (t) => {
+  const { bundle } = await import('#lib/server/diagnostic-export.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const dir = join(root, 'stdout-shape');
+  const db = openHistory(dir);
+  const agent = { cli: 'claude' as const, profileDir: 'fictional-stdout' };
+  const { trackRequest } = await import('#lib/server/ai/health.ts');
+  t.after(() => {
+    useCliRunner(null);
+    trackRequest(agent)({ ok: true });
+    db.close();
+  });
+  const cases = [
+    { stdout: '', expected: 'empty' },
+    { stdout: JSON.stringify({ type: 'result', result: secret }), expected: 'object' },
+    { stdout: JSON.stringify([{ type: 'result', result: secret }]), expected: 'array' },
+    {
+      stdout: `banner ${secret}\n${JSON.stringify({ type: 'result', result: secret })}\n`,
+      expected: 'lines'
+    },
+    { stdout: `plain failure ${secret}`, expected: 'invalid' }
+  ] as const;
+  await withHistory(db, async () => {
+    for (const c of cases) {
+      useCliRunner(async () => ({ code: 0, stdout: c.stdout, stderr: '', timedOut: false }));
+      await callAi({ ...(await sealedAsk('sort', 's', 'p')), agent, ms: 5000 });
+    }
+  });
+  const cliRows = db.read(0).filter((r) => r.event === 'cli.ended');
+  assert.equal(cliRows.length, cases.length);
+  for (let i = 0; i < cases.length; i++) {
+    assert.partialDeepStrictEqual(cliRows[i].data, {
+      stdoutBytes: Buffer.byteLength(cases[i].stdout, 'utf8'),
+      stdoutJson: cases[i].expected
+    });
+  }
+  const report = await bundle(db, { action: 'export', range: 'day' });
+  assert.ok(report);
+  const files = unzipSync(report.bytes);
+  assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(secret));
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+});

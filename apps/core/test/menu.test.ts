@@ -24,6 +24,7 @@ const { NOTICE_LINE, noticesDue, setNoticesChoice } = await import('#lib/server/
 const { orderList } = await import('#lib/server/order/index.ts');
 const { addCare } = await import('#lib/server/cares/store.ts');
 const { saveState } = await import('#lib/server/watch/state.ts');
+const { SORT_STALL_MS, trackRequest } = await import('#lib/server/ai/health.ts');
 
 const HOUR = 3_600_000;
 /** A Tuesday afternoon, outside any time the user protects. */
@@ -410,4 +411,40 @@ test('banners hide other people’s words and keep user-entered titles', async (
       silent: true
     }
   ]);
+});
+
+test('menu bar and silent notification alert once when background sorting is stopped for over an hour', async (t) => {
+  await noticesFrom({ on: true });
+  const mem = await memory();
+  const agent = { cli: 'claude' as const, profileDir: 'fictional-menu-stall' };
+  await mem.setSetting('access', { ...ALL_ON, agent });
+  await saveState({ ...NOTING, aiSort: true });
+  t.after(async () => {
+    trackRequest(agent)({ ok: true });
+    mock.timers.setTime(NOW.getTime());
+    await mem.setSetting('access', ALL_ON);
+    await saveState(NOTING);
+  });
+
+  // Start a sign-in outage at NOW: before one hour, neither menu nor notification alerts.
+  trackRequest(agent)({ ok: false, why: 'sign-in' }, NOW.getTime());
+  assert.equal((await menuNow()).text, NOW_LINE.nothing);
+  assert.equal((await poll()).banner, null);
+
+  // One hour later: menu bar puts the alert first, and notify returns one silent alert.
+  mock.timers.setTime(NOW.getTime() + SORT_STALL_MS);
+  const lines = (await menuNow()).text.split('\n');
+  assert.equal(lines[0], 'Sign in to Claude. Background sorting stopped.');
+  const first = (await poll()).banner;
+  assert.deepEqual(first, {
+    title: 'Background sorting stopped.',
+    body: 'Sign in to Claude again to resume sorting new messages.',
+    silent: true
+  });
+  // Does not repeat for the same outage.
+  assert.equal((await poll()).banner, null);
+
+  // Recovery clears the alert from the menu bar.
+  trackRequest(agent)({ ok: true }, NOW.getTime() + SORT_STALL_MS + 1000);
+  assert.equal((await menuNow()).text, NOW_LINE.nothing);
 });

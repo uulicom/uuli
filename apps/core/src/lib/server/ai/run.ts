@@ -34,6 +34,7 @@ import { windowsClaude } from './claude-windows.ts';
 import { linuxClaude } from './claude-linux.ts';
 import { accountDesktop } from '../homes.ts';
 import { callEnv, ownProfileDir } from '../agent-env.ts';
+import { classifyStdoutJson } from './tools-used.ts';
 
 // Only the fixed, prompt-free driver below can open the original profile for maintenance.
 const maintenance = new WeakSet<CliRun>();
@@ -227,9 +228,23 @@ export async function runCli(run: CliRun): Promise<CliOut> {
             : out.code === null
               ? 'signal'
               : 'exit';
+      const stdoutBytes = Buffer.byteLength(out.stdout, 'utf8');
+      const stdoutJson =
+        operation === 'request' || operation === 'auth'
+          ? classifyStdoutJson(out.stdout)
+          : undefined;
       record(
         'cli.ended',
-        { provider, operation, code: out.code, ms: elapsed(), reason, ...run.turnTime?.metrics() },
+        {
+          provider,
+          operation,
+          code: out.code,
+          ms: elapsed(),
+          reason,
+          stdoutBytes,
+          ...(stdoutJson ? { stdoutJson } : {}),
+          ...run.turnTime?.metrics()
+        },
         reason === 'ok' ? 'info' : reason === 'cancelled' ? 'warn' : 'error'
       );
       if (operation === 'version')
@@ -578,11 +593,23 @@ export function providerBox(
     if (setup || bound) allow(join(profile, 'config.toml'));
   } else if (cli === 'claude') {
     // Only the system security tool can open the login database. Claude, shell
-    // tools and other Apple binaries still cannot read it. No file writes.
-    args.push('-D', 'LOGIN_DB=' + join(home, 'Library/Keychains/login.keychain-db'));
-    rules.push(
-      '(allow file-read* (require-all (process-attribute is-platform-binary) (process-path "/usr/bin/security") (literal (param "LOGIN_DB"))))'
-    );
+    // tools and other Apple binaries still cannot read or write it. Prompt runs
+    // allow security to persist OAuth token refreshes via Keychain lock and swap files.
+    const loginDb = join(home, 'Library/Keychains/login.keychain-db');
+    args.push('-D', 'LOGIN_DB=' + loginDb);
+    if (command[0] === '-p') {
+      args.push('-D', 'KEYCHAIN_DIR=' + join(home, 'Library/Keychains'));
+      rules.push(
+        '(allow file-read* file-write* (require-all (process-attribute is-platform-binary) (process-path "/usr/bin/security") (literal (param "LOGIN_DB"))))',
+        '(allow file-read* file-write* (require-all (process-attribute is-platform-binary) (process-path "/usr/bin/security") (subpath (param "KEYCHAIN_DIR")) (regex #"/\\.fl[0-9A-Fa-f]+$")))',
+        '(allow file-read* file-write* (require-all (process-attribute is-platform-binary) (process-path "/usr/bin/security") (subpath (param "KEYCHAIN_DIR")) (regex #"/login\\.keychain-db\\.[^/]+$")))',
+        '(allow file-read* file-write* (require-all (process-attribute is-platform-binary) (process-path "/usr/bin/security") (subpath (param "KEYCHAIN_DIR")) (regex #"/lck~[^/]+$")))'
+      );
+    } else {
+      rules.push(
+        '(allow file-read* (require-all (process-attribute is-platform-binary) (process-path "/usr/bin/security") (literal (param "LOGIN_DB"))))'
+      );
+    }
     if (bound) allow(join(profile, '.claude.json'));
     // Keychain confirms the login. Claude reads the default account's email from ~/.claude.json.
     const status =

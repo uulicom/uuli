@@ -7,6 +7,9 @@ import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { defaultProfileDir } from '@uuli/funnel';
 import { NO_HOME, readHome } from '../homes.ts';
 
+/** How long background sorting must remain paused before Uuli escalates to an alert. */
+export const SORT_STALL_MS = 3_600_000;
+
 type Issue = 'sign-in' | 'limit' | 'unavailable';
 type Health = {
   id: string;
@@ -14,7 +17,20 @@ type Health = {
   accessFailed?: boolean;
   failures: number;
   retryAt: number;
+  /** Timestamp when the current uninterrupted pause began, or 0 before the pause threshold. */
+  since: number;
 };
+
+export interface ProviderNotice {
+  id: string;
+  cli: Exclude<AgentChoice['cli'], 'ollama' | 'lmstudio'>;
+  issue: Issue;
+  accessFailed?: boolean;
+  failures: number;
+  retryAt: number;
+  since: number;
+  stalled: boolean;
+}
 
 // An outage belongs to one login. Never retain the provider's output or the request.
 const profiles = new Map<string, { completed: number; problem?: Health }>();
@@ -29,19 +45,64 @@ export function providerHealth(agent: AgentChoice) {
   return profiles.get(providerKey(agent))?.problem;
 }
 
-export function providerNotice(access: AccessChoice | null | undefined) {
+export function providerNotice(
+  access: AccessChoice | null | undefined,
+  now = Date.now()
+): ProviderNotice | undefined {
   const agent = access?.agent;
   if (access?.privateMode || !agent || agent.cli === 'ollama' || agent.cli === 'lmstudio') return;
   const state = providerHealth(agent);
   if (!state?.retryAt) return;
-  const { id, issue, failures, retryAt } = state;
+  const { id, issue, failures, retryAt, since } = state;
   return {
     id,
     cli: agent.cli,
     issue,
     failures,
     retryAt,
+    since,
+    stalled: since > 0 && now - since >= SORT_STALL_MS,
     ...(state.accessFailed ? { accessFailed: true } : {})
+  };
+}
+
+/** The active stall notice when AI sorting is on and has been stopped for at least an hour. */
+export function sortingStalled(
+  access: AccessChoice | null | undefined,
+  watch: { on: boolean; aiSort: boolean },
+  now = Date.now()
+): ProviderNotice | undefined {
+  if (!watch.on || !watch.aiSort) return;
+  const notice = providerNotice(access, now);
+  return notice?.stalled ? notice : undefined;
+}
+
+/** Fixed alert copy for the menu bar and silent Mac notification, with no personal content. */
+export function sortingAlert(notice: Pick<ProviderNotice, 'cli' | 'issue' | 'accessFailed'>) {
+  const name = AI_NAME[notice.cli];
+  const title = 'Background sorting stopped.';
+  if (notice.issue === 'sign-in')
+    return {
+      menu: `Sign in to ${name}. Background sorting stopped.`,
+      title,
+      body: `Sign in to ${name} again to resume sorting new messages.`
+    };
+  if (notice.issue === 'limit')
+    return {
+      menu: `${name} hit a limit. Background sorting stopped.`,
+      title,
+      body: `${name} hit a usage limit. Sorting has been stopped over an hour.`
+    };
+  if (notice.accessFailed)
+    return {
+      menu: `${name} was blocked. Background sorting stopped.`,
+      title,
+      body: `Permission was denied for ${name}. Open Uuli to check.`
+    };
+  return {
+    menu: 'Background sorting stopped. Open Uuli to check.',
+    title,
+    body: `${name} could not sort messages for over an hour. Open Uuli.`
   };
 }
 
@@ -105,9 +166,17 @@ export function trackRequest(agent: AgentChoice) {
       failures < threshold
         ? 0
         : Math.min(3_600_000, firstDelay * 2 ** Math.min(6, failures - threshold));
+    const since = delay ? current?.since || now : (current?.since ?? 0);
+    const stalled = since > 0 && now - since >= SORT_STALL_MS;
     record(
       'provider.health',
-      { provider: agent.cli, reason: issue, failures, retryInMs: delay },
+      {
+        provider: agent.cli,
+        reason: issue,
+        failures,
+        retryInMs: delay,
+        ...(stalled ? { stalled: true } : {})
+      },
       'warn'
     );
     profiles.set(k, {
@@ -117,7 +186,8 @@ export function trackRequest(agent: AgentChoice) {
         issue,
         failures,
         ...(issue === 'unavailable' && result.accessFailed ? { accessFailed: true } : {}),
-        retryAt: delay ? now + delay : 0
+        retryAt: delay ? now + delay : 0,
+        since
       }
     });
   };

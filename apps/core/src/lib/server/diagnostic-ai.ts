@@ -206,6 +206,8 @@ export const aiEvents = {
     idleMs: count.optional(),
     lastActivity: z.enum(['none', 'accepted', 'tool', 'output']).optional(),
     deadline: z.enum(['startup', 'idle']).optional(),
+    stdoutBytes: count.optional(),
+    stdoutJson: z.enum(['empty', 'object', 'array', 'lines', 'invalid']).optional(),
     reason: z.enum([
       'ok',
       'timeout',
@@ -245,7 +247,8 @@ export const aiEvents = {
     provider,
     reason: z.enum(['sign-in', 'limit', 'unavailable', 'verified', 'recovered']),
     failures: count,
-    retryInMs: count
+    retryInMs: count,
+    stalled: z.boolean().optional()
   }),
   'acp.permissionDenied': z.strictObject({
     tool: z.enum(['read_file', 'write_file', 'edit_file', 'run_command', 'mcp', 'other']),

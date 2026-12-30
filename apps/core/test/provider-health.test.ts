@@ -4,8 +4,19 @@ import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('provider-health', { scan: true, closeMemory: true });
 const { memory } = await import('@uuli/memory');
-const { trackRequest, providerHealth, sortingPaused, providerNotice, recovered } =
-  await import('#lib/server/ai/health.ts');
+const {
+  trackRequest,
+  providerHealth,
+  sortingPaused,
+  providerNotice,
+  recovered,
+  sortingStalled,
+  sortingAlert,
+  SORT_STALL_MS
+} = await import('#lib/server/ai/health.ts');
+const { callAi } = await import('#lib/server/ai/call.ts');
+const { openGate } = await import('#lib/server/gate/index.ts');
+const { parseClaudeJson } = await import('#lib/server/ai/tools-used.ts');
 const { overlayAsk } = await import('#lib/server/overlay.ts');
 const { answerQuestion } = await import('#lib/server/ask.ts');
 const { useCliRunner } = await import('#lib/server/ai/run.ts');
@@ -142,4 +153,91 @@ test('a late response cannot reopen a recovered login or downgrade a known sign-
   recovered(agent, id);
   pending(failure);
   assert.equal(providerHealth(agent), undefined);
+});
+
+test('non-stream Claude parsing recovers arrays and warning-prefixed JSON, and classifies zero-exit stdout auth errors', async (t) => {
+  const agent = { cli: 'claude' as const, profileDir: 'fictional-parse' };
+  const access = { agent, aiReadsText: true, sources: {}, folders: [] };
+  await (await memory()).setSetting('access', access);
+  t.after(() => {
+    useCliRunner(null);
+    trackRequest(agent)({ ok: true });
+  });
+  const callSort = async (stdout: string) => {
+    const base = fakeCli(() => ({ code: 0, stdout }));
+    useCliRunner(base.runner);
+    const gate = await openGate('sort');
+    const sealed = await gate.seal({ system: ['Sort items.'], prompt: ['One line.'] });
+    return callAi<{ items: string[] }>({
+      ...sealed,
+      agent,
+      schema: { type: 'object', properties: { items: { type: 'array' } }, required: ['items'] },
+      ms: 5000
+    });
+  };
+
+  // JSON array output ending with a result event.
+  const arrayOut = JSON.stringify([
+    { type: 'system', subtype: 'init' },
+    { type: 'result', structured_output: { items: ['a'] }, duration_api_ms: 40, num_turns: 1 }
+  ]);
+  assert.equal(parseClaudeJson(arrayOut).format, 'array');
+  const fromArray = await callSort(arrayOut);
+  assert.ok(fromArray.ok);
+  assert.deepEqual(fromArray.value, { items: ['a'] });
+
+  // Non-JSON warning line before the JSON result line.
+  const noisyOut =
+    'Warning: fixture notice\n' +
+    JSON.stringify({ type: 'result', structured_output: { items: ['b'] }, num_turns: 1 }) +
+    '\n';
+  assert.equal(parseClaudeJson(noisyOut).format, 'lines');
+  const fromLines = await callSort(noisyOut);
+  assert.ok(fromLines.ok);
+  assert.deepEqual(fromLines.value, { items: ['b'] });
+
+  // Zero-exit plain-text auth failure on stdout classifies as sign-in rather than unreadable.
+  const authText = await callSort('OAuth token has expired. Please log in again.');
+  assert.ok(!authText.ok);
+  assert.equal(authText.why, 'sign-in');
+
+  // Empty stdout stays unreadable.
+  trackRequest(agent)({ ok: true });
+  const empty = await callSort('');
+  assert.ok(!empty.ok);
+  assert.equal(empty.why, 'unreadable');
+});
+
+test('sorting pause escalates to a stall alert after one hour and clears on recovery', () => {
+  const agent = { cli: 'claude' as const, profileDir: 'fictional-stall' };
+  const access = { agent, sources: {}, folders: [] };
+  const watch = { on: true, aiSort: true };
+  const start = 10_000_000;
+  trackRequest(agent)({ ok: false, why: 'sign-in' }, start);
+  const early = providerNotice(access, start + SORT_STALL_MS - 1);
+  assert.equal(early?.since, start);
+  assert.equal(early?.stalled, false);
+  assert.equal(sortingStalled(access, watch, start + SORT_STALL_MS - 1), undefined);
+
+  const stalled = sortingStalled(access, watch, start + SORT_STALL_MS);
+  assert.ok(stalled);
+  assert.equal(stalled.stalled, true);
+  assert.equal(
+    sortingStalled(access, { on: true, aiSort: false }, start + SORT_STALL_MS),
+    undefined
+  );
+  assert.equal(
+    sortingStalled({ ...access, privateMode: true }, watch, start + SORT_STALL_MS),
+    undefined
+  );
+  const copy = sortingAlert(stalled);
+  assert.ok(copy.menu.length <= 60);
+  assert.match(copy.menu, /Sign in to Claude/);
+
+  // Repeated failures preserve the original pause timestamp.
+  trackRequest(agent)({ ok: false, why: 'sign-in' }, start + SORT_STALL_MS + 60_000);
+  assert.equal(providerNotice(access, start + SORT_STALL_MS + 60_000)?.since, start);
+
+  trackRequest(agent)({ ok: true }, start + SORT_STALL_MS + 120_000);
+  assert.equal(sortingStalled(access, watch, start + SORT_STALL_MS + 120_000), undefined);
 });

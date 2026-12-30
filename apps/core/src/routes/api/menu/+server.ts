@@ -3,6 +3,7 @@ import { memory } from '@uuli/memory';
 import { unavailable } from '@uuli/platform';
 import type { KeeperView } from '#lib/keepers/types.ts';
 import { menuLines } from '#lib/keepers/views.ts';
+import { sortingAlert, sortingStalled } from '#lib/server/ai/health.ts';
 import { keepDiskInStep } from '#lib/server/full-disk.ts';
 import { visibleName } from '#lib/server/organize/plan.ts';
 import { orderEvents, orderList } from '#lib/server/order/index.ts';
@@ -26,15 +27,19 @@ export async function GET() {
   const { open, ordered } = await orderList(now);
   const { from, to } = userDayBounds(dayOf(userDayStart(now)));
   const events = await orderEvents(from, to, now);
-  const deep = (await (await memory()).getSetting<AccessChoice>('access'))?.deep;
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const deep = access?.deep;
+  const watch = await watchState();
+  const stalled = sortingStalled(access, watch, now.getTime());
   const reads = listReads({
     switches: { messages: !!deep?.messages, calendar: !!deep?.calendar },
-    collecting: collecting(await watchState(), now),
+    collecting: collecting(watch, now),
     can: (id) => unavailable(id) === null,
     diskGranted: await keepDiskInStep()
   });
   const lines = menuLines(ordered, asFetched<KeeperView[]>(open), events, now, {
-    seesAll: seesAll(reads, here)
+    seesAll: seesAll(reads, here),
+    alert: stalled ? sortingAlert(stalled).menu : null
   });
   const body = new TextEncoder().encode(lines.map(visibleName).join('\n'));
   return new Response(body, {

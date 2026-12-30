@@ -91,14 +91,42 @@ test('Claude recovery records only a closed reason in storage and exports', asyn
     record('ai.ended', { ...ended, reason: secret });
     // @ts-expect-error account details cannot accompany a rejected identity
     record('claude.startup', { identity: 'rejected', ms: 1, email: secret });
+    record('cli.ended', {
+      provider: 'claude',
+      operation: 'request',
+      ms: 5,
+      code: 0,
+      reason: 'ok',
+      stdoutBytes: 12,
+      stdoutJson: 'invalid'
+    });
+    record('cli.ended', {
+      provider: 'claude',
+      operation: 'request',
+      ms: 5,
+      code: 0,
+      reason: 'ok',
+      stdoutBytes: 12,
+      // @ts-expect-error only closed JSON categories are allowed
+      stdoutJson: secret
+    });
+    record('provider.health', {
+      provider: 'claude',
+      reason: 'sign-in',
+      failures: 4,
+      retryInMs: 3600000,
+      stalled: true
+    });
   });
-  assert.equal(db.read(0).length, 2);
+  assert.equal(db.read(0).length, 4);
   const report = await bundle(db, { action: 'export', range: 'day' });
   db.close();
   assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(secret));
   assert.ok(report);
   const files = unzipSync(report.bytes);
   assert.match(strFromU8(files['events.jsonl']), /"reason":"claude-effort"/);
+  assert.match(strFromU8(files['events.jsonl']), /"stdoutJson":"invalid"/);
+  assert.match(strFromU8(files['events.jsonl']), /"stalled":true/);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
 });
 

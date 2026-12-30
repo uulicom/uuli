@@ -215,12 +215,13 @@ export function menuLines(
   open: KeeperView[],
   events: OrderEvent[],
   now: Date,
-  { seesAll }: { seesAll: boolean }
+  { seesAll, alert }: { seesAll: boolean; alert?: string | null }
 ): string[] {
   const overdue = joined(o, open).filter((e) => e.p.mark === 'slipping' && e.k.kind === 'promise');
   const next = events.filter((e) => comingToday(e, now)).sort((a, b) => startOf(a) - startOf(b))[0];
   const said = nowSentence(homeView(o, open).line, now);
   const lines = [
+    alert ?? null,
     overdue.length ? MENU_LINE.overdue(overdue.length, overdue[0].k.title) : null,
     next ? MENU_LINE.nextMeeting(next) : null,
     said === NOW_LINE.nothing && !seesAll ? MENU_LINE.unseen : said
