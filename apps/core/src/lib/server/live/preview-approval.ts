@@ -43,8 +43,15 @@ type Action =
       app?: string;
       setup?: { save?: boolean };
     }
-  | { kind: 'close-preview'; port: number; single: boolean }
-  | { kind: 'open-preview'; port: number; browser: string; token: string; single: boolean };
+  | { kind: 'close-preview'; requestId?: string; port: number; single: boolean }
+  | {
+      kind: 'open-preview';
+      requestId?: string;
+      port: number;
+      browser: string;
+      token: string;
+      single: boolean;
+    };
 
 // Record what was approved even if installation or startup later fails.
 // Only use the reviewed configuration label and permission flags, never the command or files.
@@ -282,6 +289,9 @@ export async function approvePreview(
         call,
         {
           preview,
+          ...('requestId' in action && action.requestId
+            ? { previewRequest: action.requestId }
+            : {}),
           ...(action.kind === 'dev-server' && action.setup ? { setupPreview: action.setup } : {}),
           title,
           detail,

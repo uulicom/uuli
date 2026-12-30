@@ -169,12 +169,7 @@
   import ToolbarMenu from '#lib/chats/ToolbarMenu.svelte';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import { grid, type Tile } from '#lib/chats/multi.svelte.ts';
-  import {
-    readWorkbenchLayout,
-    type WorkbenchLayout,
-    type RightTab,
-    type ChatView
-  } from '#lib/chats/workbench.ts';
+  import { readWorkbenchLayout, type RightTab, type ChatView } from '#lib/chats/workbench.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import LinkLine from '#lib/ui/LinkLine.svelte';
   import StillRightChip from '#lib/truth/StillRightChip.svelte';
@@ -1750,17 +1745,12 @@
     if (finished && focused && canInspect) void refreshResources().catch(() => {});
   });
   $effect(() => {
-    if (
-      !focused ||
-      !visible ||
-      !canInspect ||
-      !historyReady ||
-      !chat ||
-      chat.archived_at ||
-      (page.shallow?.params?.id ?? page.params.id) !== id
-    )
+    if (!visible || tile.member || !canInspect || !historyReady || !chat || chat.archived_at)
       return;
-    const actions = takeRequestedPreviews(id, resources);
+    const current = focused && (page.shallow?.params?.id ?? page.params.id) === id;
+    const actions = takeRequestedPreviews(id, resources, Date.now(), (key) =>
+      previews.accepts(key, current)
+    );
     untrack(() => {
       for (const action of actions) {
         if (action.action === 'close') previews.closeView(action.request);
@@ -1772,8 +1762,21 @@
     });
   });
   let lastMulti = false;
-  let prior: WorkbenchLayout | undefined;
+
   const initial = untrack(() => tile.view);
+  $effect(() => {
+    if (!multi) return;
+    const current = tile;
+    return () => {
+      const pane = previews.active;
+      const tabs = pane.tabs.filter((t) => t.app || ('file' in t && t.file));
+      current.saved = {
+        layout: $state.snapshot(previews.layout),
+        tabs,
+        preview: tabs.find((t) => t.id === pane.preview)?.id ?? tabs[0]?.id ?? ''
+      };
+    };
+  });
   function stored(key: string) {
     try {
       return key ? localStorage.getItem(key) : null;
@@ -1808,13 +1811,17 @@
     lastMulti = multi;
     untrack(() => {
       if (multi) {
-        if (restored) prior = $state.snapshot(previews.layout);
-        revealChat();
-        if (initial !== 'chat' && !restored) ownView(initial);
+        if (tile.saved) {
+          const { layout, tabs, preview } = tile.saved;
+          previews.layout = layout;
+          previews.active.tabs = tabs;
+          previews.active.preview = preview;
+          tile.saved = undefined;
+        } else {
+          revealChat();
+          if (initial !== 'chat' && !restored) ownView(initial);
+        }
         restored = true;
-      } else {
-        if (prior) previews.layout = prior;
-        prior = undefined;
       }
     });
   });
@@ -2997,7 +3004,25 @@
       {/if}
     {/snippet}
     {#snippet preview(pane)}
-      {#if visible}<PreviewPanel previews={pane} chat={id} {owners} local={localProject} />{/if}
+      {#if visible}
+        <svelte:boundary onerror={(error) => reportError(error, 'the page')}>
+          <PreviewPanel previews={pane} chat={id} {owners} local={localProject} />
+          {#snippet failed(_, reset)}
+            <div
+              role="alert"
+              class="grid h-full place-content-center justify-items-center gap-3 p-4 text-small text-content-secondary"
+            >
+              <strong class="text-content-primary">This preview couldn’t load</strong>
+              <div class="flex gap-2">
+                <Button size="sm" onclick={reset}>Retry preview</Button>
+                <Button size="sm" variant="secondary" onclick={() => previews.closePane(pane)}>
+                  Close preview
+                </Button>
+              </div>
+            </div>
+          {/snippet}
+        </svelte:boundary>
+      {/if}
     {/snippet}
     {#snippet utilities()}
       <BottomPanel chat={id} {owners} local={localProject} outputs={terminalDrawer?.outputs()}>

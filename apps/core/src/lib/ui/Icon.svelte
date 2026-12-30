@@ -35,6 +35,7 @@
     'dock-bottom': 'M3 4h18v16H3zM3 14h18',
     'dock-full': 'M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6',
     'dock-small': 'M4 10h6V4m4 0v6h6m0 4h-6v6m-4 0v-6H4',
+    unsplit: 'M12 3v18M2 12h7m-3.5-3.5L9 12l-3.5 3.5M22 12h-7m3.5-3.5L15 12l3.5 3.5',
     'split-terminal': 'M4 4h16v16H4zM12 4v16',
     terminal: 'M3.5 5h17v14h-17ZM7 9l3 3-3 3m6 0h4',
     usage: 'M4 20V12M9.3 20V5M14.7 20V9M20 20V3',

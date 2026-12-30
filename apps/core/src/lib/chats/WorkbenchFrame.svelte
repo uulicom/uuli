@@ -194,7 +194,10 @@
                     aria-pressed={split}
                     onclick={() => previews.toggleRightSplit(wide ? screen : 0, choices)}
                   >
-                    <Icon name={wide ? 'dock-right' : 'dock-bottom'} size={16} />
+                    <Icon
+                      name={split ? 'unsplit' : wide ? 'dock-right' : 'dock-bottom'}
+                      size={16}
+                    />
                   </button>
                   {#if wide && split}
                     <button

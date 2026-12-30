@@ -431,7 +431,8 @@ export function requestPreviewView(
   chat: string,
   session: string,
   port: number,
-  token: string
+  token: string,
+  id: string = randomUUID()
 ) {
   const server = servers.get(port);
   if (
@@ -452,7 +453,7 @@ export function requestPreviewView(
     session,
     port,
     token,
-    id: randomUUID(),
+    id,
     expires: Date.now() + 30000
   });
   return true;

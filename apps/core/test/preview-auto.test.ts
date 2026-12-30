@@ -2014,7 +2014,7 @@ test('linked previews keep an approved server through an editing session and sto
   const { openTurn, closeTurn } = await import('#lib/server/live/turn.ts');
   const { handleLocalMcp } = await import('#lib/server/live/server.ts');
   const { usePreviewInspectRunner } = await import('#lib/server/live/preview-inspect.ts');
-  const { previewRows } = await import('#lib/server/live/dev-server.ts');
+  const { previewRows, previewRequests } = await import('#lib/server/live/dev-server.ts');
   const source = join(realpathSync(root), 'home', 'Moog');
   mkdirSync(join(source, '.git'), { recursive: true });
   mkdirSync(join(source, 'node_modules'), { recursive: true });
@@ -2103,6 +2103,7 @@ test('linked previews keep an approved server through an editing session and sto
     return (await response.json()).result;
   }
 
+  let previewRequest: string | undefined;
   async function approved(action: string, kind = 'dev-server') {
     const result = rpc(action);
     for (let n = 0; n < 200 && !permitAsks().length; n++)
@@ -2110,6 +2111,7 @@ test('linked previews keep an approved server through an editing session and sto
     const card = permitAsks()[0];
     if (!card) assert.fail(JSON.stringify(await result));
     assert.equal(card.local?.preview, kind);
+    previewRequest = card.local?.previewRequest;
     assert.ok(answerPermit(card.id, card.code, true));
     return result;
   }
@@ -2148,6 +2150,20 @@ test('linked previews keep an approved server through an editing session and sto
     assert.equal(inspected.content[1]?.type, 'image', JSON.stringify(inspected));
 
     assert.match(JSON.stringify(await rpc('logs')), /SyntaxError/);
+    // An AI-supplied browser alone cannot redirect the user's in-app request.
+    const before = calls.length;
+    for (const action of ['open', 'close']) {
+      await approved(action, action + '-preview');
+      const request = previewRequests().find((r) => r.chat === chat);
+      assert.ok(previewRequest);
+      assert.equal(request?.id, previewRequest);
+      assert.equal(request?.action, action);
+      assert.equal(request?.session, lease.id);
+      assert.equal(request?.port, 4321);
+      assert.equal(running, true);
+      assert.equal(calls.length, before);
+    }
+    turn.projectPreview!.typed = 'Open in Microsoft Edge';
     await approved('open', 'open-preview');
     assert.match(calls.at(-1)!, /127.0.0.1:4321/);
     await approved('restart');

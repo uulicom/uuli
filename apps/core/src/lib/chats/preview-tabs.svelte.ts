@@ -57,7 +57,19 @@ export class InspectorPane {
 
 // A user can type in a Chat tile while viewing its app in another tile.
 const visiblePanes = new Set<PreviewTabs>();
+// Keep the approval with the tile that answered, even when focus moves before the next poll.
+const approvals = new Map<string, symbol>();
 export class PreviewTabs {
+  private readonly owner = Symbol();
+  reserve(id: string) {
+    approvals.set(id, this.owner);
+    setTimeout(() => approvals.delete(id), 60000);
+  }
+  accepts(id: string, focused: boolean) {
+    const owner = approvals.get(id);
+    return owner ? owner === this.owner : focused;
+  }
+
   layout = $state(readWorkbenchLayout());
   multi = $state(false);
   answering = $state(false);

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { record } from '../diagnostics.ts';
 import { previewRevision } from './preview-session.ts';
 import { openApp, openItem } from '@uuli/platform';
@@ -98,11 +99,13 @@ export async function requestBrowser(
   const url = token && (await readyUrl(s.id, port));
   if (!token || !url)
     return said('This session has no verified HTTP preview on that port. Check dev_server status.');
+  const requestId = randomUUID();
   const name = destination === 'Default' ? 'your default browser' : destination;
   const approved = await approvePreview(
     turn,
     {
       kind: 'open-preview',
+      ...(destination === insidePreview ? { requestId } : {}),
       port,
       browser: destination,
       token,
@@ -128,7 +131,7 @@ export async function requestBrowser(
     const ok =
       (await readyUrl(s.id, port)) === url &&
       (await allowed()) &&
-      requestPreviewView('open', s.chat, s.id, port, token);
+      requestPreviewView('open', s.chat, s.id, port, token, requestId);
     record('chat.preview', { step: 'open-preview', outcome: ok ? 'ready' : 'failed' });
     return ok
       ? actionResult(
@@ -156,10 +159,12 @@ export async function requestPreviewClose(turn: LiveTurn, port?: number, configu
   const row = previewTarget(turn, port ?? (intent?.close ? intent.port : undefined), configuration);
   if (!row || row.chat !== s.chat || (intent?.close && intent.port && row.port !== intent.port))
     return said('Choose a matching preview by port. Use dev_server status to see available ports.');
+  const requestId = randomUUID();
   const approved = await approvePreview(
     turn,
     {
       kind: 'close-preview',
+      requestId,
       port: row.port,
       single: previewRows().filter((r) => r.session === s.id).length === 1
     },
@@ -170,7 +175,7 @@ export async function requestPreviewClose(turn: LiveTurn, port?: number, configu
   if (!approved) return said('Closing the preview was blocked, declined or expired. Do not retry.');
   const ok =
     (await previewAllowed(turn, approved === 'auto' ? 'close-preview' : undefined)) &&
-    requestPreviewView('close', s.chat, s.id, row.port, row.token);
+    requestPreviewView('close', s.chat, s.id, row.port, row.token, requestId);
   record('chat.preview', { step: 'close-preview', outcome: ok ? 'ready' : 'failed' });
   return ok
     ? actionResult(

@@ -220,6 +220,7 @@ export interface PermitAsk {
       sessionDefault?: boolean;
       revisionOnly?: boolean;
     };
+    previewRequest?: string;
     preview?:
       | 'checkout-pr'
       | 'update-pr'

@@ -15,6 +15,7 @@ const files: Record<string, string> = {
     import {mount} from 'svelte'
     import Fixture from './Fixture.svelte'
     import {platform} from '#lib/platform.svelte.ts'
+    export {permits} from '#lib/permits/permits.svelte.ts'
     import {loadChats} from '#lib/chats/store.svelte.ts'
     import {page} from '$app/state'
     export function switchChat(id){
@@ -67,6 +68,22 @@ const bundle = await build({
     }
   },
   plugins: [
+    {
+      name: 'simulate-pane-error',
+      enforce: 'pre',
+      transform(code, id) {
+        if (!id.endsWith('/ChatWindow.svelte') && !id.endsWith('/PreviewPanel.svelte')) return;
+        const pane = id.endsWith('/ChatWindow.svelte') ? 'chat' : 'preview';
+        return code.replace(
+          '<script lang="ts">',
+          `<script lang="ts">
+          if (document.body.dataset.fail === '${pane}') {
+            delete document.body.dataset.fail;
+            throw new Error('Simulated render failure');
+          }`
+        );
+      }
+    },
     svelte({ configFile: false }),
     tailwind(),
     {
@@ -155,6 +172,10 @@ try {
               : { body: Buffer.from(chunk.source) }
           );
         const json = (value: unknown) => route.fulfill({ json: value });
+        if (key.startsWith('/api/permits/card-')) {
+          assert.equal(req.postDataJSON().allow, true);
+          return json({ ok: true });
+        }
         if (key === '/api/find') {
           const q = url.searchParams.get('q');
           const filter = url.searchParams.get('filter');
@@ -517,7 +538,13 @@ try {
           await drawerTarget.getByText('Drop a chat here').waitFor();
           await drawerTarget.click({ position: { x: 32, y: 32 } });
           await capture('drawer-target');
+          await page.evaluate(() => {
+            document.body.dataset.fail = 'chat';
+          });
           await herbLink.click();
+          await drawerTarget.getByRole('button', { name: 'Retry chat' }).waitFor();
+          assert.equal(await input.inputValue(), 'Check the basil');
+          await drawerTarget.getByRole('button', { name: 'Retry chat' }).click();
           await drawerTarget.locator('.chat-composer textarea:visible').first().waitFor();
           await page.waitForFunction(() => document.body.dataset.focusChat === 'herbs');
           assert.equal(await input.inputValue(), 'Check the basil');
@@ -590,16 +617,53 @@ try {
           await twin.pressSequentially('Shared draft');
           assert.equal(await input.inputValue(), 'Shared draft');
           // Open in one pane and ask to close it from the same chat's other pane.
+          const approve = async (action: 'open' | 'close', pos: number) => {
+            await page.evaluate(async (action) => {
+              const entry = '/entry.js';
+              (await import(entry)).permits.asks = [
+                {
+                  id: 'card-' + action,
+                  code: 'fixture',
+                  chat: 'chat',
+                  where: 'A chat',
+                  server: 'Uuli',
+                  tool: 'local',
+                  fields: [],
+                  once: true,
+                  created: Date.now(),
+                  local: {
+                    preview: action + '-preview',
+                    previewRequest: 'multi-' + action,
+                    title: action + ' app preview',
+                    detail: 'Local preview'
+                  }
+                }
+              ];
+            }, action);
+            await slots.nth(pos).getByRole('button', { name: 'Allow once', exact: true }).click();
+          };
           liveApp = true;
+          await approve('open', 1);
+          await input.click();
+          await page.evaluate(() => {
+            document.body.dataset.fail = 'preview';
+          });
           previewAction = { action: 'open', id: 'multi-open', expires: Date.now() + 30000 };
           await page.evaluate(() => window.dispatchEvent(new Event('focus')));
           const twinApp = slots.nth(1).getByRole('region', { name: 'App preview' });
+          await slots.nth(1).getByRole('button', { name: 'Retry preview' }).click();
           await twinApp.getByRole('img', { name: 'Live' }).waitFor();
+          assert.equal(await slots.count(), 6);
           await input.click();
+          await approve('close', 0);
+          await second.click();
           previewAction = { action: 'close', id: 'multi-close', expires: Date.now() + 30000 };
           await page.evaluate(() => window.dispatchEvent(new Event('focus')));
           await twinApp.waitFor({ state: 'hidden' });
           assert.equal(await twin.inputValue(), 'Shared draft');
+          assert.equal(await slots.count(), 6);
+          assert.equal(await input.inputValue(), 'Shared draft');
+          assert.equal(await second.inputValue(), 'Different question');
           assert.equal(previewRequests, 1);
           previewAction = undefined;
           liveApp = false;
@@ -1405,6 +1469,13 @@ try {
           const rightPane = await changes.boundingBox();
           assert(beside && rightPane && rightPane.x >= beside.x + beside.width - 1);
           await capture('teams-side-by-side');
+          for (let i = 0; i < 2; i++) {
+            const direction = button('Change split direction');
+            const path = (name: string) =>
+              button(name).locator('svg path').first().getAttribute('d');
+            assert.notEqual(await path('Unsplit workbench'), await path('Change split direction'));
+            await direction.click();
+          }
           await page.keyboard.press(mod + '+j');
           await page.locator('.xterm').waitFor();
           await panel.waitFor();
@@ -1464,6 +1535,30 @@ try {
           assert.equal(await teamBox.inputValue(), '');
           await teams.click();
           await panel.waitFor({ state: 'hidden' });
+          await page.setViewportSize({ width: 1920, height: 1080 });
+          await button('Multi Chat').click();
+          const middle = page.locator('.board > .tile:visible').nth(1);
+          await middle.getByRole('button', { name: 'Choose chat' }).click();
+          await middle.getByRole('button', { name: /Watering reminders/ }).click();
+          await middle.getByRole('button', { name: /View · / }).click();
+          await page
+            .getByRole('dialog', { name: /View/ })
+            .getByRole('button', { name: 'Team', exact: true })
+            .click();
+          await middle.getByRole('radio', { name: 'Map', exact: true }).click();
+          await button('Exit Multi Chat').click();
+          await button('Multi Chat').waitFor();
+          await switchChat('herbs');
+          await page
+            .locator('.chat-header')
+            .getByText('Kitchen herbs', { exact: true })
+            .first()
+            .waitFor();
+          await button('Multi Chat').click();
+          await middle.getByRole('radio', { name: 'Map', checked: true }).waitFor();
+          assert.equal(await page.locator('.board > .tile:visible').count(), 6);
+          await capture('restored-map');
+          await button('Exit Multi Chat').click();
           project = false;
 
           // Temporary identities belong to the run, even with no agent library available.

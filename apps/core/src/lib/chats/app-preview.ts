@@ -49,8 +49,7 @@ export function samePreview(target: AppTarget | undefined, request: PreviewReque
   );
 }
 
-// Only the focused chat dispatches actions. Remember opaque IDs so a poll,
-// duplicate tile or reload cannot replay a close against a reopened tab.
+// Prevent polls, duplicate tiles or reloads from closing a reopened tab.
 const handled = new Set<string>();
 function claim(id: string) {
   if (handled.has(id)) return false;
@@ -72,13 +71,20 @@ function claim(id: string) {
 export function takeRequestedPreviews(
   parent: string,
   resources: Pick<ChatResources, 'servers' | 'previewRequests'>,
-  now = Date.now()
+  now = Date.now(),
+  accepts: (id: string) => boolean = () => true
 ) {
   const actions: (
     { action: 'open'; app: AppView } | { action: 'close'; request: PreviewRequest }
   )[] = [];
   for (const request of resources.previewRequests ?? []) {
-    if (request.chat !== parent || request.expires <= now || handled.has(request.id)) continue;
+    if (
+      request.chat !== parent ||
+      request.expires <= now ||
+      handled.has(request.id) ||
+      !accepts(request.id)
+    )
+      continue;
     if (request.action === 'close') {
       if (claim(request.id)) actions.push({ action: 'close', request });
       continue;

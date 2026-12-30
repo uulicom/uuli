@@ -10,6 +10,8 @@
   import { installs } from '#lib/chats/installs.svelte.ts';
   import { grid, Tile, dragChat } from '#lib/chats/multi.svelte.ts';
   import { gridSize, nextView } from '#lib/chats/workbench.ts';
+  import { reportError } from '#lib/report-error.ts';
+  import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import EmptyTile from '#lib/chats/EmptyTile.svelte';
   import ChatWindow from './ChatWindow.svelte';
@@ -17,6 +19,7 @@
   const route = $derived(page.shallow?.params?.id ?? page.params.id ?? '');
   let previous = untrack(() => route);
   let slots = $state.raw<(Tile | null)[]>([new Tile(previous)]);
+  let parked: { slots: (Tile | null)[]; focus: number; zoomed: boolean } | undefined;
   let focus = $state(0);
   // Keep the active chat and its native permissions until a chat is chosen.
   let destination = $state(-1);
@@ -140,14 +143,29 @@
     const composer = root?.querySelector<HTMLElement>('[data-current] .chat-composer');
     const before = composer?.getBoundingClientRect();
     if (!multi) {
-      slots = [slots[0], null, null, null, null, null];
-      preferred = 6;
+      const remembered = parked;
+      parked = undefined;
+      const available = new Set(chats.list.filter((row) => !row.archived_at).map((row) => row.id));
+      const restored = remembered?.slots.map((tile) => {
+        if (!tile || !available.has(tile.id)) return null;
+        if (tile.member && !available.has(tile.member.id)) tile.member = undefined;
+        return tile;
+      });
+      if (remembered && restored?.some(Boolean)) {
+        replace(restored);
+        focus = restored[remembered.focus] ? remembered.focus : restored.findIndex(Boolean);
+        zoomed = remembered.zoomed;
+      } else {
+        slots = [slots[0], null, null, null, null, null];
+        preferred = 6;
+      }
       multi = true;
     } else {
       const chosen = slots[focus] ?? slots.find(Boolean);
-      if (!chosen) {
-        if (route) replace([new Tile(route)]);
-      } else replace([chosen]);
+      parked = chosen ? { slots, focus, zoomed } : undefined;
+      // Single chat gets its own inspector. Never let navigation change a parked tile.
+      if (chosen) replace([new Tile(chosen.current.id, chosen.current.drafts)]);
+      else if (route) replace([new Tile(route)]);
       focus = 0;
       zoomed = false;
       multi = false;
@@ -431,42 +449,58 @@
         class:target={hover === i && source !== i}
       >
         {#if tile}
-          <ChatWindow
-            {tile}
-            {multi}
-            {visible}
-            focused={selected === i && !tile.member}
-            {zoomed}
-            expand={() => {
-              focus = i;
-              zoomed = !zoomed;
-            }}
-            close={(deleted) => remove(i, deleted)}
-            enter={toggle}
-          >
-            {#snippet memberThread(member: Tile)}
-              {#key member}
-                <ChatWindow
-                  tile={member}
-                  memberOf={tile.id}
-                  {multi}
-                  {visible}
-                  focused={selected === i}
-                  {zoomed}
-                  expand={() => {
-                    focus = i;
-                    zoomed = !zoomed;
-                  }}
-                  close={(deleted) => {
-                    if (deleted)
-                      void goto('/chats/' + encodeURIComponent(tile.id), { replace: true });
-                    else remove(i);
-                  }}
-                  enter={toggle}
-                />
-              {/key}
+          <svelte:boundary onerror={(error) => reportError(error, 'the page')}>
+            <ChatWindow
+              {tile}
+              {multi}
+              {visible}
+              focused={selected === i && !tile.member}
+              {zoomed}
+              expand={() => {
+                focus = i;
+                zoomed = !zoomed;
+              }}
+              close={(deleted) => remove(i, deleted)}
+              enter={toggle}
+            >
+              {#snippet memberThread(member: Tile)}
+                {#key member}
+                  <ChatWindow
+                    tile={member}
+                    memberOf={tile.id}
+                    {multi}
+                    {visible}
+                    focused={selected === i}
+                    {zoomed}
+                    expand={() => {
+                      focus = i;
+                      zoomed = !zoomed;
+                    }}
+                    close={(deleted) => {
+                      if (deleted)
+                        void goto('/chats/' + encodeURIComponent(tile.id), { replace: true });
+                      else remove(i);
+                    }}
+                    enter={toggle}
+                  />
+                {/key}
+              {/snippet}
+            </ChatWindow>
+            {#snippet failed(_, reset)}
+              <div
+                role="alert"
+                class="grid h-full place-content-center justify-items-center gap-3 p-4 text-small text-content-secondary"
+              >
+                <strong class="text-content-primary">This chat couldn’t load</strong>
+                <div class="flex gap-2">
+                  <Button size="sm" onclick={reset}>Retry chat</Button>
+                  {#if multi}<Button variant="secondary" size="sm" onclick={() => remove(i)}>
+                      Remove from grid
+                    </Button>{/if}
+                </div>
+              </div>
             {/snippet}
-          </ChatWindow>
+          </svelte:boundary>
         {:else if visible}
           <EmptyTile
             selected={destination === i}
