@@ -119,7 +119,10 @@ export const events = {
     reason: z.enum(['version', 'space', 'access', 'core']).optional()
   }),
   'awake.defaults': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
-  'ui.failed': z.strictObject({ area: z.enum(['page', 'chat']).optional() }),
+  'ui.failed': z.strictObject({
+    area: z.enum(['page', 'chat']).optional(),
+    source: z.enum(['boundary', 'window-error', 'rejection', 'sveltekit']).optional()
+  }),
   'chat.pagePermission': z.strictObject({
     scope: z.enum(['chat', 'always']),
     outcome: z.enum(['saved', 'revoked', 'missed'])

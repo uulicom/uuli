@@ -40,6 +40,7 @@ test('only app frame positions survive the browser and server stacks', async () 
   await withHistory(db, async () => {
     for (const bad of [
       { area: privateText, frames },
+      { area: 'page', frames, source: privateText },
       { area: 'page', frames, message: privateText },
       { area: 'chat', frames: [{ ...frames[0], path: privateText }] },
       { area: 'chat', frames: [{ ...frames[0], file: privateText }] },
@@ -168,5 +169,65 @@ test('database failures keep only a fixed operation, duration and outcome', asyn
     assert.ok(!JSON.stringify(reports).includes(privateText));
   } finally {
     observeDatabase();
+  }
+});
+
+test('anonymous WebKit frames at the start of a line retain only app module coordinates', async () => {
+  const { positions } = await import('#lib/diagnostic-frames.ts');
+  const err = new Error(privateText);
+  for (const origin of ['http://127.0.0.1:4600', 'tauri://localhost']) {
+    err.stack = origin + '/_app/immutable/chunks/abc123.js:42:17';
+    assert.deepEqual(positions(err, 'client'), [{ base: 'abc123.js', line: 42, column: 17 }]);
+  }
+});
+
+test('window errors ignore observer noise and store and export only the closed source and hashed positions', async (t) => {
+  const { bundle } = await import('#lib/server/diagnostic-export.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const db = openHistory(join(root, 'window'));
+  t.after(() => db.close());
+  const events = new EventTarget();
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: events });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window');
+  });
+  const sent: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (_path: string, init: RequestInit) => {
+    sent.push(String(init.body));
+    return new Response(null, { status: 204 });
+  });
+  await import('../src/hooks.client.ts');
+  const fire = (message: string, filename: string) =>
+    events.dispatchEvent(
+      Object.assign(new Event('error'), { message, filename, lineno: 12, colno: 8, error: null })
+    );
+  const file = 'http://127.0.0.1:4600/_app/immutable/nodes/3.js';
+  fire('ResizeObserver loop completed with undelivered notifications.', file);
+  fire(privateText, 'https://example.invalid/private.js');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent.length, 0);
+  fire(privateText, file);
+  for (let i = 0; !sent.length && i < 50; i++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(sent.length, 1);
+  const body = JSON.parse(sent[0]);
+  assert.equal(body.source, 'window-error');
+  assert.match(body.frames[0].file, /^[a-f0-9]{12}$/);
+  assert.deepEqual(body.frames, [{ file: body.frames[0].file, line: 12, column: 8 }]);
+  const response = await withHistory(db, () =>
+    POST({
+      request: new Request('http://localhost/api/page-error', { method: 'POST', body: sent[0] })
+    } as Parameters<typeof POST>[0])
+  );
+  assert.equal(response.status, 204);
+  assert.deepEqual(db.read(0)[0].data, { area: 'page', source: 'window-error' });
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /window-error/);
+  for (const value of [
+    sent[0],
+    JSON.stringify(db.read(0)),
+    ...Object.values(files).map((v) => strFromU8(v))
+  ]) {
+    assert.ok(!value.includes(privateText) && !value.includes(file));
   }
 });
