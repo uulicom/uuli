@@ -280,8 +280,6 @@ export function acpDriver(
         const options = Array.isArray(params.options) ? params.options.map(obj) : [];
         const acpUuliTool = t.agent.cli === 'acp' && !!uuliMcpToolName(tool, 'acp');
         const once = options.find((o) => o.kind === 'allow_once');
-        const chosen =
-          once ?? (acpUuliTool ? options.find((o) => o.kind === 'allow_always') : undefined);
         const rejectOnce = options.find((o) => o.kind === 'reject_once');
         const refusal = () =>
           !signal.aborted &&
@@ -303,8 +301,7 @@ export function acpDriver(
         const approval = new AbortController();
         permissions.set(id, approval);
         const allowed =
-          str(chosen?.optionId) &&
-          options.filter((o) => o.optionId === chosen?.optionId).length === 1
+          str(once?.optionId) && options.filter((o) => o.optionId === once?.optionId).length === 1
             ? permission(t, tool, observed, AbortSignal.any([signal, approval.signal]))
             : Promise.resolve(denied(tool, 'options'));
         void allowed
@@ -320,9 +317,9 @@ export function acpDriver(
               active(t) &&
               currentSession() &&
               !signal.aborted
-                ? { outcome: 'selected', optionId: chosen?.optionId }
+                ? { outcome: 'selected', optionId: once?.optionId }
                 : refusal();
-            if (ok && outcome.optionId !== chosen?.optionId) denied(tool, 'inactive');
+            if (ok && outcome.optionId !== once?.optionId) denied(tool, 'inactive');
             front.send({ id: frame.id, result: { outcome } });
           });
         return;

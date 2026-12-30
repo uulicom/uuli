@@ -284,7 +284,8 @@ test('dialect 4: pre-tool narration + Markdown reply with nested code fences rec
 test('dialect 5: alternate uuli-local MCP tool names and permission-first requests enforce strict allowlist', async () => {
   const cases: Array<[string, string, boolean]> = [
     ['uuli-local/read_file', 'allow_once', true],
-    ['uuli-local:search_memory', 'allow_always', true],
+    ['uuli-local:search_memory', 'allow_once', true],
+    ['uuli-local:search_memory', 'allow_always', false],
     ['mcp__uuli_local__read_file', 'allow_once', true],
     ['evil-mcp/read_file', 'allow_once', false],
     ['run_command', 'allow_always', false]
