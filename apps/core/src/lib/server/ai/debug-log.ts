@@ -70,7 +70,17 @@ export interface ToolLog {
 export const TOOL_TEXT_MAX = 1_200;
 
 // Parallel calls on one turn each own their consent verdict.
-const callState = new AsyncLocalStorage<{ verdict?: ConsentVerdict }>();
+const callState = new AsyncLocalStorage<{ verdict?: ConsentVerdict; signal?: AbortSignal }>();
+// Callbacks such as computer and preview approvals may capture a turn-wide signal
+// before the individual MCP request arrives. Keep cancellation local to this call.
+export function toolSignal(signal: AbortSignal): AbortSignal;
+export function toolSignal(signal?: AbortSignal): AbortSignal | undefined;
+export function toolSignal(signal?: AbortSignal) {
+  const active = callState.getStore()?.signal;
+  return active && signal && active !== signal
+    ? AbortSignal.any([signal, active])
+    : (active ?? signal);
+}
 
 export function heardVerdict(verdict: ConsentVerdict): void {
   const state = callState.getStore();
@@ -108,9 +118,10 @@ export function hearCalls<S>(
     before: () => S;
     after: (got: { args: unknown; result: unknown; ms: number; threw: boolean }, was: S) => void;
   },
-  enabled = !!debugDir()
+  enabled = !!debugDir(),
+  request?: AbortSignal
 ): void {
-  if (!enabled) return;
+  if (!enabled && !request) return;
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
   (server as { registerTool: (...a: unknown[]) => unknown }).registerTool = (...a: unknown[]) => {
     const name = String(a[0]);
@@ -118,32 +129,41 @@ export function hearCalls<S>(
     if (typeof cb !== 'function') return register(...a);
     const hooks = heard(name);
     const wrapped = (...callArgs: unknown[]) =>
-      callState.run({}, async () => {
-        const was = hooks.before();
-        const start = performance.now();
-        try {
-          const result = await (cb as (...x: unknown[]) => Promise<unknown>)(...callArgs);
-          hooks.after(
-            { args: callArgs[0], result, ms: Math.round(performance.now() - start), threw: false },
-            was
-          );
-          return result;
-        } catch (e) {
-          hooks.after(
-            {
-              args: callArgs[0],
-              result: {
-                content: debugDir() ? [{ type: 'text', text: String(e) }] : [],
-                isError: true
+      callState.run(
+        { signal: request ? requestSignal(request, callArgs.at(-1)) : undefined },
+        async () => {
+          if (!enabled) return cb(...callArgs);
+          const was = hooks.before();
+          const start = performance.now();
+          try {
+            const result = await (cb as (...x: unknown[]) => Promise<unknown>)(...callArgs);
+            hooks.after(
+              {
+                args: callArgs[0],
+                result,
+                ms: Math.round(performance.now() - start),
+                threw: false
               },
-              ms: Math.round(performance.now() - start),
-              threw: true
-            },
-            was
-          );
-          throw e;
+              was
+            );
+            return result;
+          } catch (e) {
+            hooks.after(
+              {
+                args: callArgs[0],
+                result: {
+                  content: debugDir() ? [{ type: 'text', text: String(e) }] : [],
+                  isError: true
+                },
+                ms: Math.round(performance.now() - start),
+                threw: true
+              },
+              was
+            );
+            throw e;
+          }
         }
-      });
+      );
     return register(...a.slice(0, -1), wrapped);
   };
 }
@@ -223,4 +243,9 @@ export function logSort(entry: {
   ms: number;
 }): void {
   appendDebug('sorts', entry);
+}
+
+function requestSignal(request: AbortSignal, extra: unknown) {
+  const signal = (extra as { signal?: unknown } | undefined)?.signal;
+  return signal instanceof AbortSignal ? AbortSignal.any([request, signal]) : request;
 }
