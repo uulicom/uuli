@@ -190,25 +190,41 @@ update ready r set left_out = coalesce((
     // Older imports had a row ID on the passage but no project. Bind it on the next import.
     name: 'open-brain-row-identities',
     sql: `
-with originals as (
+with recursive originals as (
   select distinct on (words) words, id
   from claims where origin = 'open-brain'
   order by words, (status = 'standing') desc, seq desc
-), mapped as (
-  select p.id, p.text,
-    coalesce(l.from_id, c.id) as current_id
+), chain as (
+  select p.id, coalesce(canonical.id, c.id) as claim_id
   from passages p left join originals c on c.words = p.text
-  left join claim_links l on l.to_id = c.id and l.kind = 'supersedes'
+  left join claims canonical on canonical.id = substring(p.id from 4) and canonical.origin = 'open-brain'
   where p.source = 'open-brain' and starts_with(p.id, 'ob:')
+  -- UNION visits each passage and claim pair once, even in a cycle.
+  union
+  select chain.id, l.from_id from chain
+  join claim_links l on l.to_id = chain.claim_id and l.kind = 'supersedes'
+), mapped as (
+  select distinct on (chain.id) chain.id, p.text, chain.claim_id as current_id
+  from chain join passages p on p.id = chain.id
+  left join claims c on c.id = chain.claim_id
+  order by chain.id, (c.status = 'standing') desc nulls last, c.seq desc
 )
 insert into open_brain_rows (key, claim_id, base)
 select 'legacy:' || substring(id from 4), current_id, encode(sha256(convert_to(text, 'UTF8')), 'hex')
 from mapped on conflict do nothing;
-delete from passages p using open_brain_rows r where p.source = 'open-brain'
+delete from passages p using open_brain_rows r where p.source = 'open-brain' and starts_with(p.id, 'ob:')
   and r.key = 'legacy:' || substring(p.id from 4)
   and not exists (select 1 from claims c where c.id=r.claim_id and c.origin='open-brain' and c.status='standing');
+with ranked as (
+  select p.id, 'ob:' || r.claim_id as target,
+    row_number() over (partition by r.claim_id order by (p.id = 'ob:' || r.claim_id) desc, p.id) as n
+  from passages p join open_brain_rows r on r.key = 'legacy:' || substring(p.id from 4)
+  where p.source = 'open-brain' and starts_with(p.id, 'ob:')
+)
+delete from passages p using ranked r where p.id = r.id and
+  (r.n > 1 or (r.id <> r.target and exists (select 1 from passages where id = r.target)));
 update passages p set id = 'ob:' || r.claim_id, item = 'ob:' || r.claim_id
-from open_brain_rows r where p.source = 'open-brain' and r.key = 'legacy:' || substring(p.id from 4);
+from open_brain_rows r where p.source = 'open-brain' and starts_with(p.id, 'ob:') and r.key = 'legacy:' || substring(p.id from 4);
 `
   },
   {
