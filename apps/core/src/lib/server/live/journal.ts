@@ -69,6 +69,7 @@ export interface Step {
   /** A command's snapshot (`snapshot.ts`) and the files it changed, relative to the folder. */
   snapshot?: string;
   changed?: string[];
+  checkout?: { branch: string; identity: { folder: string; common: string } };
   /** A commit's hash, branch and the commit before it. */
   commit?: { sha: string; branch: string; parent: string };
 }
@@ -82,6 +83,7 @@ type Line =
       after?: string | null;
       changed?: string[];
       commit?: Step['commit'];
+      checkout?: Step['checkout'];
     }
   | { type: 'published'; id: string }
   | { type: 'undo'; id: string; at: string; ok: boolean };
@@ -133,6 +135,7 @@ export function steps(): StepState[] {
       if (l.after !== undefined) s.after = l.after;
       if (l.changed) s.changed = l.changed;
       if (l.commit) s.commit = l.commit;
+      if (l.checkout) s.checkout = l.checkout;
     } else if (l.type === 'published') {
       const s = byId.get(l.id);
       if (s) s.published = true;
@@ -359,7 +362,7 @@ export function recordStart(step: Omit<Step, 'id' | 'at'>): Step {
 export function recordDone(
   id: string,
   ok: boolean,
-  more: { changed?: string[]; commit?: Step['commit'] } = {}
+  more: { changed?: string[]; commit?: Step['commit']; checkout?: Step['checkout'] } = {}
 ): void {
   write({ type: 'done', id, ok, ...more });
 }

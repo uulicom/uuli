@@ -1,3 +1,4 @@
+import type { Worktree } from '../live/worktree.ts';
 import type { Tx } from '@uuli/memory';
 import { selectionKey } from '../hosts/selection.ts';
 import { chatChoiceKey } from '../chat-models.ts';
@@ -64,6 +65,26 @@ export async function deleteFamily(
   // Review the locked family before cancelling work or removing any records.
   await check?.(tx, ids);
   if (!ids.length) return [];
+  // Older creation receipts lack the identity needed after the chat is gone.
+  const saved = await tx.query<{ key: string; value: Worktree | Worktree[] }>(
+    'select key,value from settings where key=any($1::text[])',
+    [ids.flatMap((id) => [treeKey(id), previousTreesKey(id)])]
+  );
+  if (saved.rows.length) {
+    const { steps, recordDone } = await import('../live/journal.ts');
+    const receipts = steps().filter((s) => s.kind === 'worktree' && s.ok && !s.checkout);
+    for (const { key, value } of saved.rows) {
+      const chat = key.slice(key.indexOf(':') + 1);
+      for (const tree of Array.isArray(value) ? value : [value]) {
+        if (!tree?.identity) continue;
+        const receipt = receipts.findLast((s) => s.chat === chat && s.path === tree.folder);
+        if (receipt)
+          recordDone(receipt.id, true, {
+            checkout: { branch: tree.branch, identity: tree.identity }
+          });
+      }
+    }
+  }
   await cancelOwned(tx, ids);
   await tx.query(
     "update settings set value=value - $1::text[] where (key like 'file-saving:%' or key like 'web-pages:%') and value ?| $1::text[]",
