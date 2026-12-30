@@ -44,6 +44,7 @@ import {
   signInFailure,
   legacySignInColumn,
   workerCapacity,
+  workerLimit,
   canRenewRunning,
   resume,
   cancelRun,
@@ -97,11 +98,9 @@ function publicScope(scope: Step['envelope'], allowAuto: boolean) {
 }
 export async function GET({ url }) {
   const db = (await memory()).db;
-  const globalLimit = async () =>
-    (await (await memory()).getSetting<number>('maxConcurrentWorkers')) ?? 3;
-  if (url.searchParams.has('worker-limit')) return json(await globalLimit(), { headers });
+  if (url.searchParams.has('worker-limit')) return json(await workerLimit(), { headers });
   const capacity = async () => ({
-    limit: await globalLimit(),
+    limit: await workerLimit(),
     ...workerCapacity()
   });
   const folder = url.searchParams.get('folder') || undefined;
@@ -161,7 +160,7 @@ export async function GET({ url }) {
         project,
         canElevate,
         branches,
-        maxWorkers: await globalLimit(),
+        maxWorkers: await workerLimit(),
         notes: defaults.agentNotes,
         defaultWorkflowId: defaults.defaultWorkflowId
       },

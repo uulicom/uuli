@@ -53,6 +53,7 @@ import {
   insertWorker,
   steer,
   drain,
+  workerLimit,
   unique,
   signInFailure
 } from './runner.ts';
@@ -477,9 +478,7 @@ async function makeBatch(
     version: (previous?.version ?? 0) + 1,
     posture,
     approvedProviders,
-    maxConcurrency:
-      previous?.maxConcurrency ??
-      Math.min(16, (await (await memory()).getSetting<number>('maxConcurrentWorkers')) ?? 3),
+    maxConcurrency: previous?.maxConcurrency ?? Math.min(16, await workerLimit()),
     allowLocalPreviews: previous?.allowLocalPreviews ?? !!project
   };
   // Only an explicit Auto for all approval should upgrade existing workers.

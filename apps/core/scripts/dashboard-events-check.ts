@@ -186,7 +186,15 @@ async function dashboard(t: TestContext, route = '/chats/plant0') {
     if (path.endsWith('/work')) return json({ session: null, offers: [], actions: [] });
     if (path === '/api/chats/folders') return json({ folders: [] });
     if (path === '/api/chat-models') return json({ profiles: [], choice: null });
-    if (path === '/api/projects') return json({ projects: [], chats: [], defaults: {} });
+    if (path === '/api/projects') {
+      const projects = Array.from({ length: 70 }, (_, i) => ({
+        id: 'garden' + i,
+        name: 'Garden ' + i,
+        path: '~/Garden/' + i,
+        code: true
+      }));
+      return json({ projects, chats: [], defaults: {} });
+    }
     if (path === '/api/agents/faces') return json([{ id: 'scout', name: 'Scout', icon: '' }]);
     if (path === '/api/unfinished') return json([]);
     if (path === '/api/platform')
@@ -240,18 +248,18 @@ async function dashboard(t: TestContext, route = '/chats/plant0') {
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const link = (href: string) => page.locator('#sidebar a[href="/' + href + '"]');
   const agents = page.getByRole('heading', { name: 'Start with an agent' });
-  async function multi() {
+  async function multi(order = chats) {
     await page.evaluate(
       (slots) =>
         localStorage.setItem(
           'uuli.multi-chat.v1',
           JSON.stringify({ slots, preferred: 6, focus: 0, zoomed: false })
         ),
-      chats.map(({ id }) => ({ id, view: 'chat' }))
+      order.map(({ id }) => ({ id, view: 'chat' }))
     );
     await button('Multi Chat').click();
     const tiles = page.locator('.board > .tile:visible');
-    for (const [index, { id }] of chats.entries())
+    for (const [index, { id }] of order.entries())
       await tiles
         .nth(index)
         .getByText('Checking ' + id)
@@ -326,6 +334,61 @@ test('six live answers and approvals use one stream and leave navigation respons
   );
   await quick(link('usage'), page.getByRole('heading', { name: 'Reported tokens' }));
   await quick(link('settings'), page.getByText('Study on', { exact: true }));
+});
+
+test('only visible cards reserve views when dropping a chat into a 2×2 grid', async (t) => {
+  const { page, multi } = await dashboard(t);
+  const order = chats.slice();
+  [order[0], order[4]] = [order[4], order[0]];
+  await multi(order);
+  await page.getByRole('button', { name: '4 chats', exact: true }).click();
+  const tiles = page.locator('.board > .tile:visible');
+  assert.equal(await tiles.count(), 4);
+  const row = page.locator('.chat-row:has(a[href="/chats/plant0"])');
+  async function drop(index: number) {
+    const transfer = await page.evaluateHandle(() => new DataTransfer());
+    await row.dispatchEvent('dragstart', { dataTransfer: transfer });
+    await tiles.nth(index).dispatchEvent('dragover', { dataTransfer: transfer });
+    await tiles.nth(index).dispatchEvent('drop', { dataTransfer: transfer });
+    await row.dispatchEvent('dragend', { dataTransfer: transfer });
+    await transfer.dispose();
+  }
+  await drop(1);
+  await tiles.nth(1).getByText('Checking plant0').first().waitFor();
+  await tiles.nth(1).getByRole('button', { name: 'View · Chat' }).waitFor();
+  await drop(2);
+  await tiles.nth(2).getByRole('button', { name: 'View · Team' }).waitFor();
+  await page.getByRole('button', { name: '6 chats', exact: true }).click();
+  await tiles.nth(4).getByText('Checking plant0').first().waitFor();
+});
+
+test('long project lists scroll between search and the project actions', async (t) => {
+  const { page, multi } = await dashboard(t);
+  const tile = await multi();
+  await tile.getByRole('button', { name: 'Attach project', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: 'Choose a project' });
+  const search = picker.getByRole('searchbox');
+  const create = picker.getByRole('button', { name: 'New project' });
+  const open = picker.getByRole('button', { name: 'Open folder' });
+  const last = picker.getByText('Garden 69', { exact: true });
+  await last.waitFor();
+  for (const height of [1800, 480]) {
+    await page.setViewportSize({ width: 1920, height });
+    await picker.getByText('Garden 0', { exact: true }).scrollIntoViewIfNeeded();
+    const controls = () => Promise.all([search, open, create].map((el) => el.boundingBox()));
+    const before = await controls();
+    assert(before.every((box) => box && box.y >= 0 && box.y + box.height <= height));
+    await last.scrollIntoViewIfNeeded();
+    assert.deepEqual(await controls(), before);
+    const row = await last.boundingBox();
+    assert(row && row.y > before[0]!.y && row.y + row.height < before[2]!.y);
+  }
+  await search.fill('Garden 69');
+  assert.equal(await picker.getByText(/^Garden [0-9]+$/).count(), 1);
+  await create.click();
+  await page.getByRole('button', { name: 'All projects' }).click();
+  await open.click();
+  await page.getByRole('dialog', { name: 'Open an existing folder' }).waitFor();
 });
 
 test('Stop team stays usable while its task is stalled', async (t) => {
