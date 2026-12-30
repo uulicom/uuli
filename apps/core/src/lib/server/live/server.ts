@@ -972,8 +972,8 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   if (
     turn.chat &&
     turn.list?.line &&
-    turn.access?.liveReads &&
-    turn.access.liveWrites &&
+    turn.access &&
+    ((turn.access.liveReads && turn.access.liveWrites) || turn.switches) &&
     !turn.access.privateMode &&
     macCommandsAvailable()
   )
@@ -982,9 +982,12 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       {
         title: 'Set up a chat folder',
         description:
-          (turn.native
-            ? 'Only use run_cli for a Keychain account override. Run ordinary commands using your native tools. The CLI has internet and a temporary home. In Developer Mode it can write to the checkout. Use connections for additional approved CLI bindings only when needed. '
-            : '') +
+          (turn.native?.reviewMode === 'ask' &&
+          (turn.agent.cli === 'grok' || turn.agent.cli === 'agy')
+            ? 'Use uuli-local run_command for commands requiring review. '
+            : turn.native
+              ? 'Only use run_cli for a Keychain account override. Run ordinary commands using your native tools. The CLI has internet and a temporary home. In Developer Mode it can write to the checkout. Use connections for additional approved CLI bindings only when needed. '
+              : '') +
           'Use lookup_cli with cli (name or exact source-relative executable path). Prefer the installed executable over wrappers that supply their own credentials. Reuse the same cli argument for a saved executable and use verify_cli for a requested identity check, even without a work session. No shell lookup needed. ' +
           CLI_SETUP_RULE +
           ' For connect_cli omit folder, project and args. Use names only. Reuse existing credentials unless the user explicitly asks for another account. Inspect this folder or a requested folder and its saved settings. Use the source project path provided by the user for new setup. Pass changedPaths from edits or a PR to rank workspace scripts. Propose explicitly requested settings with one review before saving. ' +
