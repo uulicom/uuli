@@ -229,3 +229,24 @@ for (const kind of ['commandsFine', 'fetchesFine', 'commitsFine'] as const) {
     }
   );
 }
+
+for (const flag of ['commandsFine', 'fetchesFine'] as const)
+  test(
+    'session details settle ' + flag + ' on the matching checkout',
+    { skip: !mac },
+    async (t) => {
+      const { approveDownloads } = await import('#lib/server/live/fetches.ts');
+      const session = start();
+      const stop = new AbortController();
+      t.after(() => stop.abort());
+      if (flag === 'fetchesFine') setCommandsFine(id, session.id, true);
+      const pending =
+        flag === 'commandsFine'
+          ? approveCommands(id, session, stop.signal, () => assert.fail('expired'))
+          : approveDownloads(id, sessionOf(id)!, 'npm ci', stop.signal);
+      await waitUntil(() => permitAsks().some((p) => p.chat === id));
+      assert.ok((await post({ session: session.id, [flag]: true })).ok);
+      assert.ok(!permitAsks().some((p) => p.chat === id));
+      assert.equal(await pending, true);
+    }
+  );
