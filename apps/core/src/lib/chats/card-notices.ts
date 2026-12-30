@@ -17,6 +17,7 @@ export const notices = {
   ruleNo: 'You declined the suggested rule change.',
   ruleEditUndo: 'You undid an edit to a privacy rule.',
   ruleUndo: 'You undid a rule change.',
+  stepsDismissed: 'You dismissed the suggested safety steps.',
   stepAdded: 'You added a safety step to Tasks.',
   stepRemoved: 'You removed a safety step from Tasks.',
   readingOn: 'You turned on reading aloud for this chat.',

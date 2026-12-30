@@ -38,6 +38,12 @@ function readStep(x: unknown): ScamStep | null {
  * AI's own (step ids, no words) has nothing to show and reads as none.
  */
 export function scamStepsIn(trail: unknown): ScamFollowUp | null {
+  const actions = (trail as { cardActions?: unknown } | null)?.cardActions;
+  if (
+    Array.isArray(actions) &&
+    actions.some((a) => typeof a?.key === 'string' && a.key.startsWith('stepsDismissed:'))
+  )
+    return null;
   const kept = (trail as { scamSteps?: { steps?: unknown; replaced?: unknown } } | null)?.scamSteps;
   if (!kept || !Array.isArray(kept.steps)) return null;
   const steps = kept.steps

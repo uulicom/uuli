@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '#lib/ui/Button.svelte';
   import PageOptions from './PageOptions.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
@@ -82,23 +83,25 @@
     />
   {:else}
     <div class="action-footer">
-      <button
+      <Button
+        size="sm"
+        variant="primary"
         type="button"
-        class="action-primary pressable"
         disabled={busy}
         aria-label="{note.act ?? 'Move'}: {note.text}"
         onclick={() => void act('move')}
       >
         {note.act ?? 'Move'}
-      </button>
-      <button
+      </Button>
+      <Button
+        size="sm"
+        variant="quiet"
         type="button"
-        class="text-content-muted pressable rounded-4 hover:underline"
         disabled={busy}
         onclick={() => void act('no')}
       >
         Not now
-      </button>
+      </Button>
     </div>
   {/if}
 </ActionCard>

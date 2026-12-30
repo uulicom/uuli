@@ -1,3 +1,4 @@
+import { toolSignal } from './debug-log.ts';
 import { workers } from '../workflows/active.ts';
 import { pauseForDecision } from '../decision-time.ts';
 import { isPullStep } from '../../chats/pull-status.ts';
@@ -643,6 +644,7 @@ function waitForAnswer(
   credential?: (selection: unknown) => boolean
 ) {
   if (call.profileLabel) view.profileLabel = call.profileLabel;
+  signal = toolSignal(signal);
   const { id } = view;
   return new Promise<{ allow: boolean; why?: string; launchScope?: 'chat' | 'always' }>(
     (resolve) => {

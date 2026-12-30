@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '#lib/ui/Button.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
   import { readAgain, noteCard } from '#lib/chats/store.svelte.ts';
@@ -90,33 +91,36 @@
   {/if}
   <div class="action-footer">
     {#if note.waiting}
-      <button
+      <Button
+        size="sm"
+        variant="primary"
         type="button"
-        class="action-primary pressable"
         disabled={busy}
         aria-label="{action}: {note.text}"
         onclick={() => void act('yes')}
       >
         {action}
-      </button>
-      <button
+      </Button>
+      <Button
+        size="sm"
+        variant="quiet"
         type="button"
-        class="text-content-muted pressable rounded-4 hover:underline"
         disabled={busy}
         onclick={() => void act('no')}
       >
         Not now
-      </button>
+      </Button>
     {:else}
-      <button
+      <Button
+        size="sm"
+        variant="quiet"
         type="button"
-        class="text-accent-label pressable rounded-4 hover:underline"
         disabled={busy}
         aria-label="Undo: {note.text}"
         onclick={() => void act('undo')}
       >
         Undo
-      </button>
+      </Button>
     {/if}
   </div>
 </ActionCard>

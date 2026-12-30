@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '#lib/ui/Button.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   // The card of urgent steps after acting on a scam, under the answer that made it: the AI's own
   // steps, in its words. A step already in Tasks says so, by its item's id as the item stands
@@ -24,6 +25,7 @@
   /** The Undo of each step added on this page, by its place on the card. */
   let undos = $state<Record<number, string>>({});
   let busy = $state(-1);
+  let dismissed = $state(false);
 
   /** Reads where the card's items stand now. A step whose item is gone shows Add again. */
   async function readStates() {
@@ -90,7 +92,7 @@
 
 {#if offer.replaced}
   <p class="text-content-muted text-caption">These steps were updated below.</p>
-{:else}
+{:else if !dismissed}
   <ActionCard
     busy={busy !== -1}
     icon="shield"
@@ -108,28 +110,43 @@
               {state === 'done' ? 'Done on your list' : 'On your list'}
             </span>
             {#if undos[i] && state === 'open'}
-              <button
+              <Button
+                size="sm"
+                variant="quiet"
                 type="button"
-                class="text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-1.5 rounded-8 px-2 font-medium"
                 disabled={busy !== -1}
                 onclick={() => void undo(i)}
               >
                 <Icon name="undo" size={14} /> Undo
-              </button>
+              </Button>
             {/if}
           {:else}
-            <button
+            <Button
+              size="sm"
+              variant="secondary"
               type="button"
-              class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover border-border-control text-small pressable flex h-7 items-center gap-1.5 rounded-8 border px-2.5 font-medium"
               disabled={busy !== -1}
               aria-label="Add to your list: {step.text}"
               onclick={() => void add(i)}
             >
               <Icon name="plus" size={14} /> Add
-            </button>
+            </Button>
           {/if}
         </li>
       {/each}
     </ul>
+    <div class="action-footer">
+      <Button
+        size="sm"
+        variant="quiet"
+        disabled={busy !== -1}
+        onclick={() => {
+          dismissed = true;
+          void noteCard(chat, line, 'stepsDismissed');
+        }}
+      >
+        Dismiss
+      </Button>
+    </div>
   </ActionCard>
 {/if}
