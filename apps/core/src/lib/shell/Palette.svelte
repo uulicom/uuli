@@ -5,6 +5,7 @@
   import { goto } from '$app/navigation';
   import { onMount, tick, untrack } from 'svelte';
   import { fade, fly, scale } from 'svelte/transition';
+  import { grid } from '#lib/chats/multi.svelte.ts';
   import { chats, startChat } from '#lib/chats/store.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon, { type IconName } from '#lib/ui/Icon.svelte';
@@ -154,6 +155,9 @@
   });
   const tree = $derived(folderTree(folders.list));
   const paths = $derived(new Map(tree.map(({ f, path }) => [f.id, path])));
+  function openChat(id: string) {
+    if (!grid.openChat?.(id, 'selected')) return goto('/chats/' + encodeURIComponent(id));
+  }
   async function reveal(folder: string) {
     if (location.pathname === '/settings' || location.pathname === '/projects') await goto('/home');
     palette.folder = folder;
@@ -269,7 +273,7 @@
               label: !chat.private && hit.snippet ? hit.snippet : chat.title,
               hint: !chat.private && hit.snippet ? chat.title : undefined,
               heading: out.length ? undefined : 'In chats',
-              run: () => goto('/chats/' + encodeURIComponent(chat.id))
+              run: () => openChat(chat.id)
             });
           }
         }
@@ -298,7 +302,7 @@
               hint: c.title,
               words: c.title,
               icon: 'branch',
-              run: () => goto('/chats/' + encodeURIComponent(c.id))
+              run: () => openChat(c.id)
             });
         }
       for (const a of agents) {
@@ -367,7 +371,7 @@
           label: c.title || 'New chat',
           heading: i === 0 ? label : undefined,
           hint: paletteChatHint(c, q, paths, snippets),
-          run: () => goto('/chats/' + encodeURIComponent(c.id))
+          run: () => openChat(c.id)
         })
       );
     }

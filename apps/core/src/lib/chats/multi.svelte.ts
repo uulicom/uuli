@@ -9,7 +9,7 @@ export const grid = $state<{
   dragging?: string;
   dragTitle?: string;
   selected?: string;
-  fill?: (id: string) => void;
+  openChat?: (id: string, target: 'empty' | 'selected') => boolean;
 }>({
   active: false,
   inspector: false
@@ -18,7 +18,6 @@ export const grid = $state<{
 // Handle same-chat clicks here too. They do not cause a route change.
 export function openInSlot(event: MouseEvent, id: string) {
   if (
-    !grid.fill ||
     event.defaultPrevented ||
     event.button !== 0 ||
     event.metaKey ||
@@ -27,8 +26,7 @@ export function openInSlot(event: MouseEvent, id: string) {
     event.altKey
   )
     return;
-  event.preventDefault();
-  grid.fill(id);
+  if (grid.openChat?.(id, 'empty')) event.preventDefault();
 }
 
 // Use a private in-memory id, never put chat titles or ids on the system pasteboard.

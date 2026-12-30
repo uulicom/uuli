@@ -195,7 +195,8 @@ async function dashboard(t: TestContext, route = '/chats/plant0') {
       }));
       return json({ projects, chats: [], defaults: {} });
     }
-    if (path === '/api/agents/faces') return json([{ id: 'scout', name: 'Scout', icon: '' }]);
+    if (path === '/api/agents/faces')
+      return json([{ id: 'scout', name: 'Scout', role: 'Gardener', icon: '' }]);
     if (path === '/api/unfinished') return json([]);
     if (path === '/api/platform')
       return json({
@@ -360,6 +361,52 @@ test('only visible cards reserve views when dropping a chat into a 2×2 grid', a
   await tiles.nth(2).getByRole('button', { name: 'View · Team' }).waitFor();
   await page.getByRole('button', { name: '6 chats', exact: true }).click();
   await tiles.nth(4).getByText('Checking plant0').first().waitFor();
+});
+
+test('Command K opens chats in the selected pane, even when another pane has that chat', async (t) => {
+  const { page, multi } = await dashboard(t);
+  await multi();
+  const tiles = page.locator('.board > .tile:visible');
+  const target = tiles.nth(2);
+  const search = page.locator('input[aria-controls="palette-results"]');
+  async function pick(title: string) {
+    await page.keyboard.press('Meta+k');
+    await search.fill(title);
+    await search.press('Enter');
+    await search.waitFor({ state: 'hidden' });
+  }
+
+  await page.getByRole('button', { name: '4 chats', exact: true }).click();
+  await target.getByRole('button', { name: 'Remove from grid' }).click();
+  await target.getByRole('button', { name: 'Open a chat from the sidebar here' }).click();
+  await pick('Mint');
+  await target.getByText('Checking plant4').first().waitFor();
+  assert.equal(await target.getAttribute('data-current'), '');
+  await tiles.first().getByText('Checking plant0').first().waitFor();
+
+  await pick('Basil');
+  await target.getByRole('button', { name: 'View · Team' }).waitFor();
+  await tiles.first().getByRole('button', { name: 'View · Chat' }).waitFor();
+  assert.equal(await target.getAttribute('data-current'), '');
+  await pick('Rosemary');
+  await target.getByText('Checking plant2').first().waitFor();
+  await page.getByRole('button', { name: '6 chats', exact: true }).click();
+  await tiles.nth(4).getByText('Checking plant4').first().waitFor();
+
+  // Selecting an empty pane leaves the previous chat in the URL.
+  const empty = tiles.nth(5);
+  await empty.getByRole('button', { name: 'Remove from grid' }).click();
+  await tiles.first().getByText('Checking plant0').first().click();
+  await empty.getByRole('button', { name: 'Open a chat from the sidebar here' }).click();
+  assert.equal(new URL(page.url()).pathname, '/chats/plant0');
+  await pick('Basil');
+  await empty.getByRole('button', { name: 'View · Team' }).waitFor();
+  assert.equal(await empty.getAttribute('data-current'), '');
+
+  await page.getByRole('button', { name: 'Exit Multi Chat' }).click();
+  await pick('Dill');
+  await page.waitForURL('**/chats/plant3');
+  await page.getByText('Checking plant3').first().waitFor();
 });
 
 test('long project lists scroll between search and the project actions', async (t) => {
