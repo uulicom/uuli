@@ -999,12 +999,14 @@
     )
       return;
     let visible = false;
+    let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     function cancel() {
       clearTimeout(timer);
       timer = undefined;
     }
     function finish() {
+      done = true;
       cancel();
       observer.disconnect();
       window.removeEventListener('focus', watch);
@@ -1013,9 +1015,9 @@
     }
     function watch() {
       cancel();
-      if (!visible || document.hidden || !document.hasFocus()) return;
+      if (done || !focused || !visible || document.hidden || !document.hasFocus()) return;
       timer = setTimeout(() => {
-        if (!visible || !document.hasFocus() || document.hidden) return;
+        if (!focused || !visible || !document.hasFocus() || document.hidden) return;
         finish();
         void fetch('/api/remote', {
           method: 'POST',
@@ -1037,6 +1039,11 @@
       },
       { threshold: [0, 0.01, 0.1, 0.5, 1] }
     );
+    // A background grid card can be on screen without being the chat in use.
+    $effect(() => {
+      if (focused) watch();
+      else cancel();
+    });
     observer.observe(node);
     window.addEventListener('focus', watch);
     window.addEventListener('blur', cancel);
@@ -1733,9 +1740,7 @@
   const right = $derived(previews.layout.right);
   const bottom = $derived(previews.layout.bottom);
   const view = $derived<ChatView>(right.open ? right.tab : bottom.open ? bottom.tab : 'chat');
-  const storage = $derived(
-    chat && !chat.private && !chat.archived_at ? 'uuli.workbench.chat.' + id : ''
-  );
+  const storage = $derived(chat && !chat.archived_at ? 'uuli.workbench.chat.' + id : '');
   let restored = $state(false);
   $effect(() => (visible ? previews.registerVisible() : undefined));
   let wasThinking = false;
@@ -1819,7 +1824,11 @@
           tile.saved = undefined;
         } else {
           revealChat();
-          if (initial !== 'chat' && !restored) ownView(initial);
+          if (!restored) {
+            right.team = tile.team;
+            right.teamView = tile.teamView;
+            if (initial !== 'chat') ownView(initial);
+          }
         }
         restored = true;
       }
@@ -1868,6 +1877,8 @@
   $effect(() => {
     tile.available = views;
     tile.view = view;
+    tile.team = right.team;
+    tile.teamView = right.teamView;
     if (!memberOf) grid.inspector = !multi && right.open;
   });
   $effect(() => {

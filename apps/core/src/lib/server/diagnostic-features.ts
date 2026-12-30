@@ -235,5 +235,10 @@ export const featureEvents = {
         'other'
       ])
     })
-    .or(z.strictObject({ screen: z.enum(['multi-chat']), outcome: z.enum(['enter', 'exit']) }))
+    .or(
+      z.strictObject({
+        screen: z.enum(['multi-chat']),
+        outcome: z.enum(['enter', 'exit', 'clear', 'undo', 'restore', 'storage-failed'])
+      })
+    )
 };

@@ -10,7 +10,7 @@
   import { installs } from '#lib/chats/installs.svelte.ts';
   import { grid, Tile, dragChat } from '#lib/chats/multi.svelte.ts';
   import { onPreviewActivate } from '#lib/chats/web-preview.ts';
-  import { gridSize, nextView } from '#lib/chats/workbench.ts';
+  import { gridLayout, gridSize, nextView, type GridLayout } from '#lib/chats/workbench.ts';
   import { reportError } from '#lib/report-error.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -20,7 +20,20 @@
   const route = $derived(page.shallow?.params?.id ?? page.params.id ?? '');
   let previous = untrack(() => route);
   let slots = $state.raw<(Tile | null)[]>([new Tile(previous)]);
-  let parked: { slots: (Tile | null)[]; focus: number; zoomed: boolean } | undefined;
+  type Board = { slots: (Tile | null)[]; focus: number; zoomed: boolean };
+  let parked: Board | undefined;
+  let cleared = $state.raw<Board>();
+  let reset = $state(0);
+  const teamDrafts = new Map<string, Tile['drafts']>();
+  const layoutKey = 'uuli.multi-chat.v1';
+  let reportedFailure = false;
+  function storageFailure() {
+    if (!reportedFailure) recordGrid('storage-failed');
+    reportedFailure = true;
+  }
+  const availableChats = $derived(
+    new Set(chats.list.filter((c) => !c.archived_at).map((c) => c.id))
+  );
   let focus = $state(0);
   // Keep the active chat and its native permissions until a chat is chosen.
   let destination = $state(-1);
@@ -39,10 +52,80 @@
   const start = $derived(Math.floor(focus / size) * size);
   const last = $derived(slots.findLastIndex(Boolean));
   const pages = $derived(Math.max(1, Math.ceil((last + 1) / size)));
-  const active = $derived(slots[focus]?.current.id);
+  const active = $derived(slots[focus]?.concealed ? undefined : slots[focus]?.current.id);
   const icon =
     'pressable grid size-7 place-items-center rounded-8 hover:bg-surface-card-hover aria-pressed:bg-accent-surface aria-pressed:text-accent-label disabled:opacity-40';
 
+  $effect(() => {
+    if (!multi) return;
+    const layout = gridLayout({ slots, focus, zoomed, preferred }, availableChats);
+    try {
+      if (layout) localStorage.setItem(layoutKey, JSON.stringify(layout));
+      else localStorage.removeItem(layoutKey);
+    } catch {
+      storageFailure();
+    }
+  });
+  function readGrid(): Board | undefined {
+    let saved: GridLayout | undefined;
+    try {
+      saved = gridLayout(JSON.parse(localStorage.getItem(layoutKey) ?? 'null'), availableChats);
+    } catch {
+      storageFailure();
+      return;
+    }
+    if (!saved) return;
+    recordGrid('restore');
+    preferred = saved.preferred;
+    const drafts = new Map(mounted(slots).map((t) => [t.id, t.drafts]));
+    function revive(card: NonNullable<GridLayout['slots'][number]>): Tile {
+      const tile = new Tile(card.id, drafts.get(card.id), card.view);
+      drafts.set(tile.id, tile.drafts);
+      tile.team = card.team;
+      tile.teamView = card.teamView;
+      if (card.member) tile.member = revive(card.member);
+      return tile;
+    }
+    return {
+      slots: saved.slots.map((card) => (card ? revive(card) : null)),
+      focus: saved.focus,
+      zoomed: saved.zoomed
+    };
+  }
+  function restore(board?: Board) {
+    if (!board) return false;
+    const hidden = new Set(chats.list.filter((c) => c.private).map((c) => c.id));
+    const restored = board.slots.map((tile) => {
+      if (!tile || !availableChats.has(tile.id)) return null;
+      if (tile.member && !availableChats.has(tile.member.id)) tile.member = undefined;
+      tile.concealed = hidden.has(tile.id) || hidden.has(tile.current.id);
+      return tile;
+    });
+    const first = restored.findIndex(Boolean);
+    if (first < 0 && board.slots.some(Boolean)) return false;
+    replace(restored);
+    focus = restored[board.focus] ? board.focus : Math.max(0, first);
+    destination = first < 0 ? 0 : -1;
+    zoomed = board.zoomed && first >= 0;
+    return true;
+  }
+  function clearGrid() {
+    if (cleared) {
+      reset++;
+      if (restore(cleared)) recordGrid('undo');
+      cleared = undefined;
+      return;
+    }
+    for (const tile of mounted(slots)) {
+      if (tile.drafts.size) teamDrafts.set(tile.id, tile.drafts);
+    }
+    recordGrid('clear');
+    cleared = { slots, focus, zoomed };
+    clearDrag();
+    reset++;
+    replace(slots.map(() => null));
+    focus = destination = 0;
+  }
   function mounted(list: (Tile | null)[]) {
     return list.flatMap((t) => (t ? (t.member ? [t, t.member] : [t]) : []));
   }
@@ -79,7 +162,11 @@
     grid.active = multi;
     grid.selected = multi ? active : undefined;
     chats.open = active ?? null;
-    if (active) delete chats.unread[active];
+    if (active) {
+      delete chats.unread[active];
+      const reply = chats.list.find((c) => c.id === active)?.unreadReply;
+      if (reply) chats.openedReply[active] = reply;
+    }
     // Keep native capability checks tied to the chat the person is using.
     // Shallow navigation does not reload the other conversations or move the caret.
     if (multi && active && route === previous && active !== route) {
@@ -121,12 +208,13 @@
     });
   });
   function place(pos: number, id: string) {
+    cleared = undefined;
     destination = -1;
     const matches = slots.flatMap((t, i) => (i !== pos && t?.current.id === id ? [t.current] : []));
     const peer = matches[0] ?? (slots[pos]?.id === id ? slots[pos] : undefined);
     const tile = new Tile(
       id,
-      peer?.drafts,
+      peer?.drafts ?? teamDrafts.get(id),
       peer
         ? nextView(
             peer.available,
@@ -144,29 +232,20 @@
     const composer = root?.querySelector<HTMLElement>('[data-current] .chat-composer');
     const before = composer?.getBoundingClientRect();
     if (!multi) {
-      const remembered = parked;
+      const remembered = parked ?? readGrid();
       parked = undefined;
-      const available = new Set(chats.list.filter((row) => !row.archived_at).map((row) => row.id));
-      const restored = remembered?.slots.map((tile) => {
-        if (!tile || !available.has(tile.id)) return null;
-        if (tile.member && !available.has(tile.member.id)) tile.member = undefined;
-        return tile;
-      });
-      if (remembered && restored?.some(Boolean)) {
-        replace(restored);
-        focus = restored[remembered.focus] ? remembered.focus : restored.findIndex(Boolean);
-        zoomed = remembered.zoomed;
-      } else {
+      if (!restore(remembered)) {
         slots = [slots[0], null, null, null, null, null];
         preferred = 6;
       }
       multi = true;
     } else {
-      const chosen = slots[focus] ?? slots.find(Boolean);
-      parked = chosen ? { slots, focus, zoomed } : undefined;
+      const chosen = active ? slots[focus] : slots.find((t) => t && !t.concealed);
+      parked = { slots, focus, zoomed };
+      cleared = undefined;
       // Single chat gets its own inspector. Never let navigation change a parked tile.
       if (chosen) replace([new Tile(chosen.current.id, chosen.current.drafts)]);
-      else if (route) replace([new Tile(route)]);
+      else if (route) replace([new Tile(route, teamDrafts.get(route))]);
       focus = 0;
       zoomed = false;
       multi = false;
@@ -423,6 +502,15 @@
             </button>
           {/each}
         </div>
+        <button
+          type="button"
+          class="pressable flex shrink-0 items-center gap-1 rounded-8 px-2 py-1 enabled:hover:bg-surface-card-hover disabled:opacity-40"
+          title={cleared ? 'Restore the previous grid' : 'Clear all cards without deleting chats'}
+          disabled={!cleared && last < 0}
+          onclick={clearGrid}
+        >
+          {#if cleared}<Icon name="undo" size={16} />Undo{:else}Clear{/if}
+        </button>
       {/if}
       <button
         class="pressable flex items-center gap-1 rounded-8 px-2 py-1 hover:bg-surface-card-hover"
@@ -451,7 +539,45 @@
         class:empty={!tile}
         class:target={hover === i && source !== i}
       >
-        {#if tile}
+        {#if tile?.concealed}
+          <div class="relative flex size-full items-center justify-center overflow-hidden">
+            <!-- Never mount private text, media or native previews behind the blur. -->
+            <div
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-0 flex flex-col justify-center gap-5 p-7 opacity-50 blur-md"
+            >
+              {#each [false, true, false, true] as reply}
+                <div
+                  class="flex flex-col gap-2 rounded-12 p-4 {reply
+                    ? 'w-3/4 bg-surface-card'
+                    : 'ms-auto w-1/2 bg-accent-surface'}"
+                >
+                  <div class="h-2 w-5/6 rounded-full bg-content-muted"></div>
+                  <div class="h-2 w-1/2 rounded-full bg-content-muted"></div>
+                </div>
+              {/each}
+            </div>
+            <button
+              type="button"
+              class="{icon} absolute end-2 top-2"
+              aria-label="Remove from grid"
+              onclick={() => remove(i)}
+            >
+              <Icon name="x" size={16} />
+            </button>
+            <Button
+              variant="secondary"
+              class="relative gap-2 shadow-1"
+              onclick={() => {
+                focus = i;
+                destination = -1;
+                tile.concealed = false;
+              }}
+            >
+              <Icon name="lock" size={16} />Show Private Chat
+            </Button>
+          </div>
+        {:else if tile}
           <svelte:boundary onerror={(error) => reportError(error, 'the page')}>
             <ChatWindow
               {tile}
@@ -505,11 +631,13 @@
             {/snippet}
           </svelte:boundary>
         {:else if visible}
-          <EmptyTile
-            selected={destination === i}
-            select={() => (destination = i)}
-            choose={(id) => place(i, id)}
-          />
+          {#key reset}
+            <EmptyTile
+              selected={destination === i}
+              select={() => (destination = i)}
+              choose={(id) => place(i, id)}
+            />
+          {/key}
         {/if}
         {#if hover === i && source !== i}
           <div

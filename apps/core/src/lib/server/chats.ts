@@ -57,6 +57,7 @@ export interface Chat {
   updated_at: string;
   /** The last line, for the list. */
   last?: string | null;
+  unreadReply?: string | null;
   count?: number;
   retained?: boolean;
   title_renamed?: boolean;
@@ -188,13 +189,17 @@ export async function listChats(): Promise<(Chat & { sidebarTitle?: string })[]>
             array(select distinct m.trail->'guest'->>'id' from chat_messages m
               where m.chat_id=c.id and m.role='uuli' and m.trail ? 'guest'
                 and (m.trail->'guest'->>'folder')=coalesce(c.folder_id,''))
-            else array[]::text[] end as "guestIds", (select text from chat_messages m where m.chat_id = c.id order by created_at desc limit 1) as last,
+            else array[]::text[] end as "guestIds", latest.text as last,
+            case when latest.inbox_unread then latest.id end as "unreadReply",
             (select count(*)::int from chat_messages m where m.chat_id = c.id) as count
      from (
        (select * from candidates where retained order by updated_at desc limit 500)
        union all
        (select * from candidates where not retained order by greatest(updated_at,last_viewed_at) desc limit 500)
-     ) c order by updated_at desc`
+     ) c left join lateral (
+       select m.text, m.id, m.inbox_unread from chat_messages m
+       where m.chat_id=c.id order by m.created_at desc, m.id desc limit 1
+     ) latest on true order by c.updated_at desc`
   );
   return r.rows.map(({ opening, ...chat }) => ({
     ...chat,

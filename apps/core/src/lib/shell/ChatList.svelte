@@ -1048,6 +1048,10 @@
 {#snippet row(c: ChatRow, stack?: { runs: SidebarRun[]; children: ChatRow[] })}
   {@const detail = !layout.compact || runsTab}
   {@const on = grid.active ? grid.selected === c.id : page.url.pathname === `/chats/${c.id}`}
+  {@const unread =
+    !on &&
+    !c.archived_at &&
+    (chats.unread[c.id] || (c.unreadReply && c.unreadReply !== chats.openedReply[c.id]))}
   {@const highlighted = on || (!!selectedRun && stack?.runs.some((r) => r.id === selectedRun))}
   {@const rollup = stack && [
     ...stack.runs.map(category),
@@ -1121,6 +1125,14 @@
         {:else}<Icon name="chat-bubble" size={16} class="opacity-75" />{/if}
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="flex items-center gap-1">
+            {#if unread}
+              <span
+                role="img"
+                aria-label="Unread messages"
+                title="Unread messages"
+                class="size-2 shrink-0 rounded-full bg-accent"
+              ></span>
+            {/if}
             <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
             {#if !detail && status && (status.group === 'Needs you' || !group)}
               {@render signal(status.group, status.label)}

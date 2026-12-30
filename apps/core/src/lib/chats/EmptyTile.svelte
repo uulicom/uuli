@@ -4,7 +4,7 @@
   import { folderTree } from './folder-tree.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
 
   let {
     selected,
@@ -15,6 +15,10 @@
   let field = $state<HTMLInputElement>();
   let query = $state('');
   let busy = $state(false);
+  let disposed = false;
+  onDestroy(() => {
+    disposed = true;
+  });
   const paths = $derived(new Map(folderTree(folders.list).map(({ f, path }) => [f.id, path])));
   const rows = $derived(
     mode === 'chat'
@@ -47,7 +51,7 @@
     busy = true;
     try {
       const chat = await startChat('', undefined, { folder: id || undefined, inSlot: true });
-      if (chat) choose(chat);
+      if (chat && !disposed) choose(chat);
     } finally {
       busy = false;
     }

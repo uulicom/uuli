@@ -31,6 +31,7 @@ export interface ChatRow {
   guestIds?: string[];
   updated_at: string;
   last?: string | null;
+  unreadReply?: string | null;
   count?: number;
   /** When it was archived (`folders.svelte.ts`); null or missing for a chat in the list. */
   archived_at?: string | null;

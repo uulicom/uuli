@@ -1,7 +1,7 @@
 import { flushSync } from 'svelte';
 import type { TeamDraft } from './team-feed.ts';
 import type { InspectorPane } from './preview-tabs.svelte.ts';
-import type { ChatView, WorkbenchLayout } from './workbench.ts';
+import type { ChatView, TeamView, WorkbenchLayout } from './workbench.ts';
 
 export const grid = $state<{
   active: boolean;
@@ -55,12 +55,15 @@ export class Tile {
     this.view = initial;
   }
   // A member chat belongs to this tile, even if it is open in a different slot.
+  concealed = $state(false);
   member = $state.raw<Tile>();
   get current(): Tile {
     return this.member ?? this;
   }
   // Retain layout and standalone previews, never snippets owned by an unmounted component.
   saved?: { layout: WorkbenchLayout; tabs: InspectorPane['tabs']; preview: string };
+  team = $state<string>();
+  teamView = $state<TeamView>();
   view = $state<ChatView>('chat');
   available = $state<ChatView[]>(['chat']);
 }

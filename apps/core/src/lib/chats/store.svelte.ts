@@ -41,12 +41,14 @@ export const workflowReviews = $state<{ parents: string[] }>({ parents: [] });
 export const chats = $state<
   Thread & {
     list: ChatRow[];
+    openedReply: Record<string, string>;
     progress: Record<string, Progress>;
     active: Record<string, ChatActivity | null>;
     titles: Record<string, string>;
   }
 >({
   list: [],
+  openedReply: {},
   thinking: {},
   unread: {},
   lines: {},
@@ -420,6 +422,7 @@ export async function removeChat(id: string) {
   delete chats.active[id];
   delete chats.thinking[id];
   delete chats.unread[id];
+  delete chats.openedReply[id];
 }
 
 /**

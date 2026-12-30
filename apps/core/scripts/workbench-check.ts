@@ -146,6 +146,7 @@ try {
       const run = { ...row, id: 'worker', title: 'Check soil', context: 'handoff:chat' };
       const archived = { ...row, id: 'past', title: 'Old plan', archived_at: row.updated_at };
       let twoChats = false;
+      let privateHerbs = false;
       let reviewing = false;
       const commitFiles = [
         'src/reminders.ts',
@@ -241,7 +242,16 @@ try {
         }
         if (key === '/api/chats')
           return json({
-            chats: twoChats ? [row, other, run, archived] : [row],
+            chats: twoChats
+              ? [
+                  row,
+                  privateHerbs
+                    ? { ...other, private: true, title: 'Private chat', unreadReply: 'a' }
+                    : other,
+                  run,
+                  archived
+                ]
+              : [row],
             active: {},
             links: {},
             rows: {},
@@ -823,10 +833,63 @@ try {
           await button('Expand chat').first().click();
           assert.equal(await slots.count(), 1);
           await button('Restore grid').first().click();
+          await button('Clear').click();
+          assert.equal(await page.locator('.board > .tile.empty').count(), 6);
+          assert.equal(await slots.count(), 2);
+          await button('Undo').click();
+          assert.equal(await input.inputValue(), 'Shared draft');
           await button('Exit Multi Chat').click();
           await button('Multi Chat').waitFor();
           assert.equal(await input.inputValue(), 'Shared draft');
           await input.fill('');
+          await page.setViewportSize({ width: 1920, height: 1080 });
+          privateHerbs = true;
+          await load();
+          await button('Multi Chat').click();
+          await button('Previous chats').click();
+          const masked = slots.first();
+          const reveal = masked.getByRole('button', { name: 'Show Private Chat' });
+          await reveal.waitFor();
+          assert.equal(await slots.count(), 2);
+          assert.equal(await masked.locator('.chat-composer').count(), 0);
+          assert(!(await masked.innerText()).includes('Kitchen herbs'));
+          const dot = list.getByRole('img', { name: 'Unread messages' });
+          await dot.waitFor();
+          await capture('private-grid');
+          await reveal.click();
+          await masked.locator('.chat-composer textarea:visible').first().waitFor();
+          await dot.waitFor({ state: 'hidden' });
+          await button('Exit Multi Chat').click();
+          await button('Changes').waitFor();
+          await page.keyboard.press(mod + '+Shift+p');
+          await button('Close workbench').waitFor();
+          await page.waitForFunction(
+            () =>
+              JSON.parse(localStorage.getItem('uuli.workbench.chat.herbs') || 'null')?.right.open
+          );
+          await load();
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            (await import(entry)).switchChat('herbs');
+          });
+          await page.getByRole('button', { name: 'Preview', pressed: true, exact: true }).waitFor();
+          await button('Multi Chat').click();
+          await reveal.waitFor();
+          await button('Clear').click();
+          await capture('empty-grid');
+          await load();
+          await button('Multi Chat').click();
+          await slots.first().getByText('Pick a chat from the sidebar').waitFor();
+          assert.equal(await page.locator('.board > .tile.empty').count(), 6);
+          assert(await button('Clear').isDisabled());
+          await list.getByRole('link', { name: /Watering reminders/ }).click();
+          await slots.first().getByTitle('Rename chat').waitFor();
+          await button('Exit Multi Chat').click();
+          await page.evaluate(() => {
+            localStorage.removeItem('uuli.multi-chat.v1');
+            localStorage.removeItem('uuli.workbench.chat.herbs');
+          });
+          privateHerbs = false;
           reviewing = false;
           twoChats = false;
           await page.setViewportSize({ width: 1280, height: 800 });
@@ -1675,6 +1738,10 @@ try {
           await middle.getByRole('radio', { name: 'Map', checked: true }).waitFor();
           assert.equal(await page.locator('.board > .tile:visible').count(), 6);
           await capture('restored-map');
+          await load();
+          await button('Multi Chat').click();
+          await middle.getByRole('radio', { name: 'Map', checked: true }).waitFor();
+          assert.equal(await middle.getAttribute('data-current'), '');
           await button('Exit Multi Chat').click();
           project = false;
 

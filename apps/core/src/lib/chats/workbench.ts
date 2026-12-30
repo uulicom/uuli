@@ -196,6 +196,48 @@ export function readWorkbenchLayout(
   return layout;
 }
 
+type Card = { id: string; view: ChatView; team?: string; teamView?: TeamView };
+export type GridLayout = {
+  preferred: number;
+  focus: number;
+  zoomed: boolean;
+  slots: ((Card & { member?: Card }) | null)[];
+};
+
+// Apply the same allowlist to live tiles and stored preferences. Never serialize
+// a Tile directly: it can contain draft text, local files and preview tickets.
+export function gridLayout(value: unknown, available: ReadonlySet<string>): GridLayout | undefined {
+  const data = value as GridLayout | null;
+  if (!Array.isArray(data?.slots) || data.slots.length !== 6) return;
+  function card(tile?: Card | null): Card | undefined {
+    if (!tile || !available.has(tile.id)) return;
+    const view = ['chat', 'teams', 'preview', 'changes', 'terminal', 'servers', 'checks'].includes(
+      tile.view
+    )
+      ? tile.view
+      : 'chat';
+    const result: Card = { id: tile.id, view };
+    if (typeof tile.team === 'string' && tile.team.length <= 128) result.team = tile.team;
+    if (tile.teamView && teamViews.includes(tile.teamView)) result.teamView = tile.teamView;
+    return result;
+  }
+  const slots = data.slots.map((tile) => {
+    const parent = card(tile);
+    if (!parent) return null;
+    const member = card(tile?.member);
+    return member && member.id !== parent.id ? { ...parent, member } : parent;
+  });
+  // An intentionally cleared grid is distinct from one with no surviving chats.
+  const first = slots.findIndex(Boolean);
+  if (first < 0 && data.slots.some((tile) => tile !== null)) return;
+  return {
+    preferred: [2, 3, 4, 6].includes(data.preferred) ? data.preferred : 6,
+    focus: Number.isInteger(data.focus) && slots[data.focus] ? data.focus : Math.max(0, first),
+    zoomed: first >= 0 && data.zoomed === true,
+    slots
+  };
+}
+
 export function gridSize(width: number, height: number, desired = 6) {
   const rows = height >= 782 && desired > 1 ? 2 : 1;
   const columns = Math.min(width >= 1304 ? 3 : width >= 816 ? 2 : 1, desired === 4 ? 2 : desired);

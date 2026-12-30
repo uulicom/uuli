@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { gridSize, nextView, readWorkbenchLayout } from '#lib/chats/workbench.ts';
+import { gridLayout, gridSize, nextView, readWorkbenchLayout } from '#lib/chats/workbench.ts';
 
 test('legacy per-chat dock opens the appropriate pane, project defaults cannot select a team', () => {
   for (const tab of ['teams', 'changes', 'preview', 'terminal', 'checks']) {
@@ -103,4 +103,58 @@ test('either inspector can independently restore each available view, including 
     })
   );
   assert.equal(bad.right.split, 'none');
+});
+
+test('the saved grid keeps repeated chats, empty slots and team views without content', () => {
+  const available = new Set(['chat', 'child']);
+  const data = {
+    preferred: 4,
+    focus: 2,
+    zoomed: true,
+    slots: [
+      {
+        id: 'chat',
+        view: 'chat',
+        drafts: 'secret',
+        saved: { preview: 'secret' },
+        title: 'secret',
+        concealed: false
+      },
+      {
+        id: 'chat',
+        view: 'teams',
+        team: 'garden',
+        teamView: 'Map',
+        member: { id: 'child', view: 'chat', files: ['secret'] }
+      },
+      { id: 'deleted', view: 'terminal' },
+      null,
+      null,
+      null
+    ]
+  };
+  const saved = gridLayout(data, available);
+  assert.deepEqual(saved, {
+    preferred: 4,
+    focus: 0,
+    zoomed: true,
+    slots: [
+      { id: 'chat', view: 'chat' },
+      {
+        id: 'chat',
+        view: 'teams',
+        team: 'garden',
+        teamView: 'Map',
+        member: { id: 'child', view: 'chat' }
+      },
+      null,
+      null,
+      null,
+      null
+    ]
+  });
+  assert.deepEqual(gridLayout(JSON.parse(JSON.stringify(saved)), available), saved);
+  assert.equal(gridLayout(data, new Set()), undefined);
+  assert.equal(gridLayout({ slots: [] }, available), undefined);
+  assert.equal(gridLayout({ slots: Array(6).fill(null) }, available)?.zoomed, false);
 });

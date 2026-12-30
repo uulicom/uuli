@@ -1002,7 +1002,7 @@ test('worker reviews store and export only closed outcomes', async (t) => {
   for (const outcome of outcomes) assert.ok(strFromU8(files['events.jsonl']).includes(outcome));
 });
 
-test('Multi Chat records only entering and leaving the grid in history and exports', async (t) => {
+test('Multi Chat records only grid outcomes in history and exports', async (t) => {
   const { POST: screen } = await import('../src/routes/api/diagnostics/screen/+server.ts');
   const { recordGrid } = await import('#lib/chats/diagnose-grid.ts');
   const dir = join(root, 'multi-chat');
@@ -1023,11 +1023,19 @@ test('Multi Chat records only entering and leaving the grid in history and expor
   });
   recordGrid('enter');
   recordGrid('exit');
+  recordGrid('clear');
+  recordGrid('undo');
+  recordGrid('restore');
+  recordGrid('storage-failed');
   // @ts-expect-error Untrusted text must never become a diagnostic outcome.
   recordGrid(secret);
   assert.deepEqual(sent, [
     { screen: 'multi-chat', outcome: 'enter' },
-    { screen: 'multi-chat', outcome: 'exit' }
+    { screen: 'multi-chat', outcome: 'exit' },
+    { screen: 'multi-chat', outcome: 'clear' },
+    { screen: 'multi-chat', outcome: 'undo' },
+    { screen: 'multi-chat', outcome: 'restore' },
+    { screen: 'multi-chat', outcome: 'storage-failed' }
   ]);
   await withHistory(db, async () => {
     for (const body of sent) assert.equal((await request(body)).status, 204);
@@ -1035,6 +1043,7 @@ test('Multi Chat records only entering and leaving the grid in history and expor
       { screen: 'multi-chat' },
       { screen: 'multi-chat', outcome: secret },
       { screen: 'multi-chat', outcome: 'enter', chat: secret },
+      { screen: 'multi-chat', outcome: 'restore', slots: [secret] },
       { screen: 'multi-chat', outcome: 'exit', folder: secret, draft: secret },
       { screen: 'chats', outcome: 'enter' }
     ])
