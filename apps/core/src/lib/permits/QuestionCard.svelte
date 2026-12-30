@@ -15,7 +15,13 @@
   let busy = $state(false);
   let problem = $state('');
   const input = $derived(ask.local?.workflowInput);
-  const replies = $derived(selections.map((s, i) => (custom[i].trim() ? [custom[i].trim()] : s)));
+  const replies = $derived(
+    selections.map((s, i) => {
+      const note = custom[i].trim();
+      if (!note) return s;
+      return questions[i].multiple ? [...new Set([...s, note])] : [note];
+    })
+  );
   const instant = $derived(
     !ask.recovered &&
       questions.length === 1 &&
@@ -26,7 +32,7 @@
 
   function choose(i: number, value: string) {
     if (busy) return;
-    custom[i] = '';
+    if (!questions[i].multiple) custom[i] = '';
     const before = selections[i];
     selections[i] = questions[i].multiple
       ? before.includes(value)
@@ -100,7 +106,8 @@
       {#each question.choices as choice (choice.label)}
         <button
           type="button"
-          aria-pressed={selections[i].includes(choice.label) && !custom[i].trim()}
+          aria-pressed={selections[i].includes(choice.label) &&
+            (question.multiple || !custom[i].trim())}
           class="group pressable flex items-center gap-3 rounded-8 border border-border-control bg-surface-page hover:bg-surface-card-hover aria-pressed:bg-accent-surface aria-pressed:border-accent-label px-3 py-2 text-start wrap-anywhere"
           onclick={() => choose(i, choice.label)}
         >
@@ -121,7 +128,7 @@
               class="text-content-secondary group-hover:text-accent-label group-focus-visible:text-accent-label"
             >
               <Icon name="arrow-right" size={16} />
-            </span>{:else if selections[i].includes(choice.label) && !custom[i].trim()}<Icon
+            </span>{:else if selections[i].includes(choice.label) && (question.multiple || !custom[i].trim())}<Icon
               name="check"
               size={16}
             />{/if}
@@ -132,7 +139,11 @@
         title="Enter to send, Shift+Enter for a new line"
         class="peer focus-visible:outline-none focus:border-accent-label rounded-8 min-w-0 border border-border-control bg-surface-page px-3 py-2"
         maxlength={input ? 40000 : 2000}
-        placeholder={question.choices.length ? 'Or type a custom reply…' : 'Type your answer'}
+        placeholder={question.multiple
+          ? 'Add a note or type your answer'
+          : question.choices.length
+            ? 'Or type a custom reply…'
+            : 'Type your answer'}
         aria-label={'Your answer to ' + question.question}
         bind:value={custom[i]}
         onkeydown={(event) => {

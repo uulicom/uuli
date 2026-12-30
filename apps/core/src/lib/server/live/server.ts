@@ -89,7 +89,7 @@ import { actionResult, said, type LiveRead } from './lines.ts';
 import { withReadOffer } from './read-asks.ts';
 import { repoHistory } from './repo.ts';
 import { searchFiles } from './search.ts';
-import { ENDED, turnOf, type LiveTurn } from './turn.ts';
+import { ENDED, turnOf, withPausedIdle, type LiveTurn } from './turn.ts';
 import type { ToolCallTrace } from '#lib/chats/turn-trace.ts';
 import {
   commit,
@@ -1343,9 +1343,20 @@ function buildServer(
           })),
           turn.native?.trusted
         );
+        if (!questions)
+          return {
+            isError: true,
+            content: [
+              {
+                type: 'text' as const,
+                text: 'Invalid question. Provide a non-empty question and distinct, non-secret options.'
+              }
+            ]
+          };
+        turn.calls++;
         const replies =
-          questions && !turn.signal.aborted && turn.ask === ask
-            ? await ask(questions, toolSignal(turn.signal))
+          !turn.signal.aborted && turn.ask === ask
+            ? await withPausedIdle(turn, () => ask(questions, toolSignal(turn.signal)))
             : null;
         return {
           isError: !replies,

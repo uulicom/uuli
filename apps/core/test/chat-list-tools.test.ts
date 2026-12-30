@@ -764,3 +764,36 @@ for (const cli of ['agy', 'grok'] as const)
       }
     }
   );
+
+test('invalid options are correctable and question time is outside the idle clock', async () => {
+  const turn = turnFor('Pick a shape', { cli: 'grok' });
+  let paused = false;
+  turn.pauseIdle = () => {
+    paused = true;
+    return () => {
+      paused = false;
+    };
+  };
+  turn.ask = async () => {
+    assert.ok(paused);
+    return [['Round']];
+  };
+  try {
+    const invalid = await call(turn.token, 'ask_question', {
+      question: 'Shape?',
+      options: ['Round', 'Round']
+    });
+    assert.equal(invalid.error, true);
+    assert.match(invalid.text, /distinct/);
+    const calls = turn.calls;
+    const result = await call(turn.token, 'ask_question', {
+      question: 'Shape?',
+      options: ['Round', 'Square']
+    });
+    assert.equal(result.error, false);
+    assert.equal(turn.calls, calls + 1);
+    assert.equal(paused, false);
+  } finally {
+    closeTurn(turn);
+  }
+});

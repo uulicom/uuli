@@ -5168,6 +5168,35 @@ test('a saved Codex grant still asks before a different email for another "send 
   assert.equal(await message('Different'), false);
 });
 
+test('described async choices and a final note survive a multi-select reply', async () => {
+  const { asyncQuestions, validReplies } = await import('#lib/server/ai/questions.ts');
+  const qs = asyncQuestions([
+    { title: 'Colors?', options: [{ label: 'Blue', description: 'Cool' }, 'Red'] }
+  ]);
+  assert.equal(qs?.[0].choices[0].description, 'Cool');
+  const multi = [{ ...qs![0], multiple: true }];
+  assert.ok(validReplies(multi, [['Blue', 'Red', 'Light shades']]));
+  assert.ok(!validReplies(multi, [['Note', 'Blue', 'Red']]));
+  assert.ok(!validReplies(qs!, [['Blue', 'Note']]));
+});
+test('malformed async choices give Codex feedback without aborting the turn', async () => {
+  const w = wire();
+  const result = codexApp({ ...base, ask: async () => assert.fail() })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: () => {}
+  });
+  w.ready(false);
+  w.send('item/completed', {
+    ...ids,
+    item: { ...asyncItem, questions: [{ title: 'Which?', options: ['One', 'One'] }] }
+  });
+  w.done();
+  assert.ok(await result);
+  assert.match(JSON.stringify(w.writes.filter((f) => f.method === 'turn/steer')), /distinct/);
+});
 test('Codex failed turns and pending requests leave only closed diagnostic reasons', async (t) => {
   const { openHistory } = await import('#lib/server/diagnostic-store.ts');
   const { withHistory, trace } = await import('#lib/server/diagnostics.ts');
