@@ -145,3 +145,33 @@ test('keyword loading is selective while explicit tool lists are complete', () =
   assert.equal(match('read cal')[0], 'read_calendar');
   assert.deepEqual(match(names.join(', ')), names);
 });
+
+test('a foreground inline switch exposes folder settings and routes it through the write gate', async () => {
+  const access = { agent, aiReadsText: true, liveReads: true, sources: {}, folders: [] };
+  const chat = crypto.randomUUID();
+  const { ownWords } = await import('#lib/server/chat/own-words.ts');
+  const turn = openTurn({
+    agent,
+    access,
+    chat,
+    firstLine: 1,
+    now: new Date(),
+    list: { chat, line: crypto.randomUUID(), own: ownWords(''), done: [] }
+  })!;
+  try {
+    const called: string[] = [];
+    turn.switches = {
+      answered: new Set(),
+      request: async (name) => {
+        called.push(name);
+        return { refusal: 'Declined.' };
+      }
+    };
+    const catalog = await localCatalog(turn);
+    assert.ok(catalog?.spec.tools.some((t) => t.name === 'folder_settings'));
+    await catalog!.call('folder_settings', { action: 'inspect' }, turn.signal);
+    assert.deepEqual(called, ['folder_settings']);
+  } finally {
+    closeTurn(turn);
+  }
+});
