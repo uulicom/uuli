@@ -357,12 +357,15 @@ async function answer(
     got = permission?.refusal
       ? { ...said(permission.refusal), refused: true }
       : await within(
-          (signal) => read(gate, signal),
+          // Let approvals report cancellation and complete their cleanup before returning.
+          (signal) => read(gate, toolSignal(signal)),
           TOOL_MS[tool],
           tool === 'search_web'
             ? { ...said(WEB_TIMEOUT), failed: true, webFailure: 'timeout' }
             : { ...said(TOO_LONG), failed: true },
-          toolSignal(turn.signal)
+          tool === 'search_memory' || tool === 'folder_settings'
+            ? toolSignal(turn.signal)
+            : undefined
         );
   } catch (e) {
     console.error(`uuli: the chat's ${tool} failed`, e);
