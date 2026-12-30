@@ -31,7 +31,8 @@ function startOf(row: GatedRow): EgressStart {
  */
 export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
   row: GatedRow,
-  send: () => Promise<R>
+  send: () => Promise<R>,
+  loginSignal?: AbortSignal
 ): Promise<{ ledgerId: string; out: R } | { ledgerId: null; why: 'no-ledger' }> {
   const start = performance.now();
   const report = (reason: 'no-ledger' | 'failed' | 'ok' | 'threw') => {
@@ -44,9 +45,19 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
         record('mcp.answer', { tool: tool as McpTool, ms, reason }, level);
     } else if (exit === 'provider-login' || exit === 'install') {
       const operation = exit === 'provider-login' ? 'login' : 'install';
+      const outcome =
+        operation === 'login' && loginSignal?.aborted && reason !== 'no-ledger'
+          ? loginSignal.reason === 'timeout'
+            ? 'timeout'
+            : 'cancelled'
+          : reason;
       for (const provider of cloudProviders)
         if (row.to === (operation === 'login' ? 'login:' : 'installer:') + provider)
-          record('provider.action', { provider, operation, ms, reason }, level);
+          record(
+            'provider.action',
+            { provider, operation, ms, reason: outcome },
+            outcome === 'cancelled' ? 'info' : outcome === 'timeout' ? 'warn' : level
+          );
     }
   };
   let mem: Awaited<ReturnType<typeof memory>>;

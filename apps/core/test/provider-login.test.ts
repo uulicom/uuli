@@ -26,8 +26,11 @@ afterEach(() => _useConnectRunner(null));
 test('only a complete provider authorization page is offered for a second click', () => {
   const link = 'https://auth.openai.com/oauth/authorize?state=fake';
   assert.equal(providerPage('codex', 'http://localhost:1455\n' + link + '\n'), link);
+  assert.equal(providerPage('codex', link), link);
+  const page = 'https://claude.ai/oauth/authorize?client_id=abc';
+  assert.equal(providerPage('claude', 'Open ' + page), page);
+  assert.equal(providerPage('claude', '(' + page + ').'), page);
   for (const line of [
-    link,
     'https://auth.openai.com.example.org/oauth/authorize?x=1\n',
     'https://test@auth.openai.com/oauth/authorize?x=1\n',
     'https://auth.openai.com/help?x=1\n'
@@ -68,7 +71,8 @@ test('the default Claude profile keeps its Keychain identity and a second click 
     signInEnv = env;
     assert.deepEqual(args, ['auth', 'login']);
     watch.output('stderr', 'https://claude.ai/oauth/');
-    watch.output('stderr', 'authorize?state=fictional\nPrivate diagnostic\n');
+    watch.output('stderr', 'authorize?state=fic');
+    watch.output('stderr', 'tional');
     started.resolve();
     await wait.promise;
     return { ok: true, out: 'private output' };
@@ -271,4 +275,65 @@ test('manual sign-in returns a copyable command only for the default profile and
     assert.doesNotMatch(result.message, /codex login/);
   }
   assert.deepEqual(commands, ['codex login status', 'codex login status']);
+});
+
+test('login diagnostics separate cancellation and timeout from failed exits and omit URLs', async (t) => {
+  const { startLogin, loginProgress } = await import('#lib/server/provider-login.ts');
+  const { withHistory, record } = await import('#lib/server/diagnostics.ts');
+  const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+  const { bundle } = await import('#lib/server/diagnostic-export.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const db = openHistory(join(home, 'login-events'));
+  const secret = 'https://claude.ai/oauth/authorize?state=synthetic-sensitive';
+  t.after(() => db.close());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await withHistory(db, async () => {
+    for (const reason of ['cancelled', 'timeout', 'failed', 'ok'] as const) {
+      const started = Promise.withResolvers<void>();
+      const { pending } = startLogin('claude', home, async (watch) => {
+        started.resolve();
+        watch.output('stdout', secret);
+        if (reason === 'cancelled' || reason === 'timeout')
+          await new Promise((resolve) =>
+            watch.signal.addEventListener('abort', resolve, { once: true })
+          );
+        return { ok: reason === 'ok' };
+      });
+      assert.ok(pending);
+      await started.promise;
+      if (reason === 'cancelled') loginProgress(pending, true);
+      if (reason === 'timeout') t.mock.timers.tick(300000);
+      for (let i = 0; i < 100; i++) {
+        if (
+          db.read(0).filter((r) => r.event === 'provider.action').length >
+          ['cancelled', 'timeout', 'failed', 'ok'].indexOf(reason)
+        )
+          break;
+        await delay(5);
+      }
+    }
+    record('provider.action', {
+      operation: 'login',
+      provider: 'claude',
+      ms: 2,
+      reason: 'failed',
+      // @ts-expect-error Raw login output never belongs in diagnostics.
+      url: secret
+    });
+  });
+  t.mock.timers.reset();
+  const rows = db.read(0).filter((r) => r.event === 'provider.action');
+  assert.deepEqual(
+    rows.map((r) => [r.level, (r.data as { reason: string }).reason]),
+    [
+      ['info', 'cancelled'],
+      ['warn', 'timeout'],
+      ['error', 'failed'],
+      ['info', 'ok']
+    ]
+  );
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /cancelled/);
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  for (const v of Object.values(files)) assert.ok(!strFromU8(v).includes(secret));
 });

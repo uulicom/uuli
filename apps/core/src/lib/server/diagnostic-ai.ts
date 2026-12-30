@@ -278,7 +278,7 @@ export const aiEvents = {
     provider,
     operation: z.enum(['login', 'install']),
     ms: count,
-    reason: status
+    reason: z.enum([...status.options, 'cancelled', 'timeout'])
   }),
   'mcp.answer': z.strictObject({
     tool: z.enum(Object.keys(MCP_TOOLS) as McpTool[]),
