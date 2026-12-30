@@ -701,3 +701,74 @@ test('a timed out storyteller goes local without sending the larger summary', as
     useCliRunner(null);
   }
 });
+
+for (const succeeds of [true, false])
+  test(
+    'an empty portrait followed by a ' +
+      (succeeds ? 'successful' : 'failed') +
+      ' summary records the final severity',
+    async (t) => {
+      const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+      const { withHistory } = await import('#lib/server/diagnostics.ts');
+      const history = openHistory(join(dir, 'portrait-' + succeeds));
+      t.after(() => history.close());
+      const ids = ['one', 'two'];
+      const summary = {
+        headline: 'Garden',
+        chapters: ids.map((id) => ({ id, title: id, observationIds: [id] })),
+        observations: ids.map((id) => ({
+          id,
+          claim: 'You plan the garden.',
+          confidence: 'high',
+          bucket: 'work',
+          why: '',
+          evidence: []
+        })),
+        questions: [],
+        script: []
+      };
+      let count = 0;
+      const fake = fakeCli((run) => {
+        if (!run.args.includes('--json-schema')) return { value: {} };
+        const schema = JSON.parse(run.args[run.args.indexOf('--json-schema') + 1]);
+        if (schema.properties.chapters?.items.properties.truths) {
+          count++;
+          return { value: { chapters: [] } };
+        }
+        if (!schema.properties.observations) return { value: {} };
+        count++;
+        return succeeds ? { value: summary } : { code: 1 };
+      });
+      useCliRunner(fake.runner);
+      t.after(() => useCliRunner(null));
+      const reveal = await withHistory(history, () => runWith(agent, NOW));
+      assert.equal(count, 2);
+      if (succeeds) assert.equal(reveal.chapters?.length, 2);
+      const rows = history.read(0).filter((row) => row.event === 'reveal.validation');
+      assert.ok(
+        rows.some((r) => r.level === (succeeds ? 'warn' : 'error')),
+        JSON.stringify(rows)
+      );
+      assert.equal(
+        rows.some((r) => r.level === 'error'),
+        !succeeds
+      );
+    }
+  );
+test('Codex normalization keeps the required portrait chapter and truth minimums', async (t) => {
+  const { codexSchema } = await import('#lib/server/ai/codex-schema.ts');
+  const fake = fakeCli(() => ({ timedOut: true }));
+  useCliRunner(fake.runner);
+  t.after(() => useCliRunner(null));
+  await runWith(agent, NOW);
+  const args = fake.runs.find(
+    ({ args }) =>
+      args.includes('--json-schema') &&
+      JSON.parse(args[args.indexOf('--json-schema') + 1]).properties.chapters?.items.properties
+        .truths
+  )!.args;
+  const raw = JSON.parse(args[args.indexOf('--json-schema') + 1]);
+  const chapters = codexSchema(raw).properties?.chapters;
+  assert.equal(chapters?.minItems, 1);
+  assert.equal(chapters?.items?.properties?.truths.minItems, 1);
+});

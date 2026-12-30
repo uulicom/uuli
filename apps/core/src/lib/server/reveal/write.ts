@@ -51,7 +51,7 @@ const SHORT_STORY =
   'Aim for 130 to 190 spoken words across the whole story. Pick the strongest two or three chapters plus the Mirror if supported. One or two short truths per chapter.';
 
 function portraitSystem(study?: string) {
-  return `You are Uuli. You see a partial sample of the user's life. This is their reveal, the moment they learn whether you really know them. Write up to four of these chapters, in this order, leaving out any the patterns do not support, then the Mirror:
+  return `You are Uuli. You see a partial sample of the user's life. This is their reveal, the moment they learn whether you really know them. Write up to four of these chapters, in this order, leaving out any the patterns do not support, then the Mirror. When given evidence packs, return at least one grounded chapter with at least one supported truth. Never invent evidence:
 1. "people": how someone fits into the shape of their days. Frequent contact alone says nothing about closeness.
 2. "work": how they work, and what really drives the work.
 3. "love": what they love when nobody needs anything from them. Only from patterns outside their work; leave it out rather than build it on moments.
@@ -160,6 +160,7 @@ const PORTRAIT_SCHEMA = {
     ...FRAME_SCHEMA.properties,
     chapters: {
       type: 'array',
+      minItems: 1,
       items: {
         type: 'object',
         additionalProperties: false,
@@ -169,7 +170,7 @@ const PORTRAIT_SCHEMA = {
           title: { type: 'string' },
           opener: { type: 'string' },
           opener_rests_on: { type: 'array', items: { type: 'integer' } },
-          truths: { type: 'array', items: truthSchema }
+          truths: { type: 'array', minItems: 1, items: truthSchema }
         }
       }
     },
@@ -333,6 +334,7 @@ export async function writeReveal(
       removeHeadings(pr: PortraitOut): void;
     };
     onFailure?: (reason: WriterFailure) => void;
+    deferValidation?: (report: (recovered: boolean) => void) => void;
     onOpener?: () => void;
     onChapter?: (n: number) => void;
   } = {}
@@ -455,9 +457,16 @@ export async function writeReveal(
     : null;
   const [written, rolesRead] = await Promise.all([portrait, readings]);
   const proposed = written?.chapters?.reduce((n, c) => n + c.truths.length, 0) ?? 0;
+  const reasons = rejectionCounts();
+  function validate(kept: number) {
+    const report = (fallback = false) =>
+      validation('portrait', proposed, kept, recovered, reasons, fallback);
+    if (!kept && !recovered && hooks.deferValidation) hooks.deferValidation(report);
+    else report();
+  }
   if (!written?.chapters?.length) {
     if (calls.find((c) => c.id === 'portrait')?.ok) {
-      validation('portrait', 0, 0, false);
+      validate(0);
       hooks.onFailure?.('empty');
     }
     return null;
@@ -468,7 +477,6 @@ export async function writeReveal(
   }
   const ends = bookends(written, leads);
   const corroborated = hooks.study?.verify(written);
-  const reasons = rejectionCounts();
   const pr = checkClaims(
     {
       chapters: written.chapters,
@@ -492,13 +500,7 @@ export async function writeReveal(
     proposedRoles: rolesRead?.people?.length ?? 0,
     acceptedRoles: relations.length
   });
-  validation(
-    'portrait',
-    proposed,
-    pr.chapters.reduce((n, c) => n + c.truths.length, 0),
-    recovered,
-    reasons
-  );
+  validate(pr.chapters.reduce((n, c) => n + c.truths.length, 0));
   if (!pr.chapters.length) {
     hooks.onFailure?.(recovered ? 'timeout' : 'rejected');
     return null;

@@ -64,7 +64,8 @@ export function validation(
   proposed: number,
   kept: number,
   partial: boolean,
-  reasons = rejectionCounts()
+  reasons = rejectionCounts(),
+  fallbackSucceeded = false
 ) {
   if (!partial && proposed === kept && kept) return;
   record(
@@ -76,6 +77,6 @@ export function validation(
       reasons,
       outcome: !proposed ? 'empty' : !kept ? 'rejected' : partial ? 'partial' : 'filtered'
     },
-    kept ? 'warn' : 'error'
+    kept || fallbackSucceeded ? 'warn' : 'error'
   );
 }
