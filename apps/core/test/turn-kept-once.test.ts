@@ -236,3 +236,74 @@ test('Try again answers the same lines and keeps nothing twice', async () => {
   );
   assert.ok(!rows.some((m) => m.id === failed));
 });
+
+for (const fails of [false, true])
+  test(
+    'retry keeps file and install cards when the next answer ' + (fails ? 'fails' : 'succeeds'),
+    async () => {
+      await answers(() => 'Ready.');
+      if (fails) useCliRunner(fakeCli(async () => ({ code: 1, stderr: 'Unavailable' })).runner);
+      const { chat } = await userLine('Check the sample.');
+      const failed = crypto.randomUUID();
+      await db.query(
+        "insert into chat_messages(id,chat_id,role,text,failed) values($1,$2,'uuli','Interrupted',true)",
+        [failed, chat]
+      );
+      const { newSet, saveSet, wait, setsOf } = await import('#lib/server/live/changes.ts');
+      const { installsOf } = await import('#lib/server/live/installs.ts');
+      const { writeFileSync } = await import('node:fs');
+      const { uuliHome } = await import('@uuli/memory');
+      const { GET } = await import('../src/routes/api/chats/[id]/+server.ts');
+      const ids = [];
+      for (const state of ['applied', 'waiting'] as const) {
+        const set = newSet(chat, 'ask');
+        const name = state + '.txt';
+        wait(set, {
+          kind: 'create',
+          root,
+          path: join(root, name),
+          shown: name,
+          base: null,
+          baseText: null,
+          text: 'sample'
+        }).state = state;
+        set.message = failed;
+        saveSet(set);
+        ids.push(set.id);
+      }
+      writeFileSync(
+        join(uuliHome(), 'changes', 'installs.json'),
+        JSON.stringify({
+          items: [
+            {
+              id: 'tool',
+              chat,
+              message: failed,
+              state: 'installed',
+              name: 'orchard-demo',
+              manager: 'npm',
+              at: new Date().toISOString()
+            }
+          ]
+        })
+      );
+      const said = await tryAgain(chat, failed);
+      assert.ok(said && said !== 'busy');
+      assert.equal(said.reply.failed, fails);
+      assert.notEqual(said.reply.id, failed);
+      const response = await GET({ params: { id: chat } } as never);
+      const messages = (await response.json()).messages;
+      assert.deepEqual(
+        messages
+          .at(-1)
+          .sets?.map((set: { id: string }) => set.id)
+          .sort(),
+        ids.sort()
+      );
+      assert.deepEqual(
+        setsOf(chat).map((set) => set.message),
+        [said.reply.id, said.reply.id]
+      );
+      assert.equal(installsOf(chat)[0].message, said.reply.id);
+    }
+  );

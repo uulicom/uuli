@@ -270,11 +270,15 @@ export const installsMade = (): Install[] =>
   load().items.filter((i) => !!i.installed || i.state === 'installed');
 
 /** Ties a turn's installs to the answer they show under, after the answer row is written. */
-export function linkInstalls(chat: string, message: string): void {
+export function linkInstalls(
+  chat: string,
+  message: string | null,
+  previous: string | null = null
+): void {
   const s = load();
   let changed = false;
   for (const i of s.items)
-    if (i.chat === chat && !i.message) {
+    if (i.chat === chat && i.message === previous) {
       i.message = message;
       changed = true;
     }

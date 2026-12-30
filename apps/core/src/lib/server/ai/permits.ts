@@ -585,7 +585,8 @@ export async function askQuestions(
     once: true,
     created: Date.now()
   };
-  await (await import('./recovery.ts')).forgetQuestions(call.chat, true);
+  if ([...state.recovered.values()].some((card) => card.chat === call.chat))
+    await (await import('./recovery.ts')).forgetQuestions(call.chat, true);
   // Commit before publishing the live card. A crash from here on can restore
   // only the question, never its provider token or the authority to run a tool.
   const saved = call.line

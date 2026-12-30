@@ -1061,6 +1061,10 @@ async function claimRetry(id: string, answer: string) {
       return result.rows[0];
     });
     if (!removed) return null;
+    // Keep waiting reviews and undo records pending for the replacement,
+    // including when the next attempt also fails.
+    linkSets(id, null, answer);
+    linkInstalls(id, null, answer);
     await (await import('./ai/recovery.ts')).forgetQuestions(id);
     if (removed.trail?.images) await removeImages(id, removed.trail.images).catch(() => {});
   }

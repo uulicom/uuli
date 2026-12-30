@@ -120,7 +120,6 @@ export async function restoreQuestions(id?: string, stop?: AbortSignal) {
 // A new request supersedes disconnected questions. Parallel live questions
 // still need their own recovery rows if the provider disconnects.
 export async function forgetQuestions(chat: string, recoveredOnly = false) {
-  const { db } = await memory();
   if (recoveredOnly) {
     const { permitAsks } = await import('./permits.ts');
     for (const card of permitAsks()) {
@@ -131,6 +130,7 @@ export async function forgetQuestions(chat: string, recoveredOnly = false) {
     }
     return;
   }
+  const { db } = await memory();
   await db.query(
     'delete from chat_questions where source in (select id from chat_messages where chat_id=$1)',
     [chat]
