@@ -2937,6 +2937,17 @@
                 onclick={() => terminalDrawer?.toggle()}
               >
                 <Icon name="terminal" size={16} /><span class="label">Terminal</span>
+              </button>
+            {/if}
+            {#if views.includes('servers')}
+              <button
+                class="bench-tab"
+                aria-label="Servers"
+                title="Servers"
+                aria-expanded={bottom.open && bottom.tab === 'servers'}
+                onclick={() => previews.toggleBottom('servers')}
+              >
+                <Icon name="server" size={16} /><span class="label">Servers</span>
                 {#if servers}<span
                     class="size-1.5 rounded-full bg-status-success-label"
                     title={servers + (servers === 1 ? ' running server' : ' running servers')}
