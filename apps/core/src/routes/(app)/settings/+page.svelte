@@ -20,7 +20,7 @@
   import { ProviderConnection } from '#lib/flow/provider-connection.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import type { AgentChoice, DetectedAgent, Guardrail, ReaderGroup } from '@uuli/contract';
-  import { tick, onDestroy } from 'svelte';
+  import { getAbortSignal, tick, onDestroy } from 'svelte';
   import { flip } from 'svelte/animate';
   import { api, READ_FAILED, saveRule, type WelcomeAgent } from '#lib/api.ts';
   import Background from '#lib/settings/Background.svelte';
@@ -234,9 +234,12 @@
     query = '';
     selected = 0;
   });
+  let screen: AbortSignal;
   $effect(() => {
+    screen = getAbortSignal();
+    failed = false;
     if (section === 'connect') void loadClients();
-    if (section === 'privacy') void load().catch(() => toast(READ_FAILED));
+    if (section === 'privacy') void load();
   });
   function choose(id: string) {
     query = '';
@@ -353,15 +356,26 @@
   }
 
   async function load() {
-    const g = await api.guardrails();
-    builtins = g.builtins;
-    rules = g.rules;
+    if (section !== 'privacy') return;
+    const signal = screen;
+    failed = false;
+    try {
+      const g = await api.guardrails(signal);
+      if (signal.aborted) return;
+      builtins = g.builtins;
+      rules = g.rules;
+    } catch {
+      if (!signal.aborted) failed = true;
+    }
   }
 
   async function loadClients() {
+    if (section !== 'connect') return;
+    const signal = screen;
     failed = false;
     try {
-      const s = await api.sources();
+      const s = await api.sources(signal);
+      if (signal.aborted) return;
       privateMode = s.saved?.privateMode === true;
       if (privateMode) {
         agentsLoaded = true;
@@ -370,9 +384,9 @@
       agents = s.agents.filter((a) => a.path);
       saved = s.saved?.agent;
       savedLogin = s.savedLogin;
-      clients = (await api.detectedAgents()).filter(
-        (a) => a.install || (a.path && a.profiles.length)
-      );
+      const detected = await api.detectedAgents(signal);
+      if (signal.aborted) return;
+      clients = detected.filter((a) => a.install || (a.path && a.profiles.length));
       for (const client of clients) {
         const agent = agents.find((a) => a.cli === client.cli);
         for (const profile of client.profiles)
@@ -401,8 +415,7 @@
           if (!a.install && !p.setup && !p.issue) check(a.cli, p.dir);
         }
     } catch {
-      failed = true;
-      toast(READ_FAILED);
+      if (!signal.aborted) failed = true;
     }
   }
 
@@ -638,6 +651,14 @@
             : topic[3] || 'Personalize Uuli and check what’s working on this ' + w.computer + '.'}
         </p>
       </div>
+      {#if failed}
+        <p role="alert">
+          {READ_FAILED}
+          <button class="underline" onclick={section === 'privacy' ? load : loadClients}>
+            Reload
+          </button>
+        </p>
+      {/if}
       {#if section === 'overview'}
         <Overview />
       {:else if section === 'memory'}
@@ -743,15 +764,12 @@
               and sign-ins stay here. You choose what to reconnect later.
             </p>
             <div id="primary" tabindex="-1" class="card">
-              {#if failed}<p class="p-4">
-                  {READ_FAILED} <button class="underline" onclick={loadClients}>Retry</button>
-                </p>
-              {:else if agentsLoaded}<AnswersWith
+              {#if !failed && agentsLoaded}<AnswersWith
                   {agents}
                   {saved}
                   {savedLogin}
                   onpick={() => profileRevision++}
-                />{:else}<p class="text-content-muted p-4">Checking accounts…</p>{/if}
+                />{:else if !failed}<p class="text-content-muted p-4">Checking accounts…</p>{/if}
             </div>
           </section>
           <section id="profiles" tabindex="-1" class="grid gap-3">

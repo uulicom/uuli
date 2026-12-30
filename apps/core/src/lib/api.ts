@@ -1,4 +1,5 @@
 // The page's calls to Uuli's core. Everything is on 127.0.0.1.
+import { screenSignal } from './screen-signal.ts';
 import { readAttachmentIssues, type AttachmentIssue } from './chats/attachments.ts';
 import type {
   AccessChoice,
@@ -145,9 +146,9 @@ export const CORRECTION_NOT_SAVED = 'That did not save. Try again.';
 /** What a part of a screen says in place of what it shows when the core could not answer its read. */
 export const READ_FAILED = 'Uuli could not read this just now. Try again in a moment.';
 
-/** A read. A refused answer throws. */
-export async function get<T>(path: string): Promise<T> {
-  const r = await fetch(path);
+/** Pass the screen's lifetime to bound a page load. Other reads keep their own timing. */
+export async function get<T>(path: string, screen?: AbortSignal): Promise<T> {
+  const r = await fetch(path, screen && { signal: screenSignal(screen) });
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
   return (await r.json()) as T;
 }
@@ -213,8 +214,8 @@ export class KeychainRefused extends Error {
 export type RevealPosition = { run: string; beat: string };
 
 export const api = {
-  detectedAgents: () => get<WelcomeAgent[]>('/api/sources?agents'),
-  sources: () => get<SourcesAnswer>('/api/sources'),
+  detectedAgents: (screen?: AbortSignal) => get<WelcomeAgent[]>('/api/sources?agents', screen),
+  sources: (screen?: AbortSignal) => get<SourcesAnswer>('/api/sources', screen),
   /** `rebuilt` is set only with no reveal, on a Mac whose memory the core swap cleared. */
   revealChoice: (run: string, action: 'home' | 'dismiss') =>
     send<{ ok: boolean }>('/api/reveal', 'POST', { run, action }),
@@ -245,7 +246,8 @@ export const api = {
     send<{ id: string }>(`/api/run${opts.noteDay ? '?note=opt-in' : ''}`, 'POST', choice),
   /** The run's reveal stopped playing: the work the run held for it may start. */
   revealPlayed: () => send<{ ok: boolean }>('/api/run/played', 'POST', {}),
-  guardrails: () => get<{ builtins: Guardrail[]; rules: Guardrail[] }>('/api/guardrails'),
+  guardrails: (screen?: AbortSignal) =>
+    get<{ builtins: Guardrail[]; rules: Guardrail[] }>('/api/guardrails', screen),
   /**
    * Saves a rule (its topic, who it is kept from, who may still know, its stand-in and what may
    * still be said) or a topic's switch. `removed`: always 0 now; saving a rule deletes nothing.

@@ -21,6 +21,7 @@
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { fade } from 'svelte/transition';
+  import { dashboardEvents, openDashboardEvents } from '#lib/events/stream.svelte.ts';
   import { watchActivity } from '#lib/chats/store.svelte.ts';
   import { refreshKept } from '#lib/keepers/store.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
@@ -80,17 +81,18 @@
   // for a sleeping window, a lost stream or a change made by a different screen.
   $effect(() => {
     const t = setInterval(() => void refreshKept(), 20_000);
-    const events =
-      typeof EventSource === 'undefined' ? null : new EventSource('/api/keepers/events');
     const refresh = () => void refreshKept();
-    if (events) events.onmessage = refresh;
-    events?.addEventListener('awake', respondToPhone);
-    const stopActivity = watchActivity(events);
+    dashboardEvents.addEventListener('kept', refresh);
+    dashboardEvents.addEventListener('awake', respondToPhone);
+    const stopActivity = watchActivity(dashboardEvents);
+    const close = openDashboardEvents();
     window.addEventListener('focus', refresh);
     return () => {
       clearInterval(t);
       stopActivity();
-      events?.close();
+      close();
+      dashboardEvents.removeEventListener('kept', refresh);
+      dashboardEvents.removeEventListener('awake', respondToPhone);
       window.removeEventListener('focus', refresh);
     };
   });

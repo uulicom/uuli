@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { getContext, onMount, setContext, tick, untrack, type Snippet } from 'svelte';
+  import {
+    getAbortSignal,
+    getContext,
+    onMount,
+    setContext,
+    tick,
+    untrack,
+    type Snippet
+  } from 'svelte';
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
   import type { TeamView } from './workbench.ts';
   import { teamViewKey, teamDraftsKey, type TeamDraft } from './team-feed.ts';
@@ -70,15 +78,12 @@
   $effect(() => {
     library = undefined;
     if (!selected) return;
-    let stale = false;
-    get<TeamLibrary>('/api/agents?library&folder=' + encodeURIComponent(folder))
+    const signal = getAbortSignal();
+    get<TeamLibrary>('/api/agents?library&folder=' + encodeURIComponent(folder), signal)
       .then((value) => {
-        if (!stale) library = value;
+        if (!signal.aborted) library = value;
       })
       .catch(() => {}); // The run also carries identities when the roster is offline.
-    return () => {
-      stale = true;
-    };
   });
 
   async function choose(id: string) {
@@ -149,12 +154,12 @@
 {/snippet}
 
 {#snippet teamHeader(usage?: Snippet)}
-  <header class="flex items-center gap-1 py-1.5 px-2 shrink-0">
+  <header class="flex flex-wrap items-center gap-1 py-1.5 px-2 shrink-0">
     {#if current}
       <h2
         bind:this={heading}
         tabindex="-1"
-        class="min-w-0 flex-1 text-small font-semibold"
+        class="min-w-0 flex-1 basis-24 text-small font-semibold"
         title={current.title}
       >
         {#if teams.length > 1}
@@ -194,6 +199,7 @@
       </h2>
       {@render usage?.()}
       {@const run = current}
+      <StopRun {run} team />
       <ToolbarMenu
         label="Team options"
         class="size-8 shrink-0 rounded-8 text-content-secondary"
@@ -206,7 +212,6 @@
         >
           <Icon name="external" size={16} />Open in Activity
         </a>
-        <StopRun {run} />
       </ToolbarMenu>
     {:else}
       <Icon name="people" size={18} class="ms-1 text-content-secondary" />
@@ -237,7 +242,7 @@
       {#each teams as run (run.id)}
         <div class="flex items-center">
           {@render teamOption(run)}
-          <StopRun {run} />
+          <StopRun {run} team />
         </div>
       {:else}
         <p class="p-3 text-small text-content-secondary">No teams in this chat.</p>

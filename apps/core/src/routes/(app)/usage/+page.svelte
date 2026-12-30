@@ -43,20 +43,22 @@
     report?.views.filter((v, i) => !i || v.totals.requests || v.name === provider) ?? []
   );
   let peak = $derived(scale(Math.max(...(view?.buckets.map((b) => b.tokens) ?? [0]))));
-  let version = 0;
+  let request: AbortController;
   async function refresh(next = period) {
-    const id = ++version;
+    request?.abort();
+    request = new AbortController();
+    const { signal } = request;
     if (period !== next) {
       active = null;
       period = next;
     }
     failed = false;
     try {
-      const data = await get<TokenReport>('/api/usage?period=' + next);
-      if (id !== version) return;
+      const data = await get<TokenReport>('/api/usage?period=' + next, signal);
+      if (signal.aborted) return;
       report = data;
     } catch {
-      if (id === version) failed = true;
+      if (!signal.aborted) failed = true;
     }
   }
   onMount(() => {
@@ -67,7 +69,7 @@
     const interval = setInterval(check, 60000);
     window.addEventListener('focus', check);
     return () => {
-      version++;
+      request.abort();
       clearInterval(interval);
       window.removeEventListener('focus', check);
     };
@@ -146,7 +148,7 @@
         class="pressable text-accent-label"
         onclick={() => refresh()}
       >
-        Try again
+        Reload
       </button>
     </p>
   {/if}

@@ -14,6 +14,8 @@ Uuli's app: one SvelteKit 3 server (adapter-node) on 127.0.0.1:4600 that serves 
 
 ## Context files
 
+- `src/lib/events/CLAUDE.md`. The shared dashboard event stream. From the repo root, run `npm run build -w @uuli/core` and then `WORKBENCH_WEBKIT=1 node apps/core/scripts/dashboard-events-check.ts` to check six chats over HTTP. Omit `WORKBENCH_WEBKIT` for Chromium.
+
 - `src/lib/server/CLAUDE.md`. The server side: the pipeline, the MCP server, corrections and Forget, abilities, your AI's tools, and the folders below it (the one AI path, the gate, recall, sources, processors, the watcher, app time, writing, Organize, the eval, the parts of the user's life).
 - `src/routes/CLAUDE.md`. The routes: the screens, the JSON routes, development pages, the panel and the MCP endpoint.
 

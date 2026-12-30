@@ -1,0 +1,325 @@
+// Run npm run build -w @uuli/core, then node apps/core/scripts/dashboard-events-check.ts.
+// Real HTTP/1.1 sockets exercise the webview's connection limit. All data is invented.
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { createServer, type ServerResponse } from 'node:http';
+import { once } from 'node:events';
+import { test, after, type TestContext } from 'node:test';
+import { chromium, webkit, type Locator } from 'playwright-core';
+
+const client = new URL('../build/client/', import.meta.url);
+const entry = '_app/immutable/entry/';
+const files = readdirSync(new URL(entry, client));
+function modulePath(name: string) {
+  const file = files.find((f) => f.startsWith(name + '.') && f.endsWith('.js'));
+  assert(file, 'Build Core first');
+  return '/' + entry + file;
+}
+const html = `<!doctype html><html><body><div id="app" style="display:contents"></div>
+  <script type="module">
+    import * as kit from '${modulePath('start')}'
+    kit.init({base:'',assets:''})
+    await kit.start(await import('${modulePath('app')}'),document.getElementById('app'))
+  </script></body></html>`;
+
+const chats = ['Basil', 'Thyme', 'Rosemary', 'Dill', 'Mint', 'Sage'].map((title, i) => ({
+  id: 'plant' + i,
+  title,
+  count: 1,
+  updated_at: '2026-01-15T09:30:00.000Z'
+}));
+const started = Date.now() - 120000;
+const active = Object.fromEntries(
+  chats.map(({ id }) => [id, { started, last: started, updates: 0 }])
+);
+const teams = ['Water the herbs', 'Check the soil'].map((title, i) => ({
+  id: 'run' + i,
+  parent: chats[0].id,
+  title,
+  idx: i + 1,
+  runstate: 'running',
+  status: 'running',
+  started,
+  stages: ['Choose a schedule', 'Check reminders'].map((name, j) => ({
+    name,
+    agent: 'Scout',
+    children: [],
+    attempts: [
+      { taskId: 'task' + j, attempt: 1, agent: 'Scout', status: j ? 'running' : 'completed' }
+    ]
+  }))
+}));
+const permits = [
+  {
+    id: 'card',
+    code: 'fixture',
+    chat: chats[0].id,
+    where: 'A chat',
+    server: 'Uuli',
+    tool: 'local',
+    fields: [],
+    once: true,
+    created: started,
+    local: { title: 'Inspect garden', detail: 'Check plants' }
+  }
+];
+const progress = (id: string) => ({ steps: [], draft: 'Checking ' + id, ms: 1000 });
+const browser = await (process.env.WORKBENCH_WEBKIT ? webkit : chromium).launch({
+  executablePath: process.env.WORKBENCH_WEBKIT
+    ? process.env.PLAYWRIGHT_WEBKIT_EXECUTABLE_PATH
+    : process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+});
+after(() => browser.close());
+
+async function dashboard(t: TestContext) {
+  const streams: string[] = [];
+  const actions: unknown[] = [];
+  const errors: string[] = [];
+  let events: ServerResponse | undefined;
+  let streamId: string | null = null;
+  let revision = 0;
+  let watched: string[] = [];
+  let stallLibrary = false;
+  // Route interception bypasses the browser connection pool. Serve both the bundle and the API.
+  const server = createServer(async (req, res) => {
+    const { pathname: path, searchParams: q } = new URL(req.url!, 'http://127.0.0.1');
+    if (path.startsWith('/_app/immutable/') && /^\/[\w./-]+$/.test(path) && !path.includes('..')) {
+      res.setHeader(
+        'content-type',
+        path.endsWith('.js')
+          ? 'text/javascript'
+          : path.endsWith('.css')
+            ? 'text/css'
+            : 'application/octet-stream'
+      );
+      return res.end(readFileSync(new URL(path.slice(1), client)));
+    }
+    if (path === '/chats/plant0') {
+      res.setHeader('content-type', 'text/html');
+      return res.end(html);
+    }
+    let body = '';
+    try {
+      for await (const chunk of req) body += chunk;
+    } catch (error) {
+      // Changing tiles cancels superseded subscriptions, sometimes mid-upload.
+      if (!req.aborted) errors.push(String(error));
+      return;
+    }
+    if (path === '/api/page-error') errors.push(body);
+    const json = (data: unknown, status = 200) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(data));
+    };
+    if (req.headers.accept?.includes('text/event-stream')) {
+      streams.push(path);
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(': open\n\n');
+      if (path === '/api/events') {
+        streamId = q.get('id');
+        events = res;
+        res.write('event: permits\ndata: ' + JSON.stringify(permits) + '\n\n');
+      }
+      if (path === '/api/permits') res.write('data: ' + JSON.stringify(permits) + '\n\n');
+      if (path.endsWith('/progress'))
+        res.write('data: ' + JSON.stringify(progress(path.split('/')[3])) + '\n\n');
+      return;
+    }
+    if (path === '/api/events' && req.method === 'POST') {
+      const update = JSON.parse(body);
+      if (!events || !streamId || update.streamId !== streamId) return json({}, 400);
+      res.writeHead(204);
+      if (update.revision <= revision) return res.end();
+      revision = update.revision;
+      watched = update.watch;
+      for (const chatId of watched) {
+        const data = { chatId, view: progress(chatId), cursor: '1' };
+        events.write('event: progress\ndata: ' + JSON.stringify(data) + '\n\n');
+      }
+      return res.end();
+    }
+    if (path === '/api/agents') {
+      if (req.method === 'POST') {
+        actions.push(JSON.parse(body));
+        return json({ ok: actions.length > 1 });
+      }
+      if (q.has('sidebar')) return json({ runs: teams, summaries: [], waiting: [] });
+      if (q.has('library')) {
+        if (stallLibrary) return;
+        return json({ agents: [], removed: [], workflows: [], maxWorkers: 3, profiles: [] });
+      }
+      if (q.has('workerRun')) return;
+      return json([]);
+    }
+    if (path === '/api/chats')
+      return json({ chats, active, links: {}, rows: {}, servers: [], previewRequests: [] });
+    const chat = chats.find((c) => path === '/api/chats/' + c.id);
+    if (chat)
+      return json({
+        chat,
+        thinking: true,
+        messages: [{ id: 'q', role: 'you', text: 'Check ' + chat.title }]
+      });
+    if (path.endsWith('/progress') && q.has('snapshot'))
+      return json({ active: true, view: progress(path.split('/')[3]) });
+    if (path.endsWith('/work')) return json({ session: null, offers: [], actions: [] });
+    if (path === '/api/chats/folders') return json({ folders: [] });
+    if (path === '/api/chat-models') return json({ profiles: [], choice: null });
+    if (path === '/api/projects') return json({ projects: [], chats: [], defaults: {} });
+    if (path === '/api/unfinished' || path === '/api/agents/faces') return json([]);
+    if (path === '/api/platform')
+      return json({
+        os: 'darwin',
+        macDesktop: true,
+        worktreeDesktop: true,
+        machine: 'Mac',
+        features: {},
+        sample: false
+      });
+    if (path === '/api/watch') return json({ on: false, paused: false, collecting: false });
+    if (path === '/api/settings')
+      return json({ agent: null, learning: 'ask', study: true, personalized: false, due: 0 });
+    if (path === '/api/usage')
+      return json({
+        period: '7d',
+        views: [
+          {
+            name: 'All providers',
+            totals: { reported: 0, requests: 0 },
+            features: [],
+            largest: [],
+            buckets: []
+          }
+        ]
+      });
+    return json({}, 404);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const page = await browser.newPage({
+    viewport: { width: 1920, height: 1080 },
+    reducedMotion: 'reduce'
+  });
+  t.after(async () => {
+    try {
+      await page.close();
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(streams, ['/api/events']);
+  });
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.setDefaultTimeout(5000);
+  await page.goto('http://127.0.0.1:' + address.port + '/chats/plant0');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const link = (href: string) => page.locator('#sidebar a[href="/' + href + '"]');
+  const agents = page.getByRole('heading', { name: 'Start with an agent' });
+  async function multi() {
+    await page.evaluate(
+      (slots) =>
+        localStorage.setItem(
+          'uuli.multi-chat.v1',
+          JSON.stringify({ slots, preferred: 6, focus: 0, zoomed: false })
+        ),
+      chats.map(({ id }) => ({ id, view: 'chat' }))
+    );
+    await button('Multi Chat').click();
+    const tiles = page.locator('.board > .tile:visible');
+    for (const [index, { id }] of chats.entries())
+      await tiles
+        .nth(index)
+        .getByText('Checking ' + id)
+        .first()
+        .waitFor();
+    await button('Allow once').first().waitFor();
+    await page.getByRole('article', { name: 'Workflow · ' + teams[1].title }).waitFor();
+    return tiles.first();
+  }
+  return {
+    page,
+    link,
+    agents,
+    multi,
+    actions,
+    checkStreams() {
+      assert.deepEqual(streams, ['/api/events']);
+      assert(events && !events.destroyed);
+      assert.deepEqual(
+        [...watched].sort(),
+        chats.map((c) => c.id)
+      );
+    },
+    stall: (value: boolean) => {
+      stallLibrary = value;
+    }
+  };
+}
+
+async function quick(target: Locator, ready: Locator) {
+  const start = performance.now();
+  await target.click({ timeout: 2000 });
+  await ready.waitFor({ timeout: 2000 });
+  const elapsed = performance.now() - start;
+  assert(elapsed < 2000, target + ' took ' + elapsed + ' ms');
+}
+
+test('six live answers and approvals use one stream and leave navigation responsive', async (t) => {
+  const { page, link, agents, multi, checkStreams } = await dashboard(t);
+  await multi();
+  checkStreams();
+  await quick(link('agents'), agents);
+  await quick(
+    page.getByRole('link', { name: 'Activity', exact: true }),
+    page.getByRole('heading', { name: 'No tasks yet' })
+  );
+  await quick(link('usage'), page.getByRole('heading', { name: 'Reported tokens' }));
+  await quick(link('settings'), page.getByText('Study on', { exact: true }));
+});
+
+test('Stop team stays usable while its task is stalled', async (t) => {
+  const { page, multi, actions } = await dashboard(t);
+  const tile = await multi();
+  const team = teams[1];
+  await tile
+    .getByRole('article', { name: 'Workflow · ' + team.title })
+    .getByRole('link')
+    .click();
+  await tile.getByText('Loading task…').waitFor();
+  const stop = tile.getByRole('button', { name: 'Stop team', exact: true });
+  const confirm = page.getByRole('alertdialog', { name: 'Stop this team?' });
+  await quick(stop, confirm.getByText(team.title, { exact: true }));
+  await page.keyboard.press('Escape');
+  await confirm.waitFor({ state: 'hidden', timeout: 2000 });
+  assert.deepEqual(actions, []);
+  const submit = confirm.getByRole('button', { name: 'Stop team' });
+  const expected = { action: 'stop_run', id: team.id };
+  await quick(stop, confirm.getByText(team.title, { exact: true }));
+  await quick(
+    submit,
+    page.getByText('Couldn’t confirm the stop. Check the team and try again.', { exact: true })
+  );
+  assert.deepEqual(actions, [expected]);
+  // A missing acknowledgement allows another attempt even after the task times out.
+  const alert = tile.getByRole('alert').filter({ hasText: 'Couldn’t load this task.' });
+  await alert.getByRole('button', { name: 'Reload' }).waitFor({ timeout: 18000 });
+  await quick(stop, confirm.getByText(team.title, { exact: true }));
+  await quick(submit, tile.getByRole('button', { name: 'Stopped', exact: true }));
+  assert.deepEqual(actions, [expected, expected]);
+});
+
+test('a stalled Agents library times out and Reload recovers', async (t) => {
+  const { page, link, agents, stall } = await dashboard(t);
+  stall(true);
+  await link('agents').click();
+  const spinner = page.getByRole('img', { name: 'Loading your team' });
+  await spinner.waitFor();
+  const alert = page.getByRole('alert').filter({ hasText: 'Couldn’t load your team.' });
+  await alert.waitFor({ timeout: 18000 });
+  assert.equal(await spinner.count(), 0);
+  stall(false);
+  await quick(alert.getByRole('button', { name: 'Reload' }), agents);
+});

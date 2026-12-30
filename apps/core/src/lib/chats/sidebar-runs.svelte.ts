@@ -39,6 +39,10 @@ export async function refreshRuns() {
     sidebar.runs = data.runs;
     if (missingRunChat(data.runs, chats.list)) void loadChats().catch(() => {});
   }
+  for (const id of Object.keys(stops)) {
+    if (stops[id] === 'stopped' && !data.runs.some((run) => run.id === id && canStop(run)))
+      delete stops[id];
+  }
   sidebar.loadedFor = selected;
   if (JSON.stringify(workflowReviews.parents) !== JSON.stringify(data.waiting))
     workflowReviews.parents = data.waiting;
@@ -85,16 +89,20 @@ export async function stopRun(id: string) {
   if (stops[id]) return;
   stops[id] = 'stopping';
   try {
-    await send('/api/agents', 'POST', { action: 'stop_run', id });
+    const result = await send<{ ok: boolean }>(
+      '/api/agents',
+      'POST',
+      { action: 'stop_run', id },
+      undefined,
+      AbortSignal.timeout(15000)
+    );
+    if (!result.ok) throw Error('Stop not acknowledged');
     stops[id] = 'stopped';
     toast('Stopped run. Your files are still in place.');
     window.dispatchEvent(new Event('uuli-run-stopped'));
     void refreshRuns();
-    setTimeout(() => {
-      delete stops[id];
-    }, 3000);
   } catch {
     delete stops[id];
-    toast('Couldn’t stop the run. Try again.');
+    toast('Couldn’t confirm the stop. Check the team and try again.');
   }
 }

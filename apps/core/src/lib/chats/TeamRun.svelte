@@ -50,6 +50,7 @@
   import { clock, dateWords } from '@uuli/contract';
   import { getContext, tick, untrack } from 'svelte';
   import { beforeNavigate } from '$app/navigation';
+  import { screenSignal } from '#lib/screen-signal.ts';
   import { send, Refused } from '#lib/api.ts';
   import Button, { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -375,14 +376,14 @@
     const path = '/api/agents?details=' + encodeURIComponent(task);
     let refresh: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
-    async function read() {
+    async function read(deadline = screenSignal(signal)) {
       try {
-        const response = await fetch(path, { signal });
+        const response = await fetch(path, { signal: deadline });
         if (signal.aborted) return;
         // The run changed between the server's versioned reads. The list
-        // refresh may also land on either side of a successful details read.
+        // refresh may also land on either side. Retry within the same deadline.
         if (response.status === 409) {
-          refresh = setTimeout(read, 1000);
+          refresh = setTimeout(() => read(deadline), 1000);
           return;
         }
         if (!response.ok) {
@@ -395,7 +396,7 @@
         const v: Details = await response.json();
         if (signal.aborted) return;
         if (v.version !== incoming.version) {
-          refresh = setTimeout(read, 1000);
+          refresh = setTimeout(() => read(deadline), 1000);
           return;
         }
         snapshot = { ticket: incoming, details: v };
@@ -718,6 +719,14 @@
       {/if}
     </header>
   {/if}
+  {#if problem || reconnecting}
+    <p role="alert" class="px-3 py-2 text-small text-status-danger-label">
+      {reconnecting
+        ? 'Couldn’t refresh this team’s updates.'
+        : 'Couldn’t load this team’s updates.'}
+      <Button variant="secondary" size="sm" onclick={() => retry++}>Reload</Button>
+    </p>
+  {/if}
   {#if usage && details}
     <div
       class="flex-1 min-h-0 overflow-auto overscroll-contain p-3.5 border-t border-border-subtle"
@@ -928,14 +937,16 @@
         aria-label="Team diff"
         class="min-h-0 min-w-0 overflow-hidden text-small flex flex-col"
       >
-        {#if hidden || problem}
+        {#if hidden}
           <p role="status" class="text-content-secondary">Couldn’t load this team’s changes.</p>
-        {:else if !details || stalePair || reconnecting}
-          <p role="status" class="text-content-secondary">Loading changes…</p>
-        {:else}
-          {#key ticket.task + ':' + ticket.version}
-            <TeamDiff task={ticket.task} {details} docked />
-          {/key}
+        {:else if !problem && !reconnecting}
+          {#if !details || stalePair}
+            <p role="status" class="text-content-secondary">Loading changes…</p>
+          {:else}
+            {#key ticket.task + ':' + ticket.version}
+              <TeamDiff task={ticket.task} {details} docked />
+            {/key}
+          {/if}
         {/if}
       </div>
     {/if}
@@ -1011,11 +1022,10 @@
           </p>{/if}
         {#if hidden}
           <p>Open the private chats to see these updates.</p>
-        {:else if problem}
-          <p role="alert">Couldn’t load this team’s updates.</p>
-          <Button variant="secondary" onclick={() => retry++}>Try again</Button>
         {:else if !details}
-          <p class="text-content-secondary" role="status">Loading team updates…</p>
+          {#if !problem}<p class="text-content-secondary" role="status">
+              Loading team updates…
+            </p>{/if}
         {:else}
           {#if ticket.runstate === 'waiting_gate'}
             {#each details.stages.filter((s) => s.item && s.dependsOn?.includes(details?.stages[ticket.idx]?.id ?? '')) as assignment}
@@ -1921,6 +1931,13 @@
   }
   .docked .body.mapping {
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  @container (max-width: 28rem) {
+    .docked .usage {
+      order: 1;
+      flex-basis: 100%;
+      justify-content: center;
+    }
   }
   @container (max-width: 27rem) {
     .docked .compact :global([role='radiogroup'] button) {
