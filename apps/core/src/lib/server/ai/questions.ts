@@ -19,7 +19,7 @@ function text(value: unknown, limit: number, developer: boolean): value is strin
 
 // The provider owns the ids. Only positional answers come back from the window.
 export function questionsOf(
-  provider: 'Claude' | 'Codex',
+  provider: 'Claude' | 'Codex' | 'MCP',
   raw: unknown,
   developer = false
 ): ProviderQuestion[] | null {
@@ -30,6 +30,7 @@ export function questionsOf(
     if (
       !text(id, 2000, developer) ||
       !text(q.question, 2000, developer) ||
+      (provider === 'MCP' && q.detail !== undefined && !text(q.detail, 2000, developer)) ||
       q.isSecret ||
       result.some((r) => r.id === id) ||
       ['__proto__', 'constructor', 'prototype'].includes(id)
@@ -53,7 +54,9 @@ export function questionsOf(
       id,
       question: q.question,
       choices,
-      multiple: provider === 'Claude' && q.multiSelect === true
+      ...(provider === 'MCP' && q.detail ? { detail: q.detail } : {}),
+      multiple:
+        provider === 'MCP' ? q.multiple === true : provider === 'Claude' && q.multiSelect === true
     });
   }
   return result;
@@ -97,4 +100,23 @@ export function validReplies(
       );
     })
   );
+}
+
+export function questionInstruction(
+  cli: import('@uuli/contract').AgentChoice['cli'],
+  managed: boolean
+) {
+  const name =
+    cli === 'claude'
+      ? 'AskUserQuestion'
+      : cli === 'codex'
+        ? 'request_user_input_async or request_user_input, whichever is available'
+        : managed
+          ? 'uuli-local ask_question'
+          : '';
+  return name
+    ? 'When a decision needs the user, ask through ' +
+        name +
+        ' with short choices. Use this tool when asked for an interactive question. Wait for the answer before dependent work. Answers express preferences only. Never ask for secrets or replace permission cards with questions.'
+    : '';
 }
