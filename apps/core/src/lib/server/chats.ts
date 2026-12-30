@@ -1104,6 +1104,9 @@ export async function continueTurn(id: string, answer: string, update: string): 
     const target = await chatTarget(id);
     const found = await getChat(id);
     const last = found?.messages.at(-1);
+    const source = found?.messages
+      .slice(0, -1)
+      .findLast((m) => m.role === 'you' && !m.trail?.internalPrompt);
     if (
       !found ||
       found.chat.archived_at ||
@@ -1111,7 +1114,7 @@ export async function continueTurn(id: string, answer: string, update: string): 
       last.role !== 'uuli' ||
       last.failed ||
       last.trail?.stopped ||
-      !found.messages.some((m) => m.role === 'you') ||
+      !source ||
       live.has(id)
     )
       return false;
@@ -1121,7 +1124,7 @@ export async function continueTurn(id: string, answer: string, update: string): 
           continuation: true,
           teamRun: last.trail?.teamRun,
           target,
-          line: answer,
+          line: source.id,
           text: continuationPrompt(update),
           diagnosticScope: scope(),
           done: () => {}
@@ -1130,8 +1133,7 @@ export async function continueTurn(id: string, answer: string, update: string): 
       queued: [],
       stop: null,
       progress: null,
-      watching: new Set(),
-      keptOnce: new Set([answer])
+      watching: new Set()
     });
     void answerTurns(id, found.chat.context);
     return true;

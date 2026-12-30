@@ -1042,3 +1042,81 @@ describe('the list and the calendar read one time', () => {
     assert.equal(new Date((await row('k-oranges')).due!).getTime(), FOOTBALL.getTime());
   });
 });
+
+test('a resumed answer saves calendar, list, question and handoff state on the original request', async (t) => {
+  const { useCliRunner } = await import('#lib/server/ai/run.ts');
+  const { fakeCli } = await import('./fake-cli.ts');
+  const { continueTurn, waiting } = await import('#lib/server/chats.ts');
+  const { turnOf } = await import('#lib/server/live/turn.ts');
+  const { followEvent } = await import('#lib/server/live/list.ts');
+  const { saveQuestion } = await import('#lib/server/ai/recovery.ts');
+  const { destination } = await import('#lib/server/live/start-chats.ts');
+  const { setTimeout: delay } = await import('node:timers/promises');
+  const { db } = await memory();
+  await db.query(
+    "insert into chat_messages(id,chat_id,role,text) values('first-answer',$1,'uuli','Please allow it.')",
+    [CHAT]
+  );
+  await db.query(
+    "insert into keepers(id,kind,title,status,evidence,found,committed,due_day) values('k:boots','remember','Pack boots','open','[]',now(),true,$1)",
+    [dayOf(FOOTBALL)]
+  );
+  let error: unknown;
+  let target: unknown;
+  t.after(() => useCliRunner(null));
+  useCliRunner(
+    fakeCli(async (run) => {
+      if (!run.args.includes('-p')) return { stdout: '' };
+      try {
+        const config = JSON.parse(
+          readFileSync(
+            run.chatInput?.config ?? run.args[run.args.indexOf('--mcp-config') + 1],
+            'utf8'
+          )
+        );
+        const token = config.mcpServers['uuli-local'].headers.Authorization.slice(7);
+        const turn = turnOf(token)!;
+        await call(token, 'move_event', {
+          id: await idOf('Under-9s football', FOOTBALL),
+          start: dayOf(FOOTBALL) + 'T11:00'
+        });
+        await followEvent(
+          turn.list!,
+          {
+            ref: 'practice',
+            title: 'Practice',
+            was: { at: FOOTBALL.toISOString() },
+            to: { at: new Date(+FOOTBALL + DAY).toISOString() }
+          },
+          new Date(),
+          { offer: true }
+        );
+        const line = turn.questionSource!.line;
+        await saveQuestion(line, CHAT, 'Claude', [
+          {
+            id: '1',
+            question: 'Which color?',
+            multiple: true,
+            choices: [{ label: 'Teal', description: '' }]
+          }
+        ]);
+        target = await destination(CHAT, line, turn);
+      } catch (e) {
+        error = e;
+      }
+      return { text: 'Ready.' };
+    }).runner
+  );
+  assert.equal(await continueTurn(CHAT, 'first-answer', 'Access granted.'), true);
+  for (let i = 0; i < 500 && waiting(CHAT).thinking; i++) await delay(10);
+  assert.equal(waiting(CHAT).thinking, false);
+  if (error) throw error;
+  const noted = await cards();
+  assert.ok(
+    noted.some((c) => c.tool === 'move_event'),
+    JSON.stringify(noted)
+  );
+  assert.ok(noted.some((c) => 'follow' in c));
+  assert.deepEqual((await db.query('select source from chat_questions')).rows, [{ source: LINE }]);
+  assert.ok(target);
+});
