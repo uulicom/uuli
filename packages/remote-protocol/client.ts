@@ -706,6 +706,8 @@ export class RemoteClient {
       known.direct?.pin !== peer.direct?.pin
     ) {
       check(known || !this.pairingFull);
+      const previous = this.state.peers;
+      const offline = this.state.etsiOfflineKeys?.[id];
       if (this.mobile) {
         if (trial.offlineKey) (this.state.etsiOfflineKeys ??= {})[id] = trial.offlineKey;
         else if (this.state.etsiOfflineKeys) delete this.state.etsiOfflineKeys[id];
@@ -714,8 +716,16 @@ export class RemoteClient {
       try {
         await this.save();
       } catch (error) {
-        this.state.peers = this.state.peers.filter((p) => p.deviceId !== id);
-        this.discard(id);
+        // Roll back this trial only. A concurrent unlink must stay unlinked.
+        if (this.peer(id) === peer) {
+          this.state.peers = this.state.peers.filter((p) => p.deviceId !== id);
+          if (known) this.state.peers.splice(previous.indexOf(known), 0, known);
+          if (this.mobile && this.state.etsiOfflineKeys) {
+            if (offline === undefined) delete this.state.etsiOfflineKeys[id];
+            else this.state.etsiOfflineKeys[id] = offline;
+          }
+        }
+        if (this.trials.get(id) === trial) this.discard(id);
         throw error;
       }
     }
