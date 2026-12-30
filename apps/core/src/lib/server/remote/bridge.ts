@@ -454,10 +454,13 @@ export function desktopBridge(
   const bridgeId = randomUUID();
   const generations = new Map<string, number>();
   // A reconnect must not revive an old, in-flight working copy or terminal request.
-  function invalidate(id: string) {
+  const terminalSessions = new Map<string, Map<string, symbol>>();
+  function invalidate(id: string, chat?: string) {
+    if (chat) terminalSessions.get(id)?.delete(chat);
+    else terminalSessions.delete(id);
     generations.set(id, (generations.get(id) ?? 0) + 1);
     power.forget(id);
-    disconnectTerminal(peerKey(id));
+    disconnectTerminal(peerKey(id), false, chat);
   }
   const watching = new Map<string, { chatId: string; stop: () => void; progress: Stream }>();
   const turns = new Map<string, Set<AbortController>>();
@@ -809,9 +812,16 @@ export function desktopBridge(
       case 'terminal.control':
       case 'terminal.end':
       case 'terminal.write':
-      case 'terminal.release':
+      case 'terminal.release': {
         await assertActive(live);
-        return phoneTerminal(action, peerKey(peer.deviceId), live, peer.identityPubKey);
+        const sessions = terminalSessions.get(peer.deviceId) ?? new Map<string, symbol>();
+        terminalSessions.set(peer.deviceId, sessions);
+        const token = sessions.get(action.chatId) ?? Symbol();
+        sessions.set(action.chatId, token);
+        const active = () =>
+          ready(peer) && terminalSessions.get(peer.deviceId)?.get(action.chatId) === token;
+        return phoneTerminal(action, peerKey(peer.deviceId), active, peer.identityPubKey);
+      }
       case 'alerts.inbox':
         readers.add(peer.deviceId);
         return {
@@ -1011,7 +1021,7 @@ export function desktopBridge(
         return {};
       case 'chats.read': {
         const last = threads.get(peer.deviceId);
-        if (last && last.id !== action.chatId) invalidate(peer.deviceId);
+        if (last && last.id !== action.chatId) invalidate(peer.deviceId, last.id);
         const found = await getChat(action.chatId);
         if (!found) throw Error();
         if (!found.messages.length) await touchEmptyChat(action.chatId);
@@ -1143,6 +1153,7 @@ export function desktopBridge(
       closed = true;
       disconnectTerminal();
       generations.clear();
+      terminalSessions.clear();
       off();
       offCalendar();
       offList();

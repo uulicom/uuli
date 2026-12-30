@@ -334,3 +334,40 @@ test('the phone never supplies a folder, command, desktop grant or shell', () =>
     );
   }
 });
+
+test('attached leases renew during a phone handoff but still require the paired identity', async () => {
+  const { host, post, approve, attach, advance } = setup();
+  const id = await approve();
+  await post({ action: 'claim', id });
+  const { link } = await attach(id);
+  advance(20000);
+  await host.desktop(chatId, { action: 'poll', link, version: 99 }, devices);
+  host.disconnect(peer.key);
+  advance(15000);
+  const renew = { action: 'grant', id } as const;
+  assert.ok(await host.starts.action(renew, () => [{ ...peer, connected: false }]));
+  await assert.rejects(host.starts.action(renew, () => []));
+  await assert.rejects(host.starts.action(renew, () => [{ ...peer, identity: 'different' }]));
+});
+test('leaving another chat does not cancel a pending dedicated terminal read', async () => {
+  const { host, post, approve, attach, phone } = setup();
+  const id = await approve();
+  await post({ action: 'claim', id });
+  const { tab, link } = await attach(id);
+  const reading = phone({ ...read, tab, since: 0 });
+  await new Promise((resolve) => setImmediate(resolve));
+  host.disconnect(peer.key, false, 'previous-chat');
+  const { task } = await host.desktop(chatId, { action: 'poll', link, version: 99 }, devices);
+  assert.ok(task && 'since' in task);
+  await host.desktop(
+    chatId,
+    {
+      action: 'finish',
+      link,
+      id: task.id,
+      frame: { data: '', next: 0, reset: false, exitCode: null }
+    },
+    devices
+  );
+  assert.ok((await reading).managed);
+});

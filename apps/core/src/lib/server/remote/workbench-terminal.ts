@@ -134,10 +134,10 @@ export function terminalShares(
     s.job?.fail();
     s.wake?.();
   }
-  function disconnect(device?: string, forget = false) {
-    starts.disconnect(device);
+  function disconnect(device?: string, forget = false, chat?: string) {
+    starts.disconnect(device, chat);
     for (const s of shares.values()) {
-      if (device && s.device !== device) continue;
+      if ((device && s.device !== device) || (chat && s.chat !== chat)) continue;
       if (!device || forget) stop(s);
       else {
         release(s);
@@ -270,7 +270,7 @@ export function terminalShares(
       if (job.handed || !job.active()) {
         job.fail();
         release(s);
-        throw Error('Terminal request expired');
+        return { version: s.version, pending: s.pending?.id, controlling: !!s.input };
       }
       job.handed = true;
     }
