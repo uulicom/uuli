@@ -1,7 +1,7 @@
 // The tools waiting for the user's yes, heard from `/api/events` while the dashboard is open. A
 // chat shows its own in the chat; the rest show over whatever screen is open (`PermitLayer`).
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
-import { dashboardEvents } from '#lib/events/stream.svelte.ts';
+import { followPermitEvents } from '#lib/events/stream.svelte.ts';
 import { SvelteMap } from 'svelte/reactivity';
 import { toast } from '#lib/ui/toast.svelte.ts';
 import { send } from '#lib/api.ts';
@@ -36,8 +36,7 @@ export function followPermits(): () => void {
       // A message it cannot read: the next one says it all again.
     }
   }
-  dashboardEvents.addEventListener('permits', receive);
-  return () => dashboardEvents.removeEventListener('permits', receive);
+  return followPermitEvents(receive);
 }
 
 /** The user's answer to one card. Throws when the core refuses, so the card can say so. */

@@ -1,7 +1,7 @@
 import { screenSignal } from '#lib/screen-signal.ts';
 import type { ProgressView } from '#lib/chats/progress.ts';
 
-// One connection per dashboard, independent of the number of mounted tiles.
+// One connection per window, shared by the layout and any approval listeners.
 export const dashboardEvents = new EventTarget();
 type Listener = {
   view: (view: ProgressView) => void;
@@ -33,7 +33,37 @@ function finish(chat: string) {
   listener?.end();
 }
 
+let owners = 0;
+let disconnect: (() => void) | undefined;
+let permitSnapshot: string | undefined;
+
 export function openDashboardEvents() {
+  disconnect ??= connectDashboardEvents();
+  owners++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--owners === 0) {
+      disconnect?.();
+      disconnect = undefined;
+    }
+  };
+}
+
+// The HUD and Pill mount without a layout. In the dashboard the first snapshot
+// may arrive before the approval layer mounts.
+export function followPermitEvents(receive: (event: Event) => void) {
+  const release = openDashboardEvents();
+  dashboardEvents.addEventListener('permits', receive);
+  if (permitSnapshot !== undefined) receive(new MessageEvent('permits', { data: permitSnapshot }));
+  return () => {
+    dashboardEvents.removeEventListener('permits', receive);
+    release();
+  };
+}
+
+function connectDashboardEvents() {
   let source: EventSource | undefined;
   let connected = false;
   let stopped = false;
@@ -110,6 +140,7 @@ export function openDashboardEvents() {
     source.close();
     source = undefined;
     subscription?.abort();
+    permitSnapshot = undefined;
     connected = false;
     dashboardEvents.dispatchEvent(new Event('error'));
     poll();
@@ -135,8 +166,10 @@ export function openDashboardEvents() {
     };
     for (const name of ['kept', 'chat', 'model', 'awake', 'permits']) {
       current.addEventListener(name, (e) => {
-        if (source === current)
-          dashboardEvents.dispatchEvent(new MessageEvent(name, { data: (e as MessageEvent).data }));
+        if (source !== current) return;
+        const data = (e as MessageEvent<string>).data;
+        if (name === 'permits') permitSnapshot = data;
+        dashboardEvents.dispatchEvent(new MessageEvent(name, { data }));
       });
     }
     current.addEventListener('progress', (e) => {
@@ -160,6 +193,7 @@ export function openDashboardEvents() {
   connect();
   return () => {
     stopped = true;
+    permitSnapshot = undefined;
     changed = undefined;
     clearTimeout(retry);
     clearTimeout(fallback);

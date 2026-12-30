@@ -1,9 +1,8 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { dashboardEvents, followProgress, openDashboardEvents } from '#lib/events/stream.svelte.ts';
 
-test('six chats share one stream, restore their cursors and ignore late events after reconnect', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+function setup(t: TestContext) {
   const sources: Source[] = [];
   const store = new Map<string, string>();
   class Source extends EventTarget {
@@ -25,6 +24,7 @@ test('six chats share one stream, restore their cursors and ignore late events a
   }
   for (const [key, value] of Object.entries({
     EventSource: Source,
+    $state: (value: unknown) => value,
     sessionStorage: {
       getItem: (k: string) => store.get(k),
       setItem: (k: string, v: string) => store.set(k, v),
@@ -38,6 +38,66 @@ test('six chats share one stream, restore their cursors and ignore late events a
       else Reflect.deleteProperty(globalThis, key);
     });
   }
+  return { sources, store };
+}
+
+test('HUD and Pill can follow approvals without the dashboard layout', async (t) => {
+  const { sources } = setup(t);
+  const { followPermits, permits } = await import('#lib/permits/permits.svelte.ts');
+  const release = followPermits();
+  t.after(release);
+  assert.equal(sources.length, 1);
+  assert.match(sources[0].url, /^\/api\/events\?id=/);
+  sources[0].emit('permits', [{ id: 'standalone' }]);
+  assert.deepEqual(permits.asks, [{ id: 'standalone' }]);
+  const another = followPermits();
+  t.after(another);
+  release();
+  release();
+  assert.equal(sources.length, 1);
+  assert.equal(sources[0].closed, false);
+  sources[0].emit('permits', []);
+  assert.deepEqual(permits.asks, []);
+  another();
+  assert.ok(sources[0].closed);
+});
+
+test('late permit listeners get the latest snapshot only from the live connection', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { sources } = setup(t);
+  const { followPermits, permits } = await import('#lib/permits/permits.svelte.ts');
+  const layout = openDashboardEvents();
+  t.after(layout);
+  sources[0].emit('permits', [{ id: 'old' }]);
+  sources[0].emit('permits', [{ id: 'latest' }]);
+  const layer = followPermits();
+  t.after(layer);
+  assert.deepEqual(permits.asks, [{ id: 'latest' }]);
+  assert.equal(sources.length, 1);
+  layer();
+  assert.equal(sources[0].closed, false);
+  sources[0].onerror!();
+  permits.asks = [];
+  const remount = followPermits();
+  t.after(remount);
+  assert.deepEqual(permits.asks, []);
+  t.mock.timers.tick(1000);
+  sources[1].emit('permits', [{ id: 'fresh' }]);
+  assert.deepEqual(permits.asks, [{ id: 'fresh' }]);
+  layout();
+  assert.equal(sources[1].closed, false);
+  remount();
+  assert.ok(sources[1].closed);
+  permits.asks = [];
+  const next = followPermits();
+  t.after(next);
+  assert.deepEqual(permits.asks, []);
+  assert.equal(sources.length, 3);
+});
+
+test('six chats share one stream, restore their cursors and ignore late events after reconnect', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { sources, store } = setup(t);
   const updates: { watch: string[]; cursors: Record<string, string> }[] = [];
   const approvals: string[] = [];
   const controller = new AbortController();

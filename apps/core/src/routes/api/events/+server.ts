@@ -96,8 +96,13 @@ export function GET({ url, request }: { url: URL; request: Request }) {
       const unlist = watchList((name) => emit(name ?? 'kept', 'refresh'));
       let unwatch: (() => void) | undefined;
       function abort() {
+        if (closed) return;
         close();
-        controller.close();
+        try {
+          controller.close();
+        } catch {
+          // The reader may already have cancelled the stream.
+        }
       }
       close = () => {
         if (closed) return;

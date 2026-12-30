@@ -136,3 +136,15 @@ test('invalid stream identifiers and oversized or malformed subscriptions are re
   }
   assert.equal(answers.size + listSize() + permits.size, 0);
 });
+
+test('an abort already queued when the reader cancels cannot close the stream twice', async (t) => {
+  const url = new URL('http://localhost/api/events?id=cancel');
+  const request = new Request(url);
+  const listen = t.mock.method(request.signal, 'addEventListener');
+  const response = GET({ url, request });
+  const abort = listen.mock.calls.find((call) => call.arguments[0] === 'abort')!.arguments[1];
+  await response.body!.cancel();
+  assert.equal(typeof abort, 'function');
+  assert.doesNotThrow(() => (abort as EventListener)(new Event('abort')));
+  assert.equal(answers.size + listSize() + permits.size, 0);
+});

@@ -10,16 +10,21 @@ import { chromium, webkit, type Locator } from 'playwright-core';
 const client = new URL('../build/client/', import.meta.url);
 const entry = '_app/immutable/entry/';
 const files = readdirSync(new URL(entry, client));
-function modulePath(name: string) {
+function entryFile(name: string) {
   const file = files.find((f) => f.startsWith(name + '.') && f.endsWith('.js'));
   assert(file, 'Build Core first');
-  return '/' + entry + file;
+  assert(/^[\w.-]+$/.test(file));
+  return entry + file;
 }
+const entries = new Map([
+  ['/_app/immutable/entry/start.js', entryFile('start')],
+  ['/_app/immutable/entry/app.js', entryFile('app')]
+]);
 const html = `<!doctype html><html><body><div id="app" style="display:contents"></div>
   <script type="module">
-    import * as kit from '${modulePath('start')}'
+    import * as kit from '/_app/immutable/entry/start.js'
     kit.init({base:'',assets:''})
-    await kit.start(await import('${modulePath('app')}'),document.getElementById('app'))
+    await kit.start(await import('/_app/immutable/entry/app.js'),document.getElementById('app'))
   </script></body></html>`;
 
 const chats = ['Basil', 'Thyme', 'Rosemary', 'Dill', 'Mint', 'Sage'].map((title, i) => ({
@@ -71,7 +76,7 @@ const browser = await (process.env.WORKBENCH_WEBKIT ? webkit : chromium).launch(
 });
 after(() => browser.close());
 
-async function dashboard(t: TestContext) {
+async function dashboard(t: TestContext, route = '/chats/plant0') {
   const streams: string[] = [];
   const actions: unknown[] = [];
   const errors: string[] = [];
@@ -92,9 +97,9 @@ async function dashboard(t: TestContext) {
             ? 'text/css'
             : 'application/octet-stream'
       );
-      return res.end(readFileSync(new URL(path.slice(1), client)));
+      return res.end(readFileSync(new URL(entries.get(path) ?? path.slice(1), client)));
     }
-    if (path === '/chats/plant0') {
+    if (path === route) {
       res.setHeader('content-type', 'text/html');
       return res.end(html);
     }
@@ -214,7 +219,7 @@ async function dashboard(t: TestContext) {
   });
   page.on('pageerror', (e) => errors.push(e.message));
   page.setDefaultTimeout(5000);
-  await page.goto('http://127.0.0.1:' + address.port + '/chats/plant0');
+  await page.goto('http://127.0.0.1:' + address.port + route);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const link = (href: string) => page.locator('#sidebar a[href="/' + href + '"]');
   const agents = page.getByRole('heading', { name: 'Start with an agent' });
@@ -258,6 +263,16 @@ async function dashboard(t: TestContext) {
     }
   };
 }
+
+test('the standalone HUD signals a waiting approval', async (t) => {
+  const { page } = await dashboard(t, '/hud');
+  await page.locator('main.notify, [aria-label^="Notifications, 1 waiting"]').first().waitFor();
+});
+
+test('the standalone Pill counts a waiting approval', async (t) => {
+  const { page } = await dashboard(t, '/pill');
+  await page.getByRole('button', { name: 'Notifications, 1 waiting' }).waitFor();
+});
 
 async function quick(target: Locator, ready: Locator) {
   const start = performance.now();
