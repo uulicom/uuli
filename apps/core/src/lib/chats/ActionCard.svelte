@@ -117,6 +117,14 @@
     padding: 0.75rem 0.875rem;
     min-inline-size: 0;
   }
+  :global(.permit-scroll) .chat-action :global(.action-footer) {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 1;
+    background: var(--color-surface-card);
+    border-block-start: 1px solid var(--color-border-subtle);
+    padding-block: 0.625rem;
+  }
   .chat-action :global(.action-footer) {
     display: flex;
     gap: 0.5rem;
