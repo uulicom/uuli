@@ -97,6 +97,19 @@ async function waitForExit(group: number) {
   return false;
 }
 
+export function trackDesktopBox<T>(
+  startBox: (signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal
+) {
+  const done = Promise.withResolvers<void>();
+  lifetime.groups.add(done.promise);
+  const stop = signal ? AbortSignal.any([signal, lifetime.exit.signal]) : lifetime.exit.signal;
+  return startBox(stop).finally(() => {
+    lifetime.groups.delete(done.promise);
+    done.resolve();
+  });
+}
+
 export async function shutdownPreviews() {
   // runGrouped starts with TERM, then escalates to KILL after its grace period.
   lifetime.exit.abort();

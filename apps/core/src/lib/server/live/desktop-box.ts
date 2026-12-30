@@ -22,6 +22,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import type { BoxResult, runBoxed } from './box.ts';
 import { worktreeDesktop } from '../homes.ts';
+import { trackDesktopBox } from './preview-process.ts';
 import { boxRunning } from './guard.ts';
 import { inside, refusalOf } from './scope.ts';
 import { installSource, registryRelay } from './proxy.ts';
@@ -443,7 +444,11 @@ async function environment(
   return env;
 }
 
-export async function runDesktopBox(opts: Options): Promise<BoxResult> {
+export function runDesktopBox(opts: Options): Promise<BoxResult> {
+  return trackDesktopBox((signal) => runIsolated({ ...opts, signal }), opts.signal);
+}
+
+async function runIsolated(opts: Options): Promise<BoxResult> {
   const start = performance.now();
   const failed = (why: string): BoxResult => ({
     started: false,
@@ -538,6 +543,7 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
         child.stdin.on('error', () => {}).end();
         child.stdout.setEncoding('utf8').on('data', log);
       }
+      if (linux) process.once('exit', stop);
       opts.signal?.addEventListener('abort', stop, { once: true });
       if (opts.signal?.aborted) stop();
       child.once('error', () => finish(null, null));
@@ -550,6 +556,7 @@ export async function runDesktopBox(opts: Options): Promise<BoxResult> {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
+        if (linux) process.off('exit', stop);
         opts.signal?.removeEventListener('abort', stop);
         disconnect?.();
         if (!child.pid || code === 125)
