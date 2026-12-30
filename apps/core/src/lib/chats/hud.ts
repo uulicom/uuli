@@ -176,8 +176,23 @@ export function hudChat(
   };
 }
 
+export function ownsWorkflowInput(
+  ticket: { id: string; version: number; child: string },
+  asks: Pick<PermitAsk, 'local' | 'chat'>[],
+  shownIn?: string | null
+) {
+  return (
+    !!shownIn &&
+    shownIn === ticket.child &&
+    asks.some((ask) => {
+      const input = ask.local?.workflowInput;
+      return ask.chat === shownIn && input?.runId === ticket.id && input.version === ticket.version;
+    })
+  );
+}
+
 // A worker question already has its own decision in the HUD. Keep the parent
-// review only when it has a separate gate, rework controls or another pause.
+// review only when it has a separate gate or another pause.
 export function hudWorkflowParents(
   parents: string[],
   asks: Pick<PermitAsk, 'local'>[],
@@ -187,7 +202,7 @@ export function hudWorkflowParents(
   const covered = new Set<string>();
   for (const ask of asks) {
     const input = ask.local?.workflowInput;
-    if (!input?.parent || input.rework) continue;
+    if (!input?.parent) continue;
     represented.add(input.parent);
     covered.add(input.runId);
   }
