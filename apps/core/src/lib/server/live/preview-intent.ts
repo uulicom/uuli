@@ -202,3 +202,49 @@ export function appLaunch(app: string, launch: Launch) {
 }
 
 export { previewCommand } from '../../chats/development.ts';
+
+// Scheduling only. This broader check never authorizes a launch or picks a command.
+export function previewOnlyRequest(text: string) {
+  if (
+    text.length > 750 ||
+    /[\r\n]|\b(?:pr\s*#?\d+|pull request|check ?out|git|install|ci|edit|add|fix|write|change|create|update|implement|modify|build|tests?|type ?check|lint|deploy|commit|configure)\b/i.test(
+      text
+    )
+  )
+    return false;
+  const intent = previewIntent(text);
+  if (intent?.pr) return false;
+  if (intent?.server || intent?.browser) return true;
+  const request = text
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/^(?:(?:can|could|would|will) you |please |go ahead and ){0,3}/, '')
+    .replace(/[.!?]+$/, '');
+  if (/\b(?:and|then|unless|if|before|after|instead|without)\b/.test(request)) return false;
+  return (
+    /^(?:start|restart|stop|launch|preview|open|spin up|fire up) (?:[\w.-]+ ){0,7}[\w.-]+$/.test(
+      request
+    ) ||
+    /^run (?:my |the |configuration |npm run dev\b|(?:pnpm|yarn) dev\b)/.test(request) ||
+    /^(?:inspect|show|check|view|get|what is|status|logs)\b.*\b(?:app|server|site|preview|logs)\b/.test(
+      request
+    )
+  );
+}
+
+// A unique short name is only a hint for the review card. The approval
+// gate still requires a separate user decision for a project preview.
+export function projectIntent(text: string, names: string[]): PreviewIntent {
+  const intent = previewIntent(text, names);
+  if (intent) return intent;
+  const match =
+    /\b(?:start|launch|run|restart|open|preview) (?:(?:the|my|configuration) )?([\w.-]+(?: [\w.-]+)*)[?!]*$/i.exec(
+      text.trim()
+    );
+  if (!match) return {};
+  const name = match[1].toLowerCase();
+  const exact = names.find((n) => n.toLowerCase() === name);
+  const matches = names.filter((n) => n.toLowerCase().startsWith(name + ' '));
+  return { configuration: exact ?? (matches.length === 1 ? matches[0] : undefined) };
+}

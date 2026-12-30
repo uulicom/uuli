@@ -508,6 +508,7 @@ export async function stopChatWork(ids: readonly string[]) {
     closeChatPermits(id);
     clearOffers(id);
   }
+  await (await import('./live/preview-session.ts')).stopProjectPreviews(ids);
   const stopped = stopSessions(new Set(ids));
   await Promise.all(stopped.map((session) => stopPreview(session)));
 }

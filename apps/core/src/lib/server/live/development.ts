@@ -39,6 +39,7 @@ import { linked } from './worktree.ts';
 import { titlesOnlyAt } from './scope.ts';
 import { repositoryDefaults } from '../repo-config.ts';
 
+import { projectPreview, previewSession, projectDeveloper } from './preview-session.ts';
 import type { Session } from './session.ts';
 import type { LiveTurn } from './turn.ts';
 
@@ -343,7 +344,8 @@ export async function projectOptions(
 export async function developmentFor(session: Session, name?: string, draft?: Launch) {
   const tree = session.worktree;
   const guest = desktopBoxAvailable();
-  if (!tree || (!macCommandsAvailable() && !guest) || (guest && draft)) return;
+  if (!tree && (!projectPreview(session) || draft || !(await previewSession(session)))) return;
+  if ((!macCommandsAvailable() && !guest) || (guest && draft)) return;
   const mem = await memory();
   const selected = await mem.getSetting<string>(projectKey(session.chat));
   if (!selected) return;
@@ -352,7 +354,7 @@ export async function developmentFor(session: Session, name?: string, draft?: La
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access?.liveReads || !access.liveWrites || access.privateMode) return;
   const root = addable(selected, access);
-  if (!root.ok || root.kind !== 'code' || root.path !== tree.source) return;
+  if (!root.ok || root.kind !== 'code' || root.path !== (tree?.source ?? session.folder)) return;
   const folder = ctx.path[0]?.id;
   let defaults = folder ? await mem.getSetting<FolderDefaults>(folderKey(folder)) : undefined;
   // Worker grants bind the absolute source. Folder settings store the same
@@ -375,7 +377,9 @@ export async function developmentFor(session: Session, name?: string, draft?: La
   }
   if (!ctx.path.length) return;
   const saved = defaults?.development;
-  const developer = !!(session.preset?.native && session.preset.native.developer);
+  const developer = !tree
+    ? !!(await projectDeveloper(session))
+    : !!(session.preset?.native && session.preset.native.developer);
   if (
     draft &&
     (draft.trusted || draft.access !== 'ask' || (saved && !validDevelopment(saved, developer)))
@@ -384,13 +388,14 @@ export async function developmentFor(session: Session, name?: string, draft?: La
   const config = draft ? { launches: [...(saved ? asSetup(saved).launches : []), draft] } : saved;
   if (!config || !defaults || defaults.project !== project || !validDevelopment(config, developer))
     return;
-  if (defaults.isolated !== true || tree.folder !== session.folder || !linked(tree)) return;
+  if (tree && (defaults.isolated !== true || tree.folder !== session.folder || !linked(tree)))
+    return;
   const { launches } = asSetup(config);
   const launch =
     name === undefined
       ? launches[0]
       : launches.find((l) => l.name.toLowerCase() === name.toLowerCase());
-  if (!launch) return;
+  if (!launch || (!tree && launch.trusted && !developer)) return;
   // No authority for trusted setup, networking or file/secret injection on guests.
   if (
     guest &&

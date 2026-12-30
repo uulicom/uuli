@@ -27,11 +27,12 @@ import {
   missingPreviewFiles,
   checkPreviewFiles,
   linkPreviewFiles,
-  PreviewFileError
+  PreviewFileError,
+  projectPreviewFiles
 } from './preview-files.ts';
 import { privateAccess, allowSession, allowAlways, forgetSession } from './preview-access.ts';
 import { runTrustedPreview } from './trusted-preview.ts';
-import { cleanPreview, previewHead } from './worktree.ts';
+
 import { join } from 'node:path';
 import { record } from '../diagnostics.ts';
 import {
@@ -48,7 +49,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { run } from '@uuli/platform';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
-import { previewSession, previewRemaining, resultOnly, workerPreview } from './preview-session.ts';
+import {
+  projectPreview,
+  previewRevision,
+  previewClean,
+  previewSession,
+  previewRemaining,
+  resultOnly,
+  workerPreview
+} from './preview-session.ts';
 import { approvePreview, previewAllowed } from './preview-approval.ts';
 import { runBoxed } from './box.ts';
 import { said, actionResult, type LiveRead } from './lines.ts';
@@ -449,7 +458,7 @@ export function resultLaunch(session: Session, belongs?: (origin: PreviewOrigin)
   const matches = (s: { chat: string; folder: string; origin?: PreviewOrigin }) =>
     s.chat === session.chat &&
     s.folder === session.folder &&
-    (!s.origin || s.origin.branch === session.worktree?.branch) &&
+    (!s.origin || s.origin.branch === (session.worktree?.branch ?? '')) &&
     (!belongs || (!!s.origin && belongs(s.origin)));
   const job = jobs.get(session.id);
   const starting = !!job && !job.cancel.signal.aborted && matches(job);
@@ -729,7 +738,7 @@ async function authorized(session: Session, developer?: string) {
     current?.id === session.id &&
     current.folder === session.folder &&
     (!developer || (!!current.preset?.native && current.preset.native.developer === developer)) &&
-    !!current.commandsFine
+    (current.commandsFine || projectPreview(current))
   );
 }
 
@@ -1056,7 +1065,7 @@ const finishedNote =
 
 export async function manageServer(turn: LiveTurn, input: Input, retry?: PreviewNotice) {
   const session = turn.write?.session;
-  if (!session?.worktree || turn.chat !== session.chat)
+  if (!session || (!session.worktree && !projectPreview(session)) || turn.chat !== session.chat)
     return said('Use an isolated work session.');
   const id = session.id;
   if (input.action === 'logs') {
@@ -1182,7 +1191,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       intent.pr &&
       (intent.checkedOut !== intent.pr ||
         !intent.checkoutHead ||
-        intent.checkoutHead !== (await previewHead(session.worktree)))
+        intent.checkoutHead !== (await previewRevision(session)))
     )
       return precondition(
         'Check out the requested PR in this worktree before starting the app. Its revision must still match.'
@@ -1373,6 +1382,12 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       /[\r\n]/.test(command))
   )
     return precondition('Provide the foreground command and loopback port with start.');
+  if (projectPreview(session)) {
+    if (!env && (!port || !command || !previewCommand(command, port)))
+      return precondition('Use a saved preview or a foreground dev script with a loopback port.');
+    if (env && needsSetup(session.folder, env.launch))
+      return precondition('Install dependencies in a work session before previewing.');
+  }
   let services = env?.launch.services ?? [
     {
       name: 'App',
@@ -1445,7 +1460,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   const cancel = new AbortController();
   const currentJob = {
     origin: {
-      branch: session.worktree.branch,
+      branch: session.worktree?.branch ?? '',
       run: worker?.run?.id ?? turn.teamRun,
       at: Date.now()
     },
@@ -1488,7 +1503,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         retry.folder !== env.ctx.path[0].id)
     )
       return said('This preview changed. Check its status.');
-    if (env && !env.draft) {
+    if (env && !env.draft && session.worktree) {
       stage = 'files';
       const missing = missingPreviewFiles(session.worktree, services);
       if (missing.length) {
@@ -1503,7 +1518,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       stage = 'bindings';
     }
     const install =
-      !previewOnly && env && needsSetup(session.folder, env.launch) ? env.launch.install : '';
+      !previewOnly && !projectPreview(session) && env && needsSetup(session.folder, env.launch)
+        ? env.launch.install
+        : '';
     const fields = await launchFields(turn, env, services, install);
     if (!fields) return precondition('Enable connected tools to use Keychain variables.');
     if (retry?.omit) fields['Skipped this launch'] = retry.omit.join('\n');
@@ -1512,14 +1529,21 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     const trusted = env?.launch.trusted === true;
     const internet = !trusted && services.some((s) => s.internet === true);
     const protectedLaunch = trusted || privateSettings || internet;
-    const revision = trusted ? await previewHead(session.worktree!) : undefined;
+    const revision = trusted ? await previewRevision(session) : undefined;
     if (trusted && !revision)
       return precondition(
         'Uuli could not verify the worktree revision. Check Git status before starting.'
       );
     const followsCommits =
       trusted && !!revision && !intent?.checkoutHead && (await followsLocal(session, revision));
-    const dirty = trusted && !(await cleanPreview(session.worktree!));
+    const dirty = trusted && !(await previewClean(session));
+    if (projectPreview(session)) {
+      fields.Project = session.shown;
+      if (dirty)
+        return precondition(
+          'Trusted previews need a clean project checkout. Check Git status before starting.'
+        );
+    }
     if (trusted)
       fields.Revision = revision!.slice(0, 12) + (dirty ? ' · local edits or unknown status' : '');
     // A partial launch must never grant future access to omitted files.
@@ -1640,24 +1664,30 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         ? 'Run offline in a temporary copy until stopped or the session ends. Changes to the copy are discarded. The preview will be available on this computer through a local port.'
         : workerPreview(session)
           ? 'Run locally with read-only access to the working copy until stopped or the session ends. Your agent can inspect the page. Manage it from the parent chat.'
-          : (setup ? 'Run in this isolated worktree’s sandbox. ' : '') +
-            (protectedLaunch
-              ? (trusted
-                  ? 'These commands, including package install scripts, run outside the sandbox. They can change files across your Mac, use credentials, access the internet and expose servers to your network. '
-                  : internet
-                    ? 'Online services and their child processes can connect to the internet and local network. They can send project data and credentials they can read. '
-                    : '') +
-                (privateSettings
-                  ? 'Each command and its children can read the listed files and credentials. Private files are linked until the command stops.'
-                  : trusted
-                    ? ''
-                    : 'Commands can edit this worktree.') +
-                (dirty
-                  ? ' Local changes or unknown Git status require a one-time decision.'
-                  : turn.mode === 'auto' && !trust
-                    ? ' This revision needs one-time review because its source could not be verified as internal.'
-                    : '')
-              : 'These commands can edit this worktree. They run in the sandbox until stopped or the session ends.'),
+          : projectPreview(session)
+            ? trusted
+              ? 'These saved commands run outside the sandbox as your Mac user. They can change files across your Mac, use credentials, access the internet and expose servers to your network.'
+              : 'Run in the sandbox in your linked project. These commands can change project files.' +
+                (internet ? ' They can connect to the internet and local network.' : '') +
+                (privateSettings ? ' They can read the listed files and credentials.' : '')
+            : (setup ? 'Run in this isolated worktree’s sandbox. ' : '') +
+              (protectedLaunch
+                ? (trusted
+                    ? 'These commands, including package install scripts, run outside the sandbox. They can change files across your Mac, use credentials, access the internet and expose servers to your network. '
+                    : internet
+                      ? 'Online services and their child processes can connect to the internet and local network. They can send project data and credentials they can read. '
+                      : '') +
+                  (privateSettings
+                    ? 'Each command and its children can read the listed files and credentials. Private files are linked until the command stops.'
+                    : trusted
+                      ? ''
+                      : 'Commands can edit this worktree.') +
+                  (dirty
+                    ? ' Local changes or unknown Git status require a one-time decision.'
+                    : turn.mode === 'auto' && !trust
+                      ? ' This revision needs one-time review because its source could not be verified as internal.'
+                      : '')
+                : 'These commands can edit this worktree. They run in the sandbox until stopped or the session ends.'),
       fields,
       cancel.signal
     );
@@ -1672,14 +1702,12 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       !cancelled() &&
       (!grant || (!grant.aborted && workerPreviewSignal(session) === grant)) &&
       (await previewAllowed(turn, approved === 'auto' ? 'dev-server' : undefined)) &&
-      (!app ||
-        !intent?.checkoutHead ||
-        (await previewHead(session.worktree!)) === intent.checkoutHead) &&
+      (!app || !intent?.checkoutHead || (await previewRevision(session)) === intent.checkoutHead) &&
       (!env || (await sameEnvironment(session, env))) &&
-      (!trust || (await previewHead(session.worktree!)) === trust.head) &&
+      (!trust || (await previewRevision(session)) === trust.head) &&
       (!trusted ||
-        ((await previewHead(session.worktree!)) === revision &&
-          (dirty || (await cleanPreview(session.worktree!)))));
+        ((await previewRevision(session)) === revision &&
+          (dirty || (await previewClean(session)))));
     if (!(await allowed())) return said('Session or preview settings changed.');
     if (env && setup?.save) {
       const folder = env.ctx.path[0].id;
@@ -1711,7 +1739,8 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     if (restart) await stopRunning(id, name ? undefined : port, name);
     stage = 'files';
     const paths = services.flatMap((service) => service.files);
-    if (privateSettings && install) await checkPreviewFiles(session.worktree, paths);
+    if (privateSettings && install && session.worktree)
+      await checkPreviewFiles(session.worktree, paths);
     if (trusted && install) {
       stage = 'install';
       const log = previewLog([], true);
@@ -1787,6 +1816,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
             trusted,
             internet: trusted || service.internet === true,
             variables: await serverVariables(turn, environment, service),
+            ...(!session.worktree && {
+              files: await projectPreviewFiles(session.folder, service.files)
+            }),
             workerBindings: service.files.some(
               (f) => /(^|\/)\.dev\.vars(\.|$)/.test(f) && /\.(example|sample|template)$/.test(f)
             )
@@ -1806,7 +1838,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     }
     if (!(await allowed()) || cancelled()) return said('Session or preview settings changed.');
     stage = 'files';
-    if (privateSettings) await checkPreviewFiles(session.worktree, paths);
+    if (privateSettings && session.worktree) await checkPreviewFiles(session.worktree, paths);
     if (cancelled() || (protectedLaunch && !(await allowed())))
       return said('Session or preview settings changed.');
     const live: Session | null = await previewSession(session);
@@ -1814,7 +1846,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       !live ||
       live.id !== session.id ||
       live.folder !== session.folder ||
-      !live.commandsFine ||
+      (!live.commandsFine && !projectPreview(live)) ||
       cancelled()
     )
       return said('Session or preview settings changed.');
@@ -1836,7 +1868,10 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         target,
         browser: env?.launch.browser
       };
-      const lease = environment ? linkPreviewFiles(session.worktree, service.files) : undefined;
+      const lease =
+        environment && session.worktree
+          ? linkPreviewFiles(session.worktree, service.files)
+          : undefined;
       try {
         started.push(
           supervise(
@@ -1847,9 +1882,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
                   if (!(await authorized(session, developer))) return false;
                   const reason = !(await sameEnvironment(session, environment))
                     ? 'settings_changed'
-                    : trusted &&
-                        !followsCommits &&
-                        (await previewHead(session.worktree!)) !== revision
+                    : trusted && !followsCommits && (await previewRevision(session)) !== revision
                       ? 'revision_changed'
                       : undefined;
                   if (!reason) return true;
@@ -1908,7 +1941,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         });
         return withLogs(
           said(
-            (privateSettings
+            (privateSettings && session.worktree
               ? 'Uuli linked the selected files before launch and removes those links on exit. Do not copy files into this worktree. '
               : '') +
               (failed.service ?? 'Server') +

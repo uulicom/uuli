@@ -112,7 +112,7 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
     for (const name of handoffTools) ready.add(name);
   if (allowed.has('check_workers')) for (const name of handoffTools) ready.add(name);
   if (turn.workflowPreview) ready.add('dev_server');
-  if (turn.write?.session?.worktree) {
+  if (turn.projectPreview || turn.write?.session?.worktree) {
     ready.add('folder_settings');
     ready.add('dev_server');
   }

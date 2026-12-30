@@ -1004,6 +1004,10 @@ function buildServer(
         inputSchema: folderInput
       },
       (input) => {
+        if (turn.projectPreview && input.action !== 'inspect')
+          return answer(turn, 'folder_settings', async () =>
+            said('Only inspect is available for a project preview.')
+          );
         if (input.action === 'lookup_cli' || input.action === 'inspect')
           turn.folderLookups = (turn.folderLookups ?? 0) + 1;
         else turn.setupBlocked = true;
@@ -1621,8 +1625,9 @@ function buildServer(
       ({ name, url, auth }) =>
         answer(turn, 'read_service', () => readService(turn, { name, url, auth }))
     );
-  if (turn.workflowPreview && worker) registerPreview(server, turn, desktopBoxAvailable());
-  if (turn.write || turn.switches) registerWrites(server, turn);
+  if (turn.projectPreview || (turn.workflowPreview && worker))
+    registerPreview(server, turn, desktopBoxAvailable());
+  if (!turn.projectPreview && (turn.write || turn.switches)) registerWrites(server, turn);
   if (turn.tools.pages || turn.switches)
     server.registerTool(
       'read_page' satisfies LiveTool,
@@ -2100,9 +2105,11 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
         ? 'Reuse the temporary preview across edits. If startup fails, use start again when offered. Check status. For a project dev script that reads PORT use start with command alone, e.g. npm run dev. Otherwise call lease, then start with that port and matching command flags. You can also request a saved offline configuration by name. Read logs, ' +
           'inspect the page without opening a browser, ' +
           'or stop by port only when all checks are done. Launch requires approval unless covered by the Auto preview grant. The preview cannot install packages or use internet, private files or credentials. Auto permits up to six starts or restarts per worker turn. Use restart by port or saved configuration to reload edits. Use run_command to install missing dependencies if approved. Never background commands.'
-        : guest
-          ? 'Manage a local Node HTTP preview in a disposable copy. Call lease for an available loopback port, then start with that port and command. No external network, credentials, installs, or port discovery. Use inspect for a screenshot and page report. Restart to see saved changes. Use Default to open.'
-          : 'Start a managed foreground dev server in this isolated worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Inspect folder_settings with changedPaths and check status for a running preview. Use the matching app configuration. If missing, use folder_settings propose for one sandboxed service. Once saved or prepared, continue this turn with action "start" and configuration set to its name. Never substitute the full stack. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit configuration for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts. Use lease to reserve an available port before start unless a fixed port is required. Start with the command and the leased port (HOST=127.0.0.1 and PORT are supplied, pass matching flags if needed). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Use logs with configuration or port to inspect recent output, including failed starts. Pass port to check, restart or stop one. Use inspect for a screenshot and page report without opening a browser. Choose viewport or both width and height. Up to five actions. Never enter secrets. Set show=true only to include the image in the reply. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
+        : turn.projectPreview && !guest
+          ? 'Start a managed foreground dev server in the active project checkout or worktree. Inspect folder_settings and check status first. Start or restart by saved configuration name, or lease a loopback port and start a sandboxed dev script on that port. Wait for approval. Use logs, inspect and stop by port. Open only when asked. Never install dependencies or launch a shell server.'
+          : guest
+            ? 'Manage a local Node HTTP preview in a disposable copy. Call lease for an available loopback port, then start with that port and command. No external network, credentials, installs, or port discovery. Use inspect for a screenshot and page report. Restart to see saved changes. Use Default to open.'
+            : 'Start a managed foreground dev server in the active project checkout or worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Inspect folder_settings with changedPaths and check status for a running preview. Use the matching app configuration. If missing, use folder_settings propose for one sandboxed service. Once saved or prepared, continue this turn with action "start" and configuration set to its name. Never substitute the full stack. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit configuration for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts. Use lease to reserve an available port before start unless a fixed port is required. Start with the command and the leased port (HOST=127.0.0.1 and PORT are supplied, pass matching flags if needed). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Use logs with configuration or port to inspect recent output, including failed starts. Pass port to check, restart or stop one. Use inspect for a screenshot and page report without opening a browser. Choose viewport or both width and height. Up to five actions. Never enter secrets. Set show=true only to include the image in the reply. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
       inputSchema: {
         ...inspectFields,
         action: z.enum([
@@ -2129,7 +2136,8 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
       }
     },
     async (input) => {
-      const target = turn.workflowPreview ? { ...turn, write: turn.workflowPreview } : turn;
+      const scope = turn.projectPreview ?? turn.workflowPreview;
+      const target = scope ? { ...turn, write: scope } : turn;
       if (
         turn.workflowPreview &&
         (!(await previewAllowed(target)) ||
@@ -2200,7 +2208,7 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
               )
             )
           : action === 'open'
-            ? requestBrowser(turn, input.port, input.browser, input.configuration)
+            ? requestBrowser(target, input.port, input.browser, input.configuration)
             : manageServer(target, { ...input, action })
       );
     }
