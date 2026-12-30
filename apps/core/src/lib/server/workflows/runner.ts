@@ -895,11 +895,8 @@ export async function resume(
     run.current_stage_index = run.stages.findIndex((s) => s.id === task.stage_id);
     if (!workerPermissionsCurrent(first.permissions, task.child_chat_id ?? run.parent_chat_id))
       return false;
-    if (expired && task.status === 'waiting_user') {
-      // An access decision can never stand in for the answer to a worker.
-      await publish(tx, run);
-      return true;
-    }
+    // Renew the interrupted peers without answering the waiting worker.
+    const renewingQuestion = expired && task.status === 'waiting_user';
     if (switchTo) {
       const provider = run.stages[0].envelope.approvedProviders.find(
         (p) => p.profileId === switchTo.profile
@@ -913,7 +910,7 @@ export async function resume(
       ]);
     }
     if (reply && !(await recordInput(tx, run, reply))) return false;
-    if (run.status === 'interrupted' || expired) {
+    if (run.status === 'interrupted' || expired || task.status === 'waiting_user') {
       for (const t of peers.filter((t) => t.status === 'interrupted')) {
         if (
           !workerPermissionsCurrent(
@@ -929,10 +926,16 @@ export async function resume(
           );
           continue;
         }
-        await steer(tx, run, t, [t.brief, note].filter(Boolean).join('\n'), true);
+        await steer(
+          tx,
+          run,
+          t,
+          [t.brief, task.status === 'waiting_user' ? '' : note].filter(Boolean).join('\n'),
+          true
+        );
       }
     }
-    if (task.status !== 'interrupted')
+    if (!renewingQuestion && task.status !== 'interrupted')
       await steer(tx, run, task, note || 'Continue the previous assignment.', true);
     await publish(tx, run);
     return true;

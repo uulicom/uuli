@@ -115,3 +115,34 @@ test('a single resume restarts all interrupted assignments and leaves finished w
     assert.match(row.brief, /Review again/);
   }
 });
+
+for (const expired of [true, false]) {
+  test('restart requeues interrupted peers on ' + (expired ? 'renewal' : 'answer'), async (t) => {
+    const run = await team(t, ['waiting_user', 'running', 'queued', 'completed']);
+    await db.query("update workflow_runs set status='needs_user' where id=$1", [run.id]);
+    await recover(db, []);
+    const statuses = async () => (await run.tasks()).map((t) => t.status);
+    assert.deepEqual(await statuses(), ['waiting_user', 'interrupted', 'interrupted', 'completed']);
+    if (expired) {
+      revokeWorkerPermissions([run.parent]);
+      assert.ok(
+        await resume(run.id, (await run.current()).version, '', undefined, undefined, true)
+      );
+      assert.deepEqual(await statuses(), ['waiting_user', 'queued', 'queued', 'completed']);
+    }
+    const [task] = run.rows;
+    const text = 'Use the garden plan.';
+    assert.ok(
+      await resume(run.id, (await run.current()).version, text, undefined, {
+        task: task.id,
+        chat: task.child_chat_id!,
+        text
+      })
+    );
+    assert.deepEqual(await statuses(), ['queued', 'queued', 'queued', 'completed']);
+    for (const peer of (await run.tasks()).slice(1, 3)) {
+      assert.equal(peer.stage_attempt, 2);
+      assert.ok(!peer.brief.includes(text));
+    }
+  });
+}
