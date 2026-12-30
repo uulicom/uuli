@@ -110,7 +110,27 @@ export function expireText(change?: { source: TextSource; days: number }) {
 /** Before clocks and requests start, so no earlier work can write the old memory back. */
 export async function maintainMemory() {
   const mem = await memory();
-  if ((await mem.getSetting(RESET)) === true) {
+  const reset = (await mem.getSetting(RESET)) === true;
+  const pending = new Set((await mem.getSetting<string[]>('clear-connections')) ?? []);
+  if (reset) {
+    const accounts = await mem.db.query<{ id: string }>('select id from mcp_connections');
+    for (const { id } of accounts.rows) pending.add(id);
+  }
+  if (pending.size) {
+    const { remove } = await import('./connections/store.ts');
+    const retry: string[] = [];
+    for (const id of pending) {
+      try {
+        await remove(id);
+      } catch {
+        retry.push(id);
+      }
+    }
+    // Keep only opaque IDs across the reset so a locked keychain can be retried.
+    if (retry.length) await mem.setSetting('clear-connections', retry);
+    else await mem.db.query("delete from settings where key='clear-connections'");
+  }
+  if (reset) {
     await clearTraces();
     let retry = false;
     try {

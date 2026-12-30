@@ -1290,6 +1290,8 @@ export class Memory {
       // A confirmed personal reset also removes chats and choices, stopping collection.
       // Keep exclusions, the disclosure ledger, migration markers and text age limits.
       if (options.personal) {
+        await tx.query('delete from mcp_connections');
+        await tx.query('delete from phone_alerts');
         await tx.query('delete from unfinished');
         await tx.query('delete from approval_history');
         await tx.query('delete from workflows');
@@ -1299,7 +1301,7 @@ export class Memory {
         await tx.query('delete from lessons');
         await tx.query('delete from cares');
         await tx.query(
-          `delete from settings where key not in ('once','text-retention','item-privacy')`
+          `delete from settings where key not in ('once','text-retention','item-privacy','clear-connections')`
         );
         return;
       }
@@ -1310,7 +1312,7 @@ export class Memory {
       // matches nothing. The model stays: stored vectors are its, and a server started without it
       // reads questions with the other model.
       await tx.query(
-        `delete from settings where key not in ('access', 'mcp-token', 'people', 'watch', 'voice', 'writing-choice', 'learn-chats', 'once', 'embedder', 'text-retention')`
+        `delete from settings where key not in ('access', 'mcp-token', 'people', 'watch', 'voice', 'writing-choice', 'learn-chats', 'once', 'embedder', 'text-retention', 'clear-connections')`
       );
     });
     return r.rows[0].n;
