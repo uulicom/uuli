@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scopeLabels } from '#lib/permits/scope-labels.ts';
   import { onMount } from 'svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { get, send } from '#lib/api.ts';
@@ -122,10 +123,18 @@
           ? 'Plan mode is read-only. This switches just this chat to Ask mode. Review the remaining choices before continuing.'
           : scope[id]}
     >
-      {#each grants.filter((key) => key !== id) as key}
-        <p class="text-small text-content-secondary">{scope[key]}</p>
-      {/each}
-      {#if !switching || combined}
+      {#if combined}
+        <p class="text-small">
+          Also enables {grants
+            .filter((key) => key !== id)
+            .map((key) => permissionLabels[key])
+            .join(', ')}.
+        </p>
+      {:else}
+        {#each grants.filter((key) => key !== id) as key}
+          <p class="text-small text-content-secondary">{scope[key]}</p>
+        {/each}
+      {/if}{#if !switching || combined}
         <p class="text-small text-content-muted">
           {#if id === 'writingStudy'}
             Optional for future drafts. You can still save files without it.
@@ -155,7 +164,7 @@
           </Button>
         {:else if idle && canContinue && canContinuePermission(id)}
           <Button size="sm" disabled={busy} onclick={() => void refresh(id, true, true)}>
-            Allow &amp; continue
+            {scopeLabels.continue}
           </Button>
           <Button
             variant="secondary"
@@ -172,7 +181,7 @@
           </Button>
         {/if}
         <Button variant="quiet" size="sm" disabled={busy} onclick={() => void refresh(id, false)}>
-          Not now
+          {scopeLabels.no}
         </Button>
       </div>
     </ActionCard>

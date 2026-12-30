@@ -382,6 +382,8 @@ export interface CalendarCard {
   tool: CalendarSource;
   /** The change's id in the journal. */
   calendar: string;
+  eventTitle?: string;
+  eventWhen?: string;
   /** The calendar the event is on, or goes on, as the store names it. */
   on?: string;
   waiting?: true;
@@ -392,7 +394,20 @@ const cardId = (change: string) => `calendar:${change}`;
 async function putCard(c: CalendarChange): Promise<void> {
   if (!c.line) return;
   const on = calendarOf(c);
+  const plan = c.plan;
+  const event =
+    c.after ??
+    (plan.op === 'add'
+      ? plan.event
+      : plan.op === 'change'
+        ? { ...plan.ref, ...plan.patch }
+        : plan.ref);
   const card: CalendarCard = {
+    eventTitle: event.title,
+    eventWhen: whenSaid(
+      { start: event.start, allDay: 'allDay' in event && event.allDay === true },
+      new Date(c.at)
+    ),
     id: cardId(c.id),
     text: c.card,
     fresh: false,

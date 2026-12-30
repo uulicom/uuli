@@ -25,6 +25,8 @@
       id: string;
       text: string;
       calendar: string;
+      eventTitle?: string;
+      eventWhen?: string;
       tool?: string;
       waiting?: boolean;
       /** The calendar the event is on, or goes on. */
@@ -73,10 +75,20 @@
   icon={note.waiting ? 'calendar' : 'check'}
   label={note.waiting ? 'Calendar · Your review' : 'Calendar · Done'}
   title={note.text}
-  meta={note.on}
+  meta={note.eventTitle ? undefined : note.on}
   tone={note.waiting ? (note.tool === 'remove_event' ? 'danger' : 'review') : 'done'}
   class="ms-auto w-full max-w-[92%] {spaced ? 'mt-2' : ''}"
 >
+  {#if note.eventTitle}
+    <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-small">
+      <dt class="text-content-secondary">Event</dt>
+      <dd>{note.eventTitle}</dd>
+      {#if note.eventWhen}<dt class="text-content-secondary">When</dt>
+        <dd>{note.eventWhen}</dd>{/if}
+      {#if note.on}<dt class="text-content-secondary">Calendar</dt>
+        <dd>{note.on}</dd>{/if}
+    </dl>
+  {/if}
   <div class="action-footer">
     {#if note.waiting}
       <Button

@@ -89,6 +89,8 @@ export interface Line {
         act?: string;
         /** A calendar change (`CalendarCard.svelte`): Undo, or Yes and Not now while it waits. */
         calendar?: string;
+        eventTitle?: string;
+        eventWhen?: string;
         waiting?: boolean;
         items?: { id: string; title?: string }[];
         /** "Did you mean X or Y?": the note named no line Uuli could bind, so it asks. */

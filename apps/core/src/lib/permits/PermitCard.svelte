@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scopeLabels } from '#lib/permits/scope-labels.ts';
   import ChangeCard from '../chats/ChangeCard.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
@@ -46,10 +47,10 @@
         : ask.local?.commit
           ? 'Commit locally'
           : ask.once
-            ? 'Allow once'
+            ? scopeLabels.once
             : ask.chat
-              ? 'Allow in this chat'
-              : 'Allow for this request'
+              ? scopeLabels.chat
+              : scopeLabels.once
   );
 
   const fields = $derived(
@@ -296,7 +297,7 @@
         disabled={busy || needsChoice}
         onclick={() => void reply(true, false, 'chat')}
       >
-        Allow for this chat
+        {scopeLabels.chat}
       </Button>
       <Button
         size="sm"
@@ -307,7 +308,7 @@
         <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow this app
       </Button>
       <Button size="sm" variant="quiet" disabled={busy} onclick={() => void reply(false)}>
-        Not now
+        {scopeLabels.no}
       </Button>
     </div>
   </ActionCard>
@@ -323,7 +324,8 @@
     <p class="text-small text-content-muted">
       This shares the file with Linear. Posting the comment uses your existing permissions.
       {#if file.remember}
-        Always allow covers future checked attachments for this issue with this profile.{/if}
+        Always allow covers future checked attachments for this issue with {ask.profileLabel ??
+          'this profile'}.{/if}
     </p>
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Upload once</Button>
@@ -339,7 +341,7 @@
         </Button>
       {/if}
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-        Not now
+        {scopeLabels.no}
       </Button>
     </div>
   </ActionCard>
@@ -353,9 +355,11 @@
   >
     <p class="text-small text-content-secondary">{ask.local.detail}</p>
     <div class="action-footer">
-      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Allow and continue</Button>
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+        {scopeLabels.continue}
+      </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-        Not now
+        {scopeLabels.no}
       </Button>
     </div>
   </ActionCard>
@@ -419,7 +423,7 @@
             : 'Create ' + abbr + ' only'}
       </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-        Not now
+        {scopeLabels.no}
       </Button>
     </div>
   </ActionCard>
@@ -442,7 +446,7 @@
           disabled={busy}
           onclick={() => void reply(true, false, undefined, 'always')}
         >
-          Allow for this folder
+          {scopeLabels.folder}
         </Button>
       {/if}
       <Button
@@ -451,7 +455,7 @@
         disabled={busy}
         onclick={() => void reply(true)}
       >
-        Allow for this session
+        {scopeLabels.session}
       </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
         Decline
@@ -544,7 +548,7 @@
     {#if ask.local.nativeCommand && ask.local.repeat}
       {#if ask.local.repeat.suggestSession}
         <p class="text-small text-content-primary">
-          You’ve approved this twice. <strong>Allow for this session</strong> covers this exact command
+          You’ve approved this twice. <strong>{scopeLabels.session}</strong> covers this exact command
           in this folder until the session ends.
         </p>
       {/if}
@@ -559,7 +563,7 @@
     {/if}
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
-        {ask.local.nativeCommand ? 'Allow once' : 'Run once and continue'}
+        {ask.local.nativeCommand ? scopeLabels.once : 'Run once and continue'}
       </Button>
       {#if ask.local.repeat}
         <Button
@@ -568,7 +572,7 @@
           disabled={busy}
           onclick={() => void reply(true, false, undefined, 'session')}
         >
-          Allow for this session
+          {scopeLabels.session}
         </Button>
         {#if ask.local.repeat.prefix}
           <Button
@@ -582,7 +586,7 @@
         {/if}
       {/if}
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-        Not now
+        {scopeLabels.no}
       </Button>
     </div>
   </ActionCard>
@@ -600,10 +604,10 @@
     </p>
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
-        Allow &amp; continue
+        {scopeLabels.continue}
       </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-        Not now
+        {scopeLabels.no}
       </Button>
     </div>
   </ActionCard>
@@ -643,13 +647,14 @@
             : 'Allow downloads and continue'}
       </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-        Not now
+        {scopeLabels.no}
       </Button>
     </div>
   </ActionCard>
 {:else if ask.local?.pages}
   <ActionCard {busy} icon="key" label="A web page" title={ask.local.title}>
     <PageOptions
+      profileLabel={ask.profileLabel}
       {busy}
       choose={(answer) =>
         void reply(answer !== 'no', answer === 'chat' ? 'chat' : answer === 'always')}
@@ -663,33 +668,40 @@
     title={ask.local.title}
     meta={ask.local.detail}
   >
+    <p class="text-caption text-content-secondary">
+      Always allow applies across chats with {ask.profileLabel ?? 'this AI profile'}.
+    </p>
     <div class="action-footer">
-      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Allow this request</Button>
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{scopeLabels.once}</Button>
       <Button
         variant="secondary"
         size="sm"
         disabled={busy}
         onclick={() => void reply(true, 'chat')}
       >
-        Allow for this chat
+        {scopeLabels.chat}
       </Button>
       <Button variant="secondary" size="sm" disabled={busy} onclick={() => void reply(true, true)}>
-        <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow
+        <Icon name="rocket" size={16} class="inline-block align-text-bottom" />
+        {scopeLabels.always}
       </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-        Not now
+        {scopeLabels.no}
       </Button>
     </div>
   </ActionCard>
 {:else if ask.local?.skills}
   <ActionCard {busy} icon="key" label="Skills" title={ask.local.title} meta={ask.local.detail}>
+    <p class="text-caption text-content-secondary">
+      Always allow applies across chats with {ask.profileLabel ?? 'this AI profile'}.
+    </p>
     <div class="action-footer">
-      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Allow this time</Button>
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{scopeLabels.once}</Button>
       <Button variant="secondary" size="sm" disabled={busy} onclick={() => void reply(true, true)}>
         <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow skills
       </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-        Not now
+        {scopeLabels.no}
       </Button>
     </div>
   </ActionCard>
@@ -697,13 +709,14 @@
   <ActionCard {busy} icon="key" label="Chat settings" title={copy.title} meta={copy.detail}>
     {#if setup?.setting !== 'connector-reconnect'}
       <p class="text-small text-content-muted">
-        Applies to this profile’s chats. Turn off in Settings → AI providers.
+        Applies across chats with {ask.profileLabel ?? 'this profile'}. Turn off in Settings → AI
+        providers.
       </p>
     {/if}
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{copy.action}</Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-        Not now
+        {scopeLabels.no}
       </Button>
     </div>
   </ActionCard>
@@ -755,6 +768,9 @@
           Some arguments are too long to show in full.
         </p>{/if}
     {/if}
+    {#if ask.connection && ask.profileLabel}<p class="text-caption text-content-secondary">
+        Always allow applies to all {ask.connection.label} tools across chats with {ask.profileLabel}.
+      </p>{/if}
     {#if confirming && ask.connection}
       <p class="text-small">
         Allow all {ask.connection.label} tools ({ask.connection.host}) across chats with this {ask
@@ -764,7 +780,8 @@
       </p>
       <div class="action-footer">
         <Button size="sm" disabled={busy} onclick={() => void reply(true, true)}>
-          <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow
+          <Icon name="rocket" size={16} class="inline-block align-text-bottom" />
+          {scopeLabels.always}
         </Button>
         <Button variant="quiet" size="sm" disabled={busy} onclick={() => (confirming = false)}>
           Back
@@ -809,7 +826,7 @@
                 ask.local?.privatePreview?.sessionDefault ? 'session' : undefined
               )}
           >
-            {ask.local.privatePreview.sessionDefault ? 'Allow for this session' : 'Allow once'}
+            {ask.local.privatePreview.sessionDefault ? scopeLabels.session : scopeLabels.once}
           </Button>
           <Button
             size="sm"
@@ -823,7 +840,7 @@
                 ask.local?.privatePreview?.sessionDefault ? undefined : 'session'
               )}
           >
-            {ask.local.privatePreview.sessionDefault ? 'Allow once' : 'Allow for this session'}
+            {ask.local.privatePreview.sessionDefault ? scopeLabels.once : scopeLabels.session}
           </Button>
           {#if !ask.local.privatePreview.revisionOnly}
             <Button
@@ -833,7 +850,7 @@
               onclick={() => void reply(true, false, undefined, 'always')}
             >
               <Icon name="rocket" size={16} />
-              {ask.local.connectionWrite ? 'Allow for this folder' : 'Always allow'}
+              {ask.local.connectionWrite ? scopeLabels.folder : scopeLabels.always}
             </Button>{/if}
         {:else}<Button size="sm" disabled={busy} onclick={() => void reply(true)}>
             {allowWords}
@@ -855,7 +872,7 @@
           </Button>
         {/if}
         <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-          Not now
+          {scopeLabels.no}
         </Button>
       </div>
     {/if}

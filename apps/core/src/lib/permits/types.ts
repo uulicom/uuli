@@ -141,7 +141,7 @@ export interface OrchestrationReview {
     | 'retry'
     | 'broadcast'
     | 'stop';
-  runs: { id: string; title: string; workers: string[]; skip?: string }[];
+  runs: { id: string; title: string; workers: string[]; folder?: string; skip?: string }[];
   mode?: string;
   permissions?: Pick<WorkerPermissionProposal, 'autoSave' | 'commands' | 'commandPrefixes'>;
   restart?: boolean;
@@ -152,6 +152,7 @@ export interface OrchestrationReview {
 }
 
 export interface PermitAsk {
+  profileLabel?: string;
   questions?: ProviderQuestion[];
   /** Display only. A reply needs a new turn in the original chat. */
   recovered?: true;

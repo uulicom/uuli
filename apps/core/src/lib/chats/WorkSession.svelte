@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scopeLabels } from '#lib/permits/scope-labels.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { getContext } from 'svelte';
   import { reviewKey, type OpenChanges } from './diff-review.ts';
@@ -472,7 +473,7 @@
       <div class="ms-auto flex flex-wrap gap-1">
         {#if canContinue}
           <Button size="sm" disabled={busy} onclick={() => void post({ ...allow, continue: true })}>
-            Allow &amp; continue
+            {scopeLabels.continue}
           </Button>
           <Button variant="secondary" size="sm" disabled={busy} onclick={() => void post(allow)}>
             Allow only
@@ -486,7 +487,7 @@
           disabled={busy}
           onclick={() => void post({ session: session.id, dismissGrant: grant.answerId })}
         >
-          Not now
+          {scopeLabels.no}
         </Button>
       </div>
     </div>

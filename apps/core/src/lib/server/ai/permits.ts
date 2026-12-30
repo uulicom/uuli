@@ -25,6 +25,7 @@ const KEPT_SCOPES = 500;
 
 /** Who the card is for and where it shows. */
 export interface PermitScope {
+  profileLabel?: string;
   sessionId?: string;
   cancelQuestion?: () => void;
   /** The original chat turn was explicitly stopped, restarted or deleted. */
@@ -510,8 +511,17 @@ export async function askUpload(
 }
 
 // Setup cards carry no tool approval. Only the server can choose the next setting.
-export async function askChatSetup(chat: string, setup: ChatSetup, signal: AbortSignal) {
-  const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+export async function askChatSetup(
+  chat: string,
+  setup: ChatSetup,
+  signal: AbortSignal,
+  profileLabel?: string
+) {
+  const call = openPermitCall(
+    { profileLabel, scope: 'chat:' + chat, chat, where: 'A chat' },
+    [],
+    true
+  );
   try {
     const view: PermitAsk = {
       id: randomBytes(12).toString('base64url'),
@@ -633,6 +643,7 @@ function waitForAnswer(
   reply?: (answers: string[][]) => void,
   credential?: (selection: unknown) => boolean
 ) {
+  if (call.profileLabel) view.profileLabel = call.profileLabel;
   signal = toolSignal(signal);
   const { id } = view;
   return new Promise<{ allow: boolean; why?: string; launchScope?: 'chat' | 'always' }>(
