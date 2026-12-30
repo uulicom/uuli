@@ -434,7 +434,8 @@ export async function askLocal(
   saveLocal?: SavePermission,
   credential?: (selection: unknown) => boolean
 ) {
-  if (!call.chat || !call.once || call.closed || signal.aborted) return false;
+  const activeSignal = toolSignal(signal);
+  if (!call.chat || !call.once || call.closed || activeSignal.aborted) return false;
   const { fields, cut } = fieldsOf(input);
   if (cut) return false;
   const view: PermitAsk = {
@@ -455,7 +456,7 @@ export async function askLocal(
     call,
     'local',
     new Set(),
-    signal,
+    activeSignal,
     undefined,
     local.skills || local.navigation || local.pages || local.command ? saveLocal : undefined,
     undefined,
@@ -475,7 +476,7 @@ export async function askLocal(
               : 'other',
     reason: answer.allow
       ? 'allow'
-      : answer.why === NO_ANSWER && signal.reason?.name === 'TimeoutError'
+      : answer.why === NO_ANSWER && activeSignal.reason?.name === 'TimeoutError'
         ? 'expired'
         : 'deny',
     ms: Math.round(performance.now() - started)
@@ -492,7 +493,8 @@ export async function askUpload(
   signal: AbortSignal,
   saveLocal?: SavePermission
 ) {
-  if (!call.chat || !call.once || call.closed || signal.aborted) return false;
+  const activeSignal = toolSignal(signal);
+  if (!call.chat || !call.once || call.closed || activeSignal.aborted) return false;
   const view: PermitAsk = {
     id: randomBytes(12).toString('base64url'),
     code: randomBytes(18).toString('base64url'),
@@ -505,7 +507,15 @@ export async function askUpload(
     once: true,
     created: Date.now()
   };
-  const answer = await waitForAnswer(view, call, 'upload', new Set(), signal, undefined, saveLocal);
+  const answer = await waitForAnswer(
+    view,
+    call,
+    'upload',
+    new Set(),
+    activeSignal,
+    undefined,
+    saveLocal
+  );
   if (answer.allow) othersEntered(call.scope);
   return answer.allow;
 }

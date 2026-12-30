@@ -65,10 +65,16 @@ before(() => {
   );
 });
 
-async function call(token: string, name: string, args: Record<string, unknown>) {
+async function call(
+  token: string,
+  name: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal
+) {
   const res = await handleLocalMcp(
     new Request('http://127.0.0.1/mcp/local', {
       method: 'POST',
+      signal,
       headers: {
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
@@ -355,6 +361,41 @@ describe('a page in a tainted turn', () => {
     assert.equal(await rememberPermit(card.id, card.code), false);
     assert.doesNotMatch(await reading, /£6\.40/);
     assert.equal(await pageAccess(profile, CHAT), undefined);
+  });
+
+  test('cancelling an MCP read_page request clears its card and skips queued cancelled reads', async (t) => {
+    const turn = live();
+    t.after(() => closeTurn(turn));
+    const firstAbort = new AbortController();
+    const first = call(turn.token, 'read_page', { url: FERRY }, firstAbort.signal);
+    const card = await waiting();
+
+    // A second read_page queues behind the first and cancels before the first settles.
+    const secondAbort = new AbortController();
+    const second = call(
+      turn.token,
+      'read_page',
+      { url: 'https://ferries.example/' },
+      secondAbort.signal
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    secondAbort.abort();
+
+    // Approving the first for the chat must not let the already-cancelled second call fetch.
+    assert.ok(await rememberPermit(card.id, card.code, true));
+    assert.match(await first, /£6\.40/);
+    const cancelledSecond = await second;
+    assert.doesNotMatch(cancelledSecond, /Timetables for the harbour/);
+    assert.equal(turn.pages?.filter((p) => p.outcome === 'fetched').length, 1);
+
+    // Revoke chat access and verify aborting an active read_page clears its pending card.
+    await reset('chat');
+    const thirdAbort = new AbortController();
+    const third = call(turn.token, 'read_page', { url: FERRY + '?third' }, thirdAbort.signal);
+    await waiting();
+    thirdAbort.abort();
+    assert.match(await third, /declined|expired|not opened|no longer available/i);
+    assert.equal(permitAsks().length, 0);
   });
 
   test('a chat approval on an existing card reads the other pages on the same message', async () => {

@@ -1673,9 +1673,16 @@ function buildServer(
         }
       },
       ({ url }) =>
-        answer(turn, 'read_page', (gate) =>
-          readPage(url, gate, now, turn.signal, pageWait(turn, url))
-        )
+        answer(turn, 'read_page', (gate, signal) => {
+          const callSignal = AbortSignal.any([turn.signal, signal]);
+          return readPage(
+            url,
+            gate,
+            now,
+            callSignal,
+            pageWait({ ...turn, signal: callSignal }, url)
+          );
+        })
     );
   if (turn.tools.history)
     server.registerTool(
