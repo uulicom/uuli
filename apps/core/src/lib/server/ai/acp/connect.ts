@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
+import type { Fields } from '../../diagnostic-events.ts';
 import { record } from '../../diagnostics.ts';
 import { recorded } from '../ledger.ts';
 import { openGate } from '../../gate/index.ts';
@@ -36,11 +37,76 @@ import {
 
 export type ConnectionIssue =
   'review' | 'private' | 'verify' | 'start' | 'initialize' | 'session' | 'auth' | 'save';
+
+export type DoctorStepId = 'verify' | 'start' | 'initialize' | 'session' | 'tools';
+export type DoctorStepStatus = 'ok' | 'warn' | 'failed' | 'skipped';
+export interface DoctorStep {
+  id: DoctorStepId;
+  status: DoctorStepStatus;
+}
+export interface ConnectReport {
+  ok: boolean;
+  issue?: ConnectionIssue;
+  agent: Fields<'acp.failure'>['agent'];
+  platform: NodeJS.Platform;
+  preset?: AcpSpec['preset'];
+  version: string;
+  transport: 'http' | 'stdio' | 'none';
+  httpVerified: boolean;
+  images: boolean;
+  modelCount: number;
+  startupNoise: boolean;
+  updated: boolean;
+  ms: number;
+  steps: DoctorStep[];
+}
+
+export function buildDoctorSteps(
+  ok: boolean,
+  issue: ConnectionIssue | undefined,
+  transport: 'http' | 'stdio' | 'none',
+  httpVerified: boolean
+): DoctorStep[] {
+  if (ok) {
+    return [
+      { id: 'verify', status: 'ok' },
+      { id: 'start', status: 'ok' },
+      { id: 'initialize', status: 'ok' },
+      { id: 'session', status: 'ok' },
+      {
+        id: 'tools',
+        status: transport === 'stdio' || (transport === 'http' && httpVerified) ? 'ok' : 'warn'
+      }
+    ];
+  }
+  const failStage: DoctorStepId | null =
+    issue === 'verify'
+      ? 'verify'
+      : issue === 'start'
+        ? 'start'
+        : issue === 'initialize'
+          ? 'initialize'
+          : issue === 'session' || issue === 'auth'
+            ? 'session'
+            : null;
+  const order: DoctorStepId[] = ['verify', 'start', 'initialize', 'session', 'tools'];
+  if (!failStage) {
+    return order.map((id) => ({ id, status: issue === 'save' ? 'ok' : 'skipped' }));
+  }
+  const idx = order.indexOf(failStage);
+  return order.map((id, i) => ({
+    id,
+    status: i < idx ? 'ok' : i === idx ? 'failed' : 'skipped'
+  }));
+}
+
 export class ConnectionFailure extends Error {
   readonly issue: ConnectionIssue;
-  constructor(issue: ConnectionIssue) {
+  readonly report?: ConnectReport;
+  constructor(issue: ConnectionIssue, report?: ConnectReport) {
     super('ACP connection failed.');
     this.issue = issue;
+    this.report = report;
   }
 }
 
@@ -49,7 +115,8 @@ export function probe(
   receive: (info: AcpConnection) => void,
   bridge?: AnyAcpBridge,
   stage?: (issue: ConnectionIssue) => void,
-  httpProbe?: HttpProbe
+  httpProbe?: HttpProbe,
+  onNoise?: () => void
 ): ChatDriver {
   return async (host) => {
     if (host.signal.aborted) return false;
@@ -71,6 +138,7 @@ export function probe(
     };
     try {
       const info = await initialize(front);
+      if (front.sawStartupNoise) onNoise?.();
       if (!front.capabilities || host.signal.aborted) return false;
       const winBridge = isWindowsBridge(bridge);
       const advertisesHttp = !winBridge && obj(front.capabilities.mcpCapabilities).http === true;
@@ -94,6 +162,7 @@ export function probe(
       else receive(detected);
       return true;
     } catch {
+      if (front.sawStartupNoise) onNoise?.();
       return false;
     } finally {
       host.signal.removeEventListener('abort', stop);
@@ -102,7 +171,10 @@ export function probe(
   };
 }
 
-const reviews = new Map<string, { program: AcpLaunch; until: number; id?: string }>();
+const reviews = new Map<
+  string,
+  { program: AcpLaunch; until: number; id?: string; changed: boolean }
+>();
 export async function prepare(input: AcpSpec | string) {
   if (!enabled()) throw Error();
   const existing = typeof input === 'string' ? await registration(input) : undefined;
@@ -112,17 +184,18 @@ export async function prepare(input: AcpSpec | string) {
   for (const [id, r] of reviews) if (r.until < Date.now()) reviews.delete(id);
   if (reviews.size >= 32) throw Error();
   const token = randomUUID();
-  reviews.set(token, { program, until: Date.now() + 120000, id: existing?.id });
+  const changed = repinned?.changed ?? false;
+  reviews.set(token, { program, until: Date.now() + 120000, id: existing?.id, changed });
   const { name, binary, args, badge, preset } = program;
   const runtime = /\.[cm]?js$/.test(binary) ? process.execPath : undefined;
-  return { token, name, binary, args, badge, preset, runtime, changed: repinned?.changed ?? false };
+  return { token, name, binary, args, badge, preset, runtime, changed };
 }
 
-export async function connect(token: string, signal: AbortSignal) {
+export async function connect(token: string, signal: AbortSignal): Promise<ConnectReport> {
   const review = reviews.get(token);
   reviews.delete(token);
   if (!enabled() || !review || review.until < Date.now()) throw new ConnectionFailure('review');
-  const { program, id } = review;
+  const { program, id, changed } = review;
   if (id && !(await registration(id))) throw Error();
   const permitted = async () =>
     !(await (await memory()).getSetting<AccessChoice>('access'))?.privateMode;
@@ -130,24 +203,83 @@ export async function connect(token: string, signal: AbortSignal) {
   if (!(await permitted())) throw new ConnectionFailure('private');
   if (stop.aborted) throw Error();
   const start = performance.now();
+  const agent = acpCategory(program);
+  let startupNoise = false;
   try {
-    await testAndSave(program, id, stop, permitted);
+    const details = await testAndSave(program, id, stop, permitted, () => {
+      startupNoise = true;
+    });
+    const ms = Math.round(performance.now() - start);
+    const transport: 'http' | 'stdio' | 'none' =
+      process.platform === 'win32'
+        ? details.stdio
+          ? 'stdio'
+          : 'none'
+        : details.http
+          ? 'http'
+          : details.stdio
+            ? 'stdio'
+            : 'none';
+    const httpVerified = details.httpVerified === true;
+    record('acp.connect', {
+      agent,
+      transport,
+      httpVerified,
+      images: details.images,
+      modelCount: details.models.length,
+      updated: changed,
+      startupNoise,
+      ms
+    });
+    return {
+      ok: true,
+      agent,
+      platform: process.platform,
+      preset: program.preset,
+      version: details.version,
+      transport,
+      httpVerified,
+      images: details.images,
+      modelCount: details.models.length,
+      startupNoise,
+      updated: changed,
+      ms,
+      steps: buildDoctorSteps(true, undefined, transport, httpVerified)
+    };
   } catch (error) {
-    if (
-      error instanceof ConnectionFailure &&
-      error.issue !== 'private' &&
-      error.issue !== 'review' &&
-      !stop.aborted
-    )
-      record(
-        'acp.failure',
-        {
-          agent: acpCategory(program),
-          reason: error.issue,
-          ms: Math.round(performance.now() - start)
-        },
-        'error'
-      );
+    if (error instanceof ConnectionFailure) {
+      const ms = Math.round(performance.now() - start);
+      const report: ConnectReport = {
+        ok: false,
+        issue: error.issue,
+        agent,
+        platform: process.platform,
+        preset: program.preset,
+        version: '',
+        transport: 'none',
+        httpVerified: false,
+        images: false,
+        modelCount: 0,
+        startupNoise,
+        updated: changed,
+        ms,
+        steps: buildDoctorSteps(false, error.issue, 'none', false)
+      };
+      if (error.issue !== 'private' && error.issue !== 'review' && !stop.aborted)
+        record(
+          'acp.failure',
+          {
+            agent,
+            reason: error.issue,
+            phase: 'connect',
+            transport: 'none',
+            startupNoise,
+            ms
+          },
+          'error'
+        );
+      throw new ConnectionFailure(error.issue, report);
+    }
     throw error;
   }
 }
@@ -156,8 +288,9 @@ async function testAndSave(
   program: AcpLaunch,
   id: string | undefined,
   stop: AbortSignal,
-  permitted: () => Promise<boolean>
-) {
+  permitted: () => Promise<boolean>,
+  onNoise: () => void
+): Promise<AcpConnection> {
   let issue: ConnectionIssue = 'verify';
   const gate = await openGate('provider-login');
   const result = await recorded(
@@ -192,7 +325,8 @@ async function testAndSave(
             (step) => {
               issue = step;
             },
-            httpProbe
+            httpProbe,
+            onNoise
           )
         });
         return { ok: out.code === 0 && !!details, tokens: null, details };
@@ -217,4 +351,5 @@ async function testAndSave(
     await saveRegistration(program, details).catch(() => {
       throw new ConnectionFailure('save');
     });
+  return details;
 }

@@ -293,7 +293,7 @@ test(
     ]);
     await assert.rejects(pinLaunch({ ...spec, args: ['acp'] }));
     const program = await pinLaunch(spec);
-    assert.equal(acpCategory(program), 'acp-other');
+    assert.equal(acpCategory(program), 'acp-muse');
     const custom = await pinLaunch({ name: spec.name, binary, args: ['acp'] });
     assert.equal(acpCategory(custom), 'acp-other');
     assert.equal(sessionFolder(custom, scratch, project), project);
