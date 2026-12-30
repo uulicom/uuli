@@ -26,7 +26,7 @@ const hooks = registerHooks({
       format: 'module',
       source: compile(
         url.endsWith('/Dropdown.svelte')
-          ? '<script>let {label}=$props()</script><button>{label}</button>'
+          ? '<script>let {label,options}=$props()</script><button>{label}</button>{#each options as opt}<span>{opt.label}</span>{/each}'
           : readFileSync(filename, 'utf8'),
         { filename, generate: 'server' }
       ).js.code

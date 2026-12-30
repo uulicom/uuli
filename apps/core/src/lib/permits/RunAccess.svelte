@@ -127,13 +127,12 @@
   <div class="flex flex-wrap items-center justify-between gap-2">
     <h4 class="font-semibold">Team access</h4>
     {#if scope.project}
-      <select
-        aria-label="Team access"
-        class="field min-w-0 max-w-full h-9 px-2"
-        bind:value={() => scope.posture, setMode}
-      >
-        {#each modes as mode}<option value={mode.id}>{mode.label}</option>{/each}
-      </select>
+      <Dropdown
+        label="Team access"
+        options={modes.map(({ id, label }) => ({ value: id, label }))}
+        value={scope.posture}
+        onchange={setMode}
+      />
     {:else}
       <span class="font-medium text-accent-label">Plan only</span>
     {/if}
