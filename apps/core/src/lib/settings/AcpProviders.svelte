@@ -10,7 +10,7 @@
   } from './words.ts';
   import type { AcpSpec, AcpConnection } from '#lib/server/ai/acp/registry.ts';
   import type { ConnectReport } from '#lib/server/ai/acp/connect.ts';
-  import { presetIcon, type AcpPresetTier } from '#lib/server/ai/acp/presets.ts';
+  import { presetIcon, type AcpPresetTier } from './acp-presets.ts';
   import Button from '#lib/ui/Button.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Icon from '#lib/ui/Icon.svelte';

@@ -4,7 +4,7 @@ import type { AgentCli, DeepChoice } from '@uuli/contract';
 import type { Words } from '#lib/platform.ts';
 import type { ConnectionIssue, ConnectReport, DoctorStepId } from '#lib/server/ai/acp/connect.ts';
 import type { AcpSpec } from '#lib/server/ai/acp/registry.ts';
-import { presetSignInCommand, type AcpPresetTier } from '#lib/server/ai/acp/presets.ts';
+import { presetSignInCommand, type AcpPresetTier } from './acp-presets.ts';
 
 const acpIssues: Record<ConnectionIssue, string> = {
   review: 'This review expired. Review the agent again.',
