@@ -396,12 +396,7 @@
     >
       {details ? 'Hide details' : 'Details'}
     </button>
-    <Button variant="quiet" size="sm" disabled={busy} onclick={cancel}>Not now</Button>
-    {#if deferred}
-      <Button variant="quiet" size="sm" {disabled} onclick={() => start(false)}>
-        {checkout === 'resume' ? 'Resume only' : 'Start only'}
-      </Button>
-    {/if}
+
     <Button variant="primary" size="sm" {disabled} onclick={() => start(true)}>
       {offer.requestId || deferred
         ? checkout === 'resume'
@@ -417,6 +412,12 @@
                 ? 'Start new copy'
                 : 'Start session'}
     </Button>
+    {#if deferred}
+      <Button variant="secondary" size="sm" {disabled} onclick={() => start(false)}>
+        {checkout === 'resume' ? 'Resume only' : 'Start only'}
+      </Button>
+    {/if}
+    <Button variant="quiet" size="sm" disabled={busy} onclick={cancel}>Not now</Button>
   </div>
   {#if details}
     <div class="action-detail text-content-secondary text-caption">

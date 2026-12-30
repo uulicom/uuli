@@ -100,7 +100,6 @@
       </span>
     </label>
     <div class="ms-auto flex min-w-0 max-w-full items-center gap-1">
-      <Button variant="quiet" disabled={busy} onclick={decline}>Not now</Button>
       <Button
         {busy}
         class="min-w-0 shrink!"
@@ -109,6 +108,7 @@
       >
         <span class="truncate">{always ? 'Always allow' : 'Invite ' + to.name}</span>
       </Button>
+      <Button variant="quiet" disabled={busy} onclick={decline}>Not now</Button>
     </div>
   </div>
 </section>

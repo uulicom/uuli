@@ -159,31 +159,54 @@
       : 'Your rules'}
     tone={waiting ? (r.act === 'removed' ? 'danger' : 'review') : 'neutral'}
   >
+    <p class="text-content-secondary text-small w-full" aria-live="polite">
+      {#if now[i]?.undone}
+        {r.offer && r.act === 'made'
+          ? `Taken back: "${r.phrase}" is no longer one of your rules.`
+          : r.act === 'removed'
+            ? `Taken back: "${r.phrase}" is one of your rules again.`
+            : r.act === 'changed'
+              ? `Taken back: "${r.phrase}" is as it was.`
+              : `Taken back: "${r.phrase}" is no longer one of your rules.`}
+      {:else if now[i]?.no}
+        Left as it is: "{r.phrase}".
+      {:else if waiting && r.act === 'removed'}
+        Remove your rule "{r.phrase}"?
+      {:else if waiting && r.act === 'changed'}
+        Change your rule "{r.phrase}" to this?
+      {:else if waiting}
+        Keep "{r.phrase}" private like this?
+      {:else if r.act === 'removed'}
+        Removed from <a class="underline" href="/settings#rules">Your rules</a>: "{r.phrase}".
+      {:else}
+        {r.act === 'changed' ? 'Changed in' : 'In'}
+        <a class="underline" href="/settings#rules">Your rules</a>: "{r.phrase}".
+      {/if}
+    </p>
+    {#if !now[i]?.no && r.act !== 'removed' && (r.effect || now[i]?.rule?.effect)}
+      {#if waiting || now[i]?.undone}
+        <div class="flex flex-col gap-0.5 ps-1">
+          {#each [r.effect?.people, r.effect?.standIn, r.effect?.maySay].filter(Boolean) as line (line)}
+            <p class="text-content-secondary text-small">{line}</p>
+          {/each}
+        </div>
+      {:else if now[i]?.rule}
+        <div class="ps-1">
+          <RuleLines
+            onsaved={(undo) => void noteCard(chat, line, undo ? 'ruleEditUndo' : 'ruleChanged', i)}
+            bind:rule={now[i].rule!}
+          />
+        </div>
+      {:else}
+        <div class="ps-1">
+          <RuleLines
+            onsaved={(undo) => void noteCard(chat, line, undo ? 'ruleEditUndo' : 'ruleChanged', i)}
+            rule={ruleOf(i)}
+          />
+        </div>
+      {/if}
+    {/if}
     <div class="action-footer">
-      <p class="text-content-secondary text-small w-full" aria-live="polite">
-        {#if now[i]?.undone}
-          {r.offer && r.act === 'made'
-            ? `Taken back: "${r.phrase}" is no longer one of your rules.`
-            : r.act === 'removed'
-              ? `Taken back: "${r.phrase}" is one of your rules again.`
-              : r.act === 'changed'
-                ? `Taken back: "${r.phrase}" is as it was.`
-                : `Taken back: "${r.phrase}" is no longer one of your rules.`}
-        {:else if now[i]?.no}
-          Left as it is: "{r.phrase}".
-        {:else if waiting && r.act === 'removed'}
-          Remove your rule "{r.phrase}"?
-        {:else if waiting && r.act === 'changed'}
-          Change your rule "{r.phrase}" to this?
-        {:else if waiting}
-          Keep "{r.phrase}" private like this?
-        {:else if r.act === 'removed'}
-          Removed from <a class="underline" href="/settings#rules">Your rules</a>: "{r.phrase}".
-        {:else}
-          {r.act === 'changed' ? 'Changed in' : 'In'}
-          <a class="underline" href="/settings#rules">Your rules</a>: "{r.phrase}".
-        {/if}
-      </p>
       {#if now[i]?.undone || now[i]?.no}
         <!-- Nothing more to do. -->
       {:else if waiting}
@@ -212,28 +235,5 @@
         </button>
       {/if}
     </div>
-    {#if !now[i]?.no && r.act !== 'removed' && (r.effect || now[i]?.rule?.effect)}
-      {#if waiting || now[i]?.undone}
-        <div class="flex flex-col gap-0.5 ps-1">
-          {#each [r.effect?.people, r.effect?.standIn, r.effect?.maySay].filter(Boolean) as line (line)}
-            <p class="text-content-secondary text-small">{line}</p>
-          {/each}
-        </div>
-      {:else if now[i]?.rule}
-        <div class="ps-1">
-          <RuleLines
-            onsaved={(undo) => void noteCard(chat, line, undo ? 'ruleEditUndo' : 'ruleChanged', i)}
-            bind:rule={now[i].rule!}
-          />
-        </div>
-      {:else}
-        <div class="ps-1">
-          <RuleLines
-            onsaved={(undo) => void noteCard(chat, line, undo ? 'ruleEditUndo' : 'ruleChanged', i)}
-            rule={ruleOf(i)}
-          />
-        </div>
-      {/if}
-    {/if}
   </ActionCard>
 {/each}
