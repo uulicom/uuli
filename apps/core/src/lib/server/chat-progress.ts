@@ -179,6 +179,13 @@ export class AnswerProgress {
     this.workApproval = kind;
     this.notify();
   }
+  private cardRevision = 0;
+
+  cardChanged() {
+    this.cardRevision++;
+    this.notify();
+  }
+
   private fileRevision = 0;
 
   fileChanged(set: ChangeSet) {
@@ -338,6 +345,7 @@ export class AnswerProgress {
       ...(this.contextReport ? { contextReport: this.contextReport } : {}),
       started: Math.round(performance.timeOrigin + this.started),
       ...(this.workApproval ? { workApproval: this.workApproval } : {}),
+      ...(this.cardRevision ? { cardRevision: this.cardRevision } : {}),
       ...(this.fileRevision ? { fileRevision: this.fileRevision } : {}),
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
       lastActivity: this.lastActivity,

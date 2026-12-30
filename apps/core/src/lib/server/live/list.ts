@@ -302,6 +302,7 @@ async function offerCard(
      where id = $1 and role = 'you'`,
     [t.line, JSON.stringify([card])]
   );
+  if (t.chat) (await import('../chats.ts')).cardChanged(t.chat);
 }
 
 /** A value as text with every object's keys sorted, so two equal calls read the same. */
@@ -449,6 +450,7 @@ async function keepCard(
      where id = $1 and role = 'you'`,
     [t.line, JSON.stringify([kept])]
   );
+  if (t.chat) (await import('../chats.ts')).cardChanged(t.chat);
 }
 
 /** A tool's answer that changed nothing: Uuli's own words, so the step is not counted as done. */
@@ -1021,6 +1023,7 @@ async function offerMoveToo(
      where id = $1 and role = 'you'`,
     [t.line, JSON.stringify([card])]
   );
+  if (t.chat) (await import('../chats.ts')).cardChanged(t.chat);
 }
 
 /**

@@ -900,3 +900,28 @@ test('team activity binds at publication, exposes only public updates, and does 
   assert.doesNotMatch(JSON.stringify(p.teamActivity('two')), /private/);
   p.finish();
 });
+
+test('a saved list offer advances the stream before the answer ends', async (t) => {
+  await useAgent('claude');
+  const { toolThrough } = await import('./tool-notes.ts');
+  t.after(() => useCliRunner(fake.runner));
+  let written = false;
+  useCliRunner(
+    fakeCli(async (run) => {
+      if (!run.args.includes('-p')) return { stdout: '' };
+      await toolThrough(run, 'add_item', { title: 'Order the cider labels', because: '' });
+      written =
+        (
+          await (
+            await memory()
+          ).db.query('select id from chat_messages where noted @> \'[{"tool":"add_item"}]\'::jsonb')
+        ).rows.length > 0;
+      await new Promise((r) => setTimeout(r, 300));
+      return { text: 'Ready.' };
+    }).runner
+  );
+  const { views, ended } = await watchSay('Is the cider label order on my list?');
+  assert.ok(written);
+  assert.ok(views.some((v) => v.cardRevision === 1));
+  assert.ok(ended());
+});
