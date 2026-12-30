@@ -109,7 +109,7 @@ export async function deleteCodexRollout(agent: AgentChoice, threadId: string) {
 
 export interface CliRun {
   acp?: AcpLaunch;
-  acpBridge?: import('./acp/windows.ts').WindowsBridge;
+  acpBridge?: import('./acp/stdio-bridge.ts').AnyAcpBridge;
   prewarm?: boolean;
   warmSelection?: import('./claude-warm.ts').ClaudeSelection;
   native?: import('./native-work.ts').NativeWork;

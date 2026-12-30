@@ -5,6 +5,7 @@ import {
   detectAcp,
   disconnect,
   enabled,
+  programChanged,
   registrations,
   spec
 } from '#lib/server/ai/acp/registry.ts';
@@ -18,12 +19,13 @@ const reply = (value: unknown) => json(value, { headers: { 'cache-control': 'no-
 
 export async function GET() {
   if (!enabled()) return reply(null);
-  const connected = (await registrations()).map(({ id, name, badge, connection, preset }) => ({
-    id,
-    name,
-    badge,
-    connection,
-    preset
+  const connected = (await registrations()).map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    badge: entry.badge,
+    connection: entry.connection,
+    preset: entry.preset,
+    needsReview: programChanged(entry)
   }));
   const presets = (await detectAcp()).filter((p) => p.binary);
   return reply({ connected, presets, windows: process.platform === 'win32' });

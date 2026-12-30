@@ -1,8 +1,9 @@
 import { realpathSync, existsSync, lstatSync, mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
-import { linuxAcpLauncher } from '../claude-linux.ts';
-import { isolatedWindowsProgram, type WindowsBridge } from './windows.ts';
+import { linuxAcpBridgeLauncher, linuxAcpLauncher } from '../claude-linux.ts';
+import { isolatedWindowsProgram } from './windows.ts';
+import { isWindowsBridge, type AnyAcpBridge } from './stdio-bridge.ts';
 import { checkedMuse, museHome } from './muse.ts';
 import { macKiro, unchanged, type AcpLaunch } from './registry.ts';
 
@@ -21,15 +22,20 @@ export function acpLaunch(
   program: AcpLaunch,
   cwd: string,
   env: NodeJS.ProcessEnv,
-  bridge?: WindowsBridge
+  bridge?: AnyAcpBridge
 ) {
   if (!unchanged(program)) throw Error('Test this agent again.');
   const { binary, args } = program;
   const muse = checkedMuse(program);
   if (process.platform === 'win32') {
-    if (!bridge || program.pins.length !== 1) throw Error('ACP requires an isolated launcher.');
+    if (!isWindowsBridge(bridge) || program.pins.length !== 1)
+      throw Error('ACP requires an isolated launcher.');
     return isolatedWindowsProgram(bridge, binary, args, program.pins[0].hash, env);
   }
+  const posixBridge =
+    bridge && !isWindowsBridge(bridge) && bridge.helperExec && bridge.helperScript
+      ? { exec: bridge.helperExec, script: bridge.helperScript, socketDir: bridge.socketDir }
+      : undefined;
   const home = realpathSync(homedir());
   const scratch = realpathSync(cwd);
   const reads = program.pins.map((p) => p.path);
@@ -58,6 +64,24 @@ export function acpLaunch(
   const auth = muse ? museHome(home, scratch, env) : undefined;
   if (process.platform === 'linux') {
     if (auth) reads.push(auth);
+    if (posixBridge) {
+      reads.push(posixBridge.script);
+      return {
+        file: '/usr/bin/python3',
+        prefix: [
+          '-IS',
+          '-c',
+          linuxAcpBridgeLauncher,
+          target,
+          JSON.stringify({
+            reads,
+            execs: [posixBridge.exec],
+            writes: posixBridge.socketDir ? [posixBridge.socketDir] : []
+          }),
+          ...prefix
+        ]
+      };
+    }
     return {
       file: '/usr/bin/python3',
       prefix: ['-IS', '-c', linuxAcpLauncher, target, JSON.stringify(reads), ...prefix]
@@ -74,6 +98,22 @@ export function acpLaunch(
     '(allow file-write* file-read* (subpath (param "PRIVATE")) (literal "/dev/null"))'
   ];
   const params = ['-D', 'PROGRAM=' + target, '-D', 'HOME=' + home, '-D', 'PRIVATE=' + scratch];
+  if (posixBridge) {
+    params.push(
+      '-D',
+      'BRIDGE_NODE=' + posixBridge.exec,
+      '-D',
+      'BRIDGE_SCRIPT=' + posixBridge.script
+    );
+    constraints.push(
+      '(allow process-exec file-read* (literal (param "BRIDGE_NODE")))',
+      '(allow file-read* (literal (param "BRIDGE_SCRIPT")))'
+    );
+    if (posixBridge.socketDir) {
+      params.push('-D', 'BRIDGE_SOCK=' + posixBridge.socketDir);
+      constraints.push('(allow file-write* file-read* (subpath (param "BRIDGE_SOCK")))');
+    }
+  }
   if (auth) {
     params.push('-D', 'MUSE_AUTH=' + auth);
     constraints.push('(allow file-read* (literal (param "MUSE_AUTH")))');

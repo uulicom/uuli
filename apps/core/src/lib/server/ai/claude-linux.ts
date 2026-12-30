@@ -68,6 +68,22 @@ for path in json.loads(sys.argv[2]):
     elif os.path.isfile(path): grant(path, read)
 ` +
   runtime();
+export const linuxAcpBridgeLauncher =
+  kernel +
+  String.raw`
+import json
+exe = sys.argv[1]
+grant(exe, execute | read)
+payload = json.loads(sys.argv[2])
+for path in payload['reads']:
+    if os.path.isdir(path): grant(path, read | listing)
+    elif os.path.isfile(path): grant(path, read)
+for path in payload['execs']:
+    if os.path.isfile(path): grant(path, execute | read)
+for path in payload.get('writes', []):
+    if os.path.isdir(path): grant(path, read | listing | write | mkdir | create | rmdir | unlink | link | refer | truncate)
+` +
+  runtime();
 function runtime() {
   return String.raw`
 grant(os.getcwd(), read | listing | write | mkdir | create | rmdir | unlink | link | refer | truncate)

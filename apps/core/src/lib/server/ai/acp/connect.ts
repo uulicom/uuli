@@ -7,8 +7,15 @@ import { openGate } from '../../gate/index.ts';
 import { sharingSignal } from '../../mcp-grants.ts';
 import { runCli } from '../run.ts';
 import { providerTemp, releaseProviderTemp } from '../provider-temp.ts';
-import { windowsBridge, type WindowsBridge } from './windows.ts';
-import { Front, initialize, obj, str } from './acp-protocol.ts';
+import { windowsBridge } from './windows.ts';
+import {
+  httpProbeServer,
+  isWindowsBridge,
+  posixStdioBridge,
+  type AnyAcpBridge,
+  type HttpProbe
+} from './stdio-bridge.ts';
+import { Front, initialize, isAuthError, obj, str } from './acp-protocol.ts';
 import type { ChatDriver } from '../chat-driver.ts';
 import {
   acpCategory,
@@ -17,8 +24,10 @@ import {
   enabled,
   pinLaunch,
   registration,
+  repinLaunch,
   saveRegistration,
   sessionFolder,
+  updateRegistration,
   verifyLaunch,
   type AcpSpec,
   type AcpLaunch,
@@ -38,8 +47,9 @@ export class ConnectionFailure extends Error {
 export function probe(
   cwd: string,
   receive: (info: AcpConnection) => void,
-  bridge?: WindowsBridge,
-  stage?: (issue: ConnectionIssue) => void
+  bridge?: AnyAcpBridge,
+  stage?: (issue: ConnectionIssue) => void,
+  httpProbe?: HttpProbe
 ): ChatDriver {
   return async (host) => {
     if (host.signal.aborted) return false;
@@ -48,10 +58,9 @@ export function probe(
     host.signal.addEventListener('abort', stop, { once: true });
     stage?.('initialize');
     front.message = (frame) => {
-      // ACP reserves -32000 for authentication required. Never surface
-      // provider text or respond to error frames as if they were requests.
+      // Classify authentication errors without surfacing provider text or replying to error frames.
       if (frame.error) {
-        if (obj(frame.error).code === -32000) stage?.('auth');
+        if (isAuthError(frame.error)) stage?.('auth');
         return;
       }
       if ('id' in frame)
@@ -63,14 +72,26 @@ export function probe(
     try {
       const info = await initialize(front);
       if (!front.capabilities || host.signal.aborted) return false;
+      const winBridge = isWindowsBridge(bridge);
+      const advertisesHttp = !winBridge && obj(front.capabilities.mcpCapabilities).http === true;
+      const useStdio = !!bridge && (winBridge || !advertisesHttp);
+      const mcpServers = useStdio
+        ? [bridge.server]
+        : advertisesHttp && httpProbe
+          ? [httpProbe.server]
+          : [];
       stage?.('session');
       const session = await front.request('session/new', {
-        cwd: bridge?.cwd ?? cwd,
-        mcpServers: bridge ? [bridge.server] : []
+        cwd: winBridge ? bridge.cwd : cwd,
+        mcpServers
       });
       if (!str(session.sessionId) || host.signal.aborted) return false;
       const detected = capabilities(info, front.capabilities, session);
-      receive(bridge ? { ...detected, http: false, stdio: bridge.session.ready } : detected);
+      if (winBridge) receive({ ...detected, http: false, stdio: bridge.session.ready });
+      else if (useStdio) receive({ ...detected, http: false, stdio: bridge.session.ready });
+      else if (advertisesHttp && httpProbe)
+        receive({ ...detected, http: true, httpVerified: httpProbe.ready });
+      else receive(detected);
       return true;
     } catch {
       return false;
@@ -86,15 +107,15 @@ export async function prepare(input: AcpSpec | string) {
   if (!enabled()) throw Error();
   const existing = typeof input === 'string' ? await registration(input) : undefined;
   if (typeof input === 'string' && !existing) throw Error();
-  const program = existing ?? (await pinLaunch(input as AcpSpec));
-  if (existing) await verifyLaunch(existing);
+  const repinned = existing ? await repinLaunch(existing) : undefined;
+  const program = repinned ? repinned.program : await pinLaunch(input as AcpSpec);
   for (const [id, r] of reviews) if (r.until < Date.now()) reviews.delete(id);
   if (reviews.size >= 32) throw Error();
   const token = randomUUID();
   reviews.set(token, { program, until: Date.now() + 120000, id: existing?.id });
   const { name, binary, args, badge, preset } = program;
   const runtime = /\.[cm]?js$/.test(binary) ? process.execPath : undefined;
-  return { token, name, binary, args, badge, preset, runtime };
+  return { token, name, binary, args, badge, preset, runtime, changed: repinned?.changed ?? false };
 }
 
 export async function connect(token: string, signal: AbortSignal) {
@@ -146,16 +167,21 @@ async function testAndSave(
       issue = 'start';
       const cwd = providerTemp();
       let details: AcpConnection | undefined;
-      let bridge: WindowsBridge | undefined;
+      let bridge: AnyAcpBridge | undefined;
+      let httpProbe: HttpProbe | undefined;
       try {
         if (process.platform === 'win32') bridge = await windowsBridge(cwd, stop);
+        else {
+          bridge = await posixStdioBridge(cwd, stop).catch(() => undefined);
+          httpProbe = await httpProbeServer(stop).catch(() => undefined);
+        }
         const out = await runCli({
           cli: 'acp',
           agent: asAgent(id ?? 'probe'),
           cwd,
           args: [],
           input: '',
-          ms: 25_000,
+          ms: 45_000,
           signal: stop,
           acp: program,
           acpBridge: bridge,
@@ -165,11 +191,13 @@ async function testAndSave(
             bridge,
             (step) => {
               issue = step;
-            }
+            },
+            httpProbe
           )
         });
         return { ok: out.code === 0 && !!details, tokens: null, details };
       } finally {
+        httpProbe?.close();
         bridge?.close();
         releaseProviderTemp(cwd);
       }
@@ -182,11 +210,9 @@ async function testAndSave(
   if (!result.out.ok || !result.out.details) throw new ConnectionFailure(issue);
   const details = result.out.details;
   if (id) {
-    const mem = await memory();
-    await mem.db.query(
-      "update settings set value=jsonb_set(value,'{connection}',$1::jsonb) where key=$2",
-      [JSON.stringify(details), 'acp-profile:' + id]
-    );
+    await updateRegistration(id, program, details).catch(() => {
+      throw new ConnectionFailure('save');
+    });
   } else
     await saveRegistration(program, details).catch(() => {
       throw new ConnectionFailure('save');

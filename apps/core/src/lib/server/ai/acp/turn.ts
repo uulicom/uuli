@@ -2,7 +2,8 @@ import type { AgyTurn } from '../antigravity.ts';
 import type { CliRunner } from '../run.ts';
 import { sessionOf, type Session } from '../../live/session.ts';
 import { acpDriver } from './acp-driver.ts';
-import { windowsBridge, type WindowsBridge } from './windows.ts';
+import { windowsBridge } from './windows.ts';
+import { posixStdioBridge, type AnyAcpBridge } from './stdio-bridge.ts';
 import { providerTemp, releaseProviderTemp } from '../provider-temp.ts';
 import type { Fields } from '../../diagnostic-events.ts';
 import {
@@ -50,15 +51,24 @@ export async function registeredTurn(
     cwd: sessionFolder(entry, t.cwd, session?.worktree ? session.folder : undefined),
     live: managedTools(entry.connection) ? t.live : undefined
   };
-  const scratch = process.platform === 'win32' ? providerTemp() : undefined;
-  let bridge: WindowsBridge | undefined;
+  const needsWindowsBridge = process.platform === 'win32';
+  const needsPosixStdio =
+    !needsWindowsBridge &&
+    !!context.live &&
+    !entry.connection.http &&
+    entry.connection.stdio === true;
+  const scratch = needsWindowsBridge || needsPosixStdio ? providerTemp() : undefined;
+  let bridge: AnyAcpBridge | undefined;
   try {
     if (scratch) {
-      bridge = await windowsBridge(scratch, signal, context.live, async (request) => {
+      const dispatch = async (request: Request) => {
         const { handleLocalMcp } = await import('../../live/server.ts');
         if (!current() || request.signal.aborted) throw Error('Session ended.');
         return handleLocalMcp(request);
-      });
+      };
+      bridge = needsWindowsBridge
+        ? await windowsBridge(scratch, signal, context.live, dispatch)
+        : await posixStdioBridge(scratch, signal, context.live, dispatch);
     }
     return await run({
       cli: 'acp',
