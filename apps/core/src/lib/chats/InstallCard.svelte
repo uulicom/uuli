@@ -130,7 +130,7 @@
       </Button>
       {#if latest}
         <Button
-          variant="quiet"
+          variant="secondary"
           size="sm"
           disabled={busy}
           onclick={() => void act({ install: item.id, code: item.code })}

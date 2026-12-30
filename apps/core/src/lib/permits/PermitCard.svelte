@@ -145,10 +145,10 @@
       {/each}
     </dl>
     <div class="flex items-center justify-end gap-2">
+      <Button size="sm" disabled={busy} onclick={() => reply(true)}>Apply change</Button>
       <Button size="sm" variant="quiet" disabled={busy} onclick={() => reply(false)}>
         Keep plan
       </Button>
-      <Button size="sm" disabled={busy} onclick={() => reply(true)}>Apply change</Button>
     </div>
   </ActionCard>
 {:else if ask.local?.orchestration}

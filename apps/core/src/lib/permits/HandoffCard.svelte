@@ -394,14 +394,14 @@
         {issue || problem}
       </p>{/if}
     <div class="action-footer justify-end">
-      <Button variant="quiet" disabled={busy} onclick={() => reply(false)}>
-        {value ? 'Not now' : 'Dismiss'}
-      </Button>
       {#if value}
         <Button {busy} disabled={!!issue || checkingDrafts} onclick={() => reply(true)}>
           {expanding ? 'Approve changes' : 'Approve & start'}<Icon name="arrow-right" size={16} />
         </Button>
       {/if}
+      <Button variant="quiet" disabled={busy} onclick={() => reply(false)}>
+        {value ? 'Not now' : 'Dismiss'}
+      </Button>
     </div>
   </fieldset>
 </ActionCard>
