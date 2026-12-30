@@ -49,6 +49,7 @@ import {
   logToolCall,
   resultText,
   callVerdict,
+  toolSignal,
   type ToolOutcome
 } from '../ai/debug-log.ts';
 import { recorded, workflowUsage } from '../ai/ledger.ts';
@@ -361,7 +362,7 @@ async function answer(
           tool === 'search_web'
             ? { ...said(WEB_TIMEOUT), failed: true, webFailure: 'timeout' }
             : { ...said(TOO_LONG), failed: true },
-          tool === 'search_memory' || tool === 'folder_settings' ? turn.signal : undefined
+          toolSignal(turn.signal)
         );
   } catch (e) {
     console.error(`uuli: the chat's ${tool} failed`, e);
@@ -798,7 +799,12 @@ function registerGuest(server: McpServer, turn: LiveTurn, guest: NonNullable<Liv
   );
 }
 
-function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]): McpServer {
+function buildServer(
+  turn: LiveTurn,
+  scope: string | null,
+  pending: LiveTool[],
+  signal: AbortSignal
+): McpServer {
   const server = new McpServer(
     { name: LOCAL_SERVER, version: '0.0.1' },
     {
@@ -808,13 +814,13 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
     }
   );
   if (turn.coordinating) {
-    hearTurn(server, turn, pending);
+    hearTurn(server, turn, pending, signal);
     if (scope !== 'lookups' && turn.chat && turn.list?.line && !turn.guest)
       registerHandoff(server, turn);
     return server;
   }
   if (turn.agent.cli === 'agy' && !turn.guest) registerAgyReceipts(server, turn);
-  hearTurn(server, turn, pending);
+  hearTurn(server, turn, pending, signal);
   if (turn.guest) {
     if (scope !== 'lookups') registerGuest(server, turn, turn.guest);
     return server;
@@ -1298,7 +1304,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         const questions = asyncQuestions([{ title: question, options }], turn.native?.trusted);
         const replies =
           questions && !turn.signal.aborted && turn.ask === ask
-            ? await ask(questions, turn.signal)
+            ? await ask(questions, toolSignal(turn.signal))
             : null;
         return {
           isError: !replies,
@@ -1654,7 +1660,12 @@ const keptOutcome = (tool: string, v: ConsentVerdict | null, isError: boolean): 
  * tool's own words, or failed. The consent gate's own verdict, once it gives one, is logged as
  * given. The call itself is untouched.
  */
-function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void {
+function hearTurn(
+  server: McpServer,
+  turn: LiveTurn,
+  pending: LiveTool[],
+  signal: AbortSignal
+): void {
   const debug = !!debugDir();
   hearCalls<null>(
     server,
@@ -1759,7 +1770,8 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
       }
     }),
     // Tool activity must reach the idle clock even when diagnostics are off.
-    debug || !!turn.onTool || !!history()
+    debug || !!turn.onTool || !!history(),
+    signal
   );
 }
 
@@ -2724,7 +2736,9 @@ export async function handleLocalMcp(request: Request, remote = false): Promise<
         pending.push(name as LiveTool);
     };
   const group = new URL(request.url).searchParams.get('scope');
-  await buildServer(turn, group, pending).connect(transport);
+  await buildServer(turn, group, pending, AbortSignal.any([turn.signal, request.signal])).connect(
+    transport
+  );
   const worker = turn.chat ? workflowWorkers.get(turn.chat) : undefined;
   const attribution = {
     chatId: turn.chat ?? undefined,

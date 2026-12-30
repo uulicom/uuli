@@ -21,11 +21,13 @@ async function rpc(
   token: string,
   name?: string,
   args: Record<string, string | boolean | string[]> = {},
-  scope = ''
+  scope = '',
+  signal?: AbortSignal
 ) {
   const res = await handleLocalMcp(
     new Request('http://localhost/mcp/local' + scope, {
       method: 'POST',
+      signal,
       headers: {
         authorization: 'Bearer ' + token,
         'content-type': 'application/json',
@@ -950,3 +952,51 @@ test('window refusals reach the model without recording a crash, but thrown erro
     );
   });
 });
+
+test(
+  'aborting one MCP request withdraws its window approval without ending the chat',
+  { timeout: 12000 },
+  async () => {
+    const agent = { cli: 'claude' as const };
+    const access = { agent, liveReads: true, aiReadsText: true, folders: [], sources: {} };
+    await (await memory()).setSetting('access', access);
+    const turn = openTurn({ agent, access, chat: 'window', firstLine: 1, now: new Date() })!;
+    const call = openPermitCall(
+      { chat: 'window', scope: 'chat:window', where: 'A chat' },
+      [],
+      true
+    );
+    try {
+      const review = async (title: string, detail: string, fields: Record<string, string>) =>
+        !!(await askLocal(call, { title, detail }, fields, turn.signal));
+      turn.devTools = {
+        ...localTools(turn, home, review, async () => false),
+        ...computer(turn, 'claude', review, turn.signal, async () => true, {
+          target: async (app) => ({ app, pid: 43, windowID: 1, bundle: 'org.example.' + app }),
+          hold: async () => assert.fail('cancelled')
+        })
+      };
+      const controller = new AbortController();
+      const result = rpc(
+        turn.token,
+        'inspect_window',
+        { app: 'Calculator' },
+        '',
+        controller.signal
+      );
+      for (let i = 0; i < 200 && !permitAsks().length; i++)
+        await new Promise((r) => setTimeout(r, 10));
+      const [card] = permitAsks();
+      assert.ok(card);
+      controller.abort();
+      assert.equal(permitAsks().length, 0);
+      assert.equal(answerPermit(card.id, card.code, true), false);
+      assert.equal(turn.signal.aborted, false);
+      await result;
+      assert.ok(await rpc(turn.token));
+    } finally {
+      closePermitCall(call);
+      closeTurn(turn);
+    }
+  }
+);
