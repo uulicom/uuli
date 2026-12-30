@@ -52,6 +52,7 @@ test('one approval for parallel MCP calls, fenced results wake the parent and fi
     fakeCli(async (run) => {
       const supplied = JSON.stringify([run.input, run.args, run.chatInput]);
       if (!launches++) {
+        await toolThrough(run, 'draft', { as: 'note', text: 'Orchard tally sheet' });
         results.push(
           await toolThrough(run, 'spawn_worker', {
             who: 'mira',
@@ -99,6 +100,15 @@ test('one approval for parallel MCP calls, fenced results wake the parent and fi
   );
   await say(id, 'Ask the team to count the fruit trees in parallel.');
   assert.equal(permitAsks().length, 1, JSON.stringify(results));
+  assert.equal(
+    (
+      await db.query(
+        "select trail->'drafts'->0->>'text' as text from chat_messages where chat_id=$1 and role='uuli'",
+        [id]
+      )
+    ).rows[0]?.text,
+    'Orchard tally sheet'
+  );
   const [card] = permitAsks();
   assert.equal(card.chats?.tasks.length, 2, JSON.stringify(results));
   assert.deepEqual(sizes, [0, 0, 0], 'no partial approval even after a stream reconnect');

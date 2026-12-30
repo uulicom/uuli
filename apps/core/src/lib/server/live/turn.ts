@@ -151,6 +151,7 @@ export interface LiveTurn {
   };
   canStartChats?: boolean;
   handoffProposal?: string;
+  proposalOwner?: AbortSignal;
   onTeam?: (run: string) => void;
   teamRun?: string;
   teamAnswerId?: string;

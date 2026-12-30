@@ -10,6 +10,7 @@ const { answerHandoff } = await import('#lib/server/workflows/proposals.ts');
 await mem.setSetting('access', access);
 await mem.setSetting('maxConcurrentWorkers', 0);
 const request = { who: { provider: 'claude' }, task: 'Inspect the orchard.', worktree: 'none' };
+const { commitProposal } = await import('#lib/server/workflows/proposals.ts');
 test('the parent can add, order and reuse temporary specialists without restarting or reauthorizing live work', async (t) => {
   const a = await team(t);
   const turn = await parentTurn(t, a.parent);
@@ -66,6 +67,7 @@ test('when concurrent additions reach the worker budget, only the extra work nee
   const results = await Promise.all([add(), add()]);
   assert.equal(results.filter((r) => r.waiting).length, 1, JSON.stringify(results));
   assert.equal((await a.tasks()).length, 2);
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const [card] = permitAsks();
   assert.equal(card.chats!.previousEnvelope!.softBudget!.maxWorkers, 2);
