@@ -48,8 +48,9 @@ const privateMaps: typeof node = {
       }
     }
     await node.adapt(builder);
-    // The worker is a private server entry, never a client asset.
+    // Standalone processes resolve their scripts beside the compiled server chunks.
     copyFileSync('src/lib/server/live/generator.mjs', 'build/server/chunks/generator.mjs');
+    copyFileSync('src/lib/server/ai/acp/stdio-helper.mjs', 'build/server/chunks/stdio-helper.mjs');
   }
 };
 
