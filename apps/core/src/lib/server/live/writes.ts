@@ -1162,13 +1162,14 @@ async function place(
 }
 
 export async function designFile(turn: LiveTurn, input: Design): Promise<LiveRead> {
-  const failed = (reason: string): LiveRead => ({ ...said(reason), failed: true });
+  const refused = (reason: string): LiveRead => ({ ...said(reason), refused: true });
   const w = writer(turn);
-  if (typeof w === 'string') return failed(w);
+  if (typeof w === 'string') return refused(w);
   if (input.code.length + (input.drawings ?? []).reduce((n, s) => n + s.length, 0) > NEW_TEXT_MAX)
-    return failed(TOO_BIG);
+    return refused(TOO_BIG);
   const result = await design(turn, input);
-  return result.ok ? said(result.summary) : failed(result.message);
+  if (result.ok) return said(result.summary);
+  return result.crash ? { ...said(result.message), failed: true } : refused(result.message);
 }
 
 // Native tools already wrote this output. Attach a snapshot, without granting
