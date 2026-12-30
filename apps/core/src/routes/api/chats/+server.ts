@@ -4,6 +4,7 @@ import { faster, type ChatChoice } from '#lib/chats/models.ts';
 import { checkedChoice, chatChoiceKey } from '#lib/server/chat-models.ts';
 import { error, json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
+import { withChatMarks } from '#lib/server/chat-marks.ts';
 import { shownChats } from '#lib/server/chat-privacy.ts';
 import { activeChats, createChat, listChats } from '#lib/server/chats.ts';
 
@@ -27,7 +28,7 @@ export async function GET(event?: { url: URL }) {
   }
   if (event?.url.searchParams.has('activity'))
     return json({ active: activeChats() }, { headers: { 'cache-control': 'no-store' } });
-  return json({ chats: await shownChats(await listChats()) });
+  return json({ chats: await withChatMarks(await shownChats(await listChats())) });
 }
 
 /**
@@ -52,5 +53,5 @@ export async function POST({ request }) {
     choice ??
     (body.folder ? await (await memory()).getSetting<ChatChoice>(chatChoiceKey(chat.id)) : null);
   if (faster(applied?.mode)) await logApproval(chat.id, 'chat-mode', 'allowed', 'chat');
-  return json({ chat });
+  return json({ chat: (await withChatMarks([chat]))[0] });
 }

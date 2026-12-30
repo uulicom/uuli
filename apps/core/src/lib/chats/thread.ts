@@ -26,6 +26,7 @@ export interface ChatRow {
   id: string;
   title: string;
   sidebarTitle?: string;
+  providerMark?: import('./provider-marks.ts').ProviderMarkId;
   context: string | null;
   agentId?: string | null;
   guestIds?: string[];

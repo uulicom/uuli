@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, createReadStream, statSync } from 'node:fs';
 import { access, realpath } from 'node:fs/promises';
-import { delimiter, isAbsolute } from 'node:path';
+import { basename, delimiter, isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { memory } from '@uuli/memory';
 import { findTool, run as runTool } from '@uuli/platform';
 import { profileId } from '../../mcp-grants.ts';
 import { accountDesktop, macDesktop } from '../../homes.ts';
+import { acpMark } from '../../../chats/provider-marks.ts';
 import type { ModelOption } from '../../../chats/models.ts';
 import { checkedMuse, museProgram, museWorkspace } from './muse.ts';
 import { ACP_PRESET_IDS, ACP_PRESETS, kiroMacArgs, presetCategory } from './presets.ts';
@@ -288,7 +289,10 @@ export async function registrations() {
 export async function acpProfiles() {
   return (await registrations()).map((r) => {
     const agent = asAgent(r.id);
-    return { agent, id: profileId(agent), label: r.name };
+    const mark = r.preset
+      ? acpMark(r.preset)
+      : (acpMark(r.name) ?? acpMark(basename(r.binary).replace(/\.(exe|cmd)$/i, '')));
+    return { agent, id: profileId(agent), label: r.name, mark };
   });
 }
 export async function registration(id?: string) {

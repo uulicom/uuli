@@ -19,6 +19,7 @@
   import { addQuote, type Target } from '#lib/chats/passages.ts';
   import ChatMenu from '#lib/chats/ChatMenu.svelte';
   import ChatFind from '#lib/chats/ChatFind.svelte';
+  import ProviderMark from '#lib/chats/ProviderMark.svelte';
   import ChatTitle from '#lib/chats/ChatTitle.svelte';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import PromptNav from '#lib/chats/PromptNav.svelte';
@@ -2738,6 +2739,8 @@
             <span class="truncate text-small text-content-secondary">
               {room.unavailable ? 'Agent unavailable' : 'Loading agent…'}
             </span>
+          {:else if chat?.providerMark && !chat.agentId && !roomContext?.startsWith('handoff:')}
+            <ProviderMark id={chat.providerMark} size={multi ? 24 : 28} />
           {:else if multi}
             <MarkCircle size={28} label="" />
           {/if}
