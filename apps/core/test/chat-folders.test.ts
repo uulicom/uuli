@@ -78,6 +78,18 @@ const messages = async () =>
   (await db.query<{ n: number }>(`select count(*)::int as n from chat_messages`)).rows[0].n;
 const row = async (id: string) => (await listChats()).find((c) => c.id === id);
 
+test('the drawer identifies a waiting reply and clears it when read', async () => {
+  const id = await chat('Garden');
+  const reply = crypto.randomUUID();
+  await db.query(
+    "insert into chat_messages (id,chat_id,role,text,inbox_unread,created_at) values ($1,$2,'uuli','Ready',true,now()+interval '1 second')",
+    [reply, id]
+  );
+  assert.equal((await row(id))?.unreadReply, reply);
+  await db.query('update chat_messages set inbox_unread=false where id=$1', [reply]);
+  assert.equal((await row(id))?.unreadReply, null);
+});
+
 beforeEach(async () => {
   await db.query(`delete from chats`);
   await db.query(`delete from chat_folders`);

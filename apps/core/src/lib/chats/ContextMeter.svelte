@@ -22,8 +22,9 @@
     oncompact: (answer: string, focus: string, signal: AbortSignal) => Promise<void>;
   } = $props();
 
+  const uid = $props.id();
   const last = $derived(lines.findLast((m) => m.role === 'uuli'));
-  const report = $derived(thinking ? live : last?.trail?.contextReport);
+  const report = $derived((thinking ? live : undefined) ?? last?.trail?.contextReport);
   const percent = $derived(report?.window ? remaining(report.window) : undefined);
   const rows = $derived.by(() => {
     const counts = report?.window?.categories;
@@ -38,14 +39,14 @@
   let explain = $state(false);
   const short = $derived(report && !report.limited && report.included < report.earlier);
   const pending = $derived(!thinking && last?.trail?.carry !== undefined);
-  const low = $derived(percent !== undefined && percent <= 15);
+  const low = $derived(percent !== undefined && percent <= 25);
   const available = $derived(last && !thinking && !report?.limited && !pending);
   const title = $derived(
     pending
       ? 'Ready for your next message'
       : [
           report && AI_NAME[report.provider],
-          thinking ? 'This reply' : 'Last reply',
+          thinking && live ? 'This reply' : last ? 'Last reply' : 'No context report yet',
           !pending && short && 'History shortened',
           available && 'Compact context'
         ]
@@ -54,7 +55,7 @@
   );
 
   let dialog: HTMLDialogElement;
-  let field: HTMLTextAreaElement;
+  let field = $state<HTMLTextAreaElement>();
   let trigger = $state<HTMLButtonElement>();
   let keyboardOpen = false;
   let request = $state<AbortController>();
@@ -84,13 +85,13 @@
   let answer = $state('');
   let failure = $state('');
   function show(event: MouseEvent) {
-    if (!last || !available || busy) return;
+    if (busy) return;
     keyboardOpen = event.detail === 0;
     explain = false;
-    answer = last.id;
+    answer = available ? (last?.id ?? '') : '';
     failure = focus = '';
     dialog.showModal();
-    field.focus();
+    if (answer) void tick().then(() => field?.focus());
   }
 
   async function compact() {
@@ -118,44 +119,43 @@
     } finally {
       request = undefined;
       await tick();
-      if (dialog?.open) field.focus();
+      if (dialog?.open) field?.focus();
     }
   }
 </script>
 
-{#if report || last}
-  <button
-    bind:this={trigger}
-    type="button"
-    class="text-caption focus-visible:outline-none focus-visible:underline underline-offset-2 inline-flex items-center gap-1.5 rounded-6 px-1.5 py-0.5 {available
-      ? 'hover:bg-surface-card-hover hover:text-content-primary'
-      : 'cursor-default!'} {!pending && (low || short)
-      ? 'text-status-caution-label'
-      : 'text-content-secondary'}"
-    aria-haspopup={available ? 'dialog' : undefined}
-    aria-disabled={!available}
-    {title}
-    onclick={show}
-  >
-    {#if pending}
-      Context compacted
-    {:else}
-      {#if percent !== undefined}
-        <UsageRing left={percent} />
-        {report?.provider === 'claude' ? '≈' : ''}{percent}% context left
-      {:else}Context{/if}
-      {#if short}
-        · History shortened{:else if report?.compacted}
-        · Compacted{/if}
-    {/if}
-  </button>
-{/if}
+<button
+  bind:this={trigger}
+  type="button"
+  class="text-caption hover:bg-surface-card-hover hover:text-content-primary inline-flex items-center gap-1 rounded-6 px-1 py-0.5 tabular-nums {!pending &&
+  (low || short)
+    ? 'text-status-caution-label'
+    : 'text-content-muted'}"
+  aria-haspopup="dialog"
+  {title}
+  onclick={show}
+>
+  {#if pending}
+    Context compacted
+  {:else}
+    <UsageRing left={percent} />
+    {#if percent !== undefined}{report?.provider === 'claude' ? '≈' : ''}{percent}% context{:else}Context{/if}
+    {#if low && available}
+      <span class="@max-[380px]:sr-only">· Compact</span><span
+        class="hidden @max-[380px]:inline-flex"
+      >
+        <Icon name="compact" size={14} />
+      </span>{:else if short}
+      · Shortened{:else if report?.compacted}
+      · Compacted{/if}
+  {/if}
+</button>
 
 <Portal>
   <dialog
     bind:this={dialog}
     onkeydown={cycle}
-    aria-labelledby="compact-title"
+    aria-labelledby={uid}
     class="bg-surface-card text-content-primary text-body border-border-control m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-16 border p-5 text-start shadow-3 backdrop:bg-surface-window/70"
     oncancel={(event) => {
       event.preventDefault();
@@ -168,7 +168,7 @@
     }}
   >
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <h2 class="text-heading font-semibold" id="compact-title">Compact context</h2>
+      <h2 class="text-heading font-semibold" id={uid}>{answer ? 'Compact context' : 'Context'}</h2>
       {#if report?.window && percent !== undefined}
         <div class="flex items-center gap-2.5 text-end tabular-nums">
           <div>
@@ -258,35 +258,49 @@
         in a prompt or returns from a lookup count.
       </p>
     </div>
-    <form
-      class="mt-4 grid gap-4"
-      onsubmit={(event) => {
-        event.preventDefault();
-        void compact();
-      }}
-    >
-      <label class="grid gap-2">
-        <span class="flex items-baseline gap-2 font-medium">
-          What to keep <span class="text-caption text-content-secondary font-normal">Optional</span>
-        </span>
-        <textarea
-          bind:this={field}
-          bind:value={focus}
-          readonly={busy}
-          rows="3"
-          maxlength="4000"
-          class="field min-h-20 w-full resize-y px-3 py-2"
-          placeholder="Decisions, open questions and next steps"></textarea>
-      </label>
-      {#if failure}<p role="alert" class="text-small text-status-danger-label">{failure}</p>{/if}
-      <div class="flex flex-wrap justify-end gap-2">
-        <Button variant="quiet" onclick={cancel}>Cancel</Button>
-        <Button type="submit" {busy}>
-          {#if !busy}<Icon name="compact" size={16} stroke={2} />{/if}{busy
-            ? 'Compacting…'
-            : 'Compact'}
-        </Button>
+    {#if answer}
+      <form
+        class="mt-4 grid gap-4"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void compact();
+        }}
+      >
+        <label class="grid gap-2">
+          <span class="flex items-baseline gap-2 font-medium">
+            What to keep <span class="text-caption text-content-secondary font-normal">
+              Optional
+            </span>
+          </span>
+          <textarea
+            bind:this={field}
+            bind:value={focus}
+            readonly={busy}
+            rows="3"
+            maxlength="4000"
+            class="field min-h-20 w-full resize-y px-3 py-2"
+            placeholder="Decisions, open questions and next steps"></textarea>
+        </label>
+        {#if failure}<p role="alert" class="text-small text-status-danger-label">{failure}</p>{/if}
+        <div class="flex flex-wrap justify-end gap-2">
+          <Button variant="quiet" onclick={cancel}>Cancel</Button>
+          <Button type="submit" {busy}>
+            {#if !busy}<Icon name="compact" size={16} stroke={2} />{/if}{busy
+              ? 'Compacting…'
+              : 'Compact'}
+          </Button>
+        </div>
+      </form>
+    {:else}
+      <p class="text-content-secondary text-small mt-4">
+        {#if pending}Context compacted. Ready for your next message.
+        {:else if thinking}You can compact context after the reply.
+        {:else if report?.limited}This reply did not include earlier messages.
+        {:else}Context usage appears here when your AI reports it.{/if}
+      </p>
+      <div class="flex justify-end mt-4">
+        <Button variant="secondary" onclick={cancel}>Done</Button>
       </div>
-    </form>
+    {/if}
   </dialog>
 </Portal>

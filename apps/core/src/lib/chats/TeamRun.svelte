@@ -24,18 +24,24 @@
 <script lang="ts">
   import { AI_NAME } from './progress.ts';
   import { renderMarkdown } from '#lib/ui/markdown.ts';
+  import Segmented from '#lib/ui/Segmented.svelte';
+  import ToolbarMenu from './ToolbarMenu.svelte';
+  import RunUsage from './RunUsage.svelte';
   import TeamGraph from './TeamGraph.svelte';
   import TeamMap from './TeamMap.svelte';
   import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import {
+    teamViewKey,
     teamDraftsKey,
     teamRows,
     teamFeed,
+    stepPosts,
     splitUpdate,
     teamMentions,
     type TeamRow
   } from './team-feed.ts';
+  import TeamDiff from './TeamDiff.svelte';
   import PlanHistory from './PlanHistory.svelte';
   import { pathLayers } from './workflow-paths.ts';
   import RunAlerts from './RunAlerts.svelte';
@@ -72,6 +78,7 @@
     ticket: incoming,
     drawerVersion,
     docked = false,
+    teamHeader,
     peers,
     pending,
     activity,
@@ -83,6 +90,7 @@
     ticket: Ticket;
     drawerVersion?: number;
     docked?: boolean;
+    teamHeader?: import('svelte').Snippet<[import('svelte').Snippet?]>;
     peers: Ticket[];
     pending: ReadonlySet<string>;
     activity: string;
@@ -113,6 +121,7 @@
     drafts?.get(dockedRun) ?? previous?.draft ?? { text: '', sending: false, failure: '' }
   );
   if (dockedRun) drafts?.set(dockedRun, draft);
+  const postAvatarSize = 36;
   let composer = $state<HTMLTextAreaElement>();
   let problem = $state(false);
   let expanded = $state(false);
@@ -164,11 +173,6 @@
         )
       : []
   );
-  const liveRows = $derived(entries.filter((e) => e.kind === 'step' && e.live));
-  let showLive = $state(false);
-  const visiblePosts = $derived(
-    liveRows.length > 2 && !showLive ? entries.slice(0, -liveRows.length) : entries
-  );
   const stages = $derived(
     details
       ? teamRows(details, ticket, pending, agents).map((row) =>
@@ -179,6 +183,35 @@
       : []
   );
   const byId = $derived(new Map(stages.map((row) => [row.id, row])));
+  import { teamViews, type TeamView } from './workbench.ts';
+  const tabs = teamViews.map((id) => ({ id, label: id }));
+  const inspector = getContext<{ view: TeamView } | undefined>(teamViewKey);
+  let view = $state<TeamView>(untrack(() => inspector?.view ?? 'Chat'));
+  $effect(() => {
+    if (inspector) inspector.view = view;
+  });
+  let showUsage = $state(false);
+  let filter = $state('');
+  const member = $derived(byId.get(filter));
+  let moreMembers = $state(false);
+  let memberWidth = $state(0);
+  // Reserve one button for the overflow menu when the team outgrows the slot.
+  const capacity = $derived(Math.max(1, Math.min(6, Math.floor(memberWidth / 32))));
+  const memberLinks = $derived(stages.some((row) => row.href));
+  const visibleMembers = $derived(
+    memberLinks || stages.length > capacity ? capacity - 1 : capacity
+  );
+  function filterBy(row: TeamRow) {
+    filter = member?.id === row.id ? '' : row.id;
+    follow = true;
+    moreMembers = false;
+  }
+  const filtered = $derived(stepPosts(entries, member?.id));
+  const liveRows = $derived(filtered.filter((e) => e.kind === 'step' && e.live));
+  let showLive = $state(false);
+  const visiblePosts = $derived(
+    liveRows.length > 2 && !showLive ? filtered.slice(0, -liveRows.length) : filtered
+  );
   const done = $derived(stages.filter((r) => r.done).length);
   const running = $derived(stages.filter((r) => r.live).length);
   const lead = $derived(hidden ? undefined : ticket.parentAgent);
@@ -275,6 +308,7 @@
         tag.className = 'font-medium text-accent-label';
         if (part.href) {
           tag.setAttribute('href', part.href);
+          tag.dataset.memberChat = '';
           tag.className += ' rounded-4 bg-accent-surface px-1 py-0.5 no-underline hover:underline';
         }
         tag.title = part.href ? 'Open chat · ' + part.title : part.title;
@@ -301,7 +335,18 @@
   let mapVisible = $state(previous?.mapVisible ?? false);
   let mapStep = $state(previous?.mapStep ?? '');
   let collapsed = $state(previous?.collapsed ?? false);
-  const mapping = $derived(mapVisible && !hidden && !problem && stages.length > 0);
+  const usage = $derived(docked && showUsage && !!details);
+  const diffing = $derived(docked && view === 'Diff');
+  const progress = $derived(docked && view === 'Progress' && !!details);
+  const mapping = $derived(
+    (docked ? view === 'Map' : mapVisible) && !hidden && !problem && stages.length > 0
+  );
+  async function inspect(id: string) {
+    selected = id;
+    view = 'Progress';
+    await tick();
+    rail?.querySelector<HTMLButtonElement>('[aria-expanded="true"][data-step]')?.focus();
+  }
   function toggle(id: string) {
     shown = shown.includes(id) ? shown.filter((value) => value !== id) : [...shown, id];
   }
@@ -428,7 +473,9 @@
     };
   });
   async function jump(id: string) {
-    if (liveRows.some((e) => e.id === id)) showLive = true;
+    view = 'Chat';
+    filter = '';
+    if (entries.some((e) => e.id === id && e.kind === 'step' && e.live)) showLive = true;
     if (id.startsWith('task-') && paused.has(id.slice(5))) id = 'recovery';
     expanded = false;
     follow = false;
@@ -441,6 +488,8 @@
   }
   $effect(() => {
     void mapping;
+    void view;
+    void usage;
     void feedHeight;
     void expanded;
     void visiblePosts.length;
@@ -490,6 +539,7 @@
       );
       if (!accepted) throw Error();
       draft.accepted = accepted;
+      filter = '';
       draft.attempt = undefined;
       draft.text = '';
       follow = true;
@@ -589,7 +639,7 @@
     <button
       type="button"
       aria-pressed={mapping}
-      aria-label={mapping && docked ? 'Back to Team chat' : 'Work map'}
+      aria-label="Work map"
       title={mapping ? 'Back to Team chat' : 'Show work map'}
       class="pressable inline-flex items-center gap-1.5 rounded-8 px-2.5 py-1.5 text-small font-medium hover:bg-surface-card-hover aria-pressed:bg-accent-surface aria-pressed:text-accent-label"
       onclick={() => {
@@ -597,13 +647,29 @@
         mapVisible = !mapping;
       }}
     >
-      <Icon name={mapping && docked ? 'chat' : 'flow'} size={16} />{mapping && docked
-        ? 'Chat'
-        : 'Work map'}
+      <Icon name="flow" size={16} />Work map
+    </button>
+  {/if}
+{/snippet}
+{#snippet usageToggle()}
+  {#if !hidden}
+    <button
+      type="button"
+      class="usage pressable flex items-center gap-1 rounded-full px-2 py-1.5 text-caption text-content-secondary tabular-nums border border-border-subtle bg-surface-card hover:bg-surface-card-hover aria-pressed:bg-accent-surface aria-pressed:text-accent-label aria-pressed:border-accent-line"
+      aria-label="Time &amp; tokens"
+      aria-pressed={usage}
+      disabled={!details}
+      title={'Time & tokens · ' + duration + ' · ' + exactTokens(tokens)}
+      onclick={() => (showUsage = !showUsage)}
+    >
+      <Icon name="clock" size={14} />{duration}
+      <span aria-hidden="true">·</span>
+      <Icon name="usage" size={14} />{formatCompactTokens(tokens)}<span class="units">tokens</span>
     </button>
   {/if}
 {/snippet}
 <div class="run min-h-full h-full min-w-0 flex flex-col" class:docked>
+  {@render teamHeader?.(usageToggle)}
   {#if !docked}
     <header
       class="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-border-subtle text-body"
@@ -652,31 +718,37 @@
       {/if}
     </header>
   {/if}
-  <div class="compact hidden items-center bg-surface-window border-b border-border-subtle pe-3">
+  {#if usage && details}
+    <div
+      class="flex-1 min-h-0 overflow-auto overscroll-contain p-3.5 border-t border-border-subtle"
+    >
+      <div class="mx-auto max-w-3xl">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="font-display text-heading font-semibold">Time &amp; tokens</h2>
+          <button
+            class="rounded-8 p-2 text-content-secondary hover:bg-surface-inset"
+            type="button"
+            aria-label="Close time and tokens"
+            title="Close time and tokens"
+            onclick={() => (showUsage = false)}
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+        <RunUsage {ticket} {details} {library} {now} />
+      </div>
+    </div>
+  {/if}
+  <div
+    class="compact hidden items-center border-b border-border-subtle pe-3"
+    class:concealed={usage}
+    class:bg-surface-window={!docked}
+  >
     {#if docked}
-      {#if !mapping}
-        <button
-          type="button"
-          aria-label="Team progress"
-          aria-expanded={expanded}
-          onclick={() => (expanded = !expanded)}
-          class="dock-progress flex min-w-0 flex-1 gap-2 items-center py-2.5 ps-3 pe-1 text-start"
-        >
-          {@render avatar(28)}
-          <span class="grid flex-1 min-w-0 gap-0.5">
-            <span class="text-body font-semibold truncate">Team progress</span>
-            <span class="flex min-w-0 items-center gap-1.5 text-caption text-content-secondary">
-              {#if active || coordinating || parentBusy}<ActivitySpinner />{/if}
-              <span class="truncate">{headline}</span>
-              {#if stages.length}<span class="shrink-0 tabular-nums">· {progressLabel}</span>{/if}
-            </span>
-            {@render segments()}
-          </span>
-          <Icon name="chevron-down" size={15} class={expanded ? 'rotate-180' : ''} />
-        </button>
-      {/if}
-      {@render mapToggle()}
-      {#if !follow && details && !mapping}
+      <Segmented label="Team view" options={tabs} bind:value={view} />
+      {#if reconnecting}
+        <span role="status" class="text-caption text-content-secondary ms-auto">Reconnecting…</span>
+      {:else if !follow && details && view === 'Chat'}
         <button
           class="ms-auto inline-flex items-center gap-1.5 p-2 rounded-8 text-small text-content-link hover:bg-surface-card-hover"
           type="button"
@@ -687,6 +759,106 @@
           <span class="latest-label">Jump to latest</span>
           <Icon name="arrow-right" size={14} class="rotate-90" />
         </button>
+      {:else if needs?.step}
+        <button
+          class="ms-auto inline-flex items-center gap-1.5 p-1.5 rounded-8 text-caption text-status-caution-label hover:bg-status-caution-surface"
+          type="button"
+          title={needs.name + ' · ' + needs.status}
+          aria-label={'Needs input · ' + needs.name}
+          onclick={() => jump('task-' + needs!.step!.taskId)}
+        >
+          <Icon name="alert" size={15} /><span class="latest-label">Needs input</span>
+        </button>
+      {:else if view === 'Chat' && stages.length}
+        <div
+          role="group"
+          aria-label="Filter team updates"
+          bind:clientWidth={memberWidth}
+          class="flex flex-1 items-center justify-end min-w-0 gap-1"
+        >
+          {#each stages.slice(0, visibleMembers) as row (row.id)}
+            {@const name = row.name + ' · ' + row.title + ' · ' + row.status}
+            {@const faceClass =
+              'pressable relative grid place-items-center shrink-0 p-0.5 rounded-full border border-transparent hover:border-border-control aria-pressed:border-accent'}
+            {#snippet avatar()}
+              {#if row.spec}<WorkerIdentity spec={row.spec} size={22} iconOnly />{:else}<AgentFace
+                  agent={row.agent}
+                  size={22}
+                />{/if}
+              {#if row.live || row.needs || row.done}<span
+                  class="absolute end-0.5 bottom-0.5 size-2 rounded-full ring-1 ring-surface-page {row.needs
+                    ? 'bg-status-caution'
+                    : row.live
+                      ? 'bg-accent'
+                      : 'bg-status-success'}"
+                ></span>{/if}
+            {/snippet}
+            {#if row.href}
+              <a
+                data-member-chat
+                href={row.href}
+                aria-label={'Open chat · ' + name}
+                title={'Open chat · ' + name}
+                class={faceClass}
+                class:border-accent={member?.id === row.id}
+              >
+                {@render avatar()}
+              </a>
+            {:else}
+              <button
+                type="button"
+                aria-label={name}
+                title={name}
+                aria-pressed={member?.id === row.id}
+                class={faceClass}
+                onclick={() => filterBy(row)}
+              >
+                {@render avatar()}
+              </button>
+            {/if}
+          {/each}
+          {#if memberLinks || stages.length > visibleMembers}
+            <ToolbarMenu
+              label={stages.length > visibleMembers ? 'More workers' : 'Filter team updates'}
+              bind:open={moreMembers}
+              width="w-72"
+              class="size-7 shrink-0 rounded-full bg-surface-inset text-caption text-content-secondary"
+            >
+              {#snippet trigger()}{#if stages.length > visibleMembers}+{stages.length -
+                    visibleMembers}{:else}<Icon name="filter" size={15} />{/if}{/snippet}
+              <div class="px-2 py-1.5 text-caption font-medium text-content-secondary">
+                Filter team updates
+              </div>
+              {#each stages as row (row.id)}
+                <button
+                  type="button"
+                  aria-pressed={member?.id === row.id}
+                  class="w-full flex items-center gap-2 px-2 py-1.5 rounded-8 text-start hover:bg-surface-inset aria-pressed:bg-accent-surface"
+                  onclick={() => filterBy(row)}
+                >
+                  {#if row.spec}<WorkerIdentity
+                      spec={row.spec}
+                      size={24}
+                      iconOnly
+                    />{:else}<AgentFace agent={row.agent} size={24} />{/if}
+                  <span class="min-w-0 flex-1">
+                    <span class="block truncate font-medium">{row.name} · {row.title}</span>
+                    <span class="text-caption {row.tone}">{row.number} · {row.status}</span>
+                  </span>
+                  {#if member?.id === row.id}<Icon name="check" size={14} />{/if}
+                </button>
+              {/each}
+            </ToolbarMenu>
+          {/if}
+        </div>
+      {:else}
+        <span
+          class="flex items-center ms-auto gap-1 text-caption text-content-secondary min-w-0"
+          title={headline}
+        >
+          {#if active || running || coordinating || parentBusy}<ActivitySpinner />{/if}
+          <span class="truncate">{running ? running + ' working' : headline}</span>
+        </span>
       {/if}
     {:else}
       <button
@@ -720,22 +892,83 @@
     {#if !hidden && !finished}<RunAlerts {ticket} />{/if}
     <WaitInfo {ticket} onSwitch={(e) => open(ticket, e)} />
   </div>
-  <div class="body flex-1 grid min-h-0 min-w-0" class:mapping>
+  <div
+    class="body flex-1 grid min-h-0 min-w-0"
+    class:mapping
+    class:progress
+    class:concealed={usage}
+  >
     {#if mapping}
       <TeamMap
         rows={stages}
+        {docked}
         {progressLabel}
         {coordinator}
         bind:selected={mapStep}
         bind:collapsed
         current={ticket.idx}
+        run={ticket}
+        updates={entries}
+        onUsage={() => (showUsage = true)}
+        onUpdates={(row) => {
+          filter = row.id;
+          follow = true;
+          view = 'Chat';
+        }}
         onChat={(id) => {
           mapVisible = false;
+          view = 'Chat';
           if (id) void jump(id);
         }}
       />
     {/if}
-    <section class="min-h-0 min-w-0 flex flex-col" aria-label="Team chat">
+    {#if diffing}
+      <div
+        role="region"
+        aria-label="Team diff"
+        class="min-h-0 min-w-0 overflow-hidden text-small flex flex-col"
+      >
+        {#if hidden || problem}
+          <p role="status" class="text-content-secondary">Couldn’t load this team’s changes.</p>
+        {:else if !details || stalePair || reconnecting}
+          <p role="status" class="text-content-secondary">Loading changes…</p>
+        {:else}
+          {#key ticket.task + ':' + ticket.version}
+            <TeamDiff task={ticket.task} {details} docked />
+          {/key}
+        {/if}
+      </div>
+    {/if}
+    <section class="min-h-0 min-w-0 flex flex-col" class:concealed={diffing} aria-label="Team chat">
+      {#if docked && view === 'Map' && details}
+        <p class="p-3 text-small text-content-secondary">
+          The map will appear when this team has steps.
+        </p>
+      {:else if member}
+        <div
+          class="flex items-center gap-2 px-3 py-1 text-small text-content-link bg-surface-inset"
+        >
+          {#if member.href}<a class="truncate hover:underline" data-member-chat href={member.href}>
+              Open {member.name}’s chat
+            </a>{:else}<span class="truncate text-content-secondary">{member.name}</span>{/if}
+          <button
+            type="button"
+            class="shrink-0 ms-auto hover:underline"
+            onclick={() => inspect(member!.id)}
+          >
+            View task
+          </button>
+          <button
+            type="button"
+            class="p-1 rounded-8 text-content-secondary hover:bg-surface-card-hover"
+            aria-label="All workers"
+            title="All workers"
+            onclick={() => (filter = '')}
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+      {/if}
       <div class="feed-title inset flex items-center gap-3 pt-5 pb-3">
         <h2 class="font-display text-heading font-semibold">Team chat</h2>
         {#if details}
@@ -970,6 +1203,7 @@
                       <a
                         class="inline-flex items-center gap-1.5 hover:text-content-link"
                         class:text-content-link={blocked}
+                        data-member-chat
                         href={attemptLink(step, steps)}
                       >
                         <Icon name={step.files ? 'code' : 'chat'} size={14} />
@@ -1022,6 +1256,7 @@
                       <p class="copyable whitespace-pre-wrap">{brief}</p>
                       {#if step.child}<a
                           class="inline-block mt-2 text-content-link hover:underline"
+                          data-member-chat
                           href={attemptLink(step, steps)}
                         >
                           Inspect handoff in chat
@@ -1077,14 +1312,18 @@
                   data-post={entry.id}
                 >
                   {#snippet face()}
-                    {#if spec}<WorkerIdentity {spec} size={36} iconOnly />{:else}<AgentFace
-                        {agent}
-                        size={36}
-                      />{/if}
+                    {#if spec}<WorkerIdentity
+                        {spec}
+                        size={postAvatarSize}
+                        iconOnly
+                      />{:else}<AgentFace {agent} size={postAvatarSize} />{/if}
                   {/snippet}
                   {#if href}
                     <a
-                      class="rounded-full hover:ring-2 hover:ring-accent-line"
+                      class="grid place-items-center rounded-full hover:ring-2 hover:ring-accent-line"
+                      style:inline-size={postAvatarSize + 'px'}
+                      style:block-size={postAvatarSize + 'px'}
+                      data-member-chat
                       {href}
                       aria-label={'Open chat with ' + name + (row ? ' · ' + row.number : '')}
                       title={'Open chat · ' + name + (row ? ' (' + row.number + ')' : '')}
@@ -1099,6 +1338,7 @@
                       <h3 class="font-semibold text-body">
                         {#if href}
                           <a
+                            data-member-chat
                             {href}
                             class="hover:text-content-link hover:underline"
                             title={'Open chat · ' + (row?.title ?? name)}
@@ -1141,7 +1381,11 @@
                 role="status"
                 class="text-small text-content-secondary"
               >
-                {finished ? 'No updates for this run.' : 'Waiting for the first update…'}
+                {member
+                  ? 'No updates for this step yet.'
+                  : finished
+                    ? 'No updates for this run.'
+                    : 'Waiting for the first update…'}
               </p>{/if}
           {/each}
           {#if liveRows.length > 2}
@@ -1305,7 +1549,13 @@
                     </a>
                   {/each}
                   {#if details.receipt?.changedFiles?.length}
-                    <Button variant="secondary" onclick={(e) => open(ticket, e, 'diff')}>
+                    <Button
+                      variant="secondary"
+                      onclick={(e) => {
+                        if (docked) view = 'Diff';
+                        else open(ticket, e, 'diff');
+                      }}
+                    >
                       <Icon name="code" size={15} />{fileCount(details.receipt.changedFiles.length)}
                     </Button>
                   {/if}
@@ -1368,7 +1618,7 @@
           >
             <textarea
               bind:this={composer}
-              rows="2"
+              rows={docked ? 1 : 2}
               class="block w-full text-reading resize-none bg-transparent focus:outline-none max-h-40 [field-sizing:content] min-h-12"
               placeholder="Message the team…"
               aria-label="Message the team"
@@ -1403,12 +1653,18 @@
               </div>
               <Button
                 type="submit"
-                variant={label && !finished ? 'secondary' : 'primary'}
+                variant={!docked && label && !finished ? 'secondary' : 'primary'}
+                class={docked ? 'size-9! px-0! disabled:scale-90 disabled:opacity-30!' : ''}
+                aria-label={docked ? 'Send to team' : undefined}
                 disabled={!ready}
                 busy={draft.sending}
                 title="Send with Enter. Shift + Enter adds a line."
               >
-                Send <Icon name="send" size={15} />
+                {#if docked}
+                  {#if !draft.sending}<Icon name="chat-plus" size={20} stroke={2} />{/if}
+                {:else}
+                  Send <Icon name="send" size={15} />
+                {/if}
               </Button>
             </div>
             {#if draft.text.length > maxText}
@@ -1424,7 +1680,7 @@
     </section>
     <aside
       bind:this={rail}
-      class:expanded
+      class:expanded={docked ? progress : expanded}
       class="overflow-auto bg-surface-window border-s border-border-subtle min-w-0 px-4 pb-6"
     >
       <div class="sticky top-0 z-10 bg-surface-window py-4">
@@ -1439,7 +1695,7 @@
       </div>
       {#if details}
         <PlanHistory {ticket} {details} />
-        <TeamGraph rows={stages} folder={details.folder} {jump} bind:selected />
+        <TeamGraph rows={stages} folder={details.folder} {jump} {docked} bind:selected />
         {#if finalGate || (!finished && stages.at(-1)?.stage.gate === 'pause')}
           <div
             class="flex items-center gap-3 p-2 rounded-10 {finalGate ? 'bg-accent-surface' : ''}"
@@ -1458,48 +1714,50 @@
           </div>
         {/if}
       {/if}
-      <div class="mt-5 pt-4 border-t border-border-subtle grid text-content-secondary text-body">
-        {#if !details}<a class="option" href={chat(ticket.parent)}>
-            <Icon name="chat" size={16} />Parent chat<Icon
-              name="chevron-right"
-              size={14}
-              class="ms-auto"
-            />
-          </a>{/if}
-        {#if ticket.branch}
-          <details class="group">
-            <summary class="option cursor-pointer list-none">
-              <Icon name="branch" size={16} />Workspace<Icon
+      {#if !docked || !details}
+        <div class="mt-5 pt-4 border-t border-border-subtle grid text-content-secondary text-body">
+          {#if !details}<a class="option" href={chat(ticket.parent)}>
+              <Icon name="chat" size={16} />Parent chat<Icon
                 name="chevron-right"
                 size={14}
-                class="ms-auto group-open:rotate-90"
+                class="ms-auto"
               />
-            </summary>
-            <p class="text-small copyable wrap-anywhere p-2">{ticket.branch}</p>
-          </details>
-        {/if}
-        {#if details}
-          <button
-            type="button"
-            class="option text-start"
-            onclick={(e) => open(ticket, e, 'usage')}
-            title={exactTokens(tokens)}
-          >
-            <Icon name="usage" size={16} /><span>
-              Time &amp; tokens<span class="block mt-0.5 text-caption tabular-nums">
-                {duration} · {formatCompactTokens(tokens)} tokens
-              </span>
-            </span><Icon name="chevron-right" size={14} class="ms-auto" />
-          </button>
-          <button type="button" class="option mt-1" onclick={(e) => open(ticket, e, 'save')}>
-            <Icon name="flow" size={16} />Save as workflow<Icon
-              name="chevron-right"
-              size={14}
-              class="ms-auto"
-            />
-          </button>
-        {/if}
-      </div>
+            </a>{/if}
+          {#if !docked && ticket.branch}
+            <details class="group">
+              <summary class="option cursor-pointer list-none">
+                <Icon name="branch" size={16} />Workspace<Icon
+                  name="chevron-right"
+                  size={14}
+                  class="ms-auto group-open:rotate-90"
+                />
+              </summary>
+              <p class="text-small copyable wrap-anywhere p-2">{ticket.branch}</p>
+            </details>
+          {/if}
+          {#if details}
+            <button
+              type="button"
+              class="option text-start"
+              onclick={(e) => open(ticket, e, 'usage')}
+              title={exactTokens(tokens)}
+            >
+              <Icon name="usage" size={16} /><span>
+                Time &amp; tokens<span class="block mt-0.5 text-caption tabular-nums">
+                  {duration} · {formatCompactTokens(tokens)} tokens
+                </span>
+              </span><Icon name="chevron-right" size={14} class="ms-auto" />
+            </button>
+            <button type="button" class="option mt-1" onclick={(e) => open(ticket, e, 'save')}>
+              <Icon name="flow" size={16} />Save as workflow<Icon
+                name="chevron-right"
+                size={14}
+                class="ms-auto"
+              />
+            </button>
+          {/if}
+        </div>
+      {/if}
     </aside>
   </div>
 </div>
@@ -1568,7 +1826,7 @@
     grid-template-rows: auto minmax(0, 1fr);
   }
   .mapping > aside,
-  .compact:has(+ .mapping) {
+  .run:not(.docked) .compact:has(+ .mapping) {
     display: none;
   }
   .mapping > section {
@@ -1586,49 +1844,100 @@
   .segments {
     margin-block-start: 0.625rem;
   }
-  .dock-progress .segments {
-    margin-block-start: 0.25rem;
-  }
   .docked .compact {
     display: flex;
-    padding-block: 0.5rem;
-    padding-inline-start: 0.375rem;
+    align-items: center;
+    gap: 0.375rem;
+    padding-inline: 0.75rem;
+    padding-block-end: 0.5rem;
+  }
+  .docked .usage {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .docked .body:not(.mapping) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .docked .body:not(.progress) > aside,
+  .docked .body:is(.progress, .mapping) > section,
+  .docked .concealed,
+  .docked .feed-title {
+    display: none;
+  }
+  .docked .progress aside {
+    inline-size: 100%;
+    min-block-size: 0;
+    overscroll-behavior: contain;
+    border-inline-start: 0;
+    background: var(--color-surface-page);
+    padding-inline: 0.75rem;
+  }
+  .docked .progress aside > div:first-child {
+    background: var(--color-surface-page);
+    position: static;
+    padding-block: 0.875rem;
+  }
+  .docked .progress .segments {
+    gap: 0.25rem;
   }
   .docked .inset {
     padding-inline: 0.875rem;
   }
-  @container (min-width:49.01rem) {
-    .dock-progress {
-      display: none;
+  .docked .feed {
+    padding-block: 0.375rem;
+    scrollbar-gutter: auto;
+    overscroll-behavior: contain;
+  }
+  .docked .reply {
+    padding-block: 0.625rem 0.875rem;
+  }
+  .docked form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.5rem;
+    padding-inline: 0.875rem 0.625rem;
+    padding-block: 0.625rem;
+    background: var(--color-surface-sunken);
+  }
+  .docked textarea {
+    min-block-size: 1.5rem;
+    max-block-size: min(6rem, 28cqb);
+  }
+  .docked .reply-actions {
+    margin-block-start: 0;
+    display: contents;
+  }
+  .docked .reply-actions [role='status']:not(:has(a)) {
+    display: none;
+  }
+  .docked .reply-actions [role='status']:has(a),
+  .docked form [role='alert'] {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .docked form [role='alert'] {
+    grid-row: 3;
+  }
+  .docked .body.mapping {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  @container (max-width: 27rem) {
+    .docked .compact :global([role='radiogroup'] button) {
+      padding-inline: 0.5rem;
     }
   }
-  @container (max-width:49rem) {
+  @container (max-width:24rem) {
+    .units,
     .latest-label {
       display: none;
     }
-    .docked .compact:has(.dock-progress) {
-      padding-block: 0;
-      padding-inline-start: 0;
+    .docked .compact {
+      padding-inline: 0.375rem;
+      gap: 0.125rem;
     }
-    .docked aside.expanded .lead {
-      margin-block-start: 0;
-    }
-    .docked .body:has(aside.expanded) {
-      grid-template-rows: minmax(0, 38%) minmax(0, 1fr);
-    }
-    .docked .body:has(aside.expanded) > section {
-      display: flex;
-      grid-area: 2/1;
-      border-block-start: 1px solid var(--color-border-subtle);
-    }
-    .docked aside.expanded > div:first-child {
-      position: static;
-      padding-block: 0.5rem;
-    }
-    .docked aside.expanded .segments,
-    .docked aside.expanded > div:first-child > div:first-child {
-      display: none;
-    }
+  }
+  @container (max-width:49rem) {
     .body.mapping {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr) auto;
@@ -1671,35 +1980,15 @@
       padding-inline: 1.25rem;
     }
   }
-  /* A short bottom dock still needs room for the team's messages. */
   @container (max-height: 28rem) {
-    .docked .compact,
-    .docked .feed-title {
-      padding-block: 0.25rem;
+    .docked .compact {
+      padding-block-end: 0.25rem;
     }
-    .docked .feed,
     .docked .reply {
       padding-block: 0.375rem;
     }
     .docked form {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      align-items: center;
       padding-block: 0.375rem;
-      padding-inline-end: 0.375rem;
-    }
-    .docked textarea {
-      min-block-size: 1.5rem;
-      max-block-size: 3rem;
-    }
-    .docked .reply-actions {
-      margin-block-start: 0;
-    }
-    .docked .reply-actions [role='status']:not(:has(a)) {
-      display: none;
-    }
-    .docked form [role='alert'] {
-      grid-column: 1 / -1;
     }
   }
 </style>

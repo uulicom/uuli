@@ -18,7 +18,7 @@ test('only a single outstanding decision on an idle answer can continue', () => 
 });
 
 test('the thread coordinates continuation across file, folder, permission, install and work controls', () => {
-  const file = 'src/routes/(app)/chats/[id]/+page.svelte';
+  const file = 'src/routes/(app)/chats/[id]/ChatWindow.svelte';
   const page = readFileSync(file, 'utf8');
   const output = compile(page, { filename: file, generate: 'client' }).js.code;
   assert.ok(output.includes('postTurn'));

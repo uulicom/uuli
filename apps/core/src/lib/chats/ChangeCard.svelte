@@ -25,7 +25,7 @@
     proposedAction
   } from './change-head.ts';
   import { readAgain } from './store.svelte.ts';
-  import { work, type WorkItem, type WorkSet } from './work.svelte.ts';
+  import { workFor, type WorkItem, type WorkSet } from './work.svelte.ts';
 
   /**
    * What one answer changed on this Mac: each file with its diff, each check and command, and the
@@ -51,6 +51,7 @@
     chat: string;
     drafts?: { text: string }[];
   } = $props();
+  const work = $derived(workFor(chat));
 
   let open = $state<Record<string, boolean>>({});
   let missing = $state<Record<string, boolean>>({});

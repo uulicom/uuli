@@ -146,7 +146,7 @@
     };
   });
   $effect(() => {
-    if (launch && launch.active !== tabs?.active) launch.active = undefined;
+    if (launch && launch.active !== tabs?.selection) launch.active = undefined;
   });
 
   function openApp(row: WorkflowResult) {
@@ -166,7 +166,7 @@
     }
     if (copy.preview && row) {
       launch = undefined;
-      if (target.active !== undefined && target.active === tabs?.active) openApp(row);
+      if (target.active !== undefined && target.active === tabs?.selection) openApp(row);
     } else if (copy.starting || copy.control) {
       target.observed = true;
       target.control = copy.control;
@@ -237,7 +237,7 @@
     setup = undefined;
     busy = true;
     if (start)
-      launch = { run: row.run, task: row.task, active: tabs?.active, observed: false, since: 0 };
+      launch = { run: row.run, task: row.task, active: tabs?.selection, observed: false, since: 0 };
     else if (launch?.task === row.task) launch = undefined;
     help = '';
     message = '';

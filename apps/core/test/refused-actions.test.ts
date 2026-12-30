@@ -21,6 +21,7 @@ import {
   sendLine,
   sendWaitingNow,
   takeBack,
+  tryAgainLine,
   type Thread,
   undoTakeBack
 } from '../src/lib/chats/thread.ts';
@@ -383,6 +384,32 @@ test('a saved send keeps running off screen and a failed attachment answer resto
   assert.equal(t.unread.c1, true);
 });
 
+test('retries release the request while work continues and only mark the finished answer unread', async () => {
+  const t = thread('c1');
+  t.open = null;
+  const messages: Line[] = [{ id: 'q', role: 'you', text: 'Try this' }];
+  let thinking = true;
+  let posts = 0;
+  globalThis.fetch = async (_, init) => {
+    if (!init?.method) return Response.json({ messages, thinking });
+    posts++;
+    assert.equal(new Headers(init.headers).get('Prefer'), 'respond-async');
+    return Response.json({ accepted: 'q' }, { status: 202 });
+  };
+  await Promise.all(
+    ['c1', 'c2'].map(async (id) => {
+      t.lines[id] = [...messages, { id: 'failed', role: 'uuli', text: 'Failed', failed: true }];
+      assert.ok(await tryAgainLine(t, id, 'failed'));
+      assert.equal(t.thinking[id], true);
+      assert.equal(t.unread[id], undefined);
+    })
+  );
+  assert.equal(posts, 2);
+  messages.push({ id: 'a', role: 'uuli', text: 'Finished' });
+  thinking = false;
+  await refresh(t, 'c1');
+  assert.equal(t.unread.c1, true);
+});
 test('a delayed history read cannot replace a completed reply with a running chat', async () => {
   const t = thread('c1');
   const old = Promise.withResolvers<Response>();
@@ -813,7 +840,7 @@ test('chat lines offer separate note and task toggles and only prompts run again
 
   // The page draws each button of the row from `lineActions`, and no other test decides it.
   const page = readFileSync(
-    join(import.meta.dirname, '..', 'src', 'routes', '(app)', 'chats', '[id]', '+page.svelte'),
+    join(import.meta.dirname, '..', 'src', 'routes', '(app)', 'chats', '[id]', 'ChatWindow.svelte'),
     'utf8'
   );
   assert.match(page, /\{@const actions = lineActions\(l\)\}/);
@@ -1566,7 +1593,8 @@ const UNAWAITED_READ = /\bvoid\s+(?:api\.|fetch\(|get<|send\()/g;
  */
 const SENDS_THAT_NEVER_THROW: Record<string, RegExp> = {
   'lib/keepers/TellUuli.svelte': /async function send\(\) \{[^]*?await saveItem\(/,
-  'routes/(app)/chats/[id]/+page.svelte': /\bsend,[^}]*\} from '#lib\/chats\/store\.svelte\.ts'/
+  'routes/(app)/chats/[id]/ChatWindow.svelte':
+    /\bsend,[^}]*\} from '#lib\/chats\/store\.svelte\.ts'/
 };
 
 test('no component starts a read it never catches', () => {

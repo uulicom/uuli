@@ -1,30 +1,46 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
+  import { formatDuration, formatCompactTokens } from '#lib/ui/format.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import AgentFace from './AgentFace.svelte';
   import WorkerIdentity from './WorkerIdentity.svelte';
-  import type { TeamRow } from './team-feed.ts';
+  import type { TeamRow, Entry } from './team-feed.ts';
+  import type { Ticket } from './workflow-activity.ts';
+  import TeamStepDetail from './TeamStepDetail.svelte';
   import { teamMap } from './team-map.ts';
 
   let {
     rows,
+    docked = false,
     progressLabel,
     coordinator,
     current,
     selected = $bindable(''),
     collapsed = $bindable(false),
+    run,
+    updates,
+    onUpdates,
+    onUsage,
     onChat
   }: {
     rows: TeamRow[];
+    docked?: boolean;
     coordinator: import('svelte').Snippet;
     progressLabel: string;
     current: number;
     selected?: string;
     collapsed?: boolean;
+    run: Ticket;
+    updates: Entry[];
+    onUpdates: (row: TeamRow) => void;
+    onUsage: () => void;
     onChat: (post?: string) => void;
   } = $props();
 
+  let detail = $state('');
   const byId = $derived(new Map(rows.map((row) => [row.id, row])));
+  const inspecting = $derived(docked ? byId.get(detail) : undefined);
   let width = $state(0);
   let height = $state(0);
   let leadHeight = $state(0);
@@ -43,9 +59,14 @@
         )
       : 1
   );
-  const scale = $derived(zoom ?? fit);
+  // A large plan can shrink below readable size in a tile. Start on the
+  // selected step and leave Fit available for the complete plan.
+  let fitRequested = $state(false);
+  const fitted = $derived(!docked || fitRequested || fit >= 0.82);
+  const scale = $derived(zoom ?? (fitted ? fit : 0.82));
   let panned = $state(false);
   function fitAll() {
+    fitRequested = true;
     panned = false;
     zoom = undefined;
     paged = false;
@@ -64,7 +85,9 @@
     teamMap(rows, collapsed, paged ? capacity : Infinity, [step.id, ...recent])
   );
   const dense = $derived((height - leadHeight) / plan.layers.length < 162);
-  const slot = $derived(Math.min(200, Math.max(120, (width - 32) / plan.columns)));
+  const slot = $derived(
+    Math.min(docked ? 236 : 200, Math.max(docked ? 188 : 120, (width - 32) / plan.columns))
+  );
   const nodes = $derived(plan.layers.flat());
   const active = $derived(nodes.find((node) => node.ids.includes(step.id))!);
   const complete = $derived(
@@ -85,11 +108,33 @@
   let board: HTMLDivElement;
   let viewport: HTMLDivElement;
 
+  // Anchor in the board’s own coordinate system so centered layouts and RTL
+  // scrolling keep the point under the pointer as the scaled frame changes.
+  async function zoomAt(amount: number, x: number, y: number) {
+    const next = Math.min(2, Math.max(Math.min(fit, 0.1), amount));
+    if (scale === next) return;
+    const before = board.getBoundingClientRect();
+    const u = (x - before.left) / scale;
+    const v = (y - before.top) / scale;
+    panned = true;
+    zoom = next;
+    await tick();
+    if (!board || !viewport || zoom !== next) return;
+    const after = board.getBoundingClientRect();
+    viewport.scrollBy(after.left + u * next - x, after.top + v * next - y);
+  }
+
+  function zoomCenter(amount: number) {
+    const rect = viewport.getBoundingClientRect();
+    void zoomAt(amount, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  }
+
   // Leave normal clicks, keyboard activation and touch scrolling alone. Once
   // a mouse drag clears the threshold, the canvas owns it even over a node.
   function panMap(el: HTMLDivElement) {
     const controller = new AbortController();
     const { signal } = controller;
+    let dragged = false;
     let start: { id: number; x: number; y: number; left: number; top: number } | undefined;
     const end = (e: PointerEvent) => {
       if (e.pointerId !== start?.id) return;
@@ -99,6 +144,7 @@
     el.addEventListener(
       'pointerdown',
       (e) => {
+        dragged = false;
         if (e.pointerType !== 'mouse' || (e.button !== 0 && e.button !== 1)) return;
         if (e.button === 1) e.preventDefault();
         start = {
@@ -121,6 +167,7 @@
         const dy = e.clientY - start.y;
         if (!el.hasPointerCapture(e.pointerId)) {
           if (Math.hypot(dx, dy) < 4) return;
+          dragged = true;
           el.setPointerCapture(e.pointerId);
           el.classList.add('dragging');
           panned = true;
@@ -133,11 +180,27 @@
     el.addEventListener('pointercancel', end, { signal });
     el.addEventListener('lostpointercapture', end, { signal });
     el.addEventListener(
+      'click',
+      (e) => {
+        if (!dragged || !e.detail) return;
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      { signal, capture: true }
+    );
+    el.addEventListener(
       'wheel',
       (e) => {
-        if (!e.ctrlKey && (e.deltaX || e.deltaY)) panned = true;
+        if (!e.deltaY) {
+          if (e.deltaX) panned = true;
+          return;
+        }
+        e.preventDefault();
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1;
+        const delta = Math.max(-0.45, Math.min(0.45, e.deltaY * unit * (e.ctrlKey ? 0.01 : 0.002)));
+        void zoomAt(scale * Math.exp(-delta), e.clientX, e.clientY);
       },
-      { signal, passive: true }
+      { signal, passive: false }
     );
     el.addEventListener(
       'pointerdown',
@@ -161,6 +224,17 @@
     return `V${y - r} Q${from} ${y} ${from + turn} ${y} H${to - turn} Q${to} ${y} ${to} ${y + r}`;
   }
 
+  function inspect(id: string) {
+    selected = id;
+    detail = id;
+  }
+  async function back() {
+    detail = '';
+    await tick();
+    const node = board?.querySelector<HTMLElement>('[aria-pressed=true]');
+    node?.focus({ preventScroll: true });
+    node?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
   async function show(id: string, expand = false) {
     recent = [id, ...recent.filter((other) => other !== id && byId.has(other))];
     selected = id;
@@ -241,7 +315,7 @@
     void boardWidth;
     void boardHeight;
     if (panned) return;
-    if (zoom === undefined) {
+    if (zoom === undefined && fitted) {
       const direction = getComputedStyle(viewport).direction === 'rtl' ? -1 : 1;
       viewport.scrollTo(
         (direction * (viewport.scrollWidth - width)) / 2,
@@ -253,6 +327,27 @@
     if (!node) return;
     const rect = node.getBoundingClientRect();
     const view = viewport.getBoundingClientRect();
+    if (docked && zoom === undefined) {
+      // Keep adjacent steps in sight when the selected card sits at a map edge.
+      const frame = board.getBoundingClientRect();
+      const offset = (position: number, start: number, size: number, visible: number) =>
+        visible >= size
+          ? start + (size - visible) / 2
+          : Math.max(start, Math.min(start + size - visible, position - visible / 2));
+      viewport.scrollLeft += offset(
+        rect.left + rect.width / 2 - view.left,
+        frame.left - view.left,
+        frame.width,
+        view.width
+      );
+      viewport.scrollTop += offset(
+        rect.top + rect.height / 2 - view.top,
+        frame.top - view.top - leadHeight,
+        frame.height + leadHeight,
+        view.height
+      );
+      return;
+    }
     if (rect.left < view.left || rect.right > view.right)
       viewport.scrollLeft += rect.left - view.left + (rect.width - view.width) / 2;
     if (rect.top < view.top || rect.bottom > view.bottom)
@@ -301,6 +396,8 @@
 {/snippet}
 
 <div
+  inert={!!inspecting}
+  class:docked
   class="map min-w-0 min-h-0 flex flex-col bg-surface-window"
   role="group"
   aria-label="Team work map"
@@ -362,6 +459,7 @@
               <path
                 data-edge
                 class:lit={route.lit}
+                class:complete={docked && !route.pending}
                 d={paths[route.i]}
                 stroke-dasharray={route.pending ? '3 4' : undefined}
               />
@@ -383,6 +481,7 @@
                 <button
                   type="button"
                   class="node relative min-w-0 flex flex-col items-center rounded-10 text-center"
+                  class:card-node={docked && !group && !node.page}
                   data-node={node.key}
                   style:inset-inline-start={node.x * 100 + '%'}
                   aria-pressed={node.page ? undefined : active === node}
@@ -391,6 +490,7 @@
                   onclick={() => {
                     if (node.page)
                       return show(node.page === 'previous' ? node.ids.at(-1)! : node.ids[0]);
+                    if (docked && !group) return inspect(row.id);
                     return show(group && active === node ? step.id : row.id, group);
                   }}
                 >
@@ -420,6 +520,26 @@
                     <span class="text-small text-content-secondary">
                       {node.ids.filter((id) => byId.get(id)?.done).length} complete
                     </span>
+                  {:else if docked}
+                    <span class="w-full flex items-center gap-1.5">
+                      {@render face(row, 24)}
+                      <strong class="text-small truncate min-w-0">{row.name}</strong>
+                      <span class="flex items-center gap-1 text-caption ms-auto {row.tone}">
+                        {#if row.live}<ActivitySpinner />{:else if row.done}<Icon
+                            name="check"
+                            size={13}
+                          />{/if}
+                        <span class="truncate max-w-20">{row.status}</span>
+                      </span>
+                    </span>
+                    <span class="w-full text-small truncate text-content-secondary">
+                      {row.number} · {row.title}
+                    </span>
+                    {#if row.usage}
+                      <span class="w-full truncate text-caption text-content-muted tabular-nums">
+                        {formatDuration(row.usage.ms)} · {formatCompactTokens(row.usage.tokens)} tokens
+                      </span>
+                    {/if}
                   {:else}
                     <span class="portrait relative grid rounded-full" class:working={row.live}>
                       {@render face(row, dense ? 44 : 60)}
@@ -453,7 +573,7 @@
       aria-label="Zoom out"
       title="Zoom out"
       disabled={scale <= Math.min(fit, 0.1)}
-      onclick={() => (zoom = Math.max(Math.min(fit, 0.1), scale / 1.25))}
+      onclick={() => zoomCenter(scale / 1.25)}
     >
       −
     </button>
@@ -462,7 +582,10 @@
       aria-label="Reset zoom to 100%"
       title="Actual size"
       class="tabular-nums"
-      onclick={() => (zoom = 1)}
+      onclick={() => {
+        panned = false;
+        zoom = 1;
+      }}
     >
       {Math.round(scale * 100)}%
     </button>
@@ -471,7 +594,7 @@
       aria-label="Zoom in"
       title="Zoom in"
       disabled={scale >= 2}
-      onclick={() => (zoom = Math.min(2, scale * 1.25))}
+      onclick={() => zoomCenter(scale * 1.25)}
     >
       <Icon name="plus" size={16} />
     </button>
@@ -480,7 +603,7 @@
       type="button"
       title="Fit the whole map as work changes"
       aria-label="Fit map to window"
-      aria-pressed={!panned && zoom === undefined && !paged && !collapsed}
+      aria-pressed={fitted && !panned && zoom === undefined && !paged && !collapsed}
       onclick={fitAll}
     >
       Fit
@@ -502,67 +625,83 @@
   </div>
 </div>
 
-<div
-  role="group"
-  aria-label="Selected step"
-  class="detail min-w-0 overflow-auto px-5 py-4 border-b border-border-subtle"
->
-  <div class="flex items-center gap-3">
-    {@render face(step, 42)}
-    <div class="min-w-0">
-      <h2
-        class="font-display text-heading font-semibold line-clamp-2 wrap-anywhere"
-        title={step.title}
-      >
-        {step.name} · {step.title}
-      </h2>
-      <div class="text-small text-content-secondary mt-0.5">
-        Step {step.number} · <span class={step.tone}>{step.status}</span>
+{#if inspecting}
+  {#key inspecting.id}
+    <TeamStepDetail
+      step={inspecting}
+      {rows}
+      {run}
+      {updates}
+      {inspect}
+      {back}
+      {onUpdates}
+      {onChat}
+      {onUsage}
+    />
+  {/key}
+{:else if !docked}
+  <div
+    role="group"
+    aria-label="Selected step"
+    class="detail min-w-0 overflow-auto px-5 py-4 border-b border-border-subtle"
+  >
+    <div class="flex items-center gap-3">
+      {@render face(step, 42)}
+      <div class="min-w-0">
+        <h2
+          class="font-display text-heading font-semibold line-clamp-2 wrap-anywhere"
+          title={step.title}
+        >
+          {step.name} · {step.title}
+        </h2>
+        <div class="text-small text-content-secondary mt-0.5">
+          Step {step.number} · <span class={step.tone}>{step.status}</span>
+        </div>
       </div>
     </div>
-  </div>
-  {#if inputs.length}
-    <div class="mt-2 flex items-center flex-wrap gap-1.5 text-small text-content-secondary">
-      <span class="me-1">{inputs.length === 1 ? 'Input' : 'Inputs'}</span>
-      {#each inputs as input}
+    {#if inputs.length}
+      <div class="mt-2 flex items-center flex-wrap gap-1.5 text-small text-content-secondary">
+        <span class="me-1">{inputs.length === 1 ? 'Input' : 'Inputs'}</span>
+        {#each inputs as input}
+          <button
+            type="button"
+            class="inline-flex items-center rounded-8 bg-surface-window border border-border-subtle px-2 py-1 text-content-link font-medium hover:bg-accent-surface"
+            aria-label={'Select input ' + input.number + ' · ' + input.name + ' · ' + input.title}
+            title={input.title}
+            onclick={() => show(input.id, true)}
+          >
+            {input.number} · {input.name}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    {#if assignment && assignment.trim() !== step.title.trim()}
+      <p class="line-clamp-2 text-body wrap-anywhere mt-3" title={assignment}>{assignment}</p>
+    {/if}
+    <div
+      class="actions flex flex-wrap items-center gap-x-5 gap-y-1 text-small font-medium text-content-link mt-2"
+    >
+      {#if step.href}
+        <a href={step.href} class="inline-flex items-center gap-1.5 py-1 hover:underline">
+          <Icon name="chat" size={15} />Open chat<Icon name="arrow-right" size={14} />
+        </a>
+      {/if}
+      {#if step.step}
         <button
           type="button"
-          class="inline-flex items-center rounded-8 bg-surface-window border border-border-subtle px-2 py-1 text-content-link font-medium hover:bg-accent-surface"
-          aria-label={'Select input ' + input.number + ' · ' + input.name + ' · ' + input.title}
-          title={input.title}
-          onclick={() => show(input.id, true)}
+          class="py-1 hover:underline"
+          onclick={() => onChat('task-' + step.step!.taskId)}
         >
-          {input.number} · {input.name}
+          Show in Team chat
         </button>
-      {/each}
+      {:else}
+        <button type="button" class="py-1 hover:underline" onclick={() => onChat()}>
+          Back to Team chat
+        </button>
+      {/if}
     </div>
-  {/if}
-  {#if assignment && assignment.trim() !== step.title.trim()}
-    <p class="line-clamp-2 text-body wrap-anywhere mt-3" title={assignment}>{assignment}</p>
-  {/if}
-  <div
-    class="actions flex flex-wrap items-center gap-x-5 gap-y-1 text-small font-medium text-content-link mt-2"
-  >
-    {#if step.href}
-      <a href={step.href} class="inline-flex items-center gap-1.5 py-1 hover:underline">
-        <Icon name="chat" size={15} />Open chat<Icon name="arrow-right" size={14} />
-      </a>
-    {/if}
-    {#if step.step}
-      <button
-        type="button"
-        class="py-1 hover:underline"
-        onclick={() => onChat('task-' + step.step!.taskId)}
-      >
-        Show in Team chat
-      </button>
-    {:else}
-      <button type="button" class="py-1 hover:underline" onclick={() => onChat()}>
-        Back to Team chat
-      </button>
-    {/if}
   </div>
-</div>
+{/if}
 
 <style>
   .map {
@@ -571,6 +710,14 @@
   }
   .detail {
     max-block-size: min(32vh, 14rem);
+  }
+  .map.docked {
+    grid-area: 1/1;
+    background: radial-gradient(circle, var(--color-border-subtle) 0.8px, transparent 1px) center /
+      1rem 1rem;
+  }
+  .map[inert] {
+    visibility: hidden;
   }
   .zoom button {
     border-radius: 0.375rem;
@@ -633,6 +780,22 @@
     transform: translateX(-50%);
     scroll-margin: 1rem;
   }
+  .node.card-node {
+    inline-size: min(14rem, calc(100% / var(--columns) - 0.875rem));
+    text-align: start;
+    align-items: start;
+    gap: 0.375rem;
+    padding: 0.625rem 0.75rem;
+    background: var(--color-surface-card);
+    border: 1px solid var(--color-border-control);
+    box-shadow: var(--shadow-1);
+    color: var(--color-content-primary);
+  }
+  .node.card-node:hover,
+  .node.card-node[aria-pressed='true'] {
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 2px var(--color-accent-surface);
+  }
   .node:dir(rtl) {
     transform: translateX(50%);
   }
@@ -667,6 +830,9 @@
   }
   path.delegation {
     stroke-dasharray: 2 4;
+  }
+  path.complete {
+    stroke: var(--color-status-success);
   }
   path.lit {
     stroke: var(--color-accent);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getPreviewTabs } from '../chats/preview-tabs.svelte.ts';
   import { scopeLabels } from '#lib/permits/scope-labels.ts';
   import ChangeCard from '../chats/ChangeCard.svelte';
   import { platform } from '#lib/platform.svelte.ts';
@@ -29,6 +30,7 @@
   let { ask, where = false }: { ask: PermitAsk; where?: boolean } = $props();
 
   /** A value longer than this shows cut, with Show all. */
+  const previews = getPreviewTabs();
   const SHORT = 400;
 
   let chosen = $state<{ id: string; step: PullStep }>();
@@ -122,6 +124,7 @@
     if (busy) return;
     busy = true;
     try {
+      if (allow && ask.local?.previewRequest) previews?.reserve(ask.local.previewRequest);
       await answer(
         ask,
         allow,

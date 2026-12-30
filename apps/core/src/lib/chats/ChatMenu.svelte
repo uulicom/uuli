@@ -3,6 +3,13 @@
   import ToolbarMenu from './ToolbarMenu.svelte';
   import Icon from '../ui/Icon.svelte';
   let {
+    open = $bindable(false),
+    attach,
+    forgetPages,
+    tools = [],
+    preview,
+    servers,
+    extra,
     find,
     save,
     read,
@@ -14,6 +21,13 @@
     source,
     task
   }: {
+    open?: boolean;
+    attach?: () => void;
+    forgetPages?: { label: string; run: () => Promise<void> };
+    tools?: import('#lib/ui/commands.ts').Command[];
+    preview?: () => void;
+    servers?: () => void;
+    extra?: import('svelte').Snippet;
     find: () => void;
     save: () => void;
     read: () => void;
@@ -25,7 +39,7 @@
     source?: string;
     task?: string;
   } = $props();
-  let open = $state(false);
+
   const item = 'flex w-full min-h-9 items-center gap-2.5 px-2.5 rounded-8 hover:bg-surface-inset';
   function choose(action: () => void) {
     open = false;
@@ -35,6 +49,27 @@
 
 <ToolbarMenu label="Chat options" bind:open class="size-8 rounded-8 shrink-0" width="w-64">
   {#snippet trigger()}<Icon name="dots" size={21} stroke={3.2} />{/snippet}
+  {#if attach}<button class={item} onclick={() => choose(attach!)}>
+      <Icon name="box" size={17} />Attach project…
+    </button>{/if}
+  {#if extra}{@render extra()}{/if}
+  {#if preview}<button class={item} onclick={() => choose(preview!)}>
+      <Icon name="eye" size={17} />Preview
+    </button>{/if}
+  {#if servers}<button class={item} onclick={() => choose(servers!)}>
+      <Icon name="server" size={17} />Servers
+    </button>{/if}
+  {#each tools as option}
+    <button class={item + ' text-start'} onclick={() => choose(() => void option.run())}>
+      <Icon name={option.icon ?? 'bolt'} size={17} />{option.label}
+    </button>
+  {/each}
+  {#if forgetPages}<button
+      class={item + ' text-start'}
+      onclick={() => choose(() => void forgetPages?.run())}
+    >
+      <Icon name="lock" size={17} />{forgetPages.label}
+    </button>{/if}
   <button class={item} onclick={() => choose(find)}>
     <Icon name="search" size={17} />Find in chat<kbd
       class="ms-auto text-content-muted text-caption"

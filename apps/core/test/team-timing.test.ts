@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { teamRows } from '#lib/chats/team-feed.ts';
+import { teamRows, progressRows, teamFeed, stepPosts } from '#lib/chats/team-feed.ts';
 import { teamMap } from '#lib/chats/team-map.ts';
 import { workerSteps, type SidebarRun } from '#lib/chats/sidebar-runs.ts';
 import { displaySteps, pathLayers, stepNumber } from '#lib/chats/workflow-paths.ts';
@@ -146,4 +146,55 @@ test('first starts order assignments without changing their chat indices or crea
   );
   assert.deepEqual(map.edges, []);
   assert.deepEqual(assignments, [{ id: 'later' }, { id: 'first' }, { id: 'second' }]);
+});
+
+test('progress prioritizes decisions, counts every pass and leaves the map order alone', () => {
+  const details = {
+    stages: ['first', 'second', 'third', 'fourth'].map((id) => ({ id, name: id })),
+    steps: [
+      { stage: 'first', task: 'a', status: 'completed', attempt: 1, tokens: 12, ms: 100 },
+      { stage: 'second', task: 'b', status: 'failed', attempt: 1, tokens: 31, ms: 210 },
+      { stage: 'second', task: 'c', status: 'running', attempt: 2, tokens: 28, ms: 402 },
+      { stage: 'third', task: 'd', status: 'waiting_user', attempt: 1, tokens: 21, ms: 610 }
+    ]
+  } as unknown as Details;
+  const rows = teamRows(details, { idx: 1, runstate: 'running' } as Ticket, new Set(), []);
+  const progress = progressRows(rows);
+  assert.deepEqual(
+    progress.map((row) => row.id),
+    ['third', 'second', 'fourth', 'first']
+  );
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['first', 'second', 'third', 'fourth']
+  );
+  assert.equal(progress[1].usage?.tokens, 59);
+  assert.equal(progress[1].usage?.ms, 612);
+  assert.equal(progress[2].usage, undefined);
+});
+
+test('a step filter includes incoming and outgoing handoffs without mixing in unrelated steps', () => {
+  const feed = teamFeed(
+    {
+      events: [
+        { kind: 'team_message', payload: { from: 'a', to: 'b', text: 'First handoff' } },
+        { kind: 'team_message', payload: { from: 'b', to: 'c', text: 'Second handoff' } },
+        { kind: 'team_message', payload: { from: 'c', to: 'a', text: 'Third handoff' } }
+      ]
+    },
+    ['a', 'b', 'c'].map((stage) => ({
+      stage,
+      taskId: stage,
+      agent: 'worker',
+      attempt: 1,
+      ms: 500,
+      tokens: 10,
+      status: 'completed'
+    }))
+  );
+  assert.deepEqual(
+    stepPosts(feed, 'b').map((p) => p.id),
+    ['task-b', 'event-0', 'event-1']
+  );
+  assert.equal(stepPosts(feed), feed);
 });

@@ -2,7 +2,7 @@
   import Button from '../ui/Button.svelte';
   import Drawer from '../ui/Drawer.svelte';
   import Toggle from '../ui/Toggle.svelte';
-  import { onMount } from 'svelte';
+
   import { send, Refused } from '../api.ts';
   let {
     chat = '',
@@ -48,7 +48,7 @@
       if (turn === serial) issue = 'Couldn’t read your hosts.';
     }
   }
-  function show(name = '') {
+  export function show(name = '') {
     clear();
     open = true;
     alias = name;
@@ -65,12 +65,6 @@
       if (!open && dataView?.host) void read(id);
     }, 15000);
     return () => clearInterval(t);
-  });
-  onMount(() => {
-    if (!chat) return;
-    const launch = (e: Event) => show((e as CustomEvent).detail?.alias);
-    window.addEventListener('uuli:hosts', launch);
-    return () => window.removeEventListener('uuli:hosts', launch);
   });
   async function change(
     action: 'sources' | 'probe' | 'connect' | 'local',
@@ -118,23 +112,25 @@
   }
 </script>
 
-<Button
-  class="max-w-44"
-  variant={dataView?.host ? 'secondary' : 'quiet'}
-  size="sm"
-  title="Project hosts"
-  onclick={() => show()}
->
-  <span class="truncate">
-    {chat
-      ? dataView?.host
-        ? dataView.host.alias + ' · ' + dataView.status
-        : compact
-          ? 'Local'
-          : 'This computer'
-      : 'Project hosts'}
-  </span>
-</Button>
+{#if !compact || dataView?.host || issue}
+  <Button
+    class="max-w-44"
+    variant={dataView?.host ? 'secondary' : 'quiet'}
+    size="sm"
+    title="Project hosts"
+    onclick={() => show()}
+  >
+    <span class="truncate">
+      {chat
+        ? dataView?.host
+          ? dataView.host.alias + ' · ' + dataView.status
+          : compact
+            ? 'Local'
+            : 'This computer'
+        : 'Project hosts'}
+    </span>
+  </Button>
+{/if}
 {#if open}
   <Drawer
     title={pending ? 'Trust this host?' : 'Project hosts'}
@@ -142,6 +138,10 @@
     onclose={() => (open = false)}
   >
     <div class="grid gap-4 text-small">
+      <p class="text-content-secondary">
+        A remote project uses the host’s login and model defaults. You approve each send. Only your
+        question goes to the host.
+      </p>
       {#if dataView?.host}<p class="break-all text-accent-label">
           {dataView.host.alias} · {dataView.host.folder} · {dataView.status}
         </p>

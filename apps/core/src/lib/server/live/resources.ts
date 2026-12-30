@@ -8,7 +8,13 @@ import {
 } from '../../chats/resources.ts';
 import { reviewsAvailable } from './pull-watch.ts';
 import { sessionOf } from './session.ts';
-import { previewActivity, previewNotices, previewRows, stopPreview } from './dev-server.ts';
+import {
+  previewActivity,
+  previewNotices,
+  previewRequests,
+  previewRows,
+  stopPreview
+} from './dev-server.ts';
 import { detect, projectURL } from '../../chats/forge.ts';
 const prefix = 'linked-pulls:';
 export async function linkPull(chat: string, pull: LinkedPull) {
@@ -36,6 +42,7 @@ export async function resources(): Promise<ChatResources> {
     ),
     activity: previewActivity().filter((n) => sessionOf(n.chat)?.id === n.session),
     notices: previewNotices().filter((n) => sessionOf(n.chat)?.id === n.session),
+    previewRequests: previewRequests(),
     servers: byService(previewRows())
   };
 }

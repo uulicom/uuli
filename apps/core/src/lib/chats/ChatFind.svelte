@@ -3,7 +3,11 @@
   import Icon from '../ui/Icon.svelte';
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
   import { findRanges } from './find-text.ts';
-  let { view, jumped }: { view: HTMLElement | undefined; jumped: () => void } = $props();
+  let {
+    view,
+    jumped,
+    shortcuts = true
+  }: { shortcuts?: boolean; view: HTMLElement | undefined; jumped: () => void } = $props();
   const previews = getPreviewTabs();
   let field = $state<HTMLInputElement>();
   let visible = $state(false);
@@ -12,7 +16,8 @@
   export function open() {
     if (!visible)
       previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    if (previews?.active) previews.active = '';
+    previews?.closeRight();
+    if (previews?.multi || previews?.layout.bottom.expanded) previews.closeBottom();
     visible = true;
     requestAnimationFrame(() => field?.select());
   }
@@ -126,6 +131,7 @@
 
   function keyboard(e: KeyboardEvent) {
     if (
+      !shortcuts ||
       e.defaultPrevented ||
       e.isComposing ||
       document.querySelector('dialog[open],[aria-modal=true]')

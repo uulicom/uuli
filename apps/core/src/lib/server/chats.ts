@@ -57,6 +57,7 @@ export interface Chat {
   updated_at: string;
   /** The last line, for the list. */
   last?: string | null;
+  unreadReply?: string | null;
   count?: number;
   retained?: boolean;
   title_renamed?: boolean;
@@ -188,13 +189,17 @@ export async function listChats(): Promise<(Chat & { sidebarTitle?: string })[]>
             array(select distinct m.trail->'guest'->>'id' from chat_messages m
               where m.chat_id=c.id and m.role='uuli' and m.trail ? 'guest'
                 and (m.trail->'guest'->>'folder')=coalesce(c.folder_id,''))
-            else array[]::text[] end as "guestIds", (select text from chat_messages m where m.chat_id = c.id order by created_at desc limit 1) as last,
+            else array[]::text[] end as "guestIds", latest.text as last,
+            case when latest.inbox_unread then latest.id end as "unreadReply",
             (select count(*)::int from chat_messages m where m.chat_id = c.id) as count
      from (
        (select * from candidates where retained order by updated_at desc limit 500)
        union all
        (select * from candidates where not retained order by greatest(updated_at,last_viewed_at) desc limit 500)
-     ) c order by updated_at desc`
+     ) c left join lateral (
+       select m.text, m.id, m.inbox_unread from chat_messages m
+       where m.chat_id=c.id order by m.created_at desc, m.id desc limit 1
+     ) latest on true order by c.updated_at desc`
   );
   return r.rows.map(({ opening, ...chat }) => ({
     ...chat,
@@ -1015,18 +1020,24 @@ export function wentWrong(noted: readonly string[], did: readonly string[]): str
 /**
  * Try again on a turn that went wrong: its failed line goes, and the lines it answered are
  * answered again as one turn. When the try that went wrong already kept what it noted, nothing is
- * kept twice. Resolves with the new
- * answer; null when the chat is gone, or `answer` is not its last line or did not fail; 'busy'
- * while the chat is answering.
+ * kept twice. A worker retry acknowledges the queue through onAccepted and
+ * leaves settlement to the runner. A refused retry has no acknowledgement.
+ * Returns 'busy' while the chat is answering.
  */
-export async function tryAgain(id: string, answer: string): Promise<Said | null | 'busy'> {
+export async function tryAgain(
+  id: string,
+  answer: string,
+  onAccepted?: (line: string) => void
+): Promise<Said | null | 'busy'> {
   if (live.has(id) || inserts.has(id)) return 'busy';
   // Reserve the retry until it owns the queue. Later sends may wait behind it.
-  const attempt = await withIdleChat(id, () => claimRetry(id, answer));
-  return attempt?.reply ?? null;
+  const attempt = await withIdleChat(id, () => claimRetry(id, answer, !!onAccepted));
+  if (!attempt) return null;
+  onAccepted?.(attempt.line);
+  return attempt.reply;
 }
 
-async function claimRetry(id: string, answer: string) {
+async function claimRetry(id: string, answer: string, background: boolean) {
   const found = await getChat(id);
   if (!found) return null;
   const { chat, messages } = found;
@@ -1046,6 +1057,16 @@ async function claimRetry(id: string, answer: string) {
   // An automatic wake has no human request or capability outside the
   // original packet. Never replay it as a regular parent turn.
   if (!lines.length || (teamRun && lines.some((m) => m.trail?.internalPrompt))) return null;
+  // A worker's internal assignment belongs to the team runner. Replaying it
+  // as a user turn would bypass task accounting and never wake the parent.
+  const request = lines.at(-1)!;
+  if (chat.context?.startsWith('handoff:') && lines.some((m) => m.trail?.internalPrompt)) {
+    const card = request.trail?.handoff;
+    if (!background || !card || card.direction !== 'incoming') return null;
+    const { retryWorker } = await import('./workflows/runner.ts');
+    if (!(await retryWorker(id, card))) error(409, 'Check the task in Team before retrying.');
+    return { line: request.id, reply: null };
+  }
   const target = await chatTarget(id);
   const db = (await memory()).db;
   {
@@ -1095,7 +1116,7 @@ async function claimRetry(id: string, answer: string) {
     });
     void answerTurns(id, chat.context);
   });
-  return { reply };
+  return { line: request.id, reply };
 }
 
 // Claim the latest answer under the same insert lock used by say(). A new

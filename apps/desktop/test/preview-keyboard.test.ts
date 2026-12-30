@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 test(
-  'Mac preview keys cannot replay into chat when focus changes',
+  'Mac preview clicks select their pane and keys cannot replay into chat',
   { skip: process.platform !== 'darwin' },
   (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'uuli-preview-'));

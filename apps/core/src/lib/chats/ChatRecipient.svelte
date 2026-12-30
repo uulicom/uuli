@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Select } from 'bits-ui';
+  import GuestSharing from './GuestSharing.svelte';
+  import { Select, Popover } from 'bits-ui';
   import type { AgentCli, AgentDefinition } from '@uuli/contract';
   import Icon from '#lib/ui/Icon.svelte';
   import AgentFace from './AgentFace.svelte';
@@ -11,12 +12,16 @@
     hostCli,
     selected,
     select,
+    recent = $bindable(true),
+    restricted = false,
     disabled = false
   }: {
     agents: AgentDefinition[];
     hostCli?: AgentCli | null;
     selected: string;
     select: (agent: AgentDefinition) => void;
+    recent?: boolean;
+    restricted?: boolean;
     disabled?: boolean;
   } = $props();
 
@@ -75,14 +80,30 @@
               {/snippet}
             </Select.Item>
           {/each}
-          <p
-            class="mt-1 border-t border-border-subtle px-2 pt-2 pb-1 text-caption text-content-secondary"
-          >
-            Guests receive your message and can search this chat for up to three short excerpts.
-            With file access on, they can check run results and read project files.
-          </p>
         </Select.Viewport>
       </Select.Content>
     </Select.Portal>
   </Select.Root>
+  {#if current && current !== agents[0] && !restricted}
+    <Popover.Root>
+      <Popover.Trigger
+        type="button"
+        class="pressable inline-flex items-center gap-1 rounded-full bg-accent-surface text-accent-label px-2 py-1 text-small"
+        {disabled}
+      >
+        Sharing<Icon name="chevron-down" size={14} />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="top"
+          sideOffset={6}
+          collisionPadding={10}
+          aria-label="Guest sharing"
+          class="z-50 w-[min(16rem,calc(100vw-1.25rem))] rounded-12 border border-border-subtle bg-surface-card p-3 shadow-2"
+        >
+          <GuestSharing bind:recent {disabled} />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  {/if}
 {/if}

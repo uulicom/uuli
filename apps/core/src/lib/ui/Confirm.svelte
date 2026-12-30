@@ -99,7 +99,7 @@
     out:fade={{ duration: ms(100) }}
     onkeydown={key}
   >
-    <h2 id="{uid}-title" class="text-heading font-semibold text-balance">{title}</h2>
+    <h2 id="{uid}-title" class="text-heading font-semibold text-balance wrap-anywhere">{title}</h2>
     {#if children}
       <div
         id="{uid}-body"

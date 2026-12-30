@@ -3,7 +3,7 @@ import { goto } from '$app/navigation';
 import { unfinished } from '#lib/unfinished.svelte.ts';
 import { loadChats } from './store.svelte.ts';
 import type { Library, Project } from './projects.ts';
-import { work } from './work.svelte.ts';
+import { refreshWork } from './work.svelte.ts';
 export const library = $state<Library & { problem: string; ready: boolean }>({
   projects: [],
   chats: [],
@@ -49,7 +49,7 @@ export async function projectAction(body: Record<string, unknown>) {
   if (body.action === 'link' || body.action === 'prepare')
     window.dispatchEvent(new Event('uuli-chat-models'));
   await refreshProjects();
-  if (body.chat && body.chat === work.chat) await work.load(work.chat);
+  if (typeof body.chat === 'string') await refreshWork(body.chat);
   return data.id as string;
 }
 export async function importProjects(paths: string[]) {

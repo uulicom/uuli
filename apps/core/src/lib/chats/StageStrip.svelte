@@ -6,7 +6,12 @@
   import { runActivityLink, type SidebarRun } from './sidebar-runs.ts';
   import WorkerPlan from './WorkerPlan.svelte';
 
-  let { run, id, thread }: { run?: SidebarRun; id: string; thread?: Snippet<[Snippet]> } = $props();
+  let {
+    run,
+    id,
+    thread,
+    multi = false
+  }: { multi?: boolean; run?: SidebarRun; id: string; thread?: Snippet<[Snippet]> } = $props();
   let expanded = $state(false);
   let railWidth = $state(0);
   $effect(() => {
@@ -28,31 +33,34 @@
 
 {#snippet navigation()}
   {#if run}
-    <nav
-      aria-label="Worker navigation"
-      class="flex flex-wrap min-w-0 items-center justify-between gap-2 pb-3 text-small"
-    >
+    <nav aria-label="Worker navigation" class="flex min-w-0 items-center gap-1 text-small">
       <a
+        aria-label="Back to team chat"
+        title="Back to team chat"
         href={runActivityLink(run)}
         class="pressable inline-flex h-8 items-center gap-1.5 px-2.5 rounded-8 bg-accent-surface text-accent-label font-semibold hover:underline"
       >
-        <Icon name="arrow-right" class="rotate-180" size={15} />Back to team chat
+        <Icon name="arrow-right" class="rotate-180" size={15} /><span class="breadcrumb">
+          Team chat
+        </span>
       </a>
-      <span class="hidden @sm:contents">{@render parent()}</span>
+      <span class="breadcrumb">{@render parent()}</span>
       <button
         type="button"
+        aria-label="Plan"
+        title="Plan"
         aria-haspopup="dialog"
         aria-expanded={expanded}
         onclick={() => (expanded = true)}
         class="plan-button pressable inline-flex items-center gap-1.5 h-8 px-2.5 rounded-8 font-medium bg-surface-card text-content-primary hover:bg-surface-card-hover border border-border-subtle"
       >
-        <Icon name="flow" size={15} />Plan
+        <Icon name="flow" size={15} /><span class="breadcrumb">Plan</span>
       </button>
     </nav>
   {/if}
 {/snippet}
 
-<div class:workspace={!!run} class="h-full flex min-h-0">
+<div class:workspace={!!run && !multi} class="h-full flex min-h-0">
   <div class="flex min-w-0 flex-1 flex-col">
     {#if thread}{@render thread(navigation)}{:else}{@render navigation()}{/if}
   </div>
@@ -74,6 +82,11 @@
 </div>
 
 <style>
+  @container chat-header (max-width: 58rem) {
+    .breadcrumb {
+      display: none;
+    }
+  }
   .workspace {
     container: worker / inline-size;
   }

@@ -217,21 +217,28 @@ export const featureEvents = {
   'hud.notification': z.strictObject({
     outcome: z.enum(['shown', 'opened', 'failed', 'answered'])
   }),
-  'ui.screen': z.strictObject({
-    screen: z.enum([
-      'home',
-      'chats',
-      'people',
-      'settings',
-      'run',
-      'reveal',
-      'onboarding',
-      'memory',
-      'list',
-      'today',
-      'pill',
-      'panel',
-      'other'
-    ])
-  })
+  'ui.screen': z
+    .strictObject({
+      screen: z.enum([
+        'home',
+        'chats',
+        'people',
+        'settings',
+        'run',
+        'reveal',
+        'onboarding',
+        'memory',
+        'list',
+        'today',
+        'pill',
+        'panel',
+        'other'
+      ])
+    })
+    .or(
+      z.strictObject({
+        screen: z.enum(['multi-chat']),
+        outcome: z.enum(['enter', 'exit', 'clear', 'undo', 'restore', 'storage-failed'])
+      })
+    )
 };

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, type Snippet } from 'svelte';
+  import { tick } from 'svelte';
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
   import Icon from '#lib/ui/Icon.svelte';
@@ -11,7 +11,7 @@
   import { runSave } from '#lib/ui/undo.ts';
   import { chats, readAgain } from './store.svelte.ts';
   import { installs } from './installs.svelte.ts';
-  import { work, type WorkOffer, type WorkView } from './work.svelte.ts';
+  import { workFor, type WorkOffer, type WorkView } from './work.svelte.ts';
 
   /**
    * The active session or an offer to start one sits above the chat box.
@@ -24,17 +24,16 @@
     chat,
     answers,
     continueAnswer,
-    activity,
     answering,
     headerStart = false
   }: {
     chat: string;
     answers: number;
     continueAnswer?: string;
-    activity?: Snippet;
     answering: boolean;
     headerStart?: boolean;
   } = $props();
+  const work = $derived(workFor(chat));
 
   let busy = $state(false);
   let activeOffer = $state.raw<WorkOffer>();
@@ -67,17 +66,43 @@
 
   let review = $state<HTMLDivElement>();
   // Keep resume options and requests with the session. A new session starts with a review.
+  let current = $state<WorkSession>();
+  export function showDetails() {
+    current?.showDetails();
+  }
+  export function expiresSoon() {
+    return current?.expiresSoon();
+  }
   export function starter() {
-    if (
-      !headerStart ||
-      work.failed === chat ||
-      session ||
-      view?.offers.length ||
-      starting === chat ||
-      view?.project?.resume
-    )
+    if (!headerStart || work.failed === chat || session || view?.offers.length || starting === chat)
       return;
     return view?.project;
+  }
+  export function canResume() {
+    const o = starter();
+    return o &&
+      o.resume &&
+      o.isolated &&
+      o.mode === 'auto' &&
+      !o.purpose &&
+      !o.requestId &&
+      !busy &&
+      !answering
+      ? o
+      : undefined;
+  }
+  export function resumeAuto() {
+    const offer = canResume();
+    if (offer)
+      void post({
+        start: offer.path,
+        checkout: 'resume',
+        resumeBranch: offer.resume,
+        mode: offer.mode,
+        commands: true,
+        downloads: !!offer.downloads,
+        fileSaving: 'auto'
+      });
   }
   export async function reviewStart() {
     if (!starter() || busy) return;
@@ -118,6 +143,10 @@
     return () => window.removeEventListener('uuli-download-access', refresh);
   });
 
+  export function commitProps() {
+    return session && work.failed !== chat ? { session, busy, read, post } : undefined;
+  }
+
   async function post(body: Record<string, unknown>, offer?: WorkOffer) {
     if (busy) return false;
     busy = true;
@@ -154,13 +183,6 @@
   }
 </script>
 
-{#if activity && (!session || work.failed === chat)}
-  <div
-    class="mx-auto mb-1 flex max-w-[44rem] flex-wrap items-center justify-end gap-2 [&>span]:me-auto"
-  >
-    {@render activity()}
-  </div>
-{/if}
 {#if work.failed === chat}
   <p
     class="card text-small mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5"
@@ -171,16 +193,16 @@
   </p>
 {:else if session}
   {#key session.id}
-    {#key session.id}<WorkSession
-        canContinue={!!continueAnswer && session.grant?.answerId === continueAnswer}
-        {chat}
-        {session}
-        {post}
-        {busy}
-        {activity}
-        {answering}
-        {read}
-      />{/key}
+    <WorkSession
+      bind:this={current}
+      canContinue={!!continueAnswer && session.grant?.answerId === continueAnswer}
+      {chat}
+      {session}
+      {post}
+      {busy}
+      {answering}
+      {read}
+    />
   {/key}
 {:else if view?.offers.length}
   {#each view.offers as o (JSON.stringify( [chat, o.path, o.mode, o.purpose, o.resume, continuing === chat] ))}
@@ -227,7 +249,7 @@
         />
       </div>
     {/key}
-  {:else}
+  {:else if !headerStart}
     {@const offer = view.project}
     <div class="mx-auto mb-1 w-full max-w-[44rem] [&:not(:has(>*))]:hidden">
       {#if offer.resume && offer.isolated && offer.mode === 'auto' && !offer.purpose && !offer.requestId}

@@ -97,7 +97,9 @@
   }
   function key(event: KeyboardEvent) {
     if (
-      viewport?.closest('[inert]') ||
+      viewport?.closest(
+        '[inert],[hidden],[data-inspector-active="false"],.tile:not([data-current])'
+      ) ||
       document.querySelector('[role=alertdialog],dialog[open],[aria-modal=true]') ||
       event.defaultPrevented ||
       event.altKey ||

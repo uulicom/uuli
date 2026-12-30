@@ -5,6 +5,7 @@ import type { LiveTurn } from '../src/lib/server/live/turn.ts';
 import type { Session } from '../src/lib/server/live/session.ts';
 import {
   previewIntent,
+  wantsExternalBrowser,
   previewCommand,
   memberCheckoutIntent
 } from '../src/lib/server/live/preview-intent.ts';
@@ -179,7 +180,8 @@ const { createChat } = await import('../src/lib/server/chats.ts');
 const { checkoutPull } = await import('../src/lib/server/live/checkout-pull.ts');
 const { manageServer, stopPreview, previewOutput, previewActivity, restartFromLogs } =
   await import('../src/lib/server/live/dev-server.ts');
-const { requestBrowser } = await import('../src/lib/server/live/preview-browser.ts');
+const { requestBrowser, requestPreviewClose } =
+  await import('../src/lib/server/live/preview-browser.ts');
 const { approvePreview, previewAllowed } =
   await import('../src/lib/server/live/preview-approval.ts');
 const prompt =
@@ -213,10 +215,29 @@ test('only direct, unambiguous requests confer preview permissions', () => {
     server: 'restart',
     browser: 'Microsoft Edge'
   });
-  assert.deepEqual(previewIntent('Open the preview'), {
-    browser: 'Default',
-    implicitBrowser: true
-  });
+  for (const text of [
+    'Open the preview',
+    'Open the app',
+    'Open in Preview',
+    'Open it in preview',
+    'Open it in the Uuli Preview pane'
+  ])
+    assert.deepEqual(previewIntent(text), { browser: 'Uuli Preview' }, text);
+  assert.deepEqual(previewIntent('Open the app in my default browser'), { browser: 'Default' });
+  assert.deepEqual(previewIntent('Please close the Preview tab.'), { close: true });
+  assert.deepEqual(previewIntent('Close Uuli Preview on port 4321'), { close: true, port: 4321 });
+  for (const text of [
+    'Close the preview if finished',
+    'Do not close the preview',
+    'Close the preview on port 80',
+    'Close the browser',
+    'Stop the server',
+    'Close it'
+  ])
+    assert.equal(previewIntent(text), undefined, text);
+  assert.equal(wantsExternalBrowser('Open it in Preview instead of my browser'), false);
+  assert.equal(wantsExternalBrowser('Open the preview, not in my browser'), false);
+  assert.equal(wantsExternalBrowser('Show the demo in Safari please'), true);
   assert.deepEqual(previewIntent('Open it in Edge'), { browser: 'Microsoft Edge' });
   for (const text of [
     'Should I pull PR 829?',
@@ -925,12 +946,37 @@ test('private folder setup needs review in Auto and launches only the approved s
     assert.equal(seen?.STORE_NAME, undefined);
     assert.equal(existsSync(join(session.folder, '.dev.vars')), true);
     assert.ok(!JSON.stringify(result).includes(token));
-    assert.equal((await requestBrowser(turn)).actionOutcome, 'changed');
+    assert.equal((await requestBrowser(turn, undefined, 'Default')).actionOutcome, 'changed');
+    const { previewRequests, previewRows, requestPreviewView } =
+      await import('../src/lib/server/live/dev-server.ts');
+    const requested = () =>
+      previewRequests().find((r) => r.chat === chat && r.action === 'open')?.id;
+    const firstRequest = requested();
+    assert.ok(firstRequest);
     const repeated = await manageServer(turn, { action: 'start' });
     assert.equal(repeated.actionOutcome, 'read');
     assert.match(repeated.notes.join(' '), /already running.*4321/);
-    assert.deepEqual(calls, ['npm ci', 'server', 'com.microsoft.edgemac http://127.0.0.1:4321/']);
+    turn.write!.previewIntent = previewIntent('Open it in Preview');
+    assert.equal((await requestBrowser(turn, 4321, 'Microsoft Edge')).actionOutcome, 'changed');
+    assert.ok(requested() && requested() !== firstRequest);
+    const launch = previewRows().find((r) => r.chat === chat)!;
+    assert.equal(requestPreviewView('close', chat, session.id, 4321, 'stale'), false);
+    assert.equal(requestPreviewView('close', 'other', session.id, 4321, launch.token), false);
+    assert.equal(requestPreviewView('close', chat, 'other', 4321, launch.token), false);
+    turn.write!.previewIntent = previewIntent('Close the preview on port 4321');
+    assert.notEqual((await requestPreviewClose(turn, 4343)).actionOutcome, 'changed');
+    assert.ok(requested());
+    assert.equal((await requestPreviewClose(turn)).actionOutcome, 'changed');
+    assert.equal(requested(), undefined);
+    assert.equal(previewRequests().find((r) => r.chat === chat)?.action, 'close');
+    assert.equal(previewRows().find((r) => r.chat === chat)?.token, launch.token);
+    await decline(requestPreviewClose(turn, 4321), 'close-preview');
+    turn.write!.previewIntent = previewIntent('Open in Preview');
+    assert.equal((await requestBrowser(turn)).actionOutcome, 'changed');
+    assert.ok(requested());
+    assert.deepEqual(calls, ['npm ci', 'server']);
     await stopPreview(session.id, 4321);
+    assert.equal(requested(), undefined);
     assert.equal(existsSync(join(session.folder, '.dev.vars')), false);
     for (const choice of ['session', 'always'] as const) {
       if (choice === 'always') await stopPreview(session.id);
@@ -1085,12 +1131,31 @@ test('named multi-service launches isolate variables, respect browser targets an
     assert.equal(activePorts.get(4321)?.STORE_NAME, 'app');
     assert.equal(activePorts.get(4343)?.STORE_NAME, 'api');
     assert.equal((await requestBrowser(turn)).actionOutcome, 'changed');
-    assert.equal(calls.at(-1), 'com.microsoft.edgemac http://127.0.0.1:4321/');
+    const { previewRequests } = await import('../src/lib/server/live/dev-server.ts');
+    assert.deepEqual(
+      previewRequests()
+        .filter((r) => r.chat === chat && r.action === 'open')
+        .map((r) => r.port),
+      [4321]
+    );
+    assert.ok(!calls.some((c) => c.includes('edgemac')));
     const collision = await manageServer(turn, { action: 'start', configuration: 'Site alone' });
     assert.match(collision.notes[0], /already in use/);
     assert.equal(activePorts.size, 2);
+    turn.write!.previewIntent = previewIntent('Close the preview on port 4321');
+    assert.equal(
+      (await requestPreviewClose(turn, undefined, 'Full stack')).actionOutcome,
+      'changed'
+    );
+    assert.equal(activePorts.size, 2);
     await manageServer(turn, { action: 'stop', port: 4321 });
     assert.equal(activePorts.size, 1);
+    assert.deepEqual(
+      previewRequests()
+        .filter((r) => r.chat === chat && r.action === 'close')
+        .map((r) => r.port),
+      [4321]
+    );
     assert.match((await requestBrowser(turn)).notes[0], /Choose a running preview/);
     await manageServer(turn, { action: 'stop', configuration: 'Full stack' });
     assert.equal(activePorts.size, 0);
@@ -1735,7 +1800,7 @@ test('preview MCP images follow the read gate and share reply slots only on requ
     writeFileSync(req.output, Buffer.from(png, 'base64'));
     return '{"path":"/","title":"Invented title"}';
   });
-  const inspect = async (show = false) => {
+  const serverCall = async (show = false, action = 'inspect') => {
     const response = await handleLocalMcp(
       new Request('http://127.0.0.1/mcp/local', {
         method: 'POST',
@@ -1749,7 +1814,7 @@ test('preview MCP images follow the read gate and share reply slots only on requ
           jsonrpc: '2.0',
           id: 1,
           method: 'tools/call',
-          params: { name: 'dev_server', arguments: { action: 'inspect', port: 4321, show } }
+          params: { name: 'dev_server', arguments: { action, port: 4321, show } }
         })
       })
     );
@@ -1760,6 +1825,7 @@ test('preview MCP images follow the read gate and share reply slots only on requ
     await checkoutPull(base, 829);
     const started = await manageServer(base, { action: 'start', command, port: 4321 });
     assert.equal(started.actionOutcome, 'changed', started.notes.join(' '));
+    const inspect = (show = false) => serverCall(show);
     const result = await inspect();
     assert.equal(result._meta?.['uuli/outcome'], 'read', JSON.stringify(result));
     assert.match(result.content[0].text, /their_words/);
@@ -1795,6 +1861,13 @@ test('preview MCP images follow the read gate and share reply slots only on requ
       }
     }
     assert.equal(captured, 5);
+    for (const action of ['open', 'close', 'open']) {
+      turn.write!.previewIntent = previewIntent(action + ' the preview');
+      const response = await serverCall(false, action);
+      assert.equal(response._meta?.['uuli/outcome'], 'changed', JSON.stringify(response));
+      const { previewRequests } = await import('../src/lib/server/live/dev-server.ts');
+      assert.equal(previewRequests().find((r) => r.chat === chat)?.action, action);
+    }
   } finally {
     revision = 'b'.repeat(40);
     usePreviewInspectRunner();
@@ -1941,7 +2014,7 @@ test('linked previews keep an approved server through an editing session and sto
   const { openTurn, closeTurn } = await import('#lib/server/live/turn.ts');
   const { handleLocalMcp } = await import('#lib/server/live/server.ts');
   const { usePreviewInspectRunner } = await import('#lib/server/live/preview-inspect.ts');
-  const { previewRows } = await import('#lib/server/live/dev-server.ts');
+  const { previewRows, previewRequests } = await import('#lib/server/live/dev-server.ts');
   const source = join(realpathSync(root), 'home', 'Moog');
   mkdirSync(join(source, '.git'), { recursive: true });
   mkdirSync(join(source, 'node_modules'), { recursive: true });
@@ -2030,6 +2103,7 @@ test('linked previews keep an approved server through an editing session and sto
     return (await response.json()).result;
   }
 
+  let previewRequest: string | undefined;
   async function approved(action: string, kind = 'dev-server') {
     const result = rpc(action);
     for (let n = 0; n < 200 && !permitAsks().length; n++)
@@ -2037,6 +2111,7 @@ test('linked previews keep an approved server through an editing session and sto
     const card = permitAsks()[0];
     if (!card) assert.fail(JSON.stringify(await result));
     assert.equal(card.local?.preview, kind);
+    previewRequest = card.local?.previewRequest;
     assert.ok(answerPermit(card.id, card.code, true));
     return result;
   }
@@ -2075,6 +2150,20 @@ test('linked previews keep an approved server through an editing session and sto
     assert.equal(inspected.content[1]?.type, 'image', JSON.stringify(inspected));
 
     assert.match(JSON.stringify(await rpc('logs')), /SyntaxError/);
+    // An AI-supplied browser alone cannot redirect the user's in-app request.
+    const before = calls.length;
+    for (const action of ['open', 'close']) {
+      await approved(action, action + '-preview');
+      const request = previewRequests().find((r) => r.chat === chat);
+      assert.ok(previewRequest);
+      assert.equal(request?.id, previewRequest);
+      assert.equal(request?.action, action);
+      assert.equal(request?.session, lease.id);
+      assert.equal(request?.port, 4321);
+      assert.equal(running, true);
+      assert.equal(calls.length, before);
+    }
+    turn.projectPreview!.typed = 'Open in Microsoft Edge';
     await approved('open', 'open-preview');
     assert.match(calls.at(-1)!, /127.0.0.1:4321/);
     await approved('restart');

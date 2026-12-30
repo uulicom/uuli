@@ -1,4 +1,4 @@
-import type { ReviewLine } from './diff-types.ts';
+import type { DiffDetail, ReviewLine } from './diff-types.ts';
 
 export type Side = 'old' | 'new';
 export type DiffRow = { old?: ReviewLine; new?: ReviewLine; peer?: ReviewLine; gap?: string };
@@ -139,4 +139,34 @@ export function reviewNote(
       '\n' +
       fence
   };
+}
+
+export const insertDiffComment = Symbol('insert-diff-comment');
+
+// Managed team and remote changes both arrive as Git unified patches.
+export function patchLines(body: string): DiffDetail {
+  const lines: ReviewLine[] = [];
+  let old = 0,
+    next = 0,
+    hunk = false;
+  for (const l of body.split('\n')) {
+    const hit = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
+    if (hit) {
+      if (hunk) lines.push({ op: '…', old: null, new: null, text: '…' });
+      old = Number(hit[1]);
+      next = Number(hit[2]);
+      hunk = true;
+      continue;
+    }
+    const op = l[0];
+    if (!hunk || (op !== '+' && op !== '-' && op !== ' ')) continue;
+    if (lines.length >= 4000 || l.length > 16000) return { binary: false, lines, truncated: true };
+    lines.push({
+      op,
+      text: l.slice(1),
+      old: op === '+' ? null : old++,
+      new: op === '-' ? null : next++
+    });
+  }
+  return { lines, binary: !hunk && /^Binary files /m.test(body), truncated: false };
 }

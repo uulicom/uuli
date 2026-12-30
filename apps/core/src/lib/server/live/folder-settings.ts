@@ -15,7 +15,7 @@ import { markedPrivate } from '../chat-privacy.ts';
 import type { Chat } from '../chats.ts';
 import { sessionAllowsTools, sessionOf } from './session.ts';
 import { checkDefaults, connectorKey, folderDefaults, saveDefaults } from '../folder-defaults.ts';
-import { appLaunch } from './preview-intent.ts';
+import { appLaunch, insidePreview } from './preview-intent.ts';
 import { previewAllowed } from './preview-approval.ts';
 import { projectOptions } from './development.ts';
 import { actionResult, said, type LiveRead } from './lines.ts';
@@ -638,7 +638,7 @@ async function applySettings(
       !dir ||
       service.files.some((f) => f.slice(0, f.lastIndexOf('/')) !== dir) ||
       (intent.port && service.port !== intent.port) ||
-      (intent.browser && !intent.implicitBrowser && proposed.browser !== intent.browser)
+      (intent.browser && intent.browser !== insidePreview && proposed.browser !== intent.browser)
     )
       return said(
         'Use the requested workspace script from inspect (cd into that app), its own files, and the requested port and browser.'

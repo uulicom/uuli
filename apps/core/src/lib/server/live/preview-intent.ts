@@ -14,12 +14,12 @@ export type PreviewIntent = {
   configuration?: string;
   port?: number;
   browser?: string;
-  implicitBrowser?: boolean;
+  close?: boolean;
   checkedOut?: number;
   startedToken?: string;
   // Only a failed, previously trusted start can authorize one matching retry.
   failedStart?: string;
-  used?: Set<'checkout-pr' | 'dev-server' | 'open-preview'>;
+  used?: Set<'checkout-pr' | 'dev-server' | 'open-preview' | 'close-preview'>;
 };
 
 // A request to pull for review does not authorize installation or starting a service.
@@ -53,7 +53,29 @@ export function memberCheckoutIntent(text: string): PreviewIntent | undefined {
     return { pr, memberOnly: true, ...(m[2] ? { repo: m[2] } : {}) };
 }
 
+export const insidePreview = 'Uuli Preview';
+
+// This hint only chooses the destination of a reviewed action. It grants no permission.
+export function wantsExternalBrowser(text: string) {
+  if (
+    /\b(?:in|inside|into) (?:the |my )?(?:uuli(?:’s|'s)? )?(?:app )?preview\b|\b(?:not|never|avoid|without|instead of|don['’]t)\b/i.test(
+      text
+    )
+  )
+    return false;
+  return /\b(?:in|using|use|open|launch|with) (?:my |the |a |an )?(?:(?:default|external) browser|browser|safari|(?:microsoft )?edge|(?:google )?chrome|firefox|brave|arc)\b|\bexternally\b/i.test(
+    text
+  );
+}
+
 const browserNames: Record<string, string> = {
+  preview: insidePreview,
+  'preview pane': insidePreview,
+  'preview tab': insidePreview,
+  'uuli preview': insidePreview,
+  'uuli preview pane': insidePreview,
+  'uuli preview tab': insidePreview,
+  uuli: insidePreview,
   edge: 'Microsoft Edge',
   'microsoft edge': 'Microsoft Edge',
   chrome: 'Google Chrome',
@@ -90,6 +112,16 @@ export function previewIntent(
     );
   if (intro) words = words.slice(intro[0].length);
   words = words.replace(/^(?:(?:can|could|would|will) you |please |go ahead and ){0,3}/, '');
+  const close =
+    !intro &&
+    /^(?:close|dismiss) (?:my |the |this )?(?:uuli |app )?preview(?: tab| pane)?(?: on port (\d+))?$/.exec(
+      words
+    );
+  if (close) {
+    if (!close[1]) return { close: true };
+    const port = Number(close[1]);
+    return port >= 1024 && port <= 65535 ? { close: true, port } : undefined;
+  }
   if (intro) {
     if (!/^get (?:that|it|this) (?:pulled|up and running)/.test(words)) return;
     words = words.replace(
@@ -164,19 +196,22 @@ export function previewIntent(
       if (server[2]) result.port = Number(server[2]);
       continue;
     }
+    if (!result.browser && /^open in (?:the )?(?:uuli )?preview(?: pane| tab)?$/.test(part)) {
+      result.browser = insidePreview;
+      continue;
+    }
     const open =
       /^open (?:the |my |a )?(?:local )?((?:web ?)?page|site|website|app|preview|server|it)(?: on port (\d+))?(?: in (?:my |the |a )?([a-z ]+))?$/.exec(
         part
       );
     const browser = open
-      ? (open[3] ?? 'default browser')
+      ? (open[3] ?? 'preview')
       : result.server && /^open (?:in )?(?:(?:the|my|a) )?([a-z ]+)$/.exec(part)?.[1];
     if (!browser || result.browser || !Object.hasOwn(browserNames, browser)) return;
     if (!result.server && open?.[1] === 'it' && !open[3]) return;
     if (open?.[2] && result.port && result.port !== Number(open[2])) return;
     if (open?.[2]) result.port = Number(open[2]);
     result.browser = browserNames[browser];
-    if (open && !open[3]) result.implicitBrowser = true;
   }
   if (result.port !== undefined && (result.port < 1024 || result.port > 65535)) return;
   if (install && !result.server) return;

@@ -139,7 +139,7 @@
   let historyOpen = $state(false);
   $effect(() => {
     if (!hasPreviews) expanded = false;
-    if (!expanded) {
+    if (!expanded && !tabs) {
       detail = '';
       historyOpen = false;
     } else if (historyOnly) historyOpen = true;
@@ -287,6 +287,14 @@
         {/if}
         {#if trusted}<span class="text-caption text-content-secondary">{trusted}</span>{/if}
       </div>
+      {#if tabs}
+        <button
+          class="{chip} text-small text-accent-label"
+          onclick={() => inspect(server ? { ...server, token: serviceId(server) } : row)}
+        >
+          Logs
+        </button>
+      {/if}
       {#if server?.ready}
         <button
           type="button"
@@ -325,13 +333,13 @@
           <span class="me-auto font-mono">
             {row.port ? '127.0.0.1:' + row.port : 'No address yet'}
           </span>
-          <button
-            type="button"
-            class="{chip} text-accent-label"
-            onclick={() => inspect(server ? { ...server, token: serviceId(server) } : row)}
-          >
-            Logs
-          </button>
+          {#if !tabs}<button
+              type="button"
+              class="{chip} text-accent-label"
+              onclick={() => inspect(server ? { ...server, token: serviceId(server) } : row)}
+            >
+              Logs
+            </button>{/if}
           {#if server}
             <button
               type="button"
@@ -446,13 +454,70 @@
     {:else}{reviewNumber(link.repo, link.number)}{/if}
   </a>
 {/snippet}
+{#snippet serviceRows()}
+  {#each [...ready, ...pending, ...starting] as row (row.token)}
+    {@render previewRow(row)}
+  {/each}
+  {#if attention}
+    <div class={active ? 'border-t border-border-subtle mt-1 pt-1' : ''}>
+      {#each failures as task (task.token)}
+        {@const { title, by } = identity(task)}
+        <StartupLog
+          {task}
+          name={title}
+          disabled={!!busy}
+          dismiss={() => end(task)}
+          inspect={() => inspect(task)}
+        >
+          {@render owner(task.chat, by)}
+        </StartupLog>
+      {/each}
+      {#each issues as n (n.token)}
+        {@render notice(n)}
+      {/each}
+    </div>
+  {/if}
+  {#if servers.length > 1 && sameSession}
+    <hr class="my-1 border-border-subtle" />
+    <button
+      type="button"
+      class="flex w-full items-center gap-2 rounded-8 px-2 py-2 text-status-danger-label hover:bg-status-danger-surface disabled:opacity-60"
+      disabled={!!busy}
+      onclick={stopAll}
+    >
+      <Icon name="stop" size={16} />{busy === 'all' ? 'Stopping…' : 'Stop all servers'}
+    </button>
+  {/if}
+  {#if history.length || restores.length}
+    <details bind:open={historyOpen} class="mt-1 border-t border-border-subtle">
+      <summary
+        class="px-2 py-2 text-caption text-content-secondary font-medium cursor-pointer rounded-8 hover:text-content-primary"
+      >
+        Stopped previews ({history.length + restores.length})
+      </summary>
+      {#each restores as n (n.token)}
+        {@render notice(n)}
+      {/each}
+      {#each history as task (task.token)}
+        {@render previewRow(task)}
+      {/each}
+    </details>
+  {/if}
+{/snippet}
+
 {#if links.length || hasPreviews || terminalActivity.rows.some((row) => includes(row.chat))}
   <div class="resource-chips flex items-center gap-1.5 text-caption font-medium">
     <RunningTerminals
       {chat}
       {owners}
       {showTerminals}
-      {onshow}
+      onshow={() => {
+        if (tabs) {
+          tabs.log = '';
+          tabs.showBottom('servers');
+        }
+        onshow?.();
+      }}
       inspect={inspectTerminal}
       {removed}
     />
@@ -472,7 +537,7 @@
         {/each}
       </ToolbarMenu>
     {/if}
-    {#if hasPreviews}
+    {#if !tabs && hasPreviews}
       <ToolbarMenu
         label={summary}
         bind:open={expanded}
@@ -496,57 +561,17 @@
         <h2 class="mx-2 border-b border-border-subtle pb-2 pt-1.5 text-body font-semibold">
           Local previews
         </h2>
-        {#each [...ready, ...pending, ...starting] as row (row.token)}
-          {@render previewRow(row)}
-        {/each}
-        {#if attention}
-          <div class={active ? 'border-t border-border-subtle mt-1 pt-1' : ''}>
-            {#each failures as task (task.token)}
-              {@const { title, by } = identity(task)}
-              <StartupLog
-                {task}
-                name={title}
-                disabled={!!busy}
-                dismiss={() => end(task)}
-                inspect={() => inspect(task)}
-              >
-                {@render owner(task.chat, by)}
-              </StartupLog>
-            {/each}
-            {#each issues as n (n.token)}
-              {@render notice(n)}
-            {/each}
-          </div>
-        {/if}
-        {#if servers.length > 1 && sameSession}
-          <hr class="my-1 border-border-subtle" />
-          <button
-            type="button"
-            class="flex w-full items-center gap-2 rounded-8 px-2 py-2 text-status-danger-label hover:bg-status-danger-surface disabled:opacity-60"
-            disabled={!!busy}
-            onclick={stopAll}
-          >
-            <Icon name="stop" size={16} />{busy === 'all' ? 'Stopping…' : 'Stop all servers'}
-          </button>
-        {/if}
-        {#if history.length || restores.length}
-          <details bind:open={historyOpen} class="mt-1 border-t border-border-subtle">
-            <summary
-              class="px-2 py-2 text-caption text-content-secondary font-medium cursor-pointer rounded-8 hover:text-content-primary"
-            >
-              Stopped previews ({history.length + restores.length})
-            </summary>
-            {#each restores as n (n.token)}
-              {@render notice(n)}
-            {/each}
-            {#each history as task (task.token)}
-              {@render previewRow(task)}
-            {/each}
-          </details>
-        {/if}
+        {@render serviceRows()}
       </ToolbarMenu>
     {/if}
   </div>
+{/if}
+{#if tabs && local}
+  {#if hasPreviews}
+    {@render serviceRows()}
+  {:else}
+    <p class="p-2 text-content-secondary">No servers running for this chat.</p>
+  {/if}
 {/if}
 
 <style>

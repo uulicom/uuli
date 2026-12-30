@@ -23,6 +23,7 @@ extern "C" {
         ctx: *mut c_void,
         finish: extern "C" fn(*mut c_void, *const c_char),
     );
+    fn artifact_history(id: *const c_char, direction: i32) -> i32;
     fn artifact_frame(id: *const c_char, capture: i32) -> *mut c_char;
     fn artifact_frame_free(frame: *mut c_char);
     fn artifact_place_source(
@@ -31,6 +32,7 @@ extern "C" {
         html: *const c_char,
         live: *const c_char,
         bounds: *const f64,
+        cutout: *const f64,
     ) -> i32;
 }
 
@@ -42,13 +44,28 @@ pub async fn artifact(
     ticket: Option<String>,
     packet: Option<String>,
     capture: Option<bool>,
+    navigation: Option<i8>,
     bounds: Option<[f64; 12]>,
+    cutout: Option<[f64; 4]>,
 ) -> Result<(i32, Option<String>), ()> {
     if window.label() != super::MAIN
+        || navigation.is_some_and(|direction| {
+            !(-1..=1).contains(&direction)
+                || capture.unwrap_or(false)
+                || packet.is_some()
+                || html.is_some()
+                || bounds.is_none()
+        })
         || id.len() != 36
         || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
         || bounds
             .is_some_and(|b| b[0] < 1.0 || b.iter().any(|v| !v.is_finite() || v.abs() > 65536.0))
+        || cutout.is_some_and(|c| {
+            bounds.is_none()
+                || c[2] <= 0.0
+                || c[3] <= 0.0
+                || c.iter().any(|v| !v.is_finite() || v.abs() > 65536.0)
+        })
         || html.as_ref().is_some_and(|s| s.len() > 2 * 1024 * 1024)
     {
         return Err(());
@@ -96,10 +113,17 @@ pub async fn artifact(
                     source.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                     live.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                     bounds.as_ref().map_or(std::ptr::null(), |b| b.as_ptr()),
+                    cutout.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
                 )
             };
             let mut still = None;
             if status == 2 {
+                if let Some(direction) = navigation {
+                    // SAFETY: the key lives for this entire main-thread call.
+                    let history = unsafe { artifact_history(key.as_ptr(), i32::from(direction)) };
+                    let _ = tx.try_send((status, Some(history.to_string())));
+                    return;
+                }
                 // SAFETY: WebKit returns a new, null-terminated base64 copy
                 // on the main thread. Copy it before releasing it there.
                 unsafe {

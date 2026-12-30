@@ -4,7 +4,7 @@ import type { AccessChoice, WorkflowAttribution, TaskStatus, HandoffReceipt } fr
 import { remaining } from '../../chats/context.ts';
 import { supportsAuto } from '../../chats/models.ts';
 import { activeChats, createChat, say } from '../chats.ts';
-import { chatChoiceKey, checkedChoice, chatTarget, idOf } from '../chat-models.ts';
+import { chatAgent, chatChoiceKey, checkedChoice, chatTarget, idOf } from '../chat-models.ts';
 import {
   connectorKey,
   projectKey,
@@ -826,6 +826,54 @@ export async function stopRun(
 
 export function cancelRun(id: string, version: number, reply?: InputReply, parent?: string) {
   return stopRun(id, parent, reply && { version, reply });
+}
+
+// Retry only the failed assignment that produced the last chat reply. The
+// stored handoff identifies the attempt, never its authority or new prompt.
+export async function retryWorker(
+  child: string,
+  card: Pick<
+    import('../../chats/progress.ts').HandoffCardMeta,
+    'runId' | 'taskId' | 'stageId' | 'attempt'
+  >
+) {
+  const selected = await chatAgent(child);
+  if (!selected || providerHealth(selected.agent)?.issue === 'sign-in') return false;
+  const { db } = await memory();
+  const queued = await db
+    .transaction(async (tx) => {
+      const run = await locked(tx, card.runId);
+      if (
+        !run ||
+        !['running', 'needs_user', 'paused_quota'].includes(run.status) ||
+        !(await visibleRun(tx, run)) ||
+        workers.has(child)
+      )
+        return false;
+      const index = run.stages.findIndex((stage) => stage.id === card.stageId);
+      const task = (await tasksFor(tx, run.id)).find((t) => t.id === card.taskId);
+      if (
+        index < 0 ||
+        !task ||
+        task.child_chat_id !== child ||
+        task.stage_id !== card.stageId ||
+        task.target.profileId !== idOf(selected.agent) ||
+        task.status !== 'failed' ||
+        task.stage_attempt !== card.attempt
+      )
+        return false;
+      checkWorker({ ...run, current_stage_index: index }, task);
+      // Use the same queue, checkout and settlement path as message_worker.
+      await steer(tx, run, task, task.brief);
+      await publish(tx, run);
+      return true;
+    })
+    .catch((e) => {
+      if (e instanceof WorkflowError) return false;
+      throw e;
+    });
+  if (queued) void drain();
+  return queued;
 }
 
 export async function steer(tx: Tx, run: Run, task: Task, message: string, answer = false) {

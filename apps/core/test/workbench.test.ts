@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { linkedApp } from '#lib/chats/app-preview.ts';
+import { linkedApp, takeRequestedPreviews } from '#lib/chats/app-preview.ts';
 import test from 'node:test';
 import { dimension, filePane, dockKey, readDock, teamPane } from '#lib/chats/workbench.ts';
 import { chatGroups, commandMatches } from '#lib/shell/palette-words.ts';
@@ -169,4 +169,33 @@ test('only managed links for the chat or visible handoffs open in its workbench'
     linkedApp('http://localhost:3101/path', 'parent', servers, new Map([['c', 'child']]))?.target,
     { chat: 'c', session: 's', token: 'endpoint', port: 3101, path: '/path' }
   );
+});
+
+test('a Preview request targets the exact live endpoint and is consumed only once', () => {
+  const row = { chat: 'c', session: 'a', token: 'main', port: 3200, ready: true };
+  const endpoint = { ...row, token: 'child', port: 3201 };
+  const servers = [{ ...row, endpoints: [endpoint] }];
+  const request = { ...endpoint, action: 'open' as const, id: 'request', expires: 30 };
+  const data = { servers, previewRequests: [request] };
+  assert.deepEqual(takeRequestedPreviews('other', data, 10), []);
+  assert.deepEqual(takeRequestedPreviews('c', data, 30), []);
+  for (const changed of [{ ready: false }, { session: 'stale' }, { token: 'new' }])
+    assert.deepEqual(
+      takeRequestedPreviews('c', { ...data, servers: [{ ...endpoint, ...changed }] }, 10),
+      []
+    );
+  const [open] = takeRequestedPreviews('c', data, 10);
+  assert.ok(open.action === 'open');
+  assert.deepEqual(open.app.target, {
+    chat: 'c',
+    session: 'a',
+    token: 'child',
+    port: 3201,
+    path: undefined
+  });
+  assert.deepEqual(takeRequestedPreviews('c', data, 11), []);
+  const close = { ...request, action: 'close' as const, id: 'close' };
+  const stopped = { servers: [], previewRequests: [close] };
+  assert.deepEqual(takeRequestedPreviews('c', stopped, 12), [{ action: 'close', request: close }]);
+  assert.deepEqual(takeRequestedPreviews('c', stopped, 13), []);
 });

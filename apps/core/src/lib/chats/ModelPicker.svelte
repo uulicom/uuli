@@ -1,3 +1,8 @@
+<script module lang="ts">
+  import { SvelteSet } from 'svelte/reactivity';
+  const changing = new SvelteSet<string>();
+</script>
+
 <script lang="ts">
   import { Tooltip } from 'bits-ui';
   import { untrack, onMount } from 'svelte';
@@ -15,6 +20,7 @@
   import { NO_AI_LINE } from '#lib/no-ai.ts';
   import { get, send } from '#lib/api.ts';
   import TextLimit from './TextLimit.svelte';
+  import AiPillPopover from './AiPillPopover.svelte';
   import ModePicker from './ModePicker.svelte';
   import type { ModeScope, PlanUsage } from './models.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -31,12 +37,14 @@
     type ChatChoice,
     type ModelChoice
   } from './models.ts';
-  import type { AgentCli } from '@uuli/contract';
+  import type { AgentCli, AgentDefinition } from '@uuli/contract';
 
   let {
     chat,
     defaults = false,
     agentChat = false,
+    agent,
+    promoteMode = false,
     disabled = false,
     saving = $bindable(false),
     failure,
@@ -46,6 +54,8 @@
     chat?: string;
     defaults?: boolean;
     agentChat?: boolean;
+    agent?: Pick<AgentDefinition, 'id' | 'name' | 'icon'>;
+    promoteMode?: boolean;
     disabled?: boolean;
     saving?: boolean;
     failure?: string;
@@ -58,6 +68,10 @@
     home?: ChatChoice | null;
   } = $props();
 
+  // Disable sending from every copy until this chat's new profile is confirmed.
+  $effect(() => {
+    if (chat) saving = changing.has(chat);
+  });
   let checking = $state(false);
   let data = $state<ChatModels>();
   let failed = $state(false);
@@ -76,7 +90,7 @@
   let editing = $state(false);
   let discover = $state(false);
   onMount(() => {
-    if (defaults) return;
+    if (defaults || chat) return;
     function load() {
       try {
         const stored = localStorage.getItem(layoutKey);
@@ -110,7 +124,7 @@
     });
   }
   const visible = (name: Control) =>
-    defaults || showControl(name, layout, editing, choice?.override, choice?.mode);
+    !!chat || defaults || showControl(name, layout, editing, choice?.override, choice?.mode);
   const automatic = (s: string) => (s ? pretty(s) + ' (default)' : 'Profile default');
 
   let verified = $state('');
@@ -151,7 +165,7 @@
 
   let generation = 0;
   async function refresh(id?: string) {
-    if (saving) return;
+    if (id ? changing.has(id) : saving) return;
     verified = '';
     const version = ++generation;
     try {
@@ -170,6 +184,9 @@
     void failure;
     const id = chat;
     const load = () => void refresh(id);
+    const changed = (event: Event) => {
+      if (id && event instanceof CustomEvent && event.detail === id) load();
+    };
     // Keep the selection in sync with changes made in another window.
     // Reload the local snapshot after a reply, and once during longer turns.
     const during = chat && disabled;
@@ -178,6 +195,7 @@
     window.addEventListener('focus', load);
     window.addEventListener('uuli-page-access', load);
     window.addEventListener('uuli-chat-models', load);
+    window.addEventListener('uuli-chat-choice', changed);
     return () => {
       generation++;
       clearTimeout(timer);
@@ -185,6 +203,7 @@
       window.removeEventListener('focus', load);
       window.removeEventListener('uuli-page-access', load);
       window.removeEventListener('uuli-chat-models', load);
+      window.removeEventListener('uuli-chat-choice', changed);
     };
   });
   $effect(() => {
@@ -206,6 +225,8 @@
     } = {}
   ) {
     if (locked || !data) return;
+    const target = chat;
+    if (target) changing.add(target);
     const fromHome = !chat && !defaults;
     saving = true;
     const version = ++generation;
@@ -246,9 +267,25 @@
       toast('Couldn’t save this AI choice. Check your profile and try again.');
     } finally {
       saving = false;
+      if (target) {
+        changing.delete(target);
+        window.dispatchEvent(new CustomEvent('uuli-chat-choice', { detail: target }));
+      }
     }
   }
   let revoking = $state(false);
+  export function forgetPages() {
+    if (!chat || !active?.pageAccess || revoking || saving) return;
+    const target = active.id;
+    const scope = active.pageAccess;
+    return {
+      label:
+        'Forget saved public page access for ' + (scope === 'chat' ? 'this chat' : 'this profile'),
+      run: async () => {
+        if (target === active?.id && active?.pageAccess === scope) await askAgain();
+      }
+    };
+  }
   async function askAgain() {
     if (revoking || !active?.pageAccess) return;
     revoking = true;
@@ -267,7 +304,7 @@
       toast('Couldn’t change web page access. Check this AI profile.');
     } finally {
       revoking = false;
-      await refresh(chat);
+      window.dispatchEvent(new Event('uuli-page-access'));
     }
   }
   export function providerCommands(): import('../ui/commands.ts').Command[] {
@@ -319,278 +356,45 @@
   function change(override: ModelChoice) {
     if (active) void choose({ profile: active.id, override, mode: choice?.mode });
   }
-  const style =
-    'rounded-8! bg-transparent! hover:bg-surface-card-hover! text-content-secondary! border-transparent! shadow-none!';
+  const style = $derived(
+    chat
+      ? 'w-full'
+      : 'rounded-8! bg-transparent! hover:bg-surface-card-hover! text-content-secondary! border-transparent! shadow-none!'
+  );
 </script>
 
 {#if data?.primary}
-  <div
-    class="border-border-subtle flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 {defaults
-      ? 'border-t px-4 py-3'
-      : chat
-        ? ''
-        : 'border-t me-2 pt-1.5'}"
-  >
-    {#if defaults}
-      <div class="min-w-0 flex-1 basis-52">
-        <div class="text-body font-medium">Chat defaults</div>
-        <div class="text-content-muted text-small mt-0.5">
-          These choices apply to every chat unless you change them in the message box.
-          {#if model?.efforts.includes('persistent')}Choose Persistent in the message box for an
-            individual chat.{/if}
-        </div>
+  {#if chat}
+    <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 @max-[470px]:gap-1">
+      <div class="flex min-w-0 flex-auto max-w-full items-center gap-1.5 @max-[470px]:gap-1">
+        <AiPillPopover profile={active} {agent} {model} {disabled}>
+          {@render fields(data)}
+        </AiPillPopover>
+        {#if active && promoteMode && canPickMode(active)}
+          {@render mode(active, true)}
+        {/if}
       </div>
-    {:else}
-      <Dropdown
-        label="AI profile"
-        size="sm"
-        class={style}
-        disabled={locked}
-        options={data.profiles.map((p) => ({
-          value: p.id,
-          label:
-            AI_NAME[p.cli] +
-            (p.label === 'Default' && !data?.profiles.some((o) => o.cli === p.cli && o.id !== p.id)
-              ? ''
-              : ' · ' + p.label) +
-            (p.signInId ? ' (sign in)' : '')
-        }))}
-        value={active?.id ?? ''}
-        onchange={switchProfile}
-      />
-    {/if}
-    {#if active && selected}
-      {#if visible('Model')}
-        {#if defaults}<span class="text-small text-content-muted">Model</span>{/if}
-        <Dropdown
-          size="sm"
-          label="Model"
-          class={defaults ? '' : style}
-          disabled={locked || !active.models.length}
-          value={selected.model}
-          options={[
-            {
-              value: '',
-              label: automatic(
-                active.models.find((m) => m.id === active.inherited.model)?.label ??
-                  active.inherited.model
-              )
-            },
-            ...active.models.map((m) => ({ value: m.id, label: m.label ?? pretty(m.id) }))
-          ]}
-          onchange={(model) => change({ model, effort: '' })}
-        />
-      {/if}
-      {#if model?.efforts.length && visible('Reasoning')}
-        {#if defaults}<span class="text-small text-content-muted">Reasoning</span>{/if}
-        <Dropdown
-          size="sm"
-          label="Reasoning"
-          class={defaults ? '' : style}
-          disabled={locked}
-          value={selected.effort}
-          options={[
-            {
-              value: '',
-              label: effort ? automatic(effort) : 'Default reasoning'
-            },
-            ...(defaults ? defaultEfforts(model) : model.efforts).map((value) => ({
-              value,
-              label: pretty(value)
-            }))
-          ]}
-          onchange={(effort) => change({ model: selected.model, effort })}
-        />
-      {/if}
-      {#if !defaults && canPickMode(active)}
-        {@const profile = active}
-        {#if visible('Mode')}
-          {#key (chat ?? 'home') + profile.id}
-            <ModePicker
-              managedOnly={profile.cli === 'acp'}
-              profile={profile.id}
-              {chat}
-              {locked}
-              active={disabled}
-              {style}
-              value={choice?.mode ?? 'ask'}
-              provider={AI_NAME[profile.cli] + ' · ' + profile.label}
-              onchange={(mode, scope, driver) =>
-                void choose(
-                  { profile: profile.id, override: choice?.override, mode },
-                  { reviewed: scope, autoDriver: driver }
-                )}
-            />
-          {/key}
-        {/if}
-        {#if supportsAuto(profile.cli) && platform.can('live-commands') && chat && data.offer?.profile === profile.id && !choice?.mode}
-          <button
-            type="button"
-            class="pressable text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
-            disabled={locked || disabled}
-            title={(data.offer.isolated
-              ? 'Use native tools and commands in a new isolated worktree for '
-              : 'Use native tools and commands directly in ') + data.offer.project}
-            onclick={() =>
-              void choose({ profile: profile.id, mode: 'auto' }, { useFolder: data?.offer })}
-          >
-            Use folder Auto · {data.offer.isolated ? '' : 'Direct checkout · '}{data.offer.project
-              .split('/')
-              .at(-1)}
-          </button>
-        {/if}
-      {/if}
-    {:else}
-      {#if data.profiles.length && !defaults}
-        {#if replacement && !failure}
-          <span class="text-small text-content-secondary" role="status">
-            This chat’s AI profile is unavailable.
-          </span>
-          {#if replacement.select}
-            <button
-              type="button"
-              class="pressable text-accent-label text-small max-w-full break-words rounded-6 px-2 py-1 font-medium hover:underline"
-              disabled={locked || disabled}
-              onclick={replacement.select}
-            >
-              Use {replacement.label}
-            </button>
-          {/if}
-          <a class="text-accent-label text-small underline" href="/settings#primary">
-            AI settings
-          </a>
-        {:else}
-          <span class="text-status-danger-label text-small">Choose an available profile.</span>
-        {/if}
-      {:else}
-        <a class="text-accent-label text-small underline" href="/settings#primary">
-          Choose an AI in Settings
+      {#if active?.textLimit && active.textLimit !== 'private-mode'}
+        <a
+          href={'/settings#' + active.textLimit}
+          title={agentChat
+            ? 'Your AI can’t see agent instructions or earlier messages.'
+            : 'Your AI can’t see earlier messages.'}
+          class="text-caption text-status-caution-label bg-status-caution-surface inline-flex shrink-0 rounded-full px-2 py-1 font-medium hover:underline"
+        >
+          No history · Fix
         </a>
       {/if}
-    {/if}
-    {#if !defaults && active && selected}
-      <Tooltip.Provider delayDuration={200}>
-        <Tooltip.Root>
-          <Tooltip.Trigger
-            type="button"
-            class="pressable relative inline-grid size-8 shrink-0 cursor-pointer place-items-center rounded-8 hover:bg-surface-card-hover {editing
-              ? 'bg-accent-surface text-accent-label'
-              : 'text-content-secondary'}"
-            aria-label="Composer controls"
-            aria-expanded={editing}
-            onclick={() => {
-              editing = !editing;
-              if (discover) {
-                discover = false;
-                remember(layout);
-              }
-            }}
-          >
-            <Icon name="settings" size={17} />
-            {#if discover}
-              <span
-                aria-hidden="true"
-                class="bg-accent-label absolute top-1 end-1 size-1.5 rounded-full"
-              ></span>
-            {/if}
-          </Tooltip.Trigger>
-          <Tooltip.Portal>
-            <Tooltip.Content
-              role="tooltip"
-              side="top"
-              sideOffset={6}
-              collisionPadding={12}
-              class="bg-surface-card border-border-control text-content-primary text-small z-50 max-w-60 rounded-10 border px-3 py-2 shadow-2"
-            >
-              {#if editing}
-                Close composer controls
-              {:else}
-                <strong class="block">Customize your AI</strong>
-                <span class="text-content-secondary">
-                  Choose your model{model?.efforts.length
-                    ? canPickMode(active)
-                      ? ', reasoning and mode'
-                      : ' and reasoning'
-                    : canPickMode(active)
-                      ? ' and mode'
-                      : ''}. Pin the controls you use most.
-                </span>
-              {/if}
-            </Tooltip.Content>
-          </Tooltip.Portal>
-        </Tooltip.Root>
-      </Tooltip.Provider>
-    {/if}
-    {#if disabled && chat}
-      <span class="text-caption text-content-muted">
-        Profile and model changes apply to the next message.
-      </span>
-    {/if}
-    {#if changed && !replacement}
-      <button
-        type="button"
-        class="pressable text-accent-label text-caption ms-auto rounded-6 px-2 py-1 font-medium hover:underline"
-        disabled={locked || disabled}
-        onclick={() => (defaults ? change({ model: '', effort: '' }) : void choose(null))}
-      >
-        {defaults ? 'Use profile defaults' : 'Reset'}
-      </button>
-    {/if}
-    {#if editing && !defaults && active && selected}
-      <div
-        class="flex w-full flex-wrap items-center gap-x-4 gap-y-2 border-t border-border-subtle py-2 ps-2 text-small text-content-secondary"
-        role="group"
-        aria-label="Composer layout"
-      >
-        <span class="inline-flex items-center gap-2">
-          <Toggle
-            label="Show advanced controls"
-            checked={layout.advanced}
-            onchange={(advanced) => remember({ ...layout, advanced })}
-          />
-          Show advanced controls
-        </span>
-        {#if !layout.advanced}
-          <span class="inline-flex flex-wrap items-center gap-1">
-            <span class="text-content-muted me-1">Keep visible</span>
-            {#each controls as key}
-              {@const pinned = layout.pinned.includes(key)}
-              <button
-                type="button"
-                class="pressable inline-flex items-center rounded-8 gap-1 px-2 py-1 {pinned
-                  ? 'text-accent-label bg-accent-surface'
-                  : 'hover:bg-surface-card-hover'}"
-                aria-label={'Pin ' + key}
-                aria-pressed={pinned}
-                onclick={() => pin(key)}
-              >
-                <Icon name="pushpin" size={14} />{key}
-              </button>
-            {/each}
-          </span>
-        {/if}
-        {#if chat && active.pageAccess}
-          {@render forgetPages(active.pageAccess)}
-        {/if}
-      </div>
-    {/if}
-    {#if platform.linuxDesktop && active && active.cli !== 'ollama' && active.cli !== 'lmstudio' && chat && !defaults}
-      <button
-        type="button"
-        class="text-small text-accent-label px-2 py-1 underline"
-        disabled={checking || saving || disabled}
-        onclick={checkLogin}
-      >
-        {checking ? 'Checking…' : verified === active.id ? 'Verified · Check again' : 'Check login'}
-      </button>
-    {/if}
-    {#if !defaults && active?.textLimit}
-      <TextLimit limit={active.textLimit} agent={agentChat} />
-    {/if}
-    {#if defaults && active?.pageAccess}
-      {@render forgetPages(active.pageAccess)}
-    {/if}
-  </div>
+    </div>
+  {:else}
+    <div
+      class="border-border-subtle flex min-w-0 flex-wrap items-center gap-1 border-t {defaults
+        ? 'px-4 py-3'
+        : 'me-2 pt-1.5'}"
+    >
+      {@render fields(data)}
+    </div>
+  {/if}
 {:else if failed}
   <button
     type="button"
@@ -605,7 +409,249 @@
   </p>
 {/if}
 
-{#snippet forgetPages(scope: 'chat' | 'always')}
+{#snippet fields(data: ChatModels)}
+  {#if defaults}
+    <div class="min-w-0 flex-1 basis-52">
+      <div class="text-body font-medium">Chat defaults</div>
+      <div class="text-content-muted text-small mt-0.5">
+        These choices apply to every chat unless you change them in the message box.
+        {#if model?.efforts.includes('persistent')}Choose Persistent in the message box for an
+          individual chat.{/if}
+      </div>
+    </div>
+  {:else}
+    {#if chat}<span class="text-content-secondary font-medium -mb-1.5">Profile</span>{/if}
+    <Dropdown
+      label="AI profile"
+      size="sm"
+      class={style}
+      disabled={locked}
+      options={data.profiles.map((p) => ({
+        value: p.id,
+        label:
+          AI_NAME[p.cli] +
+          (p.label === 'Default' && !data?.profiles.some((o) => o.cli === p.cli && o.id !== p.id)
+            ? ''
+            : ' · ' + p.label) +
+          (p.signInId ? ' (sign in)' : '')
+      }))}
+      value={active?.id ?? ''}
+      onchange={switchProfile}
+    />
+  {/if}
+  {#if active && selected}
+    {#if visible('Model')}
+      {#if chat}<span class="text-content-secondary font-medium -mb-1.5">
+          Model
+        </span>{:else if defaults}<span class="text-small text-content-muted">Model</span>{/if}
+      <Dropdown
+        size="sm"
+        label="Model"
+        class={defaults ? '' : style}
+        disabled={locked || !active.models.length}
+        value={selected.model}
+        options={[
+          {
+            value: '',
+            label: automatic(
+              active.models.find((m) => m.id === active.inherited.model)?.label ??
+                active.inherited.model
+            )
+          },
+          ...active.models.map((m) => ({ value: m.id, label: m.label ?? pretty(m.id) }))
+        ]}
+        onchange={(model) => change({ model, effort: '' })}
+      />
+    {/if}
+    {#if model?.efforts.length && visible('Reasoning')}
+      {#if chat}<span class="text-content-secondary font-medium -mb-1.5">
+          Reasoning effort
+        </span>{:else if defaults}<span class="text-small text-content-muted">Reasoning</span>{/if}
+      <Dropdown
+        size="sm"
+        label="Reasoning"
+        class={defaults ? '' : style}
+        disabled={locked}
+        value={selected.effort}
+        options={[
+          {
+            value: '',
+            label: effort ? automatic(effort) : 'Default reasoning'
+          },
+          ...(defaults ? defaultEfforts(model) : model.efforts).map((value) => ({
+            value,
+            label: pretty(value)
+          }))
+        ]}
+        onchange={(effort) => change({ model: selected.model, effort })}
+      />
+    {/if}
+    {#if !defaults && canPickMode(active)}
+      {@const profile = active}
+      {#if visible('Mode')}
+        {#if chat}<span class="text-content-secondary font-medium -mb-1.5">Mode</span>{/if}
+        {@render mode(profile, false)}
+      {/if}
+      {#if supportsAuto(profile.cli) && platform.can('live-commands') && chat && data.offer?.profile === profile.id && !choice?.mode}
+        <button
+          type="button"
+          class="pressable text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
+          disabled={locked || disabled}
+          title={(data.offer.isolated
+            ? 'Use native tools and commands in a new isolated worktree for '
+            : 'Use native tools and commands directly in ') + data.offer.project}
+          onclick={() =>
+            void choose({ profile: profile.id, mode: 'auto' }, { useFolder: data?.offer })}
+        >
+          Use folder Auto · {data.offer.isolated ? '' : 'Direct checkout · '}{data.offer.project
+            .split('/')
+            .at(-1)}
+        </button>
+      {/if}
+    {/if}
+  {:else}
+    {#if data.profiles.length && !defaults}
+      {#if replacement && !failure}
+        <span class="text-small text-content-secondary" role="status">
+          This chat’s AI profile is unavailable.
+        </span>
+        {#if replacement.select}
+          <button
+            type="button"
+            class="pressable text-accent-label text-small max-w-full break-words rounded-6 px-2 py-1 font-medium hover:underline"
+            disabled={locked || disabled}
+            onclick={replacement.select}
+          >
+            Use {replacement.label}
+          </button>
+        {/if}
+        <a class="text-accent-label text-small underline" href="/settings#primary"> AI settings </a>
+      {:else}
+        <span class="text-status-danger-label text-small">Choose an available profile.</span>
+      {/if}
+    {:else}
+      <a class="text-accent-label text-small underline" href="/settings#primary">
+        Choose an AI in Settings
+      </a>
+    {/if}
+  {/if}
+  {#if !chat && !defaults && active && selected}
+    <Tooltip.Provider delayDuration={200}>
+      <Tooltip.Root>
+        <Tooltip.Trigger
+          type="button"
+          class="pressable relative inline-grid size-8 shrink-0 cursor-pointer place-items-center rounded-8 hover:bg-surface-card-hover {editing
+            ? 'bg-accent-surface text-accent-label'
+            : 'text-content-secondary'}"
+          aria-label="Composer controls"
+          aria-expanded={editing}
+          onclick={() => {
+            editing = !editing;
+            if (discover) {
+              discover = false;
+              remember(layout);
+            }
+          }}
+        >
+          <Icon name="settings" size={17} />
+          {#if discover}
+            <span
+              aria-hidden="true"
+              class="bg-accent-label absolute top-1 end-1 size-1.5 rounded-full"
+            ></span>
+          {/if}
+        </Tooltip.Trigger>
+        <Tooltip.Portal>
+          <Tooltip.Content
+            role="tooltip"
+            side="top"
+            sideOffset={6}
+            collisionPadding={12}
+            class="bg-surface-card border-border-control text-content-primary text-small z-50 max-w-60 rounded-10 border px-3 py-2 shadow-2"
+          >
+            {#if editing}
+              Close composer controls
+            {:else}
+              <strong class="block">Customize your AI</strong>
+              <span class="text-content-secondary">
+                Choose your model{model?.efforts.length
+                  ? canPickMode(active)
+                    ? ', reasoning and mode'
+                    : ' and reasoning'
+                  : canPickMode(active)
+                    ? ' and mode'
+                    : ''}. Pin the controls you use most.
+              </span>
+            {/if}
+          </Tooltip.Content>
+        </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
+  {/if}
+  {#if changed && !replacement}
+    <button
+      type="button"
+      class="pressable text-accent-label text-caption ms-auto rounded-6 px-2 py-1 font-medium hover:underline"
+      disabled={locked || disabled}
+      onclick={() => (defaults ? change({ model: '', effort: '' }) : void choose(null))}
+    >
+      {defaults ? 'Use profile defaults' : chat ? 'Reset to defaults' : 'Reset'}
+    </button>
+  {/if}
+  {#if !chat && editing && !defaults && active && selected}
+    <div
+      class="flex w-full flex-wrap items-center gap-x-4 gap-y-2 border-t border-border-subtle py-2 ps-2 text-small text-content-secondary"
+      role="group"
+      aria-label="Composer layout"
+    >
+      <span class="inline-flex items-center gap-2">
+        <Toggle
+          label="Show advanced controls"
+          checked={layout.advanced}
+          onchange={(advanced) => remember({ ...layout, advanced })}
+        />
+        Show advanced controls
+      </span>
+      {#if !layout.advanced}
+        <span class="inline-flex flex-wrap items-center gap-1">
+          <span class="text-content-muted me-1">Keep visible</span>
+          {#each controls as key}
+            {@const pinned = layout.pinned.includes(key)}
+            <button
+              type="button"
+              class="pressable inline-flex items-center rounded-8 gap-1 px-2 py-1 {pinned
+                ? 'text-accent-label bg-accent-surface'
+                : 'hover:bg-surface-card-hover'}"
+              aria-label={'Pin ' + key}
+              aria-pressed={pinned}
+              onclick={() => pin(key)}
+            >
+              <Icon name="pushpin" size={14} />{key}
+            </button>
+          {/each}
+        </span>
+      {/if}
+    </div>
+  {/if}
+  {#if platform.linuxDesktop && active && active.cli !== 'ollama' && active.cli !== 'lmstudio' && chat && !defaults}
+    <button
+      type="button"
+      class="text-small text-accent-label px-2 py-1 underline"
+      disabled={checking || saving || disabled}
+      onclick={checkLogin}
+    >
+      {checking ? 'Checking…' : verified === active.id ? 'Verified · Check again' : 'Check login'}
+    </button>
+  {/if}
+  {#if !chat && !defaults && active?.textLimit}
+    <TextLimit limit={active.textLimit} agent={agentChat} />
+  {/if}
+  {#if defaults && active?.pageAccess}
+    {@render forgetDefaultPages(active.pageAccess)}
+  {/if}
+{/snippet}
+
+{#snippet forgetDefaultPages(scope: 'chat' | 'always')}
   <button
     type="button"
     class="pressable text-small text-accent-label rounded-6 px-2 py-1 font-medium hover:underline"
@@ -614,4 +660,27 @@
   >
     Forget saved public page access for {scope === 'chat' ? 'this chat' : 'this profile'}
   </button>
+{/snippet}
+
+{#snippet mode(profile: ChatModels['profiles'][number], compact: boolean)}
+  {#key (chat ?? 'home') + profile.id}
+    <ModePicker
+      managedOnly={profile.cli === 'acp'}
+      profile={profile.id}
+      {chat}
+      {locked}
+      active={disabled}
+      {compact}
+      style={compact
+        ? 'pressable max-w-full rounded-full! bg-surface-page! border-border-control! text-content-secondary! hover:bg-surface-card-hover! font-medium h-7.5 @max-[470px]:text-caption @max-[470px]:px-1.5'
+        : style}
+      value={choice?.mode ?? 'ask'}
+      provider={AI_NAME[profile.cli] + ' · ' + profile.label}
+      onchange={(mode, scope, driver) =>
+        void choose(
+          { profile: profile.id, override: choice?.override, mode },
+          { reviewed: scope, autoDriver: driver }
+        )}
+    />
+  {/key}
 {/snippet}

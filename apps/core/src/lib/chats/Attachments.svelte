@@ -3,6 +3,7 @@
   import { tick, type Snippet } from 'svelte';
   import { Portal, Tooltip } from 'bits-ui';
   import type { unfinished } from '#lib/unfinished.svelte.ts';
+  import ComposerActions from './ComposerActions.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import {
     droppedFiles,
@@ -19,6 +20,10 @@
     children,
     actions,
     controls,
+    invite,
+    workflow,
+    project,
+    linked = false,
     toolbar = false,
     disabled = false
   }: {
@@ -28,6 +33,10 @@
     children: Snippet;
     actions: Snippet;
     controls?: Snippet;
+    invite?: () => void;
+    workflow?: () => void;
+    project?: () => void;
+    linked?: boolean;
     toolbar?: boolean;
     disabled?: boolean;
   } = $props();
@@ -86,7 +95,7 @@
     return () => area.removeEventListener('paste', paste);
   });
   $effect(() => {
-    const main = box?.closest('main');
+    const main = box?.closest<HTMLElement>('[data-chat-thread], main');
     if (!main || disabled) return;
     const area = main;
     const controller = new AbortController();
@@ -94,7 +103,10 @@
     function clear() {
       target = undefined;
     }
+    const inPreview = (event: DragEvent) =>
+      event.target instanceof Element && event.target.closest('[data-preview-panel]');
     function over(event: DragEvent) {
+      if (inPreview(event)) return clear();
       if (!isFileDrag(event.dataTransfer) || !event.dataTransfer) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'copy';
@@ -106,6 +118,7 @@
     }
     function drop(event: DragEvent) {
       clear();
+      if (inPreview(event)) return;
       const data = event.dataTransfer;
       if (!data || !isFileDrag(data)) return;
       event.preventDefault();
@@ -274,23 +287,30 @@
         {/each}
       </ul>
     </Tooltip.Provider>
-    {#if composer.files.some((item) => !item.problem)}
-      <p class="text-small text-content-muted">
-        Uuli keeps a local copy for this chat. Deleting the chat removes it.
-      </p>
-    {/if}
   {/if}
   {#if problem}<p role="status" class="text-small text-status-danger-label">{problem}</p>{/if}
   {@render children()}
 </div>
 <div
   class="flex items-center {controls
-    ? 'min-w-0 flex-wrap gap-x-2 gap-y-1 border-t border-border-subtle pt-1.5'
+    ? 'min-w-0 -mx-1 gap-1 @max-[470px]:gap-0.5'
     : toolbar
       ? 'shrink-0 flex-wrap gap-2'
       : 'compose-actions shrink-0 flex-col justify-end gap-0.5'}"
 >
-  {@render controls?.()}
+  {#if controls}
+    <ComposerActions
+      attach={() => picker.click()}
+      {invite}
+      {workflow}
+      {project}
+      {linked}
+      {disabled}
+    />
+    <div class="flex min-w-0 flex-1 items-center gap-1.5 @max-[470px]:gap-1">
+      {@render controls()}
+    </div>
+  {/if}
   <div class={controls ? 'ms-auto flex shrink-0 items-center gap-0.5' : 'contents'}>
     <input
       hidden
@@ -302,31 +322,32 @@
         picker.value = '';
       }}
     />
-    <button
-      type="button"
-      {disabled}
-      aria-label="Attach files"
-      title="Choose files, paste, or drag them into the chat"
-      class="pressable text-content-muted hover:text-content-primary hover:bg-surface-card-hover grid size-9 shrink-0 place-items-center rounded-10"
-      onclick={() => picker.click()}
-    >
-      <svg
-        width="19"
-        height="19"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
+    {#if !controls}
+      <button
+        type="button"
+        {disabled}
+        aria-label="Attach files"
+        title="Choose files, paste, or drag them into the chat"
+        class="pressable text-content-muted hover:text-content-primary hover:bg-surface-card-hover grid size-9 shrink-0 place-items-center rounded-10"
+        onclick={() => picker.click()}
       >
-        <path
-          d="m20 11-8.4 8.4a5.65 5.65 0 0 1-8-8L13 2a3.9 3.9 0 0 1 5.5 5.5l-9.2 9.2a2.1 2.1 0 0 1-3-3l8.3-8.3"
-        />
-      </svg>
-    </button>
-
+        <svg
+          width="19"
+          height="19"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path
+            d="m20 11-8.4 8.4a5.65 5.65 0 0 1-8-8L13 2a3.9 3.9 0 0 1 5.5 5.5l-9.2 9.2a2.1 2.1 0 0 1-3-3l8.3-8.3"
+          />
+        </svg>
+      </button>
+    {/if}
     {@render actions()}
   </div>
 </div>

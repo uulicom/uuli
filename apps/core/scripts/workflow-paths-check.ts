@@ -53,7 +53,7 @@ const bundle = await build({
                 document.body.dataset.tabs = String(tabs.tabs.length);
               };
             </script>
-            <svelte:window onswitchtool={() => tabs.active = 'changes'} />
+            <svelte:window onswitchtool={() => tabs.showRight('changes')} />
             <Results {...props} />
           `;
         if (id === root + 'router.js')
@@ -77,6 +77,7 @@ const bundle = await build({
       export {default as WatchWork} from './src/lib/chats/WatchWork.svelte';
       export {default as Activity} from './src/lib/chats/MissionControl.svelte';
       export {default as TeamPanel} from './src/lib/chats/TeamPanel.svelte';
+      export {teamDraftsKey} from './src/lib/chats/team-feed.ts';
       export {default as ReviewFiles} from './src/lib/chats/IntegrationReview.svelte';
       export {default as FirstChatSetup} from './src/lib/chats/FirstChatSetup.svelte';
       export {default as Settings} from './src/lib/chats/FolderSettings.svelte';
@@ -352,6 +353,10 @@ try {
       },
       { template, agents, batch, chat, variant, windows }
     );
+    if (chat && !windows) {
+      const customize = page.getByText('Customize teammates & access', { exact: true });
+      if (await customize.isVisible()) await customize.click();
+    }
   }
   await mountReview(false);
   await page.getByPlaceholder(/Describe the task/).fill('Fix double orders');
@@ -364,10 +369,14 @@ try {
   ])
     assert.equal(await page.locator('summary').filter({ hasText: label }).count(), 1, label);
   const launch = page.getByRole('button', { name: 'Approve & start' });
-  const auto = page.getByRole('radio', { name: 'Auto in worktree' });
-  const plan = page.getByRole('radio', { name: 'Plan' });
+  const access = page.getByRole('combobox', { name: 'Team access' });
+  const mode = async (name: string) => {
+    await access.click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  const automatic = 'Auto in isolated copies';
   const previews = page.getByRole('switch', { name: 'Local previews' });
-  await auto.click();
+  await mode(automatic);
   if (process.env.UULI_TEAM_PREVIEW)
     await page.screenshot({
       animations: 'disabled',
@@ -388,7 +397,7 @@ try {
       await page.getByLabel('Task 1', { exact: true }).fill('Add keyboard controls.');
       await page.getByLabel('Task 2', { exact: true }).fill('Test small screens.');
     }
-    await auto.click();
+    await mode(automatic);
     if (process.env.UULI_TEAM_PREVIEW)
       await page.screenshot({
         animations: 'disabled',
@@ -424,7 +433,7 @@ try {
     { marker: '[#File 2]', sent: '2026-01-01T08:00:00Z', current: false }
   ];
   await mountReview(true);
-  const fast = page.getByRole('switch', { name: 'Auto for all', exact: true });
+  const fast = page.getByRole('switch', { name: 'Include future teammates', exact: true });
   assert(!(await fast.isChecked()));
   assert(await launch.isDisabled());
   const picture = page.getByRole('checkbox', { name: /Image 1/ });
@@ -437,9 +446,9 @@ try {
   assert(await page.getByText('0 of 2 selected').isVisible());
   await picture.check();
   await priorFile.check();
-  assert(await auto.isChecked());
+  await access.getByText(automatic).waitFor();
   assert(await previews.isChecked());
-  assert(await page.getByText(/Unnamed worker/).isVisible());
+  assert(await page.locator('summary').filter({ hasText: 'Review accessibility' }).isVisible());
   assert.equal(await page.getByLabel(/^Profile for /).count(), 1);
   const profile = page.getByRole('combobox', { name: 'Profile for Review accessibility' });
   await profile.click();
@@ -454,7 +463,7 @@ try {
   await page.getByText('Build the calculator', { exact: true }).click();
   assert(await page.getByText(/keyboard-friendly/).isVisible());
   await page.getByText('Build the calculator', { exact: true }).click();
-  await page.getByText('Providers & limits', { exact: true }).click();
+  assert(await page.getByRole('heading', { name: 'Providers & limits' }).isVisible());
   const concurrency = page.getByRole('spinbutton', { name: 'At once' });
   await concurrency.fill('17');
   assert(await launch.isDisabled());
@@ -508,22 +517,24 @@ try {
   await mountReview(true);
   assert(await launch.isEnabled());
   const beforeAuto = handoffAnswers;
-  await plan.click();
+  await mode('Plan only');
+  assert.equal(await fast.count(), 0);
+  await mode(automatic);
   await fast.click();
-  assert(await auto.isChecked());
+  await access.getByText(automatic).waitFor();
   assert(await fast.isChecked());
   assert(await launch.isDisabled());
   await fast.click();
-  assert(await plan.isChecked());
+  await access.getByText(automatic).waitFor();
   assert(await launch.isEnabled());
   await fast.focus();
   await fast.press('Space');
   assert(await fast.isChecked());
-  assert(await auto.isChecked());
-  await page.getByRole('combobox', { name: 'Codex login for Auto for all' }).click();
+  await access.getByText(automatic).waitFor();
+  await page.getByRole('combobox', { name: 'Codex login for future teammates' }).click();
   await page.getByRole('option', { name: 'Default', exact: true }).click();
   assert(await launch.isDisabled());
-  await page.getByRole('combobox', { name: /Antigravity login for Auto for all/ }).click();
+  await page.getByRole('combobox', { name: /Antigravity login for future teammates/ }).click();
   await page.getByRole('option', { name: 'Lab', exact: true }).click();
   assert(await launch.isEnabled());
   assert(await picture.isChecked());
@@ -671,15 +682,15 @@ try {
 
   await mountReview(true);
   await previews.click();
-  await plan.click();
+  await mode('Plan only');
   assert.equal(await previews.count(), 0);
-  await auto.click();
+  await mode(automatic);
   assert(!(await previews.isChecked()));
   await previews.click();
   await fast.click();
   assert(await fast.isChecked());
-  await plan.click();
-  assert(!(await fast.isChecked()));
+  await mode('Plan only');
+  assert.equal(await fast.count(), 0);
   const planning = page.waitForRequest((r) => r.url().endsWith('permits/handoff-demo'));
   await launch.click();
   const readOnly = (await planning).postDataJSON().selection.envelope;
@@ -698,7 +709,7 @@ try {
   await mountReview(true);
   assert.equal(await card.getByText('Needs profile approval', { exact: true }).count(), 2);
   assert.equal(await card.getByText(/Profile already approved/).count(), 1);
-  assert(await page.getByText(/New · Auto in worktree/).isVisible());
+  assert(await page.getByText(/New · Auto in isolated copies/).isVisible());
   if (process.env.UULI_TEAM_PREVIEW)
     await card.screenshot({
       animations: 'disabled',
@@ -728,7 +739,7 @@ try {
     (await card.innerText()).replace(/\s+/g, ' '),
     /The previous Claude profile is unavailable/
   );
-  await page.getByText('Providers & limits', { exact: true }).click();
+  assert(await page.getByRole('heading', { name: 'Providers & limits' }).isVisible());
   assert.equal(await page.getByText('Required', { exact: true }).count(), 1);
   assert.match(
     await page.getByText('Required', { exact: true }).locator('..').innerText(),
@@ -762,7 +773,7 @@ try {
   };
   await mountReview(true);
   assert(await page.getByText('Plan only').isVisible());
-  assert.equal(await auto.count(), 0);
+  assert.equal(await access.count(), 0);
   assert.equal(await previews.count(), 0);
   batch.offerProject = true;
   batch.projectName = 'Web calculator';
@@ -795,7 +806,9 @@ try {
   const draft = page.getByRole('combobox', { name: 'Start with' });
   await draft.waitFor();
   assert.match(await draft.innerText(), /Web calculator/);
-  assert.equal(await auto.count(), 0);
+  await access.click();
+  assert.equal(await page.getByRole('option', { name: automatic }).count(), 0);
+  await page.keyboard.press('Escape');
   if (process.env.UULI_TEAM_PREVIEW)
     await card.screenshot({
       animations: 'disabled',
@@ -1169,7 +1182,7 @@ try {
   await routing.getByText('Ask in chat').click();
   await routing.getByText('Send to Uuli').click();
   await routing.getByText(/4 references/).click();
-  await routing.getByLabel('Remove Leo').click();
+  await page.getByRole('dialog', { name: 'Guest routing' }).getByLabel('Remove Leo').click();
   assert.doesNotMatch(await page.title(), /@Leo/);
   assert.match(await page.title(), /@Byte/);
   await page.getByText('package.json', { exact: true }).waitFor();
@@ -1186,6 +1199,7 @@ try {
     developer?: unknown;
     maxConcurrentWorkers?: number;
     project?: string;
+    isolated?: boolean;
   }> = [];
   let ready = false;
   await page.route(origin + 'api/**', async (route) => {
@@ -1252,10 +1266,37 @@ try {
     });
   });
   const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const folderPath = page.getByRole('textbox', { name: 'Project folder', exact: true });
+  const sessions = page.getByRole('combobox', { name: 'Work sessions' });
+  const createReview = page.getByRole('alertdialog', { name: 'Create this project?' });
+  await button('New project').click();
+  await createReview.getByText('~/Uuli/Projects/team-demo').waitFor();
+  await createReview.getByRole('button', { name: 'Cancel' }).click();
+  await createReview.waitFor({ state: 'hidden' });
+  assert.equal(await folderPath.inputValue(), '');
+  assert(await button('Save settings').isDisabled());
+  assert.equal(ready, false);
+  assert.equal(writes.length, 0);
+
+  // A pending edit to the checkout mode must survive dismissing the suggestion.
+  await sessions.click();
+  await page.getByRole('option', { name: 'Direct checkout' }).click();
+  await button('New project').click();
+  await createReview.waitFor();
+  await page.keyboard.press('Escape');
+  await createReview.waitFor({ state: 'hidden' });
+  assert.equal(await folderPath.inputValue(), '');
+  assert.match(await sessions.innerText(), /Direct checkout/);
+  assert(await button('Save settings').isEnabled());
+  assert.equal(ready, false);
+  assert.equal(writes.length, 0);
+
   await button('New project').click();
   await button('Create and save').click();
   await button('Check project setup').waitFor();
   assert.equal(writes[0].project, '~/Uuli/Projects/team-demo');
+  assert.equal(writes[0].isolated, true);
+  assert.equal(await folderPath.inputValue(), writes[0].project);
   assert.equal(await page.title(), '');
   await button('Enable Developer Mode').click();
   await button('Enable and save').click();
@@ -2759,8 +2800,31 @@ try {
     JSON.stringify({ startOffset, shifted })
   );
   assert.equal(await fit.getAttribute('aria-pressed'), 'false');
-  await page.mouse.wheel(0, 60);
-  await page.waitForFunction((y) => document.querySelector('.canvas')!.scrollTop > y, shifted[1]);
+  async function wheelZoom(x: number, y: number) {
+    const board = canvas.locator('.board');
+    const before = await board.boundingBox();
+    assert(before);
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, -120);
+    await page.waitForFunction(
+      (width) =>
+        document.querySelector('.canvas .board')!.getBoundingClientRect().width > width + 1,
+      before.width
+    );
+    const after = await board.boundingBox();
+    assert(after);
+    const gain = after.width / before.width;
+    assert(Math.abs((x - before.x) * gain + after.x - x) < 2);
+    assert(Math.abs((y - before.y) * gain + after.y - y) < 2);
+    await page.mouse.wheel(0, 120);
+    await page.waitForFunction(
+      (width) =>
+        Math.abs(document.querySelector('.canvas .board')!.getBoundingClientRect().width - width) <
+        1,
+      before.width
+    );
+  }
+  await wheelZoom(mx + 70, my - 55);
   await fit.click();
   assert.deepEqual(await offset(), startOffset);
   await workMap.getByRole('button', { name: 'Zoom in' }).click();
@@ -2939,6 +3003,36 @@ try {
   await workMap.getByRole('link', { name: /Leo.*Coordinating next steps/ }).waitFor();
   await workMap.getByRole('button', { name: /2 .*Art/ }).waitFor();
   await mapShot('lead');
+  // A short plan fits the entire viewport, but can still be dragged by a node.
+  await page.setViewportSize({ width: 1760, height: 1100 });
+  await fit.click();
+  const small = workMap.getByRole('button', { name: /2 .*Art/ });
+  const smallBounds = await small.boundingBox();
+  const smallFrame = await canvas.locator('.frame').boundingBox();
+  const available = await canvas.boundingBox();
+  assert(
+    smallBounds &&
+      smallFrame &&
+      available &&
+      smallFrame.width < available.width &&
+      smallFrame.height < available.height
+  );
+  const x = smallBounds.x + smallBounds.width / 2,
+    y = smallBounds.y + smallBounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 67, y + 45, { steps: 7 });
+  await page.mouse.up();
+  const moved = await small.boundingBox();
+  assert(
+    moved &&
+      Math.abs(moved.x - smallBounds.x - 67) < 2 &&
+      Math.abs(moved.y - smallBounds.y - 45) < 2
+  );
+  await fit.click();
+  assert.deepEqual(await small.boundingBox(), smallBounds);
+  await wheelZoom(x, y);
+  await fit.click();
 
   // The design runs independently. Four builders each get both the initial
   // brief and its breakdown. The map should stay centred on a large display.
@@ -3090,10 +3184,59 @@ try {
         ]
       })
     );
+    await page.route(origin + 'api/agents?folder=my+folder&parent=demo&workerRun=other', (r) =>
+      r.fulfill({
+        json: [
+          {
+            id: 'other',
+            parent: 'demo',
+            title: 'Review the launch',
+            version: 1,
+            runstate: 'completed',
+            status: 'completed',
+            task: 'launch-step',
+            started: stamp(9),
+            finished: stamp(1),
+            idx: 0,
+            chain: ['Review'],
+            tokens: '300'
+          }
+        ]
+      })
+    );
+    await page.route(origin + 'api/agents?details=launch-step', (r) =>
+      r.fulfill({
+        json: {
+          version: 1,
+          stages: [later[0]],
+          profiles: [],
+          events: [],
+          steps: [],
+          teamPosts: [
+            { id: 'summary', role: 'uuli', at: stamp(1), text: 'Launch review complete.' }
+          ]
+        }
+      })
+    );
+    const samplePath = 'src/theme picker/contrast.ts';
+    let patchReads = 0;
+    await page.route(origin + 'api/agents?details=skin0-step&path=*', (r) => {
+      const path = new URL(r.request().url()).searchParams.get('path');
+      patchReads++;
+      if (path === samplePath)
+        return r.fulfill({ json: { patch: '@@ -1 +1 @@\n-const shade = 2;\n+const shade = 4;' } });
+      return r.fulfill({ status: 409 });
+    });
     await page.route(origin + 'api/agents?details=skin0-step', (r) =>
       r.fulfill({
         json: {
           version: 5,
+          receipt: {
+            changedFiles: [
+              { path: samplePath, added: 1, removed: 1 },
+              { path: 'src/retired.ts', added: 0, removed: 2 }
+            ]
+          },
           parentState: 'coordinating',
           parentActivity: {
             started: Date.now() - 8000,
@@ -3130,6 +3273,8 @@ try {
               child: s.id,
               agent: s.agentId,
               attempt: 1,
+              ms: i < 14 ? 1000 : 0,
+              tokens: i < 9 ? 1000 : i < 14 ? 100 : 0,
               started: i < 14 ? stamp(start) : undefined,
               finished: i < 9 ? stamp(start - 1) : undefined,
               status: i < 9 ? 'completed' : i < 14 ? 'running' : 'queued',
@@ -3139,34 +3284,46 @@ try {
         }
       })
     );
-    async function openTeams(active: number) {
+    async function openTeams(active: number, pair = false) {
       await page.goto(destination);
       await page.addStyleTag({ content: reviewStyles });
-      await page.evaluate(async (active) => {
-        const url = '/fixture.js';
-        const { mount, TeamPanel } = await import(url);
-        const runs = ['Build the theme picker', 'Review the launch'].map((title, i) => ({
-          id: i ? 'other' : 'b&c',
-          parent: 'demo',
-          folder: 'my folder',
-          title,
-          runstate: i < active ? 'running' : 'completed',
-          status: i < active ? 'running' : 'completed',
-          stages: [{ name: 'Work', agent: 'Byte', attempts: [], children: [] }],
-          idx: 0
-        }));
-        runs.push({ ...runs[0], parent: 'elsewhere', id: 'hidden', title: 'Unrelated team' });
-        mount(TeamPanel, {
-          target: document.body,
-          props: {
+      await page.evaluate(
+        async ({ active, pair }) => {
+          const url = '/fixture.js';
+          const { mount, TeamPanel, teamDraftsKey } = await import(url);
+          const runs = ['Build the theme picker', 'Review the launch'].map((title, i) => ({
+            id: i ? 'other' : 'b&c',
             parent: 'demo',
-            runs,
-            close: () => {
-              document.title = 'Closed';
-            }
+            folder: 'my folder',
+            title,
+            runstate: i < active ? 'running' : 'completed',
+            status: i < active ? 'running' : 'completed',
+            stages: [{ name: 'Work', agent: 'Byte', attempts: [], children: [] }],
+            idx: 0
+          }));
+          runs.push({ ...runs[0], parent: 'elsewhere', id: 'hidden', title: 'Unrelated team' });
+          const drafts = new Map();
+          if (pair) document.body.style.display = 'flex';
+          for (let i = 0; i < (pair ? 2 : 1); i++) {
+            const target = pair
+              ? document.body.appendChild(document.createElement('div'))
+              : document.body;
+            if (pair) target.style.cssText = 'inline-size:50%;block-size:100%';
+            mount(TeamPanel, {
+              target,
+              context: new Map([[teamDraftsKey, drafts]]),
+              props: {
+                parent: 'demo',
+                runs,
+                close: () => {
+                  document.title = 'Closed';
+                }
+              }
+            });
           }
-        });
-      }, active);
+        },
+        { active, pair }
+      );
     }
     await page.setViewportSize({ width: 458, height: 880 });
     await openTeams(1);
@@ -3177,7 +3334,10 @@ try {
       .filter({ hasText: update })
       .getByRole('heading', { name: 'Leo' })
       .waitFor();
+    const sendTeam = team.getByRole('button', { name: 'Send to team' });
+    assert(await sendTeam.isDisabled());
     await composer.fill('Draft in the team panel');
+    assert(await sendTeam.isEnabled());
     await team.getByText('I started the first theme.').waitFor();
     update = 'All seven themes passed the contrast check.';
     await team.getByText(update).waitFor();
@@ -3192,24 +3352,97 @@ try {
     await liveButton.click();
     assert.equal(await team.getByRole('group', { name: /Worker activity/ }).count(), 0);
     await mapShot('docked');
-    await page.getByRole('button', { name: 'Team progress', exact: true }).click();
+    const chooseTeam = page.getByRole('button', { name: /Select team · Build the theme picker/ });
+    await page.getByRole('button', { name: 'Time & tokens', exact: true }).click();
+    await page.getByRole('region', { name: 'Usage summary' }).getByTitle('9,500 tokens').waitFor();
+    await mapShot('team-usage');
+    await page.getByRole('button', { name: 'Close time and tokens' }).click();
+    const filter = page.getByRole('group', { name: 'Filter team updates' });
+    await filter.getByRole('button', { name: 'More workers' }).click();
+    await page.getByRole('button', { name: /Theme 1 / }).click();
+    await team.getByText('The contrast fix is in.').waitFor();
+    assert.equal(await team.getByText(initialComment).count(), 0);
+    await team.getByRole('button', { name: 'All workers' }).click();
+    await page.getByRole('radio', { name: 'Progress', exact: true }).click();
     await page
       .locator('aside.expanded')
       .getByRole('link', { name: /Open parent chat/ })
       .waitFor();
-    assert(await composer.isVisible());
-    assert.equal(await team.getByRole('button', { name: 'Jump to latest' }).count(), 0);
+    assert(await composer.isHidden());
+    const progressPane = page.locator('aside.expanded');
+    assert.equal(
+      await progressPane.getByText(/^(Workspace|Time & tokens|Save as workflow)/).count(),
+      0
+    );
+    await page.getByRole('button', { name: 'Time & tokens', exact: true }).click();
+    await page.getByRole('region', { name: 'Usage summary' }).waitFor();
+    await page.getByRole('button', { name: 'Close time and tokens' }).click();
+    await progressPane.waitFor();
     await mapShot('progress');
-    await switchMap.click();
+    const diffTab = page.getByRole('radio', { name: 'Diff', exact: true });
+    const teamDiff = page.getByRole('region', { name: 'Team diff' });
+    await diffTab.click();
+    assert(await composer.isHidden());
+    await teamDiff.getByRole('heading', { name: '2 changed files' }).waitFor();
+    const file = teamDiff.getByRole('button', { name: /contrast.ts/ });
+    assert.equal(patchReads, 0);
+    await file.click();
+    await teamDiff.getByRole('region', { name: 'Changed lines' }).waitFor();
+    assert.match(await teamDiff.innerText(), /const shade = 4;/);
+    await teamDiff.getByRole('radio', { name: 'Split', exact: true }).click();
+    await teamDiff.locator('.line.split .added').waitFor();
+    await teamDiff.getByRole('radio', { name: 'Unified', exact: true }).click();
+    await teamDiff.locator('.line:not(.split) .added').waitFor();
+    assert.equal(patchReads, 1);
+    await mapShot('team-diff');
+    if (!(await file.isVisible()))
+      await teamDiff.getByRole('button', { name: 'Files', exact: true }).click();
+    await teamDiff.getByRole('button', { name: /retired.ts/ }).click();
+    await teamDiff.getByText(/No tracked diff available/).waitFor();
+    if (!(await file.isVisible()))
+      await teamDiff.getByRole('button', { name: 'Files', exact: true }).click();
+    assert.equal(await file.getAttribute('aria-expanded'), 'false');
+    await page.getByRole('radio', { name: 'Progress', exact: true }).click();
+    await page.setViewportSize({ width: 1024, height: 640 });
+    assert(
+      await page.locator('aside.expanded').evaluate((pane) => {
+        const rect = pane.getBoundingClientRect();
+        const parent = pane.parentElement!.getBoundingClientRect();
+        return (
+          pane.scrollHeight > pane.clientHeight &&
+          rect.width === parent.width &&
+          rect.right === parent.right
+        );
+      })
+    );
+    await page.getByRole('radio', { name: 'Map', exact: true }).click();
     await workMap.waitFor();
     await page.setViewportSize({ width: 1800, height: 1450 });
-    await workMap.getByRole('button', { name: /6a .*Byte/ }).click();
+    const theme = workMap.getByRole('button', { name: /6a .*Byte/ });
+    await theme.click();
+    const inspector = page.getByRole('region', { name: 'Step details' });
+    await inspector.getByRole('heading', { name: 'Theme 1' }).waitFor();
+    await inspector.getByText('The contrast fix is in.').waitFor();
+    assert.equal(
+      await inspector.getByRole('link', { name: 'Open Byte’s chat' }).getAttribute('href'),
+      '/chats/skin0'
+    );
+    await inspector.getByRole('button', { name: '100 tokens' }).click();
+    await page.getByRole('button', { name: 'Close time and tokens' }).click();
+    await inspector.getByRole('button', { name: /From · Scout/ }).click();
+    await inspector.getByRole('heading', { name: 'Review changes' }).waitFor();
+    await inspector.getByRole('button', { name: /Handed to · Byte · Theme 1$/ }).click();
+    await inspector.getByRole('button', { name: 'Stop team run' }).click();
+    await inspector.getByRole('button', { name: 'Cancel' }).click();
+    await inspector.getByRole('button', { name: 'Back to map' }).click();
+    await theme.waitFor();
     await mapShot('later');
     await page.setViewportSize({ width: 364, height: 800 });
-    await page.getByRole('button', { name: 'Back to Team chat', exact: true }).first().click();
+    await page.getByRole('radio', { name: 'Chat', exact: true }).click();
     await composer.waitFor();
     assert.equal(await composer.inputValue(), 'Draft in the team panel');
-    await page.getByRole('button', { name: 'Back to team activity' }).click();
+    await chooseTeam.click();
+    await page.getByRole('button', { name: 'Team activity', exact: true }).click();
     await page.getByRole('heading', { name: 'Team activity' }).waitFor();
     assert.equal(await page.getByText('Unrelated team').count(), 0);
     await mapShot('teams');
@@ -3219,11 +3452,79 @@ try {
     assert.equal(await page.title(), 'Closed');
     for (const active of [0, 2]) {
       await openTeams(active);
-      await page.getByRole('heading', { name: 'Team activity' }).waitFor();
+      await composer.waitFor();
+      await chooseTeam.click();
       assert.equal(await page.getByRole('button', { name: /Open team chat/ }).count(), 2);
     }
     await page.getByRole('button', { name: /Open team chat · Build the theme picker/ }).click();
     await team.getByText(update).waitFor();
+
+    await page.setViewportSize({ width: 860, height: 540 });
+    await openTeams(2, true);
+    await composer.nth(1).waitFor();
+    await composer.first().fill('Shared draft');
+    assert.equal(await composer.nth(1).inputValue(), 'Shared draft');
+    await page.getByRole('radio', { name: 'Progress', exact: true }).nth(1).click();
+    assert.equal(await composer.count(), 1);
+    await page.getByRole('heading', { name: 'Team progress' }).waitFor();
+    await mapShot('pair');
+    await diffTab.nth(1).click();
+    await file.click();
+    await teamDiff.getByRole('region', { name: 'Changed lines' }).waitFor();
+    assert.match(await teamDiff.innerText(), /const shade = 4;/);
+    await teamDiff.getByRole('radio', { name: 'Split', exact: true }).click();
+    await teamDiff.locator('.line.split .added').waitFor();
+    await teamDiff.getByRole('radio', { name: 'Unified', exact: true }).click();
+    await teamDiff.locator('.line:not(.split) .added').waitFor();
+    assert.equal(await composer.count(), 1);
+    assert.equal(await composer.inputValue(), 'Shared draft');
+    await mapShot('pair-diff');
+    await page.getByRole('radio', { name: 'Map', exact: true }).nth(1).click();
+    await workMap.waitFor();
+    assert.equal(await composer.inputValue(), 'Shared draft');
+    await mapShot('pair-map');
+    assert(
+      await workMap.locator('button[data-node][aria-pressed=true]').evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        const viewport = node.closest('.canvas')!.getBoundingClientRect();
+        return rect.height >= 50 && rect.top >= viewport.top && rect.bottom <= viewport.bottom;
+      })
+    );
+    const card = await theme.boundingBox();
+    assert(card);
+    const x = card.x + card.width / 2,
+      y = card.y + card.height / 2;
+    await wheelZoom(x, y);
+    await page.mouse.move(x, y);
+    const position = await offset();
+    await page.mouse.down();
+    await page.mouse.move(x - 15, y - 10, { steps: 4 });
+    await page.mouse.up();
+    assert((await offset())[0] >= position[0] + 12);
+    assert(await inspector.isHidden());
+    await theme.click();
+    await inspector.getByRole('heading', { name: 'Theme 1' }).waitFor();
+    await mapShot('pair-detail');
+    await inspector.getByRole('button', { name: 'Back to map' }).click();
+    await workMap.getByRole('button', { name: 'Reset zoom to 100%' }).click();
+    await workMap.getByText('100%').waitFor();
+    await workMap.getByRole('button', { name: 'Fit map to window' }).click();
+    await theme.click();
+    await inspector.getByRole('button', { name: 'Updates' }).click();
+    await team.nth(1).getByRole('button', { name: 'All workers' }).waitFor();
+    await team.nth(1).getByText('The contrast fix is in.').waitFor();
+    await chooseTeam.nth(1).click();
+    await page.getByRole('button', { name: /Open team chat · Review the launch/ }).click();
+    await page.getByText('Launch review complete.').waitFor();
+    assert.equal(await composer.first().inputValue(), 'Shared draft');
+    assert.equal(await composer.nth(1).inputValue(), '');
+    await composer.nth(1).fill('Separate draft');
+    await diffTab.nth(1).click();
+    await teamDiff.getByText('No file changes reported for this step.').waitFor();
+    assert.equal(await teamDiff.locator('pre').count(), 0);
+    await page.getByRole('button', { name: /Select team · Review the launch/ }).click();
+    await page.getByRole('button', { name: /Open team chat · Build the theme picker/ }).click();
+    assert.equal(await composer.nth(1).inputValue(), 'Shared draft');
   }
   assert.deepEqual(errors, []);
   console.log(

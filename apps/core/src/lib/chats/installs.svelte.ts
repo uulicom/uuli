@@ -1,5 +1,5 @@
 // The installs a chat's AI asked for, as the page shows them (`/api/chats/<id>/installs`): each
-// with its Install card under the answer that asked. One chat shows at a time.
+// with its Install card under the answer that asked.
 // docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md
 
 export interface InstallCardView {
@@ -37,17 +37,22 @@ export interface InstallCardView {
 }
 
 class Installs {
-  chat = $state('');
-  list = $state<InstallCardView[]>([]);
+  lists = $state<Record<string, InstallCardView[]>>({});
+  private reads = new Map<string, symbol>();
+  release(chat: string) {
+    this.reads.delete(chat);
+    delete this.lists[chat];
+  }
 
   /** Reads the chat's installs again; a failed read keeps what it had. */
   async load(chat: string): Promise<void> {
+    const read = Symbol();
+    this.reads.set(chat, read);
     try {
       const r = await fetch(`/api/chats/${encodeURIComponent(chat)}/installs`);
       if (!r.ok) return;
       const v = (await r.json()) as { installs: InstallCardView[] };
-      this.chat = chat;
-      this.list = v.installs;
+      if (this.reads.get(chat) === read) this.lists[chat] = v.installs;
     } catch (e) {
       console.error('uuli: could not read the installs this chat asked for', e);
     }
@@ -55,8 +60,7 @@ class Installs {
 
   /** The installs an answer asked for, but the ones the user dropped. */
   for(chat: string, message: string): InstallCardView[] {
-    if (this.chat !== chat) return [];
-    return this.list.filter((i) => i.message === message && i.state !== 'dismissed');
+    return (this.lists[chat] ?? []).filter((i) => i.message === message && i.state !== 'dismissed');
   }
 }
 

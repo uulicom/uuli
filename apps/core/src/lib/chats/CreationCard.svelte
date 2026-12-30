@@ -16,7 +16,7 @@
   import { projectPath, projectSlug } from './projects.ts';
   import { library, refreshProjects } from './projects.svelte.ts';
   import { readAgain } from './store.svelte.ts';
-  import { work } from './work.svelte.ts';
+  import { workFor } from './work.svelte.ts';
   import {
     creationTitle,
     livePage,
@@ -44,6 +44,7 @@
     item?: string;
     restored?: string;
   } = $props();
+  const work = $derived(workFor(chat));
   const compose = getContext<CreationComposer | undefined>(creationComposer);
   let promoted = $state('');
 

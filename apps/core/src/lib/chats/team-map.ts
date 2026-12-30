@@ -2,6 +2,22 @@ type Row = { id: string; dependsOn?: readonly string[]; observedLevel?: number }
 type Portrait = { key: string; ids: string[]; x: number; page?: 'previous' | 'next' };
 type Connection = { from: string; to: string; via?: number };
 
+// The inspector keeps all named inputs, including ones already reachable
+// along another branch. Untimed serial workflows use the previous step.
+function upstream(row: Row, previous?: string) {
+  return row.dependsOn ?? (previous && row.observedLevel === undefined ? [previous] : []);
+}
+
+export function handoffs<T extends Row>(rows: T[], step: T) {
+  const before = new Set(upstream(step, rows[rows.indexOf(step) - 1]?.id));
+  return {
+    from: rows.filter((row) => row.id !== step.id && before.has(row.id)),
+    to: rows.filter(
+      (row, i) => row.id !== step.id && upstream(row, rows[i - 1]?.id).includes(step.id)
+    )
+  };
+}
+
 function dependencies(rows: readonly Row[]) {
   const inputs = new Map<string, string[]>();
   const observed = new Map<string, number>();
@@ -9,11 +25,7 @@ function dependencies(rows: readonly Row[]) {
   for (const row of rows) {
     if (typeof row?.id !== 'string' || !row.id.trim() || inputs.has(row.id)) continue;
     if (row.observedLevel !== undefined) observed.set(row.id, row.observedLevel);
-    const parents = Array.isArray(row.dependsOn)
-      ? row.dependsOn
-      : previous && !observed.has(row.id)
-        ? [previous]
-        : [];
+    const parents = upstream(row, previous);
     inputs.set(
       row.id,
       [...new Set<string>(parents)].filter((id) => id !== row.id)

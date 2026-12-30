@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { grid, dragChat, openInSlot } from '#lib/chats/multi.svelte.ts';
   import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import AgentFace from '#lib/chats/AgentFace.svelte';
@@ -61,7 +62,12 @@
 >
   <a
     class="@container grid grid-cols-1 min-w-0 flex-1 gap-0.5 px-1.5 py-1.5 rounded-8"
+    draggable={grid.active ? true : undefined}
+    ondragstart={(e) => dragChat(e, run.child || run.parent, title)}
     href={handoff ? runActivityLink(run) : runLink(run)}
+    onclick={(e) => {
+      if (!handoff && run.child) openInSlot(e, run.child);
+    }}
     {oncontextmenu}
     aria-current={selected ? 'page' : undefined}
     title={[title, handoff ? lead : agent, badge.label, duration].join(' · ')}

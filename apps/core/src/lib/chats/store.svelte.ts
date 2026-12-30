@@ -41,12 +41,14 @@ export const workflowReviews = $state<{ parents: string[] }>({ parents: [] });
 export const chats = $state<
   Thread & {
     list: ChatRow[];
+    openedReply: Record<string, string>;
     progress: Record<string, Progress>;
     active: Record<string, ChatActivity | null>;
     titles: Record<string, string>;
   }
 >({
   list: [],
+  openedReply: {},
   thinking: {},
   unread: {},
   lines: {},
@@ -163,7 +165,24 @@ function refreshNewRow(id: string) {
  * it, from `/api/chats/<id>/progress`. Best effort: when the stream fails, the chat waits for its
  * answer. Returns the way to stop listening.
  */
+// The desktop webview also needs connections for global events, message sends and approvals.
+const streams = new Map<string, { count: number; persistent: boolean; close: () => void }>();
 export function followAnswer(id: string): () => void {
+  let stream = streams.get(id);
+  if (!stream) {
+    const persistent = [...streams.values()].filter((entry) => entry.persistent).length < 2;
+    stream = { count: 0, persistent, close: connectAnswer(id, persistent) };
+    streams.set(id, stream);
+  }
+  stream.count++;
+  return () => {
+    if (--stream.count === 0) {
+      stream.close();
+      streams.delete(id);
+    }
+  };
+}
+function connectAnswer(id: string, persistent: boolean): () => void {
   let source: EventSource | null = null;
   let stopped = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -177,8 +196,45 @@ export function followAnswer(id: string): () => void {
     // Sent but not yet answering on the server, or the stream dropped: listen again shortly.
     if (!stopped && chats.thinking[id]) retry = setTimeout(connect, 400);
   };
+  const apply = (next: ProgressView) => {
+    const previous = chats.progress[id];
+    chats.progress[id] = { ...next, heard: performance.now() };
+    // A queued turn can start without closing the stream. A review can arrive mid-answer.
+    if (
+      (previous?.stopLine && previous.stopLine !== next.stopLine) ||
+      (next.cardRevision && previous?.cardRevision !== next.cardRevision) ||
+      (next.fileRevision && previous?.fileRevision !== next.fileRevision)
+    )
+      void refresh(chats, id);
+  };
+  const controller = new AbortController();
+  let firstSnapshot = true;
+  const snapshot = async () => {
+    if (stopped) return;
+    try {
+      const response = await fetch(`/api/chats/${id}/progress?snapshot=1`, {
+        signal: controller.signal
+      });
+      if (!response.ok) return void again();
+      const { view, active } = (await response.json()) as {
+        view: ProgressView | null;
+        active: boolean;
+      };
+      if (stopped) return;
+      if (!active) return void again();
+      if (view) {
+        if (firstSnapshot) refreshNewRow(id);
+        firstSnapshot = false;
+        apply(view);
+      }
+    } catch {
+      if (!stopped) return void again();
+    }
+    if (!stopped) retry = setTimeout(snapshot, 1000);
+  };
   const connect = () => {
-    if (stopped || typeof EventSource === 'undefined') return;
+    if (stopped) return;
+    if (!persistent || typeof EventSource === 'undefined') return void snapshot();
     const key = 'answer-cursor:' + id;
     let cursor = '';
     try {
@@ -196,18 +252,10 @@ export function followAnswer(id: string): () => void {
       }
       try {
         const next = JSON.parse(e.data) as ProgressView;
-        const previous = chats.progress[id];
-        chats.progress[id] = { ...next, heard: performance.now() };
+        apply(next);
         try {
           if (e.lastEventId) sessionStorage.setItem(key, e.lastEventId);
         } catch {}
-        // A queued turn can start without closing the stream. A review can arrive mid-answer.
-        if (
-          (previous?.stopLine && previous.stopLine !== next.stopLine) ||
-          (next.cardRevision && previous?.cardRevision !== next.cardRevision) ||
-          (next.fileRevision && previous?.fileRevision !== next.fileRevision)
-        )
-          void refresh(chats, id);
       } catch {
         // A message it cannot read: the next one says it all again.
       }
@@ -225,14 +273,13 @@ export function followAnswer(id: string): () => void {
   connect();
   return () => {
     stopped = true;
+    controller.abort();
     clearTimeout(retry);
     source?.close();
   };
 }
 
 export async function openChat(id: string) {
-  chats.open = id;
-  delete chats.unread[id];
   return refresh(chats, id);
 }
 
@@ -271,17 +318,7 @@ export async function sendNow(id: string) {
   await sendWaitingNow(chats, id, toast);
 }
 
-/**
- * A new chat with a first line (and a context, for "tell me about my day"), then open it. A chat
- * the core refuses to make says so in a toast and answers null.
- */
-export async function startChat(
-  text: string,
-  context?: string,
-  from?: 'home' | 'make' | { folder?: string; agentSlot?: string },
-  choice?: import('./models.ts').ChatChoice | null,
-  projectId?: string
-) {
+export function canStartChat() {
   // Requests can also start on Tasks, the memory map and the idea cards.
   // Leave the source draft intact if this desktop has no AI to answer it.
   const setup = watch.view?.chatSetup;
@@ -291,8 +328,23 @@ export async function startChat(
         ? 'Chat is off in Private mode. Review AI providers in Settings.'
         : 'Choose an AI in Settings to start a chat.'
     );
-    return null;
+    return false;
   }
+  return true;
+}
+
+/**
+ * A new chat with a first line (and a context, for "tell me about my day"), then open it. A chat
+ * the core refuses to make says so in a toast and answers null.
+ */
+export async function startChat(
+  text: string,
+  context?: string,
+  from?: 'home' | 'make' | { folder?: string; agentSlot?: string; inSlot?: boolean },
+  choice?: import('./models.ts').ChatChoice | null,
+  projectId?: string
+) {
+  if (!canStartChat()) return null;
   const home =
     from === 'home'
       ? unfinished('home')
@@ -346,7 +398,7 @@ export async function startChat(
   listRevision++;
   chats.list = [chat, ...chats.list.filter((row) => row.id !== chat.id)];
   chats.lines[chat.id] = [];
-  await goto(`/chats/${chat.id}`);
+  if (typeof from !== 'object' || !from.inSlot) await goto(`/chats/${chat.id}`);
   if (text.trim()) {
     const draft = typeof from === 'string' ? unfinished(from) : home;
     const done =
@@ -375,6 +427,7 @@ export async function removeChat(id: string) {
   delete chats.active[id];
   delete chats.thinking[id];
   delete chats.unread[id];
+  delete chats.openedReply[id];
 }
 
 /**

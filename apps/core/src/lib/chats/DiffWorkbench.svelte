@@ -1,32 +1,40 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { Portal } from 'bits-ui';
+  import { onDestroy, untrack, type Snippet } from 'svelte';
   import Button from '../ui/Button.svelte';
   import Dropdown from '../ui/Dropdown.svelte';
   import Confirm from '../ui/Confirm.svelte';
   import Icon from '../ui/Icon.svelte';
-  import Segmented from '../ui/Segmented.svelte';
+  import DiffViewControls from './DiffViewControls.svelte';
   import { innerWidth } from 'svelte/reactivity/window';
   import InlineResize from '../ui/InlineResize.svelte';
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
   import { filePane, minFiles } from './workbench.ts';
+  import CommitComposer from './CommitComposer.svelte';
+  import type WorkBar from './WorkBar.svelte';
   import DiffCanvas from './DiffCanvas.svelte';
-  import ToolbarMenu from './ToolbarMenu.svelte';
   import { stackConflict } from './stack-conflict.svelte.ts';
   import type { OpenChanges } from './diff-review.ts';
   import type { DiffDetail, DiffFile, DiffPage, DiffScope, RevertPreview } from './diff-types.ts';
 
   let {
     chat,
+    secondary = false,
     request,
     active,
     completed,
+    header,
+    commit,
     oninsert,
     onchange
   }: {
     chat: string;
+    secondary?: boolean;
     request: NonNullable<Parameters<OpenChanges>[0]>;
     active: boolean;
     completed: string | null;
+    header?: Snippet;
+    commit?: ReturnType<WorkBar['commitProps']>;
     oninsert: (s: string) => void;
     onchange: () => void;
   } = $props();
@@ -47,9 +55,10 @@
   let width = $state(0);
   const measureFiles = (preferred?: number) =>
     filePane(preferred, width, innerWidth.current ?? width);
-  const pane = $derived(measureFiles(previews.dock.fileWidth));
+  const widthKey = $derived(secondary ? 'secondaryFileWidth' : 'fileWidth');
+  const pane = $derived(measureFiles(previews.layout.right[widthKey]));
   function resizeFiles(next?: number) {
-    previews.dock.fileWidth = next === undefined ? undefined : measureFiles(next).size;
+    previews.layout.right[widthKey] = next === undefined ? undefined : measureFiles(next).size;
   }
   const narrow = $derived(width < 680);
   let filesVisible = $state(true);
@@ -328,6 +337,7 @@
   class="absolute inset-0 z-10 bg-surface-page text-body text-content-primary flex flex-col overflow-hidden"
   class:invisible={!active}
 >
+  {#if header}<div class="max-h-[30%] shrink-0 overflow-y-auto">{@render header()}</div>{/if}
   <header
     class="change-summary flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1.25 border-b border-border-subtle"
   >
@@ -605,15 +615,6 @@
                 {file.path}
               </span>
             </div>
-            {#if !listing.remote && detail?.lines.length && !detail.binary}
-              <ToolbarMenu label="How to comment" class="size-7 rounded-8 text-content-secondary">
-                {#snippet trigger()}<Icon name="chat" size={15} />{/snippet}
-                <p class="p-2">
-                  Click or drag line numbers to comment. With the keyboard, tab to a line number and
-                  press Enter. Use Add to chat to put the comment in your draft.
-                </p>
-              </ToolbarMenu>
-            {/if}
             {#if scope === 'working' && listing.git && !listing.remote}
               {#if file.staged}<Button
                   size="sm"
@@ -643,13 +644,9 @@
               {/if}
             {/if}
             {#if !file.binary}
-              <Segmented
-                bind:value={mode}
-                label="View"
-                options={[
-                  { id: 'unified', label: 'Unified' },
-                  { id: 'split', label: 'Split' }
-                ]}
+              <DiffViewControls
+                bind:mode
+                comment={!!(!listing.remote && detail?.lines.length && !detail.binary)}
               />
             {/if}
           </div>
@@ -705,50 +702,64 @@
           : 'Your first saved turn will appear here.'}
     </div>
   {/if}
+  {#if commit}
+    {#key commit.session.id}
+      <CommitComposer
+        {chat}
+        {...commit}
+        active={active && scope === 'working' && !member && !listing?.remote}
+        committed={() => void refresh()}
+      />
+    {/key}
+  {/if}
   {#if active && preview && !listing?.remote}
-    <Confirm
-      wide
-      contained
-      title="Revert to before this turn?"
-      confirm="Revert turn"
-      disabled={!!manual && !overwrite}
-      {busy}
-      oncancel={() => (preview = undefined)}
-      onconfirm={() => apply('revert')}
-    >
-      <p>These files will return to their earlier versions. New files will be set aside.</p>
-      <ul class="overflow-y-auto text-small divide-y divide-border-subtle">
-        {#each preview.files as item}
-          <li class="py-2 wrap-anywhere">
-            {item.status === 'A' ? 'Set aside' : item.status === 'D' ? 'Restore' : 'Replace'}
-            <strong>{item.path}</strong>{#if item.manual}
-              <span class="ms-2 inline-block text-status-caution-label">
-                Changed since this turn
-              </span>{/if}
-          </li>
-        {/each}
-      </ul>
-      {#if manual}
-        <label class="flex items-center gap-2 text-status-caution-label">
-          <input type="checkbox" bind:checked={overwrite} /> Replace later edits too
-        </label>
-      {/if}
-    </Confirm>
+    <Portal>
+      <Confirm
+        wide
+        contained
+        title="Revert to before this turn?"
+        confirm="Revert turn"
+        disabled={!!manual && !overwrite}
+        {busy}
+        oncancel={() => (preview = undefined)}
+        onconfirm={() => apply('revert')}
+      >
+        <p>These files will return to their earlier versions. New files will be set aside.</p>
+        <ul class="overflow-y-auto text-small divide-y divide-border-subtle">
+          {#each preview.files as item}
+            <li class="py-2 wrap-anywhere">
+              {item.status === 'A' ? 'Set aside' : item.status === 'D' ? 'Restore' : 'Replace'}
+              <strong>{item.path}</strong>{#if item.manual}
+                <span class="ms-2 inline-block text-status-caution-label">
+                  Changed since this turn
+                </span>{/if}
+            </li>
+          {/each}
+        </ul>
+        {#if manual}
+          <label class="flex items-center gap-2 text-status-caution-label">
+            <input type="checkbox" bind:checked={overwrite} /> Replace later edits too
+          </label>
+        {/if}
+      </Confirm>
+    </Portal>
   {:else if active && discard && file}
-    <Confirm
-      title="Discard unstaged changes?"
-      confirm="Discard changes"
-      {busy}
-      oncancel={() => (discard = false)}
-      onconfirm={() => apply('discard')}
-    >
-      <p class="wrap-anywhere">{file.path}</p>
-      <p>
-        {file.status === 'U'
-          ? 'This new file will be set aside.'
-          : 'The file will return to the staged version.'}
-      </p>
-    </Confirm>
+    <Portal>
+      <Confirm
+        title="Discard unstaged changes?"
+        confirm="Discard changes"
+        {busy}
+        oncancel={() => (discard = false)}
+        onconfirm={() => apply('discard')}
+      >
+        <p class="wrap-anywhere">{file.path}</p>
+        <p>
+          {file.status === 'U'
+            ? 'This new file will be set aside.'
+            : 'The file will return to the staged version.'}
+        </p>
+      </Confirm>
+    </Portal>
   {/if}
 </section>
 

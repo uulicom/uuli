@@ -141,13 +141,16 @@ export async function GET({ params }) {
 export async function POST({ params, request }) {
   // A long answer and each follow-up used to occupy a connection apiece, blocking history
   // and Stop. Race outside withAttachments so files stay available until the turn finishes.
-  async function submit(start: (accepted?: (line: string) => void) => Promise<Said | null>) {
+  async function submit(
+    start: (accepted?: (line: string) => void) => Promise<Said | null>,
+    missing?: 404
+  ) {
     const receipt = Promise.withResolvers<string>();
     const background = request.headers.get('prefer') === 'respond-async';
     const complete = start(background ? receipt.resolve : undefined);
     const result = await (background ? Promise.race([receipt.promise, complete]) : complete);
     if (typeof result === 'string') return json({ accepted: result }, { status: 202 });
-    if (!result) error((await getChat(params.id)) ? 500 : 404);
+    if (!result) error(missing ?? ((await getChat(params.id)) ? 500 : 404));
     return json(withAnswerSets(params.id, result));
   }
   if (macDesktop() || accountDesktop()) {
@@ -389,10 +392,12 @@ export async function POST({ params, request }) {
     return json(page ?? (await moveToo(params.id, line, id)));
   }
   if (typeof body.again === 'string') {
-    const said = await tryAgain(params.id, body.again);
-    if (said === 'busy') error(409, 'Uuli is answering this chat');
-    if (!said) error(404);
-    return json(withAnswerSets(params.id, said));
+    const answer = body.again;
+    return submit(async (onAccepted) => {
+      const said = await tryAgain(params.id, answer, onAccepted);
+      if (said === 'busy') error(409, 'Uuli is answering this chat');
+      return said;
+    }, 404);
   }
   if (body.review) {
     const { selectedFeedback } = await import('#lib/server/live/review-feedback.ts');

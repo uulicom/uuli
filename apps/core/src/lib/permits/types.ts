@@ -220,7 +220,14 @@ export interface PermitAsk {
       sessionDefault?: boolean;
       revisionOnly?: boolean;
     };
-    preview?: 'checkout-pr' | 'update-pr' | 'dev-server' | 'open-preview' | 'inspect-preview';
+    previewRequest?: string;
+    preview?:
+      | 'checkout-pr'
+      | 'update-pr'
+      | 'dev-server'
+      | 'open-preview'
+      | 'close-preview'
+      | 'inspect-preview';
     nativeCli?: true;
     nativeWork?: 'Codex' | 'Claude' | 'Antigravity' | 'Grok Build';
     developer?: { selected?: boolean };

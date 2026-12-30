@@ -4,10 +4,17 @@
   import Icon from '#lib/ui/Icon.svelte';
   import { localPreviewUrl } from './development.ts';
   import type { AppView } from './app-preview.ts';
+  import { platform } from '../platform.svelte.ts';
+  import PreviewFrame from './PreviewFrame.svelte';
+  import PreviewSizes from './PreviewSizes.svelte';
   import { placePreview } from './web-preview.ts';
 
   let { app }: { app: AppView } = $props();
-  let surface = $state<HTMLDivElement>();
+  let surface = $state<HTMLElement>();
+  let width = $state(0),
+    actual = $state(false),
+    scale = $state(1);
+  const browser = $state<{ direction: -1 | 0 | 1; history: number }>({ direction: 0, history: 0 });
   let reload = $state(0);
   let phase = $state<'loading' | 'ready' | 'static' | 'stopped'>('loading');
   let url = $state('');
@@ -33,6 +40,7 @@
     let timer: ReturnType<typeof setTimeout>;
     let timeout: ReturnType<typeof setTimeout>;
     phase = 'loading';
+    browser.history = browser.direction = 0;
     url = '';
     const current = async (check: boolean) => {
       const response = await send<{ url: string; ticket?: string }>(
@@ -86,7 +94,9 @@
             if (signal.aborted) return;
             if (next !== 'loading') clearTimeout(timeout);
             phase = next;
-          }
+          },
+          undefined,
+          platform.os === 'darwin' ? browser : undefined
         );
       })
       .catch(unavailable);
@@ -104,6 +114,28 @@
   aria-label="App preview"
 >
   <div class="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1 text-small">
+    {#if platform.os === 'darwin'}
+      <button
+        type="button"
+        class="{action} disabled:opacity-40"
+        aria-label="Back"
+        title="Back"
+        disabled={phase !== 'ready' || !(browser.history & 1)}
+        onclick={() => (browser.direction = -1)}
+      >
+        <Icon name="chevron-right" class="rotate-180" size={16} />
+      </button>
+      <button
+        type="button"
+        class="{action} disabled:opacity-40"
+        aria-label="Forward"
+        title="Forward"
+        disabled={phase !== 'ready' || !(browser.history & 2)}
+        onclick={() => (browser.direction = 1)}
+      >
+        <Icon name="chevron-right" size={16} />
+      </button>
+    {/if}
     <button
       type="button"
       class={action}
@@ -120,6 +152,9 @@
       {:else}<Icon name="globe" size={15} />{/if}
       <span class="truncate text-caption tabular-nums" title={label}>{label || app.name}</span>
     </div>
+    {#if phase === 'ready' && platform.os === 'darwin'}
+      <PreviewSizes bind:width bind:actual {scale} />
+    {/if}
     {#if url}
       <a
         href={url}
@@ -129,13 +164,19 @@
         aria-label="Open in browser"
         title="Open in browser"
       >
-        <Icon name="external" size={15} /><span class="hidden @min-[385px]:inline">
+        <Icon name="external" size={15} /><span class="hidden @min-[900px]:inline">
           Open in browser
         </span>
       </a>
     {/if}
   </div>
-  <div bind:this={surface} class="relative min-h-0 flex-1" data-height="0" data-width="0">
+  <PreviewFrame
+    bind:surface
+    width={phase === 'ready' ? width : 0}
+    {actual}
+    bind:scale
+    name={app.name}
+  >
     {#if phase !== 'ready'}
       <div role="status" class="absolute inset-0 overflow-auto grid place-items-center p-4">
         <div
@@ -164,5 +205,5 @@
         </div>
       </div>
     {/if}
-  </div>
+  </PreviewFrame>
 </section>

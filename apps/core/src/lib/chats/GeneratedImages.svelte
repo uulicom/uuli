@@ -14,7 +14,7 @@
   }: { chat: string; images: GeneratedImage[]; attached?: boolean } = $props();
   const tabs = getPreviewTabs();
   const missing = new SvelteSet<string>();
-  const actual = new SvelteSet<string>();
+  import PreviewMedia from './PreviewMedia.svelte';
   onDestroy(() =>
     untrack(() => {
       for (const image of images) tabs?.close(image.id);
@@ -64,33 +64,12 @@
         {#if missing.has(image.id)}
           {@render unavailable()}
         {:else}
-          <div
-            class="flex flex-wrap items-center gap-2 border-b border-border-subtle px-4 py-2 text-caption text-content-secondary"
-          >
-            <span class="me-auto inline-flex items-center gap-2">
-              <Icon name="image" size={16} />{size}
-            </span>
-            <Button
-              size="sm"
-              variant="quiet"
-              onclick={() =>
-                actual.has(image.id) ? actual.delete(image.id) : actual.add(image.id)}
-              title={actual.has(image.id) ? 'Fit image to tab' : 'Show at actual size'}
-            >
-              {actual.has(image.id) ? 'Fit' : '100%'}
-            </Button>
-            {@render save()}
-          </div>
-          <div class="flex min-h-0 flex-1 overflow-auto bg-surface-inset">
-            <img
-              src={url}
-              alt={image.alt || label}
-              class={actual.has(image.id)
-                ? 'm-auto w-auto max-w-none shrink-0'
-                : 'h-full w-full object-contain'}
-              onerror={() => missing.add(image.id)}
-            />
-          </div>
+          <PreviewMedia
+            {url}
+            name={image.alt || label}
+            actions={save}
+            onerror={() => missing.add(image.id)}
+          />
         {/if}
       {/snippet}
       {@const expand = () =>

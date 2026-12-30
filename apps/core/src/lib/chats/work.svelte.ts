@@ -1,7 +1,7 @@
 // What a chat changed and may change, as the page shows it. Each answer's change sets come with
 // the answer, in the chat read (`/api/chats/<id>`, each message's `sets`), so a card draws from the
 // read that gave its answer. The work session and the repos offered for one come from
-// `/api/chats/<id>/work`. One chat shows at a time.
+// `/api/chats/<id>/work`. Tiles for the same chat share one session.
 // docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
 import { chats } from './store.svelte.ts';
 
@@ -165,4 +165,17 @@ class Work {
   }
 }
 
-export const work = new Work();
+// Each open chat owns its own request sequence. Closing a second view of the
+// same chat must not invalidate an in-flight session read in the first.
+const sessions = new Map<string, Work>();
+export function workFor(chat: string) {
+  let state = sessions.get(chat);
+  if (!state) sessions.set(chat, (state = new Work()));
+  return state;
+}
+export function releaseWork(chat: string) {
+  sessions.delete(chat);
+}
+export function refreshWork(chat: string) {
+  return sessions.get(chat)?.load(chat);
+}

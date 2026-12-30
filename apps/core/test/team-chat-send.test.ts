@@ -161,6 +161,25 @@ test('two questions queued for the same team can reach different responders', as
   await until(() => !waiting(id).thinking);
 });
 
+test(
+  'Try again releases the connection before a slow reply arrives',
+  { timeout: 10000 },
+  async () => {
+    const { id, post } = await fixture();
+    const start = asks.length;
+    const line = await post({ text: 'Check the garden' });
+    await until(() => asks.length === start + 1);
+    asks[start].answer({ code: 1 });
+    await until(() => !waiting(id).thinking);
+    const failed = (await getChat(id))!.messages.at(-1)!;
+    assert.ok(failed.failed);
+    assert.equal(await post({ again: failed.id }), line);
+    await until(() => asks.length === start + 2);
+    assert.ok(waiting(id).thinking);
+    asks[start + 1].answer({ text: 'Checked.' });
+    await until(() => !waiting(id).thinking);
+  }
+);
 test('a failed team answer keeps the same run on retry', async () => {
   const { id, a, post } = await fixture();
   const start = asks.length;

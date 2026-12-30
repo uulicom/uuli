@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { grid, dragChat, openInSlot } from '#lib/chats/multi.svelte.ts';
   import { watch } from './watch.svelte.ts';
   import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
   import { chatSetupAction } from '#lib/no-ai.ts';
@@ -213,7 +214,7 @@
   });
   const pendingWorkers = $derived(new Set(permits.asks.map((a) => a.chat)));
   const selectedRun = $derived(
-    runForChat(page.params.id ?? '')?.id ?? page.url.searchParams.get('run')
+    runForChat(grid.selected ?? page.params.id ?? '')?.id ?? page.url.searchParams.get('run')
   );
   let runsTab = $state(false);
   let access = $state<string>();
@@ -228,7 +229,7 @@
       : page.url.pathname === '/agents'
         ? page.url.searchParams.get('folder')
         : page.url.pathname.startsWith('/chats/')
-          ? chats.list.find((c) => c.id === page.params.id)?.folder_id
+          ? chats.list.find((c) => c.id === (grid.selected ?? page.params.id))?.folder_id
           : undefined
   );
 
@@ -350,6 +351,12 @@
   }
   function sequence(node: HTMLElement, row: SortRow) {
     function start(e: DragEvent) {
+      if (grid.active && row.kind === 'chats') {
+        const chat = chats.list.find((c) => c.id === row.id);
+        dragChat(e, row.id, chat ? titleOf(chat) : 'New chat');
+        if (canArrange) dragging = row;
+        return;
+      }
       if (!canArrange || !e.dataTransfer) {
         e.preventDefault();
         return;
@@ -1040,7 +1047,11 @@
 
 {#snippet row(c: ChatRow, stack?: { runs: SidebarRun[]; children: ChatRow[] })}
   {@const detail = !layout.compact || runsTab}
-  {@const on = page.url.pathname === `/chats/${c.id}`}
+  {@const on = grid.active ? grid.selected === c.id : page.url.pathname === `/chats/${c.id}`}
+  {@const unread =
+    !on &&
+    !c.archived_at &&
+    (chats.unread[c.id] || (c.unreadReply && c.unreadReply !== chats.openedReply[c.id]))}
   {@const highlighted = on || (!!selectedRun && stack?.runs.some((r) => r.id === selectedRun))}
   {@const rollup = stack && [
     ...stack.runs.map(category),
@@ -1068,7 +1079,7 @@
   {:else}
     <div
       use:sequence={{ kind: 'chats', id: c.id, parent: c.folder_id }}
-      draggable={canArrange && !c.archived_at}
+      draggable={(canArrange || (grid.active && !selecting)) && !c.archived_at}
       class="chat-row group/row relative isolate flex {said || (status && detail)
         ? 'min-h-8.5 py-1'
         : 'h-8.5'} items-center rounded-8 {highlighted
@@ -1093,6 +1104,7 @@
       {/if}
       <a
         href="/chats/{c.id}"
+        onclick={(e) => openInSlot(e, c.id)}
         oncontextmenu={(e) => workerMenu(e, c.id)}
         draggable="false"
         title={agents.length
@@ -1113,6 +1125,14 @@
         {:else}<Icon name="chat-bubble" size={16} class="opacity-75" />{/if}
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="flex items-center gap-1">
+            {#if unread}
+              <span
+                role="img"
+                aria-label="Unread messages"
+                title="Unread messages"
+                class="size-2 shrink-0 rounded-full bg-accent"
+              ></span>
+            {/if}
             <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
             {#if !detail && status && (status.group === 'Needs you' || !group)}
               {@render signal(status.group, status.label)}
@@ -1691,6 +1711,7 @@
                   <a
                     class="block px-2 pb-1 text-small text-content-secondary hover:text-accent-label"
                     href="/chats/{id}"
+                    onclick={(e) => openInSlot(e, id)}
                   >
                     <span class="line-clamp-3">{question}</span><span
                       class="text-accent-label text-caption font-semibold"
