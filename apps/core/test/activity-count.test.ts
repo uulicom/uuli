@@ -182,3 +182,50 @@ test('a verified release sends only the build and a proof, once a day', async (t
   assert.equal(rows.length, 2);
   for (const row of rows) assert.equal(row.purpose, 'telemetry');
 });
+
+for (const reason of ['offline', 'captive portal']) {
+  test('foreground check-in returns uncounted when ' + reason, async (t) => {
+    const original = process.env;
+    process.env = {
+      ...original,
+      UULI_APP: '1',
+      VITE_UULI_DESKTOP_DEV: '',
+      UULI_SCAN_HOME: '',
+      UULI_TELEMETRY_URL: ''
+    };
+    t.after(() => {
+      process.env = original;
+    });
+    const { readRelease } = await import('#lib/server/telemetry-release.ts');
+    assert.ok(readRelease(['a'.repeat(64), 'b'.repeat(64), 'aabbccddeeff', '0.0.19'].join(' ')));
+    const { POST } = await import('../src/routes/api/telemetry/+server.ts');
+    const { withHistory } = await import('#lib/server/diagnostics.ts');
+    const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+    const log = openHistory(process.env.UULI_HOME + '/reports');
+    t.after(() => log.close());
+    await emptyMemory();
+    await (await memory()).setSetting('access', { privateMode: false });
+    await setDaily(true, false);
+    const fetch = t.mock.method(globalThis, 'fetch', async () => {
+      if (reason === 'offline') throw new TypeError('fetch failed');
+      return new Response('<html>Sign in</html>');
+    });
+    const response = await withHistory(log, () =>
+      POST({
+        request: new Request('http://localhost/api/telemetry', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ foreground: true })
+        })
+      })
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { counted: false });
+    assert.equal(await countDay(), false);
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(
+      log.read(0).some((row) => row.event === 'request.failed'),
+      false
+    );
+  });
+}
