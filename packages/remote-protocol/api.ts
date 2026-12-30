@@ -108,6 +108,7 @@ export type WorkspaceChange =
   | { action: 'link'; id: string }
   | { action: 'create'; name: string };
 export type PhoneOptions = {
+  truncated?: boolean;
   canCreateChat?: boolean;
   settings?: ChatSettings;
   profiles: PhoneProfile[];

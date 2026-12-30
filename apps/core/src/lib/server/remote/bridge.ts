@@ -1040,19 +1040,11 @@ export function desktopBridge(
           text: text.length > 18000 ? text.slice(0, 18000) + '…' : text
         }));
         await assertActive(() => ready(peer));
-        const rows = within(messages.reverse()).reverse();
-        const next = fingerprints(rows);
-        const previous = threads.get(peer.deviceId);
-        threads.set(peer.deviceId, { id: action.chatId, messages: next });
-        const delta =
-          previous?.id === action.chatId &&
-          previous.messages.revision === action.known &&
-          changes(previous.messages, next, rows);
         const queued = subscribe(peer, action.chatId, progress);
         const agent = found.chat.context?.startsWith('agent:')
           ? found.chat.context.slice(6)
           : undefined;
-        return {
+        const envelope = {
           chatId: action.chatId,
           ...(!found.messages.length && !found.chat.context && found.chat.folder_id
             ? { setupFolderId: found.chat.folder_id }
@@ -1060,11 +1052,23 @@ export function desktopBridge(
           teamRunId: await relatedTeam(visible, action.chatId),
           ...(await repoSummary(action.chatId).catch(() => ({}))),
           ...(agent ? { agent } : {}),
-          ...(delta && length({ messageDelta: delta }) < length({ messages: rows })
-            ? { messageDelta: delta }
-            : { messages: rows }),
           ...(queued ? { queueDepth: waiting(action.chatId).queued.length } : {}),
           queued
+        };
+        const budget = Math.max(1024, MAX_REPLY - length(envelope) - 512);
+        const rows = within(messages.reverse(), budget).reverse();
+        const next = fingerprints(rows);
+        const previous = threads.get(peer.deviceId);
+        threads.set(peer.deviceId, { id: action.chatId, messages: next });
+        const delta =
+          previous?.id === action.chatId &&
+          previous.messages.revision === action.known &&
+          changes(previous.messages, next, rows);
+        return {
+          ...envelope,
+          ...(delta && length({ messageDelta: delta }) < length({ messages: rows })
+            ? { messageDelta: delta }
+            : { messages: rows })
         };
       }
       case 'chats.send': {
