@@ -9,6 +9,7 @@ import {
   registrations,
   spec
 } from '#lib/server/ai/acp/registry.ts';
+import { presetTier } from '#lib/server/ai/acp/presets.ts';
 
 const action = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('prepare'), input: z.union([spec, z.uuid()]) }),
@@ -25,9 +26,12 @@ export async function GET() {
     badge: entry.badge,
     connection: entry.connection,
     preset: entry.preset,
+    tier: presetTier(entry.preset),
     needsReview: programChanged(entry)
   }));
-  const presets = (await detectAcp()).filter((p) => p.binary);
+  const presets = (await detectAcp())
+    .filter((p) => p.binary)
+    .map((p) => ({ ...p, tier: presetTier(p.preset) }));
   return reply({ connected, presets, windows: process.platform === 'win32' });
 }
 

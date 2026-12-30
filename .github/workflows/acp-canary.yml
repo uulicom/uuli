@@ -1,0 +1,60 @@
+# Nightly and manual pre-release ACP compatibility canary.
+# Runs off pull_request so PR CI time is unaffected.
+name: ACP Canary
+
+on:
+  workflow_dispatch:
+    inputs:
+      presets:
+        description: Optional comma-separated ACP preset IDs (blank = all presets)
+        required: false
+        default: ''
+  schedule:
+    - cron: '0 9 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acp-canary-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  canary:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest]
+    name: ACP canary (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Run in-repo ACP conformance and preset tests
+        working-directory: apps/core
+        run: >-
+          node --experimental-test-module-mocks --test
+          test/acp-conformance.test.ts
+          test/acp-presets-canary.test.ts
+
+      - name: Probe installed ACP CLIs and publish scorecard
+        shell: bash
+        env:
+          PRESET_FILTER: ${{ inputs.presets }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PRESET_FILTER" ]; then
+            node scripts/acp-canary.mjs --markdown --strict --preset "$PRESET_FILTER" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            node scripts/acp-canary.mjs --markdown --strict | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

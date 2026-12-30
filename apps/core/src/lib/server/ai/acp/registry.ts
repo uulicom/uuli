@@ -8,13 +8,11 @@ import { findTool, run as runTool } from '@uuli/platform';
 import { profileId } from '../../mcp-grants.ts';
 import { accountDesktop, macDesktop } from '../../homes.ts';
 import type { ModelOption } from '../../../chats/models.ts';
-import { checkedMuse, museArgs, museProgram, museWorkspace } from './muse.ts';
+import { checkedMuse, museProgram, museWorkspace } from './muse.ts';
+import { ACP_PRESET_IDS, ACP_PRESETS, kiroMacArgs, presetCategory } from './presets.ts';
 import { windowsHelper } from './windows.ts';
 import { obj, str, type Row } from './acp-protocol.ts';
 
-// Kiro 3 defaults to a separately launched runtime. V2 speaks ACP in the
-// reviewed executable, without allowing any child programs in the sandbox.
-const kiroMacArgs = ['acp', '--agent-engine', 'v2'] as const;
 export function macKiro(program: AcpLaunch) {
   return (
     process.platform === 'darwin' &&
@@ -27,46 +25,8 @@ export function macKiro(program: AcpLaunch) {
 
 // Profile names, command names and agentInfo are never diagnostic labels.
 export function acpCategory(program: AcpLaunch) {
-  switch (program.preset) {
-    case 'agy':
-      return 'acp-agy';
-    case 'opencode':
-      return 'acp-opencode';
-    case 'cursor-agent':
-      return 'acp-cursor';
-    case 'gemini':
-      return 'acp-gemini';
-    case 'kiro-cli':
-      return 'acp-kiro';
-    case 'muse':
-      return 'acp-muse';
-    case 'pi':
-      return 'acp-pi';
-    default:
-      return 'acp-other';
-  }
+  return presetCategory(program.preset);
 }
-
-const specs = [
-  [
-    'agy',
-    'Antigravity',
-    [
-      'acp',
-      '--stdio',
-      '--process-per-session',
-      '--disable-telemetry',
-      '--include-default-customizations=false',
-      '--sandbox'
-    ]
-  ],
-  ['opencode', 'OpenCode', ['acp']],
-  ['cursor-agent', 'Cursor', ['acp']],
-  ['gemini', 'Gemini CLI', ['--acp']],
-  ['kiro-cli', 'Kiro', process.platform === 'darwin' ? kiroMacArgs : ['acp']],
-  ['muse', 'Muse Code', museArgs],
-  ['pi', 'Pi', ['acp']]
-] as const;
 
 export const enabled = () =>
   macDesktop() || (accountDesktop() && (process.platform === 'linux' || !!windowsHelper()));
@@ -95,7 +55,7 @@ const binary = z
     (path) => isAbsolute(path) && (process.platform !== 'win32' || /^[a-z]:\\.*\.exe$/i.test(path))
   );
 export const spec = z.strictObject({
-  preset: z.enum(specs.map((s) => s[0])).optional(),
+  preset: z.enum(ACP_PRESET_IDS).optional(),
   name,
   binary,
   args: z.array(argument).max(24),
@@ -132,16 +92,18 @@ export const asAgent = (id: string) => ({ cli: 'acp' as const, profileDir: id })
 export async function detectAcp() {
   if (!enabled()) return [];
   const dirs = (process.env.PATH ?? '').split(delimiter).filter((dir) => isAbsolute(dir));
-  return specs.map(([command, label, args]) => {
+  return ACP_PRESETS.map((manifest) => {
     const candidate =
-      command === 'muse' ? { file: museProgram(dirs) ?? '', args: [] } : findTool(command, dirs);
+      manifest.id === 'muse'
+        ? { file: museProgram(dirs) ?? '', args: [] }
+        : findTool(manifest.id, dirs);
     // Windows isolates a single reviewed .exe. Never run a .cmd or npm shim.
     const tool = process.platform === 'win32' && candidate?.args.length ? null : candidate;
     return {
-      name: label,
+      name: manifest.label,
       binary: tool?.file ?? '',
-      args: [...(tool?.args ?? []), ...args],
-      preset: command
+      args: [...(tool?.args ?? []), ...manifest.args(process.platform)],
+      preset: manifest.id
     };
   });
 }

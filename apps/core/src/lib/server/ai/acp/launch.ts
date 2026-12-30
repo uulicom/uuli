@@ -5,16 +5,8 @@ import { linuxAcpBridgeLauncher, linuxAcpLauncher } from '../claude-linux.ts';
 import { isolatedWindowsProgram } from './windows.ts';
 import { isWindowsBridge, type AnyAcpBridge } from './stdio-bridge.ts';
 import { checkedMuse, museHome } from './muse.ts';
+import { presetLoginPaths } from './presets.ts';
 import { macKiro, unchanged, type AcpLaunch } from './registry.ts';
-
-const profiles: Record<string, string[]> = {
-  agy: ['.gemini/antigravity-cli'],
-  opencode: ['.config/opencode', '.local/share/opencode/auth.json'],
-  'cursor-agent': ['.cursor/cli-config.json', '.config/cursor'],
-  gemini: ['.gemini/oauth_creds.json', '.gemini/google_accounts.json'],
-  'kiro-cli': process.platform === 'linux' ? ['.local/share/kiro-cli'] : [],
-  pi: ['.pi/agent/auth.json', '.pi/agent/models.json']
-};
 
 // Launch from scratch, never a repository. Only session/new receives the verified
 // worktree. The provider gets no Uuli key, developer env or other AI's API tokens.
@@ -39,12 +31,10 @@ export function acpLaunch(
   const home = realpathSync(homedir());
   const scratch = realpathSync(cwd);
   const reads = program.pins.map((p) => p.path);
-  const exe = program.preset ?? '';
-  if (Object.hasOwn(profiles, exe))
-    for (const path of profiles[exe]) {
-      const file = join(home, path);
-      if (existsSync(file) && realpathSync(file) === file) reads.push(file);
-    }
+  for (const path of presetLoginPaths(program.preset, process.platform)) {
+    const file = join(home, path);
+    if (existsSync(file) && realpathSync(file) === file) reads.push(file);
+  }
   let target = binary;
   const prefix = [...args];
   if (/\.[cm]?js$/.test(binary)) {

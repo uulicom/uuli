@@ -4,6 +4,7 @@ import type { AgentCli, DeepChoice } from '@uuli/contract';
 import type { Words } from '#lib/platform.ts';
 import type { ConnectionIssue, ConnectReport, DoctorStepId } from '#lib/server/ai/acp/connect.ts';
 import type { AcpSpec } from '#lib/server/ai/acp/registry.ts';
+import { presetSignInCommand, type AcpPresetTier } from './acp-presets.ts';
 
 const acpIssues: Record<ConnectionIssue, string> = {
   review: 'This review expired. Review the agent again.',
@@ -24,18 +25,14 @@ export const ACP_DOCTOR_STEP_LABEL: Record<DoctorStepId, string> = {
   tools: 'Uuli tools'
 };
 
-const acpSignInHints: Partial<Record<NonNullable<AcpSpec['preset']>, string>> = {
-  agy: 'agy auth login',
-  opencode: 'opencode auth login',
-  'cursor-agent': 'cursor-agent login',
-  gemini: 'gemini',
-  'kiro-cli': 'kiro-cli login',
-  muse: 'muse login',
-  pi: 'pi auth login'
+export const ACP_TIER_LABEL: Record<AcpPresetTier, string> = {
+  verified: 'Verified',
+  community: 'Community',
+  experimental: 'Experimental'
 };
 
 export function acpSignInHint(preset?: AcpSpec['preset']): string | null {
-  return preset ? (acpSignInHints[preset] ?? null) : null;
+  return presetSignInCommand(preset);
 }
 
 // Closed, privacy-safe plain-text summary suitable for bug reports.
