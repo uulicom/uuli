@@ -12,7 +12,8 @@
     "test": "turbo run test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "map": "node scripts/build-map.mjs"
+    "map": "node scripts/build-map.mjs",
+    "acp:canary": "node scripts/acp-canary.mjs"
   },
   "overrides": {
     "@huggingface/transformers@4.3.2": {

@@ -3,35 +3,30 @@
   import { get, send } from '#lib/api.ts';
   import {
     ACP_DOCTOR_STEP_LABEL,
+    ACP_TIER_LABEL,
     acpConnectionIssue,
     acpSignInHint,
     formatAcpReport
   } from './words.ts';
   import type { AcpSpec, AcpConnection } from '#lib/server/ai/acp/registry.ts';
   import type { ConnectReport } from '#lib/server/ai/acp/connect.ts';
+  import { presetIcon, type AcpPresetTier } from '#lib/server/ai/acp/presets.ts';
   import Button from '#lib/ui/Button.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
-  import Icon, { type IconName } from '#lib/ui/Icon.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
 
   let { onchange }: { onchange: () => void } = $props();
-  const icons = {
-    agy: 'rocket',
-    opencode: 'code',
-    'cursor-agent': 'box',
-    gemini: 'sparkle',
-    'kiro-cli': 'terminal',
-    muse: 'infinity',
-    pi: 'command'
-  } satisfies Record<NonNullable<AcpSpec['preset']>, IconName>;
+  type DetectedPreset = AcpSpec & { tier?: AcpPresetTier };
   type Saved = {
     id: string;
     preset?: AcpSpec['preset'];
+    tier?: AcpPresetTier;
     name: string;
     badge?: string;
     connection: AcpConnection;
     needsReview?: boolean;
   };
-  type Catalog = { windows: boolean; presets: AcpSpec[]; connected: Saved[] };
+  type Catalog = { windows: boolean; presets: DetectedPreset[]; connected: Saved[] };
   let catalog = $state<Catalog | null>(null);
   let busy = $state(false),
     custom = $state(false),
@@ -141,13 +136,14 @@
       {#each catalog.connected as item (item.id)}
         <div class="flex flex-wrap items-center gap-3 p-4">
           {#if item.badge}<span class="text-small font-semibold">{item.badge}</span>{:else}<Icon
-              name={item.preset ? icons[item.preset] : 'plug'}
+              name={presetIcon(item.preset)}
               size={20}
             />{/if}
           <div class="min-w-0 flex-1">
             <div class="font-medium wrap-anywhere">{item.name}</div>
             <div class="text-small text-content-secondary">
-              {item.connection.version || 'Version unknown'} · {catalog.windows
+              {item.tier ? `${ACP_TIER_LABEL[item.tier]} · ` : ''}{item.connection.version ||
+                'Version unknown'} · {catalog.windows
                 ? item.connection.stdio
                   ? 'Uuli tools'
                   : 'Chat only'
@@ -170,7 +166,7 @@
       {/each}
       {#each catalog.presets.filter((p) => !catalog?.connected.some((c) => c.name === p.name)) as p (p.name)}
         <div class="flex flex-wrap items-center gap-3 p-4">
-          <Icon name={p.preset ? icons[p.preset] : 'terminal'} size={20} />
+          <Icon name={presetIcon(p.preset)} size={20} />
           <div class="min-w-0 flex-1">
             <div class="font-medium">{p.name}</div>
             <div class="text-small text-content-secondary">
@@ -178,15 +174,28 @@
                 {#if catalog.windows}
                   Muse Code needs a saved sign-in that the Windows sandbox can’t access.
                 {:else}
-                  Sign in with <code>muse login</code> in your terminal before connecting.
+                  {p.tier ? `${ACP_TIER_LABEL[p.tier]} · ` : ''}Sign in with <code>muse login</code>
+                  in your terminal before connecting.
                 {/if}
               {:else}
-                Detected on this computer
+                {p.tier ? `${ACP_TIER_LABEL[p.tier]} · ` : ''}Detected on this computer
               {/if}
             </div>
           </div>
           {#if p.preset !== 'muse' || !catalog.windows}
-            <Button variant="secondary" size="sm" disabled={busy} onclick={() => prepare(p)}>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onclick={() =>
+                prepare({
+                  preset: p.preset,
+                  name: p.name,
+                  binary: p.binary,
+                  args: p.args,
+                  ...(p.badge ? { badge: p.badge } : {})
+                })}
+            >
               Review
             </Button>
           {/if}

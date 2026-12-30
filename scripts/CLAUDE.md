@@ -8,6 +8,8 @@ A workspace's own scripts live in its `scripts/` folder (`apps/core/scripts/`, `
 
 - `privacy.mjs` generates the sharing inventory. Use `--check` to compare it with the active policy.
 
+- `acp-canary.mjs` (`npm run acp:canary`): probes installed ACP CLIs in an isolated scratch directory with zero user data and emits a closed compatibility scorecard (`--json` or `--markdown`). Developer and pre-release tooling only; nothing in the app runs it.
+
 - `setup-clips.mjs` renders the fixed setup script with the approved voice and FFmpeg during the Mac release build.
 
 ## Update Dev
