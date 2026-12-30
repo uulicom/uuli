@@ -1273,7 +1273,15 @@ export function codexApp(turn: Turn): ChatDriver {
             const key = name(item.id);
             if (method === 'item/started' || !key || questionIds.has(key)) continue;
             const questions = asyncQuestions(item.questions, turn.native?.trusted);
-            if (!questions || running.has(key)) return false;
+            if (running.has(key)) return false;
+            if (!questions) {
+              // Async deliveries are notifications without an RPC id. Send validation feedback on the active turn only.
+              questionIds.add(key);
+              void steer(
+                'Invalid question batch. Retry with 1 to 4 non-secret questions with titles and distinct options using strings or labels with optional descriptions.'
+              ).catch(() => {});
+              continue;
+            }
             questionIds.add(key);
             answers.push(answerAsync(questions, questionIds.size).catch(() => null));
             continue;

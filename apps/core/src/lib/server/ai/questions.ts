@@ -69,7 +69,9 @@ export function asyncQuestions(raw: unknown, developer = false): ProviderQuestio
     batch.push({
       id: String(batch.length + 1),
       question: q?.title,
-      options: options.map((label: unknown) => ({ label }))
+      options: options.map((option: unknown) =>
+        typeof option === 'string' ? { label: option } : option
+      )
     });
   }
   return questionsOf('Codex', batch, developer);
@@ -89,11 +91,11 @@ export function validReplies(
       return (
         Array.isArray(answers) &&
         answers.length > 0 &&
-        answers.length <= 12 &&
+        answers.length <= 13 &&
         new Set(answers).size === answers.length &&
         answers.every((a) => text(a, limit, developer)) &&
         (answers.length === 1 ||
-          (q.multiple && answers.every((a) => q.choices.some((c) => c.label === a))))
+          (q.multiple && answers.slice(0, -1).every((a) => q.choices.some((c) => c.label === a))))
       );
     })
   );
