@@ -3,6 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { sensitiveEnv } from '../../connections.ts';
 import { openGate } from '../gate/index.ts';
 import { openMatcher } from '../gate/match.ts';
 import { recorded } from './ledger.ts';
@@ -57,15 +58,25 @@ export function localTools(
       }
       async function safeResult(value: unknown, launch: Program['launch']) {
         const text = JSON.stringify(value);
-        const hidden = [
-          ...launch.args,
-          ...Object.entries(launch.env)
-            .filter(([key]) => key !== 'PATH' && key !== 'HOME')
-            .map(([, v]) => v)
-        ];
+        const hidden = new Set<string>();
+        function protect(value: string) {
+          if (!value) return;
+          hidden.add(value);
+          const token = /^\s*(?:Bearer|Basic|Token)\s+(\S+)/i.exec(value)?.[1];
+          if (token) hidden.add(token);
+          const password = /:\/\/[^/?#\s@]*:([^/?#\s@]+)@/.exec(value)?.[1];
+          if (password) hidden.add(password);
+        }
+        for (const [key, value] of Object.entries(launch.env))
+          if (sensitiveEnv(key, value)) protect(value);
+        for (const [i, arg] of launch.args.entries()) {
+          const flag = /^--?([^=]+)(?:=(.*))?$/.exec(arg);
+          if (flag && sensitiveEnv(flag[1], '')) protect(flag[2] ?? launch.args[i + 1] ?? '');
+          if (sensitiveEnv('', arg) || /^(?:Bearer|Basic|Token)\s+/i.test(arg)) protect(arg);
+        }
         return (
-          text.length <= 1_000_000 &&
-          !hidden.some((v) => v.length >= 6 && text.includes(JSON.stringify(v).slice(1, -1))) &&
+          Buffer.byteLength(text) <= 1_000_000 &&
+          ![...hidden].some((v) => text.includes(JSON.stringify(v).slice(1, -1))) &&
           !(await (await openMatcher()).judge([{ text }]))[0]
         );
       }
@@ -137,13 +148,13 @@ export function localTools(
               undefined,
               { signal, timeout: 45000 }
             );
-            await writes.complete(id, !result.isError, result);
             const value = {
               content: Array.isArray(result.content) ? result.content : [],
               isError: !!result.isError,
               structuredContent: result.structuredContent
             };
             const safe = await safeResult(value, launch);
+            await writes.complete(id, !result.isError, safe ? result : undefined);
             return {
               ok: safe && !result.isError,
               value: safe
