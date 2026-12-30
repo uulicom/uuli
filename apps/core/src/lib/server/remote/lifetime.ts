@@ -71,7 +71,13 @@ export const relayTarget =
       }
     : undefined);
 
-type Lifetime = { epoch: number; sleeping: boolean; shutdown?: () => void };
+type Lifetime = {
+  retry?: ReturnType<typeof setTimeout>;
+  failures?: number;
+  epoch: number;
+  sleeping: boolean;
+  shutdown?: () => void;
+};
 export const lifetime: Lifetime = ((
   globalThis as typeof globalThis & {
     uuliPhone?: Lifetime;
@@ -89,6 +95,9 @@ export function disconnectPhones() {
 
 export function stopConnection(lifetime: Lifetime) {
   lifetime.epoch++;
+  clearTimeout(lifetime.retry);
+  lifetime.retry = undefined;
+  lifetime.failures = 0;
   const stop = lifetime.shutdown;
   lifetime.shutdown = undefined;
   stop?.();

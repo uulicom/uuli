@@ -253,7 +253,8 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
       // A failed Keychain write must never restore a phone the user revoked.
       for (const id of prefs.revoking) {
         await assertActive(active);
-        if (client.status().peers.some((peer) => peer.deviceId === id)) await client.revoke(id);
+        if (client.status().peers.some((peer) => peer.deviceId === id))
+          await client.revoke(id, { allowPending: true });
       }
       if (prefs.revoking.length && active()) {
         await (await memory()).mergeSetting(phoneSettings, { revoking: [] });
@@ -283,7 +284,24 @@ function connection(hosted: boolean, lifetime: typeof directLife, phoneSettings:
       const prefs = await settings();
       if (!prefs.profile) return;
       const access = await (await memory()).getSetting<AccessChoice>('access');
-      if (access && !access.privateMode) await connect(prefs, epoch);
+      if (!access || access.privateMode || lifetime.sleeping || lifetime.epoch !== epoch) return;
+      clearTimeout(lifetime.retry);
+      lifetime.retry = undefined;
+      try {
+        await connect(prefs, epoch);
+        lifetime.failures = 0;
+      } catch (error) {
+        if (epoch === lifetime.epoch && !lifetime.sleeping && prefs.mode !== 'off') {
+          const delays = [2000, 5000, 15000, 30000, 60000];
+          const index = Math.min(lifetime.failures ?? 0, delays.length - 1);
+          lifetime.failures = index + 1;
+          lifetime.retry = setTimeout(() => {
+            if (epoch === lifetime.epoch) void resumePhones().catch(() => {});
+          }, delays[index]);
+          lifetime.retry.unref();
+        }
+        throw error;
+      }
     });
   }
   async function devices() {
