@@ -11,14 +11,18 @@ export async function clientFrames(error: unknown) {
   );
 }
 // No raw exception or page address reaches the server, even for an unknown thrown value.
-export function reportError(error: unknown, where: string): void {
+export function reportError(
+  error: unknown,
+  where: string,
+  source: 'boundary' | 'window-error' | 'rejection' | 'sveltekit' = 'boundary'
+): void {
   void clientFrames(error)
     .catch(() => [])
     .then((frames) =>
       fetch('/api/page-error', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ area: where === 'a chat line' ? 'chat' : 'page', frames }),
+        body: JSON.stringify({ area: where === 'a chat line' ? 'chat' : 'page', source, frames }),
         keepalive: true
       })
     )
