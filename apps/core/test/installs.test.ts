@@ -188,6 +188,27 @@ describe('in-turn install approval', () => {
     why: 'It draws the cow.',
     because: 'Installs are fine, install cowsay'
   };
+  test('a live install takes over exactly its earlier deferred card', async (t) => {
+    const chat = 'chat-deferred';
+    const asked = await inst.askInstall({
+      chat,
+      manager: 'npm',
+      name: args.package,
+      why: args.why
+    });
+    assert.ok(asked.ok);
+    inst.linkInstalls(chat, 'earlier');
+    const turn = turnFor('Install cowsay.', chat);
+    t.after(() => closeTurn(turn));
+    const pending = call(turn.token, 'install_tool', args);
+    const card = await installCard(chat);
+    assert.equal(card.local?.installId, asked.item.id);
+    assert.ok(answerPermit(card.id, card.code, true));
+    assert.doesNotMatch(await pending, /already answered/);
+    assert.equal(inst.installsOf(chat).length, 1);
+    assert.equal(inst.getInstall(asked.item.id)?.state, 'installed');
+    assert.ok(!permitAsks().some((a) => a.chat === chat));
+  });
   test('a click resumes the same tool with its result, ledger, approval and Uninstall', async (t) => {
     const chat = 'chat-word';
     const turn = turnFor('Make a cow say hello. Installs are fine, install cowsay.', chat);

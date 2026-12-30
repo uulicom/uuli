@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { permits } from '#lib/permits/permits.svelte.ts';
   import { getContext } from 'svelte';
   import { reviewKey, type OpenChanges } from './diff-review.ts';
   const openReview = getContext<OpenChanges | undefined>(reviewKey);
@@ -851,7 +852,9 @@
                 <Toggle
                   label="Checks and commands"
                   describedBy="{uid}-commands"
-                  disabled={busy}
+                  disabled={busy ||
+                    (!session.commandsFine &&
+                      permits.asks.some((a) => a.chat === chat && a.local?.commands))}
                   checked={session.commandsFine}
                   onchange={(commandsFine) => void post({ session: session.id, commandsFine })}
                 />
@@ -870,7 +873,9 @@
                 <Toggle
                   label="Package downloads"
                   describedBy="{uid}-fetches"
-                  disabled={busy}
+                  disabled={busy ||
+                    (!session.fetchesFine &&
+                      permits.asks.some((a) => a.chat === chat && a.local?.downloads))}
                   checked={!!session.fetchesFine}
                   onchange={(fetchesFine) => void post({ session: session.id, fetchesFine })}
                 />

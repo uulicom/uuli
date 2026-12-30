@@ -421,6 +421,14 @@ async function reviewDownload(
   )
     return false;
   const enable = !installsOn(access);
+  const covered = new AbortController();
+  const enabled = () => !setup && current() && !!recheckSession(chat, session)?.fetchesFine;
+  const check = () => {
+    if (enabled()) covered.abort();
+  };
+  const { onSessionChange } = await import('./session-events.ts');
+  const unsubscribe = onSessionChange(check);
+  check();
   let outcome: 'allowed' | 'declined' | 'unavailable' = 'unavailable';
   const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
   try {
@@ -436,8 +444,21 @@ async function reviewDownload(
         detail: session.shown
       },
       { Command: command },
-      signal
+      AbortSignal.any([signal, covered.signal])
     );
+    if (covered.signal.aborted) {
+      const latest = await mem.getSetting<AccessChoice>('access');
+      if (
+        !enabled() ||
+        !latest?.liveReads ||
+        !latest.liveWrites ||
+        latest.privateMode ||
+        !installsOn(latest)
+      )
+        return false;
+      outcome = 'allowed';
+      return true;
+    }
     if (!yes) {
       if (yes === null && !signal.aborted) expired?.();
       outcome = 'declined';
@@ -454,6 +475,7 @@ async function reviewDownload(
     outcome = 'allowed';
     return true;
   } finally {
+    unsubscribe();
     record('chat.packagePermission', { outcome });
     closePermitCall(call);
   }

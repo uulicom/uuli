@@ -388,6 +388,9 @@
   const liveLine = $derived(progress?.stopLine);
   let showAll = $state(false);
   const chatAsks = $derived(permits.asks.filter((a) => a.chat === id));
+  const liveInstalls = $derived(
+    new Set(chatAsks.flatMap((a) => (a.local?.installId ? [a.local.installId] : [])))
+  );
   const controlWait = $derived(controlApproval(chatAsks));
   const activities = $derived(liveActivityRows(progress?.steps ?? [], true, controlWait));
   const liveRows = $derived(showAll ? activities : activities.slice(-ACTIVITY_PAGE));
@@ -1608,7 +1611,8 @@
           .length;
     const folders = readAsksIn(line?.trail).filter((ask) => !ask.answer).length;
     const waiting = line
-      ? installs.for(id, line.id).filter((i) => i.state === 'waiting').length
+      ? installs.for(id, line.id).filter((i) => i.state === 'waiting' && !liveInstalls.has(i.id))
+          .length
       : 0;
     const checks =
       line?.sets?.filter((set) => set.items.some((i) => i.state === 'waiting')).length ?? 0;
@@ -3315,7 +3319,9 @@
                     />
                   {/if}
                   <!-- A tool this answer asked to install, with Install or Uninstall (2026-12-07). -->
-                  {#each installs.for(id, l.id) as item (item.id)}
+                  {#each installs
+                    .for(id, l.id)
+                    .filter((i) => i.state !== 'waiting' || !liveInstalls.has(i.id)) as item (item.id)}
                     <InstallCard latest={l === lastLine && cards.canContinue} {item} chat={id} />
                   {/each}
                   {#if held}
