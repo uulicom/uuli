@@ -98,7 +98,7 @@
       ? autoForAll(value, required, batch, picks, taskTargets, platform.projectDesktop)
       : undefined
   );
-  // Keep the draft intact while Auto for all is on. Only the footer submits this scope.
+  // Keep extra provider grants separate from the access mode. Only the footer submits this scope.
   let all = $state(false);
   const automatic = $derived(all ? fast : undefined);
   const scope = $derived(
@@ -110,9 +110,9 @@
     )
   );
   const issue = $derived(
-    (missing && 'Choose a login for each unnamed worker.') ||
+    (missing && 'Choose a login in Customize teammates & access.') ||
       (automatic?.groups.some((g) => !g.id) &&
-        'Choose a login for each provider using Auto for all.') ||
+        'Choose a login for each additional provider in Customize teammates & access.') ||
       (workers.some((w) => w && !offered(batch.workerProfiles ?? [], w)) &&
         'Choose an available model and reasoning level.') ||
       ((value?.project || batch.needsProject) && platform.teamProjectIssue) ||
@@ -183,9 +183,9 @@
       ? 'Review changes to this run'
       : 'Start with ' + count + (count === 1 ? ' teammate' : ' teammates'))}
 >
-  <fieldset disabled={busy} class="grid gap-4 text-small min-w-0 wrap-anywhere">
+  <fieldset disabled={busy} class="grid gap-2 text-small min-w-0 wrap-anywhere">
     {#if count}
-      <div class="grid min-w-0 gap-2">
+      <div class="grid min-w-0 gap-1">
         {#each visible as t, i}
           {@const assigned = batch.specialists?.[i]}
           {@const agent =
@@ -221,22 +221,22 @@
           >
             <details class="group/brief min-w-0">
               <summary
-                class="flex cursor-pointer list-none items-center gap-2.5 px-3 py-2.5 rounded-12"
+                class="flex cursor-pointer list-none items-center gap-2.5 px-3 py-1.5 rounded-12"
               >
                 {#if spec}
-                  <WorkerIdentity iconOnly {spec} size={36} />
+                  <WorkerIdentity iconOnly {spec} size={30} />
                 {:else}
                   <AgentFace
                     agent={{ id: agent?.id ?? '', name, icon: agent?.icon ?? '' }}
-                    size={36}
+                    size={30}
                   />
                 {/if}
                 <span class="grid min-w-0 flex-1">
-                  <span class="font-semibold">{t.title}</span>
+                  <span class="font-semibold truncate" title={t.title}>{t.title}</span>
                   <span class="text-caption text-content-secondary">
                     {[
                       spec ? (picked ? name : profile || name) : name,
-                      spec ? 'Unnamed worker' : agent?.specialty ? 'Guest' : null,
+                      agent?.specialty ? 'Guest' : null,
                       !worker && (picked?.model ?? spec?.model),
                       !worker && (picked?.effort ?? spec?.reasoning),
                       !spec && !picked && profile !== name ? profile : null
@@ -278,34 +278,6 @@
                 {/if}
               </div>
             </details>
-            {#if worker}
-              <WorkerControls
-                {batch}
-                task={t}
-                pick={worker}
-                {busy}
-                change={(pick) => changeWorker(i, pick)}
-              />
-            {:else if t.profileChoices?.length && t.cli}
-              {@const cli = t.cli}
-              <div class="flex items-center gap-2 ps-15 pe-3 pb-3">
-                <span class="text-caption text-content-secondary">Profile</span>
-                <Dropdown
-                  label={'Profile for ' + t.title}
-                  size="sm"
-                  value={profiles[i]}
-                  onchange={(id) => chooseLogin(i, id)}
-                  disabled={busy}
-                  options={[
-                    { value: '', label: 'Choose a login', disabled: true },
-                    ...t.profileChoices.map(({ profileId }) => ({
-                      value: profileId,
-                      label: profileName({ cli, profileId }, batch.providers)
-                    }))
-                  ]}
-                />
-              </div>
-            {/if}
           </div>
         {/each}
         {#if count > 5 && !configurable}
@@ -330,53 +302,10 @@
         <LaunchProject {batch} chat={ask.chat} bind:value bind:project bind:checking bind:busy />
       {/if}
       {#if batch.references?.length || batch.sharedFileCount}
-        <section aria-label="Team references" class="grid min-w-0 gap-2">
-          <div class="flex items-center justify-between gap-2">
-            <h4 class="font-semibold">Team references</h4>
-            {#if batch.references?.length}
-              <span class="text-caption text-content-secondary tabular-nums" aria-live="polite">
-                {shareFiles.length} of {batch.references.length} selected
-              </span>
-            {/if}
-          </div>
-          {#if batch.references?.length}
-            <div class="flex flex-wrap gap-2 max-h-36 overflow-y-auto">
-              {#each batch.references as file, i}
-                <label
-                  class="flex max-w-full items-center gap-2.5 cursor-pointer rounded-10 border border-border-subtle p-2 pe-3 hover:border-border-control has-checked:border-accent-line has-checked:bg-accent-surface has-focus-visible:ring-inset has-focus-visible:ring-2 has-focus-visible:ring-focus-ring transition-colors duration-(--motion-fast)"
-                >
-                  <input
-                    type="checkbox"
-                    class="accent-accent size-4 shrink-0"
-                    checked={shareFiles.includes(i)}
-                    onchange={(e) => (fileChoices[i] = e.currentTarget.checked)}
-                  />
-                  {#if file.image && ask.chat}
-                    <img
-                      class="h-10 w-14 shrink-0 rounded-6 bg-surface-page object-contain"
-                      loading="lazy"
-                      alt=""
-                      src={'/api/chats/' +
-                        encodeURIComponent(ask.chat) +
-                        '/media/' +
-                        encodeURIComponent(file.image)}
-                    />
-                  {/if}
-                  <span class="grid min-w-0">
-                    <span class="font-medium">{file.marker.slice(2, -1)}</span>
-                    <span class="text-caption text-content-secondary">
-                      {file.current ? 'This request' : new Date(file.sent).toLocaleString()}
-                    </span>
-                  </span>
-                </label>
-              {/each}
-            </div>
-          {/if}
-          <p class="text-caption text-content-secondary">
-            Current and future teammates can read selected images and extracted document text.
-            {#if batch.sharedFileCount}{batch.sharedFileCount} already shared.{/if}
-          </p>
-        </section>
+        <p class="text-caption text-content-secondary">
+          {shareFiles.length} of {batch.references?.length ?? 0} files selected for the team. {#if batch.sharedFileCount}{batch.sharedFileCount}
+            already shared.{/if}
+        </p>
       {/if}
       <RunAccess
         bind:value
@@ -388,7 +317,93 @@
         auto={!setup &&
           (batch.developer === 'isolated' || batch.envelope?.posture === 'auto_worktree')}
         previous={batch.previousEnvelope}
-      />
+      >
+        {#snippet customize()}
+          {#each batch.tasks as t, i}
+            {@const worker = workers[i]}
+            {#if worker || t.profileChoices?.length}
+              <h4 class="font-medium">{t.title}</h4>
+              {#if worker}
+                <WorkerControls
+                  {batch}
+                  task={t}
+                  pick={worker}
+                  {busy}
+                  change={(pick) => changeWorker(i, pick)}
+                />
+              {:else if t.profileChoices?.length && t.cli}
+                {@const cli = t.cli}
+                <div class="flex items-center gap-2 ps-15 pe-3 pb-3">
+                  <span class="text-caption text-content-secondary">Profile</span>
+                  <Dropdown
+                    label={'Profile for ' + t.title}
+                    size="sm"
+                    value={profiles[i]}
+                    onchange={(id) => chooseLogin(i, id)}
+                    disabled={busy}
+                    options={[
+                      { value: '', label: 'Choose a login', disabled: true },
+                      ...t.profileChoices.map(({ profileId }) => ({
+                        value: profileId,
+                        label: profileName({ cli, profileId }, batch.providers)
+                      }))
+                    ]}
+                  />
+                </div>
+              {/if}
+            {/if}
+          {/each}
+          {#if batch.references?.length || batch.sharedFileCount}
+            <section aria-label="Team references" class="grid min-w-0 gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-semibold">Team references</h4>
+                {#if batch.references?.length}
+                  <span class="text-caption text-content-secondary tabular-nums" aria-live="polite">
+                    {shareFiles.length} of {batch.references.length} selected
+                  </span>
+                {/if}
+              </div>
+              {#if batch.references?.length}
+                <div class="flex flex-wrap gap-2 max-h-36 overflow-y-auto">
+                  {#each batch.references as file, i}
+                    <label
+                      class="flex max-w-full items-center gap-2.5 cursor-pointer rounded-10 border border-border-subtle p-2 pe-3 hover:border-border-control has-checked:border-accent-line has-checked:bg-accent-surface has-focus-visible:ring-inset has-focus-visible:ring-2 has-focus-visible:ring-focus-ring transition-colors duration-(--motion-fast)"
+                    >
+                      <input
+                        type="checkbox"
+                        class="accent-accent size-4 shrink-0"
+                        checked={shareFiles.includes(i)}
+                        onchange={(e) => (fileChoices[i] = e.currentTarget.checked)}
+                      />
+                      {#if file.image && ask.chat}
+                        <img
+                          class="h-10 w-14 shrink-0 rounded-6 bg-surface-page object-contain"
+                          loading="lazy"
+                          alt=""
+                          src={'/api/chats/' +
+                            encodeURIComponent(ask.chat) +
+                            '/media/' +
+                            encodeURIComponent(file.image)}
+                        />
+                      {/if}
+                      <span class="grid min-w-0">
+                        <span class="font-medium">{file.marker.slice(2, -1)}</span>
+                        <span class="text-caption text-content-secondary">
+                          {file.current ? 'This request' : new Date(file.sent).toLocaleString()}
+                        </span>
+                      </span>
+                    </label>
+                  {/each}
+                </div>
+              {/if}
+              <p class="text-caption text-content-secondary">
+                Current and future teammates can read selected images and extracted document text.
+                {#if batch.sharedFileCount}{batch.sharedFileCount} already shared.{/if}
+              </p>
+            </section>
+          {/if}
+        {/snippet}
+      </RunAccess>
     {/if}
     {#if issue || problem}<p role="alert" class="text-status-danger-label">
         {issue || problem}

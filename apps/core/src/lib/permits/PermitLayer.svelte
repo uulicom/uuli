@@ -96,7 +96,10 @@
         <span class:rotate-180={!expanded}><Icon name="chevron-down" size={16} /></span>
       </button>
     {/if}
-    <div id={listId} class="pointer-events-auto flex min-h-0 w-full flex-col gap-2 overflow-auto">
+    <div
+      id={listId}
+      class="permit-scroll pointer-events-auto flex min-h-0 w-full flex-col gap-2 overflow-auto"
+    >
       {#each here as ask (ask.id)}
         <div
           class="shadow-3 rounded-16 shrink-0"

@@ -3,7 +3,7 @@
   import TeamPermissionText from './TeamPermissionText.svelte';
   import { AI_NAME } from '../chats/progress.ts';
   import Icon from '#lib/ui/Icon.svelte';
-  import Segmented from '#lib/ui/Segmented.svelte';
+  import type { Snippet } from 'svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import type { autoForAll } from './run-access.ts';
@@ -20,7 +20,8 @@
     all = $bindable(false),
     picks = $bindable({}),
     previous,
-    baseBranch
+    baseBranch,
+    customize
   }: {
     value: RunEnvelope;
     required: RunEnvelope['approvedProviders'];
@@ -31,12 +32,13 @@
     picks?: Record<string, string>;
     previous?: RunEnvelope;
     baseBranch?: string;
+    customize?: Snippet;
   } = $props();
   const helpId = $props.id();
   const modes = $derived<{ id: RunEnvelope['posture']; label: string }[]>([
-    { id: 'plan', label: 'Plan' },
-    { id: 'ask', label: 'Ask' },
-    ...(auto ? [{ id: 'auto_worktree' as const, label: 'Auto in worktree' }] : [])
+    { id: 'plan', label: 'Plan only' },
+    { id: 'ask', label: 'Ask before edits' },
+    ...(auto ? [{ id: 'auto_worktree' as const, label: 'Auto in isolated copies' }] : [])
   ]);
   const automatic = $derived(all ? fast : undefined);
   const scope = $derived(
@@ -63,7 +65,7 @@
     return [
       scope.posture !== previous.posture &&
         (scope.posture === 'auto_worktree'
-          ? 'Auto in worktree'
+          ? 'Auto in isolated copies'
           : scope.posture === 'plan'
             ? 'Plan'
             : 'Ask'),
@@ -101,7 +103,7 @@
         </span>
         <span>
           {previous.posture === 'auto_worktree'
-            ? 'Auto in worktree'
+            ? 'Auto in isolated copies'
             : previous.posture === 'ask'
               ? 'Ask'
               : 'Plan'} · {previous.allowLocalPreviews ? 'Local previews on' : 'Local previews off'} ·
@@ -125,7 +127,13 @@
   <div class="flex flex-wrap items-center justify-between gap-2">
     <h4 class="font-semibold">Team access</h4>
     {#if scope.project}
-      <Segmented label="Team access" bind:value={() => scope.posture, setMode} options={modes} />
+      <select
+        aria-label="Team access"
+        class="field min-w-0 max-w-full h-9 px-2"
+        bind:value={() => scope.posture, setMode}
+      >
+        {#each modes as mode}<option value={mode.id}>{mode.label}</option>{/each}
+      </select>
     {:else}
       <span class="font-medium text-accent-label">Plan only</span>
     {/if}
@@ -150,75 +158,65 @@
       <TeamPermissionText posture={scope.posture} setup={scope.allowPackageInstalls} />
     </p>
   </div>
-  {#if fast}
-    <div class="grid gap-2">
+  {#snippet accessOptions()}
+    {#if fast && scope.posture === 'auto_worktree'}
+      <div class="grid gap-2">
+        <div class="flex items-center justify-between gap-3">
+          <div class="grid gap-0.5">
+            <span class="font-medium">Include future teammates</span>
+            <span id={helpId} class="text-caption text-content-secondary">
+              Allow future teammates to use the selected provider logins in Auto. Plan stays
+              read-only.
+            </span>
+          </div>
+          <Toggle label="Include future teammates" describedBy={helpId} bind:checked={all} />
+        </div>
+        {#if automatic?.groups.length}
+          <div class="grid gap-2 border-s-2 border-accent-line ps-3">
+            <p class="text-caption text-content-secondary">
+              Choose logins for future teammates. Saved agents keep their own logins.
+            </p>
+            {#each automatic.groups as group (group.cli)}
+              {@const name = AI_NAME[group.cli as keyof typeof AI_NAME] ?? group.cli}
+              <label class="grid grid-cols-2 gap-2 items-center">
+                {name}
+                <Dropdown
+                  label={name + ' login for future teammates'}
+                  size="sm"
+                  value={group.id ?? ''}
+                  onchange={(id) => (picks[group.cli] = id)}
+                  options={[
+                    { value: '', label: 'Choose a login', disabled: true },
+                    ...group.options.map((p) => ({ value: p.profileId, label: p.label }))
+                  ]}
+                />
+              </label>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
+    {#if platform.projectDesktop && scope.posture === 'auto_worktree'}
       <div class="flex items-center justify-between gap-3">
-        <div class="grid gap-0.5">
-          <span class="font-medium">Auto for all</span>
-          <span id={helpId} class="text-caption text-content-secondary">
-            After approval, switch current and future teammates from Ask to Auto. Plan stays
-            read-only.
-          </span>
-        </div>
-        <Toggle label="Auto for all" describedBy={helpId} bind:checked={all} />
+        <span>
+          Package installs <span class="text-content-secondary">· Includes package scripts</span>
+        </span>
+        <Toggle
+          label="Package installs"
+          checked={scope.allowPackageInstalls === true}
+          onchange={(enabled) => (value.allowPackageInstalls = enabled)}
+        />
       </div>
-      {#if automatic?.groups.length}
-        <div class="grid gap-2 border-s-2 border-accent-line ps-3">
-          <p class="text-caption text-content-secondary">
-            Choose logins for future unnamed teammates. Saved agents keep their own logins.
-          </p>
-          {#each automatic.groups as group (group.cli)}
-            {@const name = AI_NAME[group.cli as keyof typeof AI_NAME] ?? group.cli}
-            <label class="grid grid-cols-2 gap-2 items-center">
-              {name}
-              <Dropdown
-                label={name + ' login for Auto for all'}
-                size="sm"
-                value={group.id ?? ''}
-                onchange={(id) => (picks[group.cli] = id)}
-                options={[
-                  { value: '', label: 'Choose a login', disabled: true },
-                  ...group.options.map((p) => ({ value: p.profileId, label: p.label }))
-                ]}
-              />
-            </label>
-          {/each}
-        </div>
-      {/if}
-    </div>
-  {/if}
-  {#if platform.projectDesktop && scope.posture === 'auto_worktree'}
-    <div class="flex items-center justify-between gap-3">
-      <span>
-        Package installs <span class="text-content-secondary">· Includes package scripts</span>
-      </span>
-      <Toggle
-        label="Package installs"
-        checked={scope.allowPackageInstalls === true}
-        onchange={(enabled) => (value.allowPackageInstalls = enabled)}
-      />
-    </div>
-  {/if}
-  {#if scope.project && scope.posture !== 'plan'}
-    <div class="flex justify-between items-center gap-3">
-      <span>
-        Local previews <span class="text-content-secondary">· Only on this computer</span>
-      </span>
-      <Toggle label="Local previews" bind:checked={value.allowLocalPreviews} />
-    </div>
-  {/if}
-  <details class="group/limits border-y border-border-subtle">
-    <summary class="flex cursor-pointer list-none items-center gap-2 py-2.5">
-      <div class="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <span class="font-medium">Providers &amp; limits</span>
-        <span class="text-caption text-content-secondary">{limits(value)}</span>
+    {/if}
+    {#if scope.project && scope.posture !== 'plan'}
+      <div class="flex justify-between items-center gap-3">
+        <span>
+          Local previews <span class="text-content-secondary">· Only on this computer</span>
+        </span>
+        <Toggle label="Local previews" bind:checked={value.allowLocalPreviews} />
       </div>
-      <Icon
-        name="chevron-right"
-        size={15}
-        class="shrink-0 group-open/limits:rotate-90 text-content-secondary"
-      />
-    </summary>
+    {/if}
+    <h4 class="font-medium">Providers &amp; limits</h4>
     <div class="grid gap-3 pb-3">
       {#each required as p}
         <div class="flex items-center justify-between gap-2">
@@ -230,7 +228,7 @@
         <div class="flex items-center justify-between gap-2">
           <span>{profileName(p, providers)}</span>
           {#if automatic && scope.approvedProviders.some( (a) => sameProfile(a, p) ) && !value.approvedProviders.some( (a) => sameProfile(a, p) )}
-            <span class="text-caption text-content-secondary">Auto for all</span>
+            <span class="text-caption text-content-secondary">Include future teammates</span>
           {:else}
             <Toggle
               label={'Allow ' + profileName(p, providers)}
@@ -286,7 +284,22 @@
         At either limit, Uuli asks before starting more work. Active teammates can finish.
       </p>
     </div>
-  </details>
+  {/snippet}
+  {#if customize}
+    <details class="border-y border-border-subtle">
+      <summary class="py-3 cursor-pointer font-medium text-accent-label">
+        Customize teammates &amp; access
+      </summary>
+      <div class="grid gap-3 min-w-0">{@render customize()}{@render accessOptions()}</div>
+    </details>
+    <p class="text-caption text-content-secondary">
+      {limits(value)}{scope.allowLocalPreviews ? ' · Local previews on' : ''}{all
+        ? ' · Includes future teammates'
+        : ''}
+    </p>
+  {:else}
+    {@render accessOptions()}
+  {/if}
   <div class="flex items-start gap-2 text-caption text-content-secondary">
     <Icon name="shield" size={16} class="mt-0.5 shrink-0" />
     <p>
