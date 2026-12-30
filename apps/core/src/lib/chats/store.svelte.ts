@@ -318,6 +318,21 @@ export async function sendNow(id: string) {
   await sendWaitingNow(chats, id, toast);
 }
 
+export function canStartChat() {
+  // Requests can also start on Tasks, the memory map and the idea cards.
+  // Leave the source draft intact if this desktop has no AI to answer it.
+  const setup = watch.view?.chatSetup;
+  if (setup) {
+    toast(
+      setup === 'private-mode'
+        ? 'Chat is off in Private mode. Review AI providers in Settings.'
+        : 'Choose an AI in Settings to start a chat.'
+    );
+    return false;
+  }
+  return true;
+}
+
 /**
  * A new chat with a first line (and a context, for "tell me about my day"), then open it. A chat
  * the core refuses to make says so in a toast and answers null.
@@ -329,17 +344,7 @@ export async function startChat(
   choice?: import('./models.ts').ChatChoice | null,
   projectId?: string
 ) {
-  // Requests can also start on Tasks, the memory map and the idea cards.
-  // Leave the source draft intact if this desktop has no AI to answer it.
-  const setup = watch.view?.chatSetup;
-  if (setup) {
-    toast(
-      setup === 'private-mode'
-        ? 'Chat is off in Private mode. Review AI providers in Settings.'
-        : 'Choose an AI in Settings to start a chat.'
-    );
-    return null;
-  }
+  if (!canStartChat()) return null;
   const home =
     from === 'home'
       ? unfinished('home')

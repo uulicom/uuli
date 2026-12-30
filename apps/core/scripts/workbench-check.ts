@@ -145,6 +145,9 @@ try {
       const other = { ...row, id: 'herbs', title: 'Kitchen herbs' };
       const run = { ...row, id: 'worker', title: 'Check soil', context: 'handoff:chat' };
       const archived = { ...row, id: 'past', title: 'Old plan', archived_at: row.updated_at };
+      const madeFolders: { id: string; name: string; parent_id: string | null }[] = [];
+      const madeChats: (typeof row)[] = [];
+      let refuseChat = false;
       let twoChats = false;
       let privateHerbs = false;
       let reviewing = false;
@@ -240,6 +243,25 @@ try {
             ticket: 'preview-ticket'
           });
         }
+        if (key === '/api/chats/folders' && req.method() === 'POST') {
+          const { name, parent } = req.postDataJSON();
+          const folder = { id: 'folder-' + madeFolders.length, name, parent_id: parent };
+          madeFolders.push(folder);
+          return json({ folder });
+        }
+        if (key === '/api/chats' && req.method() === 'POST') {
+          if (refuseChat) return route.fulfill({ status: 400, json: { message: 'Try again.' } });
+          const chat = {
+            ...row,
+            id: 'new-' + madeChats.length,
+            title: 'New chat',
+            folder_id: req.postDataJSON().folder
+          };
+          madeChats.push(chat);
+          return json({ chat });
+        }
+        const made = madeChats.find((chat) => key === '/api/chats/' + chat.id);
+        if (made) return json({ chat: made, messages: [] });
         if (key === '/api/chats')
           return json({
             chats: twoChats
@@ -249,6 +271,7 @@ try {
                     ? { ...other, private: true, title: 'Private chat', unreadReply: 'a' }
                     : other,
                   run,
+                  ...madeChats,
                   archived
                 ]
               : [row],
@@ -289,6 +312,7 @@ try {
                 parent_id: null,
                 created_at: row.updated_at
               },
+              ...madeFolders,
               ...(twoChats
                 ? [
                     { id: 'indoor', name: 'Indoor', parent_id: 'plants' },
@@ -928,6 +952,58 @@ try {
           assert(await button('Clear').isDisabled());
           await list.getByRole('link', { name: /Watering reminders/ }).click();
           await slots.first().getByTitle('Rename chat').waitFor();
+          await button('6 chats').click();
+          const empty = slots.nth(4);
+          const newChat = empty.getByRole('button', { name: 'New chat', exact: true });
+          const addFolder = empty.getByRole('button', { name: 'New Folder', exact: true });
+          const folderName = empty.getByRole('textbox', { name: 'Folder name' });
+          const parent = empty.getByLabel('Parent folder');
+          const create = empty.getByRole('button', { name: 'Create folder and chat' });
+          await newChat.click();
+          const filter = empty.getByLabel('Search folders');
+          await filter.fill('Seedlings');
+          await addFolder.click();
+          assert.equal(await folderName.inputValue(), 'Seedlings');
+          assert(await folderName.evaluate((el) => el === document.activeElement));
+          await empty.getByRole('button', { name: 'Cancel' }).click();
+          assert.equal(await filter.inputValue(), 'Seedlings');
+          assert.equal(madeFolders.length, 0);
+          await filter.fill('');
+          await addFolder.click();
+          await folderName.fill('   ');
+          assert(await create.isDisabled());
+          await folderName.fill('  Spring   bulbs  ');
+          await parent.click();
+          await page.getByRole('option', { name: 'Plants / Outdoor / Herbs' }).click();
+          await capture('new-folder');
+          await create.click();
+          await empty.locator('.chat-composer textarea:visible').first().waitFor();
+          assert.deepEqual(madeFolders[0], {
+            id: 'folder-0',
+            name: 'Spring bulbs',
+            parent_id: 'beds'
+          });
+          assert.equal(madeChats[0].folder_id, madeFolders[0].id);
+          assert.equal(await empty.getAttribute('data-current'), '');
+          await slots.first().getByTitle('Rename chat').waitFor();
+          await empty.getByRole('button', { name: 'Remove from grid' }).click();
+          await newChat.click();
+          await empty
+            .getByRole('button', { name: 'Plants / Outdoor / Herbs / Spring bulbs' })
+            .waitFor();
+          await addFolder.click();
+          assert.equal(await parent.innerText(), 'Top level');
+          await folderName.fill('Seedlings');
+          refuseChat = true;
+          await folderName.press('Enter');
+          await empty.getByRole('status').waitFor();
+          refuseChat = false;
+          await empty.getByRole('button', { name: 'Retry chat' }).click();
+          await empty.locator('.chat-composer textarea:visible').first().waitFor();
+          assert.equal(madeFolders.length, 2);
+          assert.equal(madeFolders[1].parent_id, null);
+          assert.equal(madeChats[1].folder_id, madeFolders[1].id);
+          await slots.first().locator('.chat-composer textarea:visible').first().click();
           await button('Exit Multi Chat').click();
           await page.evaluate(() => {
             localStorage.removeItem('uuli.multi-chat.v1');

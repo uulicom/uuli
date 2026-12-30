@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { chats, startChat } from './store.svelte.ts';
-  import { folders } from './folders.svelte.ts';
+  import { canStartChat, chats, startChat } from './store.svelte.ts';
+  import { createFolder, folders } from './folders.svelte.ts';
   import { folderTree } from './folder-tree.ts';
   import Icon from '#lib/ui/Icon.svelte';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import Button from '#lib/ui/Button.svelte';
   import { onDestroy, tick } from 'svelte';
 
@@ -11,7 +12,10 @@
     select,
     choose
   }: { selected: boolean; select: () => void; choose: (id: string) => void } = $props();
-  let mode = $state<'chat' | 'folder'>();
+  let mode = $state<'chat' | 'folder' | 'new'>();
+  let name = $state('');
+  let parent = $state('');
+  let retryFolder = $state<string>();
   let field = $state<HTMLInputElement>();
   let query = $state('');
   let busy = $state(false);
@@ -20,6 +24,10 @@
     disposed = true;
   });
   const paths = $derived(new Map(folderTree(folders.list).map(({ f, path }) => [f.id, path])));
+  const parents = $derived([
+    { value: '', label: 'Top level' },
+    ...Array.from(paths, ([value, label]) => ({ value, label }))
+  ]);
   const rows = $derived(
     mode === 'chat'
       ? chats.list
@@ -40,7 +48,12 @@
     )
   );
   async function open(next: typeof mode) {
-    query = '';
+    if (busy) return;
+    if (next === 'new') {
+      name = hits.length ? '' : query.trim().slice(0, 60);
+      parent = '';
+      retryFolder = undefined;
+    } else if (mode !== 'new') query = '';
     mode = next;
     await tick();
     field?.focus();
@@ -50,8 +63,18 @@
     if (mode === 'chat') return choose(id);
     busy = true;
     try {
+      if (mode === 'new' && !id) {
+        const title = name.replace(/\s+/g, ' ').trim();
+        if (!title || !canStartChat()) return;
+        const folder = await createFolder(title, parent || null);
+        if (!folder) return;
+        id = folder.id;
+      }
       const chat = await startChat('', undefined, { folder: id || undefined, inSlot: true });
-      if (chat && !disposed) choose(chat);
+      if (disposed) return;
+      if (chat) choose(chat);
+      // Retrying a failed chat must not create another folder.
+      else if (mode === 'new') retryFolder = id;
     } finally {
       busy = false;
     }
@@ -61,12 +84,59 @@
 <div
   class="flex h-full min-w-0 flex-col items-center justify-center p-4 text-small text-content-secondary"
 >
-  {#if mode}
+  {#if mode === 'new'}
+    <form
+      class="flex max-h-full w-full max-w-96 flex-col gap-3 overflow-y-auto p-1"
+      aria-label="New Folder"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void pick(retryFolder ?? '');
+      }}
+    >
+      <h3 class="flex items-center gap-2 text-body font-semibold text-content-primary">
+        <Icon name="folder-plus" size={18} class="text-accent-label" />New Folder
+      </h3>
+      {#if retryFolder}
+        <p role="status" class="wrap-anywhere">Created “{name.trim()}”. The chat couldn’t start.</p>
+      {:else}
+        <label class="flex flex-col gap-1.5">
+          Folder name
+          <input
+            bind:this={field}
+            bind:value={name}
+            class="field h-8 px-2.5"
+            onkeydown={(e) => {
+              if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
+                e.preventDefault();
+                void open('folder');
+              }
+            }}
+            maxlength={60}
+            required
+            disabled={busy}
+          />
+        </label>
+        <div class="flex flex-col gap-1.5">
+          <span>Parent folder <span class="text-content-muted">(optional)</span></span>
+          <Dropdown label="Parent folder" options={parents} bind:value={parent} disabled={busy} />
+        </div>
+      {/if}
+      <div class="mt-1 flex flex-wrap justify-end gap-2">
+        <Button variant="quiet" disabled={busy} onclick={() => open('folder')}>
+          {retryFolder ? 'Back' : 'Cancel'}
+        </Button>
+        <Button type="submit" disabled={!name.trim()} {busy}>
+          {retryFolder ? 'Retry chat' : 'Create folder and chat'}
+        </Button>
+      </div>
+    </form>
+  {:else if mode}
     <div class="flex h-72 min-h-0 w-full max-w-96 flex-col gap-2">
       <div class="flex items-center gap-2">
         <button
           class="pressable rounded-8 p-2 hover:bg-surface-inset"
           aria-label="Back"
+          disabled={busy}
           onclick={() => open(undefined)}
         >
           <Icon name="arrow-right" class="rotate-180" />
@@ -88,6 +158,11 @@
             }}
           />
         </label>
+        {#if mode === 'folder'}
+          <Button variant="secondary" size="sm" disabled={busy} onclick={() => open('new')}>
+            <Icon name="folder-plus" size={16} class="text-accent-label" />New Folder
+          </Button>
+        {/if}
       </div>
       <div class="min-h-0 max-h-60 overflow-y-auto">
         {#each hits as row (row.id)}
