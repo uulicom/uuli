@@ -81,6 +81,7 @@ export interface Task {
     consecutiveFailures?: number;
     rework?: { reviewerId: string; builderIds: string[] };
     returnedTo?: string[];
+    quotaProbe?: number;
     messages?: string[];
     integrated?: boolean;
     conflicts?: string[];

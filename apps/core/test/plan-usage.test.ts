@@ -94,3 +94,17 @@ test('Grok accepts only identified plan windows, throttles refresh and ignores s
   assert.equal(planUsage(agent, now)?.fiveHours?.left, 85);
   assert.equal(planUsage(agent, now + 900001), undefined);
 });
+
+test('Codex five-hour exhaustion pauses workers without changing weekly display', async () => {
+  const { workerLimited } = await import('#lib/server/ai/plan-usage.ts');
+  const agent = { ...codex, profileDir: 'quota' };
+  const resetsAt = Math.floor(Date.now() / 1000) + 600;
+  observePlan(agent).codex({
+    rateLimits: {
+      primary: { windowDurationMins: 300, usedPercent: 100, resetsAt },
+      secondary: { windowDurationMins: 10080, usedPercent: 20, resetsAt }
+    }
+  });
+  assert.equal(planUsage(agent)?.week?.left, 80);
+  assert.equal(workerLimited(agent), true);
+});

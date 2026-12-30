@@ -315,7 +315,10 @@
           decision === 'resume' && approvedFiles && details?.integration
             ? { task: details.integration.task, digest: details.integration.digest }
             : undefined,
-        switchTo: switchProfile ? { profile: switchProfile, task: selected.task } : undefined
+        switchTo:
+          selected.status === 'paused_quota'
+            ? { profile: switchProfile || undefined, task: selected.task }
+            : undefined
       });
       void drawer?.close();
       void refreshRuns();
@@ -806,7 +809,7 @@
 {/if}
 
 {#if selected}
-  {@const s = selected.runstate}
+  {@const s = selected.status === 'paused_quota' ? 'paused_quota' : selected.runstate}
   {@const rework = reviewChanges(selected, details)}
   <div class="contents" use:hudLinks>
     <Drawer

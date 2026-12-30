@@ -146,3 +146,56 @@ for (const expired of [true, false]) {
     }
   });
 }
+
+for (const sibling of ['running', 'waiting_user', 'paused_quota'] as const)
+  test('quota switch targets the selected task alongside ' + sibling, async (t) => {
+    const fallback = { cli: 'codex', profileId: 'alternate' };
+    const a = await team(t, [sibling, 'paused_quota'], undefined, {
+      ...plan,
+      approvedProviders: [provider, fallback]
+    });
+    if (sibling !== 'running')
+      await db.query('update workflow_runs set status=$2 where id=$1', [
+        a.id,
+        sibling === 'waiting_user' ? 'needs_user' : 'paused_quota'
+      ]);
+    const task = a.rows[1].id;
+    assert.ok(await resume(a.id, a.run.version, 'Continue', { task, profile: fallback.profileId }));
+    const rows = await a.tasks();
+    assert.equal(rows[0].status, sibling);
+    assert.equal(rows[1].status, 'queued');
+    assert.equal(rows[1].target.profileId, fallback.profileId);
+  });
+test('task details list an approved fallback with no assignments', async (t) => {
+  const fallback = { cli: 'codex', profileId: 'alternate' };
+  const a = await team(t, ['paused_quota'], undefined, {
+    ...plan,
+    approvedProviders: [provider, fallback]
+  });
+  const { GET } = await import('../src/routes/api/agents/+server.ts');
+  const details = await (
+    await GET({ url: new URL('http://localhost/api/agents?details=' + a.rows[0].id) } as Parameters<
+      typeof GET
+    >[0])
+  ).json();
+  assert.deepEqual(
+    details.profiles.map((p: { id: string }) => p.id),
+    ['alternate']
+  );
+});
+test('explicit quota resume permits only this attempt through local backoff', async (t) => {
+  const { trackRequest } = await import('#lib/server/ai/health.ts');
+  const { workerLimited } = await import('#lib/server/ai/plan-usage.ts');
+  const a = await team(t, ['paused_quota']);
+  await db.query("update workflow_runs set status='paused_quota' where id=$1", [a.id]);
+  trackRequest(access.agent)({ ok: false, why: 'limit' });
+  t.after(() => trackRequest(access.agent)({ ok: true }));
+  assert.ok(workerLimited(access.agent));
+  assert.ok(await resume(a.id, a.run.version, 'Retry'));
+  const [task] = await a.tasks();
+  assert.equal(
+    workerLimited(access.agent, task.workspace.quotaProbe === task.stage_attempt),
+    false
+  );
+  assert.ok(workerLimited(access.agent));
+});
