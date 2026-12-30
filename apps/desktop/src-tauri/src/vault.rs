@@ -81,6 +81,29 @@ fn mounted(path: &Path) -> bool {
     matches!((root.metadata(),path.symlink_metadata()),(Ok(a),Ok(b)) if b.is_dir() && a.dev()!=b.dev())
 }
 
+fn check_mount_point(volume: &Path) -> io::Result<()> {
+    match volume.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_dir() => return Err(io::Error::other(DISK)),
+        Ok(_) => {}
+    }
+
+    // A crash can leave macOS's mount marker behind. Let macOS clean it up on eject.
+    for entry in volume.read_dir()? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        if entry.file_name() != ".autodiskmounted"
+            || !meta.is_file()
+            || meta.len() != 0
+            || meta.nlink() != 1
+        {
+            return Err(io::Error::other(DISK));
+        }
+    }
+    Ok(())
+}
+
 fn attach(dir: &Path, key: &[u8], fresh: bool) -> io::Result<PathBuf> {
     let volume = dir.join("Unlocked");
     let file = image(dir);
@@ -111,11 +134,7 @@ fn attach(dir: &Path, key: &[u8], fresh: bool) -> io::Result<PathBuf> {
         return Err(io::Error::other(DISK));
     }
     if !mounted(&volume) {
-        if volume.try_exists()?
-            && (!volume.symlink_metadata()?.is_dir() || volume.read_dir()?.next().is_some())
-        {
-            return Err(io::Error::other(DISK));
-        }
+        check_mount_point(&volume)?;
         disk(
             &[
                 "attach",
@@ -251,6 +270,58 @@ mod tests {
     }
 
     #[test]
+    fn only_an_empty_mac_mount_marker_can_remain() {
+        let dir = std::env::temp_dir().join(new_key().unwrap());
+        private_dir(&dir).unwrap();
+        let volume = dir.join("Unlocked");
+        let marker = volume.join(".autodiskmounted");
+        check_mount_point(&volume).unwrap();
+        fs::create_dir(&volume).unwrap();
+        check_mount_point(&volume).unwrap();
+        File::create_new(&marker).unwrap();
+        check_mount_point(&volume).unwrap();
+        assert!(marker.exists());
+
+        let other = volume.join("other");
+        fs::write(&other, b"keep").unwrap();
+        assert!(check_mount_point(&volume).is_err());
+        assert_eq!(fs::read(&other).unwrap(), b"keep");
+        fs::remove_file(other).unwrap();
+        fs::write(&marker, b"keep").unwrap();
+        assert!(check_mount_point(&volume).is_err());
+        assert_eq!(fs::read(&marker).unwrap(), b"keep");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn mount_point_and_marker_cannot_be_links() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(new_key().unwrap());
+        private_dir(&dir).unwrap();
+        let volume = dir.join("Unlocked");
+        let target = dir.join("target");
+        symlink(&target, &volume).unwrap();
+        assert!(check_mount_point(&volume).is_err());
+        fs::create_dir(&target).unwrap();
+        assert!(check_mount_point(&volume).is_err());
+        fs::remove_file(&volume).unwrap();
+        fs::create_dir(&volume).unwrap();
+
+        let marker = volume.join(".autodiskmounted");
+        let empty = target.join("empty");
+        File::create_new(&empty).unwrap();
+        symlink(&empty, &marker).unwrap();
+        assert!(check_mount_point(&volume).is_err());
+        fs::remove_file(&marker).unwrap();
+        fs::hard_link(&empty, &marker).unwrap();
+        assert!(check_mount_point(&volume).is_err());
+        fs::remove_file(&marker).unwrap();
+        fs::create_dir(&marker).unwrap();
+        assert!(check_mount_point(&volume).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     #[ignore = "mounts a disposable encrypted Mac disk, never uses the login Keychain"]
     fn encrypted_round_trip() {
         let dir = std::env::temp_dir().join(new_key().unwrap());
@@ -263,6 +334,8 @@ mod tests {
         disk(&["detach"], &path, None).unwrap();
         assert!(!mounted(&path));
         assert!(attach(&dir, b"wrong", false).is_err());
+        fs::create_dir_all(&path).unwrap();
+        File::create_new(path.join(".autodiskmounted")).unwrap();
         let path = attach(&dir, pass.as_bytes(), false).unwrap();
         assert_eq!(fs::read(path.join("test")).unwrap(), b"invented");
         disk(&["detach"], &path, None).unwrap();
