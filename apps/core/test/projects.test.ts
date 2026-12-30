@@ -21,6 +21,7 @@ const { createChat } = await import('#lib/server/chats.ts');
 const { createFolder } = await import('#lib/server/chat-folders.ts');
 const { folderKey, projectKey, treeKey } = await import('#lib/server/folder-defaults.ts');
 const mem = await memory();
+const { commitProposal } = await import('#lib/server/workflows/proposals.ts');
 test('project names describe the goal and fall back to a visible topic, not run labels', () => {
   const label = 'WX-1 · Neon → Astra → Opus';
   const topic = 'Can you build a multi-agent orchestration test?';
@@ -247,6 +248,7 @@ test(
     assert.equal(read(), undefined);
     const next = await spawn(spec);
     assert.equal(read(), undefined);
+    if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
     closeTurn(turn);
     const card = read();
     assert.ok(card?.chats?.envelope, JSON.stringify(next));
@@ -385,6 +387,7 @@ test(
               task: 'Build it',
               projectName: name
             });
+            if (homeTurn.handoffProposal) await commitProposal(homeTurn.handoffProposal);
             closeTurn(homeTurn);
             const pending = permitAsks().find((a) => a.chat === chat)!;
             assert.ok(pending?.chats?.envelope, JSON.stringify(result));
@@ -531,6 +534,7 @@ test(
           });
         try {
           await request();
+          if (research.handoffProposal) await commitProposal(research.handoffProposal);
           closeTurn(research);
           const proposal = permitAsks().find((a) => a.chat === chat)!;
           assert.equal(proposal.chats?.envelope?.posture, 'plan');

@@ -1721,6 +1721,9 @@ async function answerTurn(
   const preview = canSetUp ? await chatPreview(agent) : null;
   const shared = sharingSignal();
   const workSignal = input.signal ? AbortSignal.any([input.signal, shared]) : shared;
+  // The provider closes the tool token even on success. Keep the draft tied
+  // to actual cancellation until we know whether the answer succeeded.
+  if (turn) turn.proposalOwner = AbortSignal.any([workSignal]);
   const work = turn?.write;
   if (work) work.answerId = input.answerId;
   const localText =
@@ -2183,19 +2186,18 @@ async function answerTurn(
   // A live grant can add a WriteTurn during this call. Check the final state.
   // A worker proposal is a review request. Never present speculative results
   // or start a setup continuation after the planner has handed off control.
+  let receipt = '';
   if (turn?.handoffProposal) {
-    progress?.answered(true);
-    const { proposalReceipt } = await import('./workflows/proposals.ts');
-    return {
-      ...nothing(),
-      answer: await proposalReceipt(turn.handoffProposal),
-      ...(tainted(turn) || g.othersBefore.chat || g.othersBefore.prompt
-        ? { othersRead: true as const }
-        : {})
-    };
+    const { commitProposal, cancelProposal, proposalReceipt } =
+      await import('./workflows/proposals.ts');
+    if (r.ok && !workSignal.aborted) {
+      await commitProposal(turn.handoffProposal);
+      receipt = await proposalReceipt(turn.handoffProposal);
+    } else await cancelProposal(turn.handoffProposal);
   }
   const afterWork = turn?.write;
   const safeSetup =
+    !turn?.handoffProposal &&
     !managedTeam &&
     r.ok &&
     !turn?.setupBlocked &&
@@ -2276,6 +2278,7 @@ async function answerTurn(
   let recoveryNote = '';
   if (
     canSetUp &&
+    !turn?.handoffProposal &&
     input.chat &&
     !shared.aborted &&
     !input.signal?.aborted &&
@@ -2352,7 +2355,7 @@ async function answerTurn(
     }
     recoveryNote += ' I didn’t repeat the request. Review the result before continuing.';
   }
-  let raw = r.ok && typeof r.value.answer === 'string' ? r.value.answer : '';
+  let raw = receipt || (r.ok && typeof r.value.answer === 'string' ? r.value.answer : '');
   // What the read tools gave joins the answer's evidence: the Used line, the checks after the
   // answer, its sources and its refs read it like any line the prompt sent.
   if (turn?.lines.length) recalled.evidence = [...recalled.evidence, ...turn.lines];
@@ -2537,7 +2540,8 @@ async function answerTurn(
   // Kept on the answer, so the chat's later turns are tainted too.
   const othersRead = g.othersBefore.chat || g.othersBefore.prompt || (!!turn && tainted(turn));
   return {
-    answer: recoveryNote ? [answer, recoveryNote].filter(Boolean).join('\n\n') : answer,
+    answer:
+      receipt || (recoveryNote ? [answer, recoveryNote].filter(Boolean).join('\n\n') : answer),
     ...(claudeStop && !report && !recoveryNote ? { claudeStop } : {}),
     ...(!r.ok && r.why === 'sign-in' && !report
       ? { signIn: { cli: agent.cli, id: providerHealth(agent)?.id } }

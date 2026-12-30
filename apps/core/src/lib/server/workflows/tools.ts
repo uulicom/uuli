@@ -606,7 +606,7 @@ async function pending(line: string) {
   const { db } = await memory();
   return (
     await db.query<{ id: string; proposal: Proposal; created_at: Date }>(
-      "select id,proposal,created_at from workflow_proposals where source=$1 and status='waiting' and proposal ? 'additions' order by created_at desc limit 1",
+      "select id,proposal,created_at from workflow_proposals where source=$1 and status in ('waiting','draft') and proposal ? 'additions' order by created_at desc limit 1",
       [line]
     )
   ).rows.at(0);
@@ -998,11 +998,15 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
     references: offer?.references
   };
   if (saved) {
-    if (!(await appendProposal(saved, proposal, turn.signal)))
+    if (!(await appendProposal(saved, proposal, turn.proposalOwner ?? turn.signal)))
       throw new WorkflowError('worker_busy');
   } else {
     // A guest may only propose itself. Parent turns can issue several calls.
-    turn.handoffProposal = await saveProposal(line, proposal, turn.guest ? undefined : turn.signal);
+    turn.handoffProposal = await saveProposal(
+      line,
+      proposal,
+      turn.guest ? undefined : (turn.proposalOwner ?? turn.signal)
+    );
   }
   if (turn.guest) turn.canStartChats = false;
   return {
@@ -1274,10 +1278,14 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
           if (saved) {
             batch.tasks.unshift(...saved.proposal.batch.tasks);
             batch.specialists!.unshift(...saved.proposal.batch.specialists!);
-            if (!(await appendProposal(saved, proposal, turn.signal)))
+            if (!(await appendProposal(saved, proposal, turn.proposalOwner ?? turn.signal)))
               throw new WorkflowError('worker_busy');
           } else {
-            turn.handoffProposal = await saveProposal(line, proposal, turn.signal);
+            turn.handoffProposal = await saveProposal(
+              line,
+              proposal,
+              turn.proposalOwner ?? turn.signal
+            );
           }
         });
       } else turn.handoffProposal = await saveProposal(line, proposal);

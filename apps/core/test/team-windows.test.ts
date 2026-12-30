@@ -28,6 +28,7 @@ const { provisionWorker } = await import('#lib/server/workflows/git-handoff.ts')
 const path = projectFixture('Orchard');
 await mem.setSetting('access', { ...access, liveWrites: true });
 const request = { who: { provider: 'claude' }, task: 'Inspect the orchard.' };
+const { commitProposal } = await import('#lib/server/workflows/proposals.ts');
 test('An unsupported desktop preflights project requests before a launch card, checkout or run', async (t) => {
   const { id } = await createChat({});
   const turn = await parentTurn(t, id);
@@ -68,6 +69,7 @@ test('An unsupported desktop keeps Plan teams available with a linked project an
   assert.equal(where.developer, undefined);
   const result = await orchestration(turn, 'spawn_worker', { ...request, worktree: 'none' });
   assert.ok(result.waiting, JSON.stringify(result));
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
   const [ask] = permitAsks();
   const envelope = ask.chats?.envelope;

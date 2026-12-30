@@ -30,7 +30,7 @@ export async function cancelTasks(tx: Tx, runs: string[], selected?: string[]) {
     scope
   );
   const pending = await tx.query<{ id: string }>(
-    `update workflow_proposals set status='declined',proposal=null where status='waiting'
+    `update workflow_proposals set status='declined',proposal=null where status in ('waiting','draft')
      and proposal->>'runId'=any($1::text[])
      and ($2::text[] is null or proposal->'change'->'ids' ?| $2) returning id`,
     scope
