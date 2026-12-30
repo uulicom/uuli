@@ -23,12 +23,14 @@
   let {
     chat,
     answers,
+    continueAnswer,
     activity,
     answering,
     headerStart = false
   }: {
     chat: string;
     answers: number;
+    continueAnswer?: string;
     activity?: Snippet;
     answering: boolean;
     headerStart?: boolean;
@@ -170,6 +172,7 @@
 {:else if session}
   {#key session.id}
     {#key session.id}<WorkSession
+        canContinue={!!continueAnswer && session.grant?.answerId === continueAnswer}
         {chat}
         {session}
         {post}
@@ -182,6 +185,7 @@
 {:else if view?.offers.length}
   {#each view.offers as o (JSON.stringify( [chat, o.path, o.mode, o.purpose, o.resume, continuing === chat] ))}
     <WorkStart
+      canContinue={!!continueAnswer && o.answerId === continueAnswer}
       offer={o}
       continuing={continuing === chat && o.path === view.project?.path}
       {busy}

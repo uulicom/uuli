@@ -159,3 +159,12 @@ export function offeredPermissions(
 export function canContinuePermission(id: Permission) {
   return !['writingStudy', 'learnChats', 'aiSaves'].includes(id);
 }
+
+/** Only the final decision may restart an idle answer. */
+export function postTurn(
+  counts: { permissions: number; folders: number; installs: number; checks: number; work: number },
+  busy: boolean
+) {
+  const pending = Object.values(counts).reduce((n, count) => n + count, 0);
+  return { canContinue: !busy && pending === 1, showSetup: !busy && pending === 0 };
+}

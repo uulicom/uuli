@@ -11,6 +11,7 @@
 
   let {
     compact = false,
+    canContinue = false,
     continuing = false,
     offer,
     busy,
@@ -19,6 +20,7 @@
     cancel
   }: {
     compact?: boolean;
+    canContinue?: boolean;
     continuing?: boolean;
     offer: WorkOffer;
     busy: boolean;
@@ -132,7 +134,7 @@
       (!!offer.purpose && !commands) ||
       (checkout === 'branch' && !selected)
   );
-  const deferred = $derived(!!offer.answerId && !offer.requestId);
+  const deferred = $derived(canContinue && !!offer.answerId && !offer.requestId);
   async function start(resume: boolean) {
     if (disabled) return;
     const ok = await post({

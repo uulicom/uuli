@@ -20,23 +20,36 @@
 
   let {
     idle,
+    canContinue,
     requested,
     chat,
     line,
     answered
-  }: { idle: boolean; requested: Permission[]; chat: string; line: string; answered: string[] } =
-    $props();
+  }: {
+    canContinue: boolean;
+    idle: boolean;
+    requested: Permission[];
+    chat: string;
+    line: string;
+    answered: string[];
+  } = $props();
   let current = $state<PermissionState>({});
   let pending = $state<Permission | 'refresh'>();
   const busy = $derived(pending !== undefined);
   let error = $state('');
   const visible = $derived(offeredPermissions(requested, current, answered));
 
+  export function count() {
+    return visible.length;
+  }
+
   function titleFor(id: Permission, grants: Permission[]) {
     if (id === 'switchToAsk')
       return grants.length > 1
         ? 'Allow file changes and switch to Ask mode?'
-        : 'Continue in Ask mode?';
+        : canContinue
+          ? 'Continue in Ask mode?'
+          : 'Switch this chat to Ask mode?';
     if (id === 'liveWrites' && grants.includes('liveReads'))
       return 'Allow file access and document creation?';
     if (id === 'liveCalendar' && grants.includes('calendar'))
@@ -105,7 +118,9 @@
       title={titleFor(id, grants)}
       meta={id === 'documents' && platform.os === 'linux'
         ? 'Read text in your selected folders, including PDFs with selectable text.'
-        : scope[id]}
+        : switching && !canContinue
+          ? 'Plan mode is read-only. This switches just this chat to Ask mode. Review the remaining choices before continuing.'
+          : scope[id]}
     >
       {#each grants.filter((key) => key !== id) as key}
         <p class="text-small text-content-secondary">{scope[key]}</p>
@@ -130,11 +145,15 @@
             size="sm"
             class="max-w-full whitespace-normal! h-auto! min-h-8 py-2"
             disabled={busy || !idle}
-            onclick={() => void refresh(id, true, true)}
+            onclick={() => void refresh(id, true, canContinue)}
           >
-            {combined ? 'Allow file changes & switch to Ask mode' : permissionChoices[id][0]}
+            {combined
+              ? 'Allow file changes & switch to Ask mode'
+              : canContinue
+                ? permissionChoices[id][0]
+                : 'Switch to Ask mode'}
           </Button>
-        {:else if idle && canContinuePermission(id)}
+        {:else if idle && canContinue && canContinuePermission(id)}
           <Button size="sm" disabled={busy} onclick={() => void refresh(id, true, true)}>
             Allow &amp; continue
           </Button>
