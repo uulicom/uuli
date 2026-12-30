@@ -49,7 +49,7 @@ export type Review = (
 ) => Promise<boolean>;
 const declined = () => ({
   ...said('The action was declined or is no longer available. Do not retry it.'),
-  failed: true as const
+  refused: true as const
 });
 
 export function devTools(

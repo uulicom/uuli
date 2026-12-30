@@ -84,6 +84,7 @@ for (const cli of ['codex', 'claude'] as const) {
           rpc(turn.token, 'use_skill', { name, ...(file ? { file } : {}) }, scope);
         const denied = await use('writing');
         assert.equal(denied.isError, true);
+        assert.notEqual(denied._meta?.['uuli/outcome'], 'failed');
         assert.doesNotMatch(JSON.stringify(denied), /first sentence/);
         assert.match(
           JSON.stringify(await rpc(turn.token, 'list_skills', {}, scope)),
@@ -895,3 +896,45 @@ for (const cli of ['claude', 'codex'] as const) {
     }
   );
 }
+
+test('window refusals reach the model without recording a crash, but thrown errors still fail', async (t) => {
+  const { withHistory } = await import('#lib/server/diagnostics.ts');
+  const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+  const db = openHistory(join(home, 'diagnostic-window'));
+  t.after(() => db.close());
+  const agent = { cli: 'claude' as const };
+  const access = { agent, liveReads: true, aiReadsText: true, folders: [], sources: {} };
+  await (await memory()).setSetting('access', access);
+  const turn = openTurn({ agent, access, chat: 'fixture', firstLine: 1, now: new Date() })!;
+  t.after(() => closeTurn(turn));
+  await withHistory(db, async () => {
+    for (const [state, pattern] of [
+      ['denied', /Accessibility/],
+      ['visual-denied', /Screen Recording/],
+      ['missing', /visible/],
+      ['declined', /declined/],
+      ['crash', null]
+    ] as const) {
+      const review = async () => state !== 'declined';
+      turn.devTools = {
+        ...localTools(turn, home, review, async () => true),
+        ...computer(turn, 'claude', review, turn.signal, async () => true, {
+          target: async (app) => ({ app, pid: 42, windowID: 1, bundle: 'org.example.fixture' }),
+          hold: async () => {
+            if (state === 'crash' || state === 'declined') throw Error(secret);
+            return state;
+          }
+        })
+      };
+      const result = await rpc(turn.token, 'inspect_window', { app: 'Calculator' });
+      assert.equal(result.isError, true);
+      if (pattern) assert.match(JSON.stringify(result.content), pattern);
+    }
+    const rows = db.read(0).filter((row) => row.event === 'mcp.live');
+    assert.ok(!JSON.stringify(rows).includes(secret));
+    assert.deepEqual(
+      rows.map((row) => [row.level, (row.data as { reason: string }).reason]),
+      [...Array(4).fill(['info', 'refused']), ['error', 'failed']]
+    );
+  });
+});

@@ -46,7 +46,7 @@ export type Mac = {
   target: (name: string) => Promise<WindowTarget | undefined>;
   hold: typeof holdWindow;
 };
-const refused = (why: string): LiveRead => ({ ...said(why), failed: true });
+const refused = (why: string): LiveRead => ({ ...said(why), refused: true });
 const declined = () => refused('Permission declined or no longer available. Do not retry.');
 const stale = () => refused('That control is no longer available. No action was taken.');
 const blocked =
