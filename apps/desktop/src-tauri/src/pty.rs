@@ -664,13 +664,15 @@ fn terminate_session(pid: i32) {
 }
 
 static TABS: Mutex<Vec<Arc<Session>>> = Mutex::new(Vec::new());
+// Always lock TABS first. A pending start reserves capacity and its phone token.
+static STARTING: Mutex<Vec<Option<String>>> = Mutex::new(Vec::new());
 static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 // Serialize installer handoff with pty_create. A pending signed grant cannot
 // launch another terminal between the confirmation and installer restart.
 static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn reserve_restart() -> bool {
     let tabs = lock(&TABS);
-    if tabs.iter().any(|s| lock(&s.info).alive) {
+    if !lock(&STARTING).is_empty() || tabs.iter().any(|s| lock(&s.info).alive) {
         return false;
     }
     RESTARTING.store(true, std::sync::atomic::Ordering::Release);
@@ -801,9 +803,9 @@ fn activity(tabs: &[Arc<Session>], path: &str) -> Vec<Activity> {
 }
 
 #[tauri::command]
-pub fn pty_activity(window: WebviewWindow) -> Result<Vec<Activity>> {
+pub async fn pty_activity(window: WebviewWindow) -> Result<Vec<Activity>> {
     let url = dashboard(&window)?;
-    Ok(activity(&lock(&TABS), url.path()))
+    blocking(move || Ok(activity(&lock(&TABS), url.path()))).await
 }
 
 // A checkout can disappear while its shell is still alive. A fresh end-only
@@ -908,28 +910,52 @@ pub async fn pty_create(
         .into_iter()
         .find(|s| shell.as_ref().is_none_or(|name| *name == s.name))
         .ok_or(FAILED)?;
-        let mut tabs = lock(&TABS);
-        if RESTARTING.load(std::sync::atomic::Ordering::Acquire)
+        let phone = scope.phone_start.clone();
+        launch_tab(phone, || {
+            Session::spawn(scope, shell, dimensions(cols, rows))
+        })
+    })
+    .await
+}
+
+fn launch_tab(phone: Option<String>, spawn: impl FnOnce() -> Result<Arc<Session>>) -> Result<Tab> {
+    let stopping = || {
+        RESTARTING.load(std::sync::atomic::Ordering::Acquire)
             || STOPPING.load(std::sync::atomic::Ordering::SeqCst)
-        {
+    };
+    {
+        let tabs = lock(&TABS);
+        let mut pending = lock(&STARTING);
+        if stopping() {
             return Err(CLOSED);
         }
-        if scope.phone_start.is_some()
-            && tabs
-                .iter()
-                .any(|tab| tab.scope.phone_start == scope.phone_start)
+        if phone.is_some()
+            && (pending.contains(&phone) || tabs.iter().any(|t| t.scope.phone_start == phone))
         {
             return Err(DENIED);
         }
-        if tabs.len() >= LIMIT {
+        if tabs.len() + pending.len() >= LIMIT {
             return Err("Close a terminal tab before opening another.");
         }
-        let session = Session::spawn(scope, shell, dimensions(cols, rows))?;
-        let tab = lock(&session.info).clone();
-        tabs.push(session);
-        Ok(tab)
-    })
-    .await
+        pending.push(phone.clone());
+    }
+    let started = spawn();
+    let mut tabs = lock(&TABS);
+    {
+        let mut pending = lock(&STARTING);
+        if let Some(index) = pending.iter().position(|p| p == &phone) {
+            pending.swap_remove(index);
+        }
+    }
+    let session = started?;
+    if stopping() || tabs.len() >= LIMIT {
+        drop(tabs);
+        session.reap(true);
+        return Err(CLOSED);
+    }
+    let tab = lock(&session.info).clone();
+    tabs.push(session);
+    Ok(tab)
 }
 
 #[tauri::command]
@@ -1100,6 +1126,51 @@ mod tests {
         assert_eq!(h.frame(last.next).data, "");
     }
 
+    #[test]
+    fn spawn_does_not_block_activity() {
+        let src = include_str!("pty.rs")
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .unwrap();
+        let create = src
+            .split_once("pub async fn pty_create")
+            .unwrap()
+            .1
+            .split_once("pub async fn pty_attach")
+            .unwrap()
+            .0;
+        assert!(!create
+            .split_once("Session::spawn")
+            .unwrap()
+            .0
+            .contains("let mut tabs = lock(&TABS);"));
+        assert!(src.contains("pub async fn pty_activity"));
+        let _serial = lock(&TAB_TEST);
+        let phone = Some("fixture".to_string());
+        let result = launch_tab(phone.clone(), || {
+            assert!(TABS.try_lock().is_ok());
+            assert_eq!(active_count(), 0);
+            assert!(!reserve_restart());
+            assert!(launch_tab(phone.clone(), || panic!("duplicate start")).is_err());
+            lock(&STARTING).extend(vec![None; LIMIT - 1]);
+            assert!(launch_tab(None, || panic!("over capacity")).is_err());
+            lock(&STARTING).truncate(1);
+            Err(FAILED)
+        });
+        assert!(result.is_err());
+        assert!(lock(&STARTING).is_empty());
+        let tmp = tempfile::tempdir().unwrap();
+        let scope = sample(&tmp.path().canonicalize().unwrap());
+        let tab = Session::spawn(scope, interactive(), dimensions(80, 20)).unwrap();
+        let raced = launch_tab(None, || {
+            RESTARTING.store(true, std::sync::atomic::Ordering::Release);
+            Ok(tab.clone())
+        });
+        cancel_restart();
+        assert!(raced.is_err());
+        assert!(!lock(&tab.info).alive);
+    }
+
     fn interactive() -> Shell {
         #[cfg(unix)]
         return Shell {
@@ -1250,8 +1321,10 @@ mod tests {
         // SAFETY: signal zero again, after waiting for the OS to reap the process.
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
     }
+    static TAB_TEST: Mutex<()> = Mutex::new(());
     #[test]
     fn restart_ends_only_the_reviewed_tab_for_that_package() {
+        let _serial = lock(&TAB_TEST);
         let tmp = tempfile::tempdir().unwrap();
         let scope = sample(&tmp.path().canonicalize().unwrap());
         let spawn = || Session::spawn(scope.clone(), interactive(), dimensions(80, 20)).unwrap();
