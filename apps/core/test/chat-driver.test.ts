@@ -3643,6 +3643,7 @@ test('trusted Claude keeps the selected mode and local settings on start and res
   for (const scenario of ['start', 'resume', 'manual', 'ask', 'plan'] as const) {
     const mode = scenario === 'ask' ? 'default' : scenario === 'plan' ? 'plan' : 'auto';
     const resume = scenario !== 'start';
+    let requested = false;
     let unavailable = '';
     let accepted = '',
       sent = '';
@@ -3661,6 +3662,26 @@ test('trusted Claude keeps the selected mode and local settings on start and res
             permissionMode: scenario === 'manual' ? 'default' : mode,
             mcp_servers: []
           });
+          if (scenario === 'plan') {
+            push({
+              type: 'control_request',
+              request_id: 'plan-exit',
+              request: {
+                subtype: 'can_use_tool',
+                tool_name: 'ExitPlanMode',
+                input: {},
+                tool_use_id: 'exit'
+              }
+            });
+            return;
+          }
+        }
+        if (
+          msg.type === 'user' ||
+          (msg.type === 'control_response' && msg.response.request_id === 'plan-exit')
+        ) {
+          if (scenario === 'plan')
+            assert.match(JSON.stringify(msg), /Switch to Ask mode & continue/);
           push({
             type: 'result',
             subtype: 'success',
@@ -3679,6 +3700,9 @@ test('trusted Claude keeps the selected mode and local settings on start and res
       schema: null,
       local: false,
       providerTools: true,
+      requestAskMode: () => {
+        requested = true;
+      },
       input: input('full conversation'),
       resumeInput: input('follow-up'),
       native: {
@@ -3720,6 +3744,7 @@ test('trusted Claude keeps the selected mode and local settings on start and res
       args.includes('--permission-mode=' + mode) ||
         args[args.indexOf('--permission-mode') + 1] === mode
     );
+    assert.equal(requested, scenario === 'plan');
     assert.equal(ok, scenario !== 'manual');
     assert.equal(unavailable.includes('selected mode'), !ok);
     if (!ok) continue;

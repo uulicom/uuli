@@ -372,6 +372,9 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       'Dev-only workflow help and unavailable topics are checked in test/token-baseline.test.ts'
   },
+  'live:request_permission': {
+    unitOnly: 'test/live-chat.test.ts covers requests without granting access.'
+  },
   'live:ask_question': {
     unitOnly: 'test/chat-list-tools.test.ts covers in-chat provider questions.'
   },

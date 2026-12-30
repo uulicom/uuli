@@ -88,6 +88,7 @@ import { actionResult, said, type LiveRead } from './lines.ts';
 import { withReadOffer } from './read-asks.ts';
 import { repoHistory } from './repo.ts';
 import { searchFiles } from './search.ts';
+import { permissionIds } from '#lib/chats/permissions.ts';
 import { ENDED, turnOf, type LiveTurn } from './turn.ts';
 import type { ToolCallTrace } from '#lib/chats/turn-trace.ts';
 import {
@@ -214,6 +215,7 @@ export const TOOL_MS = {
   remove_event: 150_000,
   // The card of steps after a scam: each step's item read by id, older cards marked replaced.
   capability_help: 5_000,
+  request_permission: null,
   ask_question: null,
   show_image: 10_000,
   share_update: 5_000,
@@ -1277,6 +1279,23 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         inputSchema: { excerpts: z.array(z.string().trim().min(1).max(500)).min(1).max(5) }
       },
       ({ excerpts }) => answer(turn, 'search_web', () => searchWeb(turn, excerpts), { excerpts })
+    );
+  if (turn.chat && !turn.teamWorker && !workflowWorkers.has(turn.chat) && !turn.teamRun)
+    server.registerTool(
+      'request_permission' satisfies LiveTool,
+      {
+        title: 'Suggest a permission',
+        description:
+          'Queue buttons for missing permissions after your answer. This grants nothing. Use available tools first. Never repeat a refused request.',
+        inputSchema: { permissions: z.array(z.enum(permissionIds)).min(1).max(4) }
+      },
+      ({ permissions }) => {
+        const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
+        if (turn.closed || turn.signal.aborted) return { ...text(ENDED), isError: true };
+        turn.calls++;
+        for (const id of permissions) (turn.requestedPermissions ??= new Set()).add(id);
+        return text('Permission button queued below your answer.');
+      }
     );
   // Headless drivers without a question transport use the same chat
   // cards. The handler rechecks sharing and records replies before return.

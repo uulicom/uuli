@@ -43,7 +43,12 @@ const codingDescriptions: Record<string, string> = {
   folder_settings: 'Inspect folder scripts or look up and run a connected CLI with literal args.'
 };
 function codingTool(tool: Tool): Tool[] {
-  if (workerTools.has(tool.name) || handoffTools.has(tool.name)) return [tool];
+  if (
+    tool.name === 'request_permission' ||
+    workerTools.has(tool.name) ||
+    handoffTools.has(tool.name)
+  )
+    return [tool];
   if (!Object.hasOwn(codingDescriptions, tool.name)) return [];
   const inputSchema = compactSchema(tool.inputSchema) as { properties: Record<string, object> };
   if (tool.name === 'folder_settings') {
@@ -88,7 +93,14 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
   const tools = coding ? listed.tools?.flatMap(codingTool) : listed.tools;
   if (!tools?.length) return;
   const allowed = new Set(tools.map((t) => t.name));
-  const ready = new Set([...workerTools, 'show_image', 'search_memory', 'read_file', 'write_file']);
+  const ready = new Set([
+    ...workerTools,
+    'request_permission',
+    'show_image',
+    'search_memory',
+    'read_file',
+    'write_file'
+  ]);
   if (
     turn.write?.session ||
     turn.native?.trusted ||

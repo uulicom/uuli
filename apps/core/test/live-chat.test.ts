@@ -1705,3 +1705,29 @@ test('Home starters reach an ordinary chat as a draft or a reviewable proposal w
     assert.equal(await mem.getSetting(projectKey(id)), null);
   }
 });
+
+test('MCP permission receipts survive a reply with no declared permissions and grant nothing', async () => {
+  const { createChat, say } = await import('#lib/server/chats.ts');
+  const { idOf, chatChoiceKey } = await import('#lib/server/chat-models.ts');
+  const mem = await memory();
+  for (const mode of ['plan', 'ask'] as const) {
+    const chat = (await createChat({})).id;
+    await mem.setSetting(chatChoiceKey(chat), {
+      profile: idOf(ACCESS.agent),
+      mode,
+      override: { model: '', effort: '' }
+    });
+    const id = mode === 'plan' ? 'switchToAsk' : 'liveWrites';
+    let receipt = '';
+    useCliRunner(
+      fakeCli(async (run) => {
+        receipt = await callThrough(run, 'request_permission', { permissions: [id, id] });
+        return { text: 'Review the button below.' };
+      }).runner
+    );
+    const answer = (await say(chat, 'Prepare a note.'))!.reply;
+    assert.match(receipt, /Permission button queued/);
+    assert.deepEqual(answer.trail?.permissions, [id]);
+    assert.deepEqual(await mem.getSetting('access'), ACCESS);
+  }
+});
