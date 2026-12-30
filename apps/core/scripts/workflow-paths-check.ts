@@ -1199,6 +1199,7 @@ try {
     developer?: unknown;
     maxConcurrentWorkers?: number;
     project?: string;
+    isolated?: boolean;
   }> = [];
   let ready = false;
   await page.route(origin + 'api/**', async (route) => {
@@ -1265,10 +1266,37 @@ try {
     });
   });
   const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const folderPath = page.getByRole('textbox', { name: 'Project folder', exact: true });
+  const sessions = page.getByRole('combobox', { name: 'Work sessions' });
+  const createReview = page.getByRole('alertdialog', { name: 'Create this project?' });
+  await button('New project').click();
+  await createReview.getByText('~/Uuli/Projects/team-demo').waitFor();
+  await createReview.getByRole('button', { name: 'Cancel' }).click();
+  await createReview.waitFor({ state: 'hidden' });
+  assert.equal(await folderPath.inputValue(), '');
+  assert(await button('Save settings').isDisabled());
+  assert.equal(ready, false);
+  assert.equal(writes.length, 0);
+
+  // A pending edit to the checkout mode must survive dismissing the suggestion.
+  await sessions.click();
+  await page.getByRole('option', { name: 'Direct checkout' }).click();
+  await button('New project').click();
+  await createReview.waitFor();
+  await page.keyboard.press('Escape');
+  await createReview.waitFor({ state: 'hidden' });
+  assert.equal(await folderPath.inputValue(), '');
+  assert.match(await sessions.innerText(), /Direct checkout/);
+  assert(await button('Save settings').isEnabled());
+  assert.equal(ready, false);
+  assert.equal(writes.length, 0);
+
   await button('New project').click();
   await button('Create and save').click();
   await button('Check project setup').waitFor();
   assert.equal(writes[0].project, '~/Uuli/Projects/team-demo');
+  assert.equal(writes[0].isolated, true);
+  assert.equal(await folderPath.inputValue(), writes[0].project);
   assert.equal(await page.title(), '');
   await button('Enable Developer Mode').click();
   await button('Enable and save').click();

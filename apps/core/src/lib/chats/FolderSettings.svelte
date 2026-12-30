@@ -270,14 +270,16 @@
     mode = value;
   }
   type StartPlan = { kind: 'create' | 'initialize' | 'commit'; revision: string };
-  let plan = $state<StartPlan & { path: string; closeAfter: boolean }>();
+  let plan = $state<StartPlan & { path: string; closeAfter: boolean; suggested: boolean }>();
   const isolated = $derived(checkout === 'new' || (!checkout && globalIsolation !== false));
 
-  function newProject() {
-    project = projectPath(folder.name);
-    checkout = 'new';
-    failure = '';
-    void submit('new');
+  function confirmStart() {
+    if (!plan || busy) return;
+    if (plan.suggested) {
+      project = plan.path;
+      checkout = 'new';
+    }
+    return submit(plan.closeAfter ? 'save' : 'inline');
   }
 
   function cancelStart() {
@@ -375,19 +377,22 @@
             ...(mode ? { mode } : {}),
             ...(model ? { override: { model, effort } } : {})
           };
-        if (project.trim()) next.project = project.trim();
+        // Keep a suggested project out of the editable settings until confirmation.
+        const suggested = intent === 'new';
+        if (suggested || project.trim())
+          next.project = suggested ? projectPath(folder.name) : project.trim();
         if (connections) next.connectors = connections === 'profile';
-        if (checkout) next.isolated = checkout === 'new';
+        if (suggested || checkout) next.isolated = suggested || checkout === 'new';
         const url = '/api/chats/folders/' + encodeURIComponent(folder.id);
         if (
           canIsolate &&
           next.project &&
-          isolated &&
+          (suggested || isolated) &&
           (plan ||
             next.project !== saved.project ||
             (checkout === 'new' && saved.isolated !== true) ||
             approveFresh ||
-            intent === 'new' ||
+            suggested ||
             intent === 'check')
         ) {
           const path = next.project;
@@ -402,16 +407,18 @@
             }
           );
           plan = undefined;
-          if (project.trim() !== path || !isolated) return;
+          if (suggested ? project.trim() !== '' : project.trim() !== path || !isolated) return;
           if ('problem' in result) {
             failure = result.problem;
             return;
           }
           if ('kind' in result) {
-            plan = { ...result, path, closeAfter: intent === 'save' };
+            plan = { ...result, path, closeAfter: intent === 'save', suggested };
             return;
           }
-          if (intent === 'new') {
+          if (suggested) {
+            project = path;
+            checkout = 'new';
             failure = 'There’s already a project here. Save to use it or enter a different path.';
             return;
           }
@@ -749,7 +756,7 @@
                       size="sm"
                       class="self-start"
                       disabled={busy || choosing}
-                      onclick={newProject}
+                      onclick={() => submit('new')}
                     >
                       <Icon name="plus" size={15} />New project
                     </Button>
@@ -1117,7 +1124,7 @@
       confirm={plan.kind === 'create' ? 'Create and save' : 'Set up and save'}
       danger={false}
       {busy}
-      onconfirm={() => submit(plan?.closeAfter ? 'save' : 'inline')}
+      onconfirm={confirmStart}
       oncancel={cancelStart}
     >
       <p class="font-medium wrap-anywhere">{plan.path}</p>
