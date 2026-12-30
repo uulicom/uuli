@@ -52,11 +52,11 @@
       review it here first. You can undo changes.
     </p>
     <div class="action-footer">
-      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void answer(false)}>
-        Not now
-      </Button>
       <Button variant="primary" size="sm" disabled={busy} onclick={() => void answer(true)}>
         Let Uuli change files
+      </Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void answer(false)}>
+        Not now
       </Button>
     </div>
   </ActionCard>

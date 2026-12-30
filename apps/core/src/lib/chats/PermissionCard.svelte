@@ -157,7 +157,12 @@
           <Button size="sm" disabled={busy} onclick={() => void refresh(id, true, true)}>
             Allow &amp; continue
           </Button>
-          <Button variant="quiet" size="sm" disabled={busy} onclick={() => void refresh(id, true)}>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onclick={() => void refresh(id, true)}
+          >
             Allow only
           </Button>
         {:else}

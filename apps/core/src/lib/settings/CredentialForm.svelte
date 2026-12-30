@@ -339,9 +339,6 @@
   {/if}
   {#if problem}<p role="alert" class="text-status-danger-label">{problem}</p>{/if}
   <div class="flex justify-end items-center gap-2">
-    <Button size="sm" variant="quiet" disabled={busy} onclick={cancel}>
-      {prompt ? 'Not now' : 'Cancel'}
-    </Button>
     <Button size="sm" disabled={busy} onclick={submit}>
       {#if folder}<Icon name="rocket" size={15} />{/if}{busy
         ? 'Saving…'
@@ -354,6 +351,9 @@
           : initial
             ? 'Save access'
             : 'Save to the credential store'}
+    </Button>
+    <Button size="sm" variant="quiet" disabled={busy} onclick={cancel}>
+      {prompt ? 'Not now' : 'Cancel'}
     </Button>
   </div>
 </div>

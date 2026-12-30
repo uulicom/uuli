@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '#lib/ui/Button.svelte';
   import { tick } from 'svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { unfinished } from '#lib/unfinished.svelte.ts';
@@ -168,15 +169,11 @@
         Editing this draft won’t change the file below.
       </p>
     {/if}
-    {#if older || inFile}
-      <button
-        type="button"
-        class="pressable hover:text-content-primary"
-        onclick={() => (opened = false)}
-      >
-        Hide
-      </button>
-    {/if}
+    {#snippet headerEnd()}
+      {#if older || inFile}<Button variant="quiet" size="sm" onclick={() => (opened = false)}>
+          Hide
+        </Button>{/if}
+    {/snippet}
     {#if preview}
       <div class="action-detail markdown text-reading copyable break-words">
         {@html renderMarkdown(words)}
@@ -198,38 +195,37 @@
     {/if}
     <div class="action-footer">
       {#if behind}
-        <button
-          type="button"
-          class="action-primary pressable"
-          disabled={busy}
-          onclick={refreshDraft}
-        >
+        <Button size="sm" variant="primary" type="button" disabled={busy} onclick={refreshDraft}>
           Refresh card
-        </button>
+        </Button>
       {:else if local.entry && !conflict && words !== draft.text}
-        <button
+        <Button
+          size="sm"
+          variant="primary"
           type="button"
-          class="action-primary pressable"
           disabled={busy || !words.trim()}
           onclick={keep}
         >
           {busy ? 'Saving…' : 'Save edits in chat'}
-        </button>
+        </Button>
       {/if}
-      <button
+      <Button
+        size="sm"
+        variant="secondary"
         type="button"
-        class="pressable flex items-center gap-1.5"
         disabled={!words.trim() || copying}
         onclick={copy}
       >
         <Icon name={copied ? 'check' : 'copy'} size={14} />
         {copied ? 'Copied' : 'Copy draft'}
-      </button>
-      <button type="button" onclick={() => (preview = !preview)}>
+      </Button>
+      <Button size="sm" variant="secondary" type="button" onclick={() => (preview = !preview)}>
         {preview ? 'Back to draft' : 'Preview'}
-      </button>
+      </Button>
       {#if local.entry && !behind && words !== draft.text}
-        <button
+        <Button
+          size="sm"
+          variant="quiet"
           type="button"
           disabled={busy}
           onclick={() => {
@@ -238,7 +234,7 @@
           }}
         >
           Discard edits
-        </button>
+        </Button>
       {/if}
       <VoiceFeedback
         onsaved={() => void noteCard(chat, line, 'feedback')}
