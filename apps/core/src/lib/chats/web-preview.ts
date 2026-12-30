@@ -29,7 +29,7 @@ type Shell = {
   invoke(name: string, args: Record<string, unknown>): Promise<[number, string | null]>;
 };
 
-export function previewBounds(node: HTMLElement): number[] | null {
+export function previewBounds(node: HTMLElement, canMask = false) {
   if (document.hidden || node.closest('[inert]') || document.querySelector('dialog[open]'))
     return null;
   const r = node.getBoundingClientRect();
@@ -49,30 +49,61 @@ export function previewBounds(node: HTMLElement): number[] | null {
     bottom = Math.min(bottom, p.bottom);
   }
   if (right - x < 4 || bottom - y < 4) return null;
+  // Native children sit above DOM portals. A menu on a wide card can fall
+  // entirely between hit tests, so measure it against the visible clip.
+  let left = right,
+    top = bottom,
+    end = x,
+    base = y;
+  for (const layer of document.querySelectorAll<HTMLElement>(
+    '[data-bits-floating-content-wrapper]'
+  )) {
+    if (layer.contains(node) || getComputedStyle(layer).visibility === 'hidden') continue;
+    const box = layer.getBoundingClientRect();
+    if (
+      !box.width ||
+      !box.height ||
+      box.right <= x ||
+      box.left >= right ||
+      box.bottom <= y ||
+      box.top >= bottom
+    )
+      continue;
+    if (!canMask) return null;
+    left = Math.min(left, Math.floor(box.left));
+    top = Math.min(top, Math.floor(box.top));
+    end = Math.max(end, Math.ceil(box.right));
+    base = Math.max(base, Math.ceil(box.bottom));
+  }
+  const cutout = end > left ? [left, top, end - left, base - top] : undefined;
   // The rounded window corners and the Mac resize handle are outside
   // the hit region, even when the entire tab is unobstructed.
   const dx = Math.min(24, (right - x) / 4),
     dy = Math.min(24, (bottom - y) / 4);
   for (const a of [x + dx, (x + right) / 2, right - dx]) {
     for (const b of [y + dy, (y + bottom) / 2, bottom - dy]) {
+      if (cutout && a >= left && a < end && b >= top && b < base) continue;
       if (!node.contains(document.elementFromPoint(a, b))) return null;
     }
   }
-  return [
-    innerWidth,
-    r.left,
-    r.top,
-    r.width,
-    r.height,
-    x,
-    y,
-    right - x,
-    bottom - y,
-    Number(node.dataset.width) ||
-      (node.dataset.height !== undefined ? 0 : (node.closest('main')?.clientWidth ?? 1280)),
-    // Inline cards use automatic height without a scrollbar. Tabs use 0 or a fixed height.
-    node.dataset.height === undefined ? -1 : Number(node.dataset.height) || 0
-  ];
+  return {
+    cutout,
+    bounds: [
+      innerWidth,
+      r.left,
+      r.top,
+      r.width,
+      r.height,
+      x,
+      y,
+      right - x,
+      bottom - y,
+      Number(node.dataset.width) ||
+        (node.dataset.height !== undefined ? 0 : (node.closest('main')?.clientWidth ?? 1280)),
+      // Inline cards use automatic height without a scrollbar. Tabs use 0 or a fixed height.
+      node.dataset.height === undefined ? -1 : Number(node.dataset.height) || 0
+    ]
+  };
 }
 
 // The chat moves synchronously with scroll. The separate WebKit view cannot.
@@ -110,7 +141,8 @@ export function placePreview(
   onStill: (url: string) => void,
   onState: (s: 'ready' | 'static' | 'loading') => void,
   sync?: (exchange: (packet: string) => Promise<string | undefined>) => Promise<void>,
-  browser?: { direction: -1 | 0 | 1; history: number }
+  browser?: { direction: -1 | 0 | 1; history: number },
+  canMask = !!browser
 ) {
   const shell = (window as Window & { __TAURI_INTERNALS__?: Shell }).__TAURI_INTERNALS__;
   if (!shell || (typeof source === 'string' && source.length > 2 * 1024 * 1024)) {
@@ -140,7 +172,7 @@ export function placePreview(
       !node ||
       node.dataset.height !== undefined ||
       !view.contains(node) ||
-      !previewBounds(node)
+      !previewBounds(node, canMask)
     )
       return;
     if (performance.now() < holdUntil) {
@@ -170,7 +202,7 @@ export function placePreview(
   function activate(event: Event) {
     if (ended || !sent || (event as CustomEvent).detail !== id) return;
     const node = target();
-    if (node?.isConnected && previewBounds(node))
+    if (node?.isConnected && previewBounds(node, canMask))
       node.dispatchEvent(new Event('previewactivate', { bubbles: true }));
   }
   window.addEventListener('uuli-preview-activate', activate);
@@ -214,7 +246,9 @@ export function placePreview(
     frame = requestAnimationFrame(step);
     if (busy || preparing) return;
     const node = target();
-    const rect = node ? previewBounds(node) : null;
+    const placement = node ? previewBounds(node, canMask) : null;
+    const rect = placement?.bounds ?? null;
+    const cutout = placement?.cutout;
     const expanded = node?.dataset.height !== undefined;
     const answering = streaming();
     const parked = moving(rect, expanded, time, answering) || (!expanded && time < holdUntil);
@@ -250,7 +284,7 @@ export function placePreview(
       rect && !(parked && hasStill)
         ? [...rect, Number(parked)]
         : [innerWidth, 0, 0, 0, 0, 0, 0, 0, 0, 1280, 0, 1];
-    const next = bounds.join(',');
+    const next = (cutout ? bounds.concat(cutout) : bounds).join(',');
     if (
       !capture &&
       !browser?.direction &&
@@ -268,6 +302,7 @@ export function placePreview(
         navigation,
         id,
         bounds,
+        cutout,
         capture,
         ...(sent ? {} : typeof source === 'string' ? { html: source } : { ticket: source.ticket })
       });

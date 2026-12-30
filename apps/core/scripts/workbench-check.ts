@@ -464,6 +464,8 @@ try {
                 args: {
                   id: string;
                   ticket?: string;
+                  cutout?: number[];
+                  bounds?: number[];
                   html?: string;
                   since: number;
                   grant?: { task?: string };
@@ -479,6 +481,10 @@ try {
                 if (args.html || (args.ticket && args.ticket !== 'preview-ticket'))
                   throw Error('Unexpected preview');
                 if (args.ticket) document.body.dataset.previewId = args.id;
+                if (args.id === document.body.dataset.previewId) {
+                  document.body.dataset.previewBounds = JSON.stringify(args.bounds);
+                  document.body.dataset.previewCutout = JSON.stringify(args.cutout ?? null);
+                }
                 return [2, null];
               }
               if (name === 'pty_list') return { tabs: [], shells: ['bash'] };
@@ -743,6 +749,44 @@ try {
           // Mac WebKit delivers the mouse down to its child, outside the parent DOM.
           const previewId = await page.locator('body').getAttribute('data-preview-id');
           assert(previewId);
+          // This menu lands between all nine sampled hit points on a wide card.
+          await page.setViewportSize({ width: 2160, height: 1820 });
+          await button('4 chats').click();
+          const viewButton = tile.getByRole('button', { name: 'View · Preview' });
+          await viewButton.click();
+          const viewOptions = page.getByRole('dialog', { name: /View · Preview/ });
+          const terminal = viewOptions.getByRole('button', { name: 'Terminal', exact: true });
+          await terminal.waitFor();
+          await page.waitForFunction(
+            () => document.body.dataset.previewCutout !== 'null',
+            undefined,
+            { timeout: 2000 }
+          );
+          const placement = await page.evaluate(() => ({
+            cutout: JSON.parse(document.body.dataset.previewCutout!),
+            bounds: JSON.parse(document.body.dataset.previewBounds!)
+          }));
+          const menu = await viewOptions.boundingBox();
+          assert(menu);
+          const [left, top, w, h] = placement.cutout;
+          const [x, y, width, height] = placement.bounds.slice(5, 9);
+          assert(width > 800 && height > 600);
+          assert(menu.y < y && menu.y + menu.height > y);
+          assert(menu.x > x + width / 2 && menu.x + menu.width < x + width - 24);
+          assert(
+            left <= menu.x &&
+              left + w >= menu.x + menu.width &&
+              top <= y &&
+              top + h >= menu.y + menu.height
+          );
+          await terminal.click({ trial: true });
+          await capture('preview-menu');
+          await page.keyboard.press('Escape');
+          await page.waitForFunction(() => document.body.dataset.previewCutout === 'null');
+          assert.equal(await page.locator('body').getAttribute('data-preview-id'), previewId);
+          assert.equal(previewRequests, 1);
+          await button('6 chats').click();
+          await page.setViewportSize({ width: 1920, height: 1080 });
           const previewClick = (id: string) =>
             page.evaluate((detail) => {
               window.dispatchEvent(new CustomEvent('uuli-preview-activate', { detail }));

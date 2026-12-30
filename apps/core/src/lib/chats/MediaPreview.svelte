@@ -81,7 +81,9 @@
                 if (!disposed) syncProblem = true;
               }
             }
-          : undefined
+          : undefined,
+        undefined,
+        platform.os === 'darwin'
       );
     }
     if (id && item) {

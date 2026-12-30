@@ -19,23 +19,41 @@ test('the Mac resize handle does not obscure a whole tab, but a dialog or anothe
   };
   let dialog = false,
     covered = false;
+  const menu = { left: 1080.5, top: 80.25, right: 1256.5, bottom: 346.25, width: 176, height: 266 };
+  let open = false;
   const doc = {
+    querySelectorAll: () =>
+      open ? [{ contains: () => false, getBoundingClientRect: () => menu }] : [],
     hidden: false,
     querySelector: () => dialog,
     elementFromPoint: (x: number, y: number) =>
       (x > 1385 && y > 885) || (covered && x === 850) ? null : node
   };
-  Object.assign(globalThis, { document: doc, innerWidth: 1400, innerHeight: 900 });
+  Object.assign(globalThis, {
+    document: doc,
+    getComputedStyle: () => ({ visibility: 'visible' }),
+    innerWidth: 1400,
+    innerHeight: 900
+  });
   t.after(() => {
-    for (const k of ['document', 'innerWidth', 'innerHeight'])
+    for (const k of ['getComputedStyle', 'document', 'innerWidth', 'innerHeight'])
       Reflect.deleteProperty(globalThis, k);
   });
-  const bounds = () => previewBounds(node as unknown as HTMLElement);
+  const bounds = () => previewBounds(node as unknown as HTMLElement)?.bounds ?? null;
   assert.deepEqual(bounds()?.slice(-2), [390, 844]);
   node.dataset = { width: '0', height: '0' };
   assert.deepEqual(bounds()?.slice(-2), [0, 0]);
   Reflect.deleteProperty(node.dataset, 'height');
   assert.deepEqual(bounds()?.slice(-2), [1280, -1]);
+  open = true;
+  const mac = () => previewBounds(node as unknown as HTMLElement, true);
+  assert.equal(bounds(), null);
+  assert.deepEqual(mac()?.cutout, [1080, 80, 177, 267]);
+  menu.left = 1420;
+  menu.right = 1596;
+  assert.equal(mac()?.cutout, undefined);
+  assert.deepEqual(bounds(), mac()?.bounds);
+  open = false;
   covered = true;
   assert.equal(bounds(), null);
   covered = false;

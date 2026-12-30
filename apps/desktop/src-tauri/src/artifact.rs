@@ -32,6 +32,7 @@ extern "C" {
         html: *const c_char,
         live: *const c_char,
         bounds: *const f64,
+        cutout: *const f64,
     ) -> i32;
 }
 
@@ -45,6 +46,7 @@ pub async fn artifact(
     capture: Option<bool>,
     navigation: Option<i8>,
     bounds: Option<[f64; 12]>,
+    cutout: Option<[f64; 4]>,
 ) -> Result<(i32, Option<String>), ()> {
     if window.label() != super::MAIN
         || navigation.is_some_and(|direction| {
@@ -58,6 +60,12 @@ pub async fn artifact(
         || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
         || bounds
             .is_some_and(|b| b[0] < 1.0 || b.iter().any(|v| !v.is_finite() || v.abs() > 65536.0))
+        || cutout.is_some_and(|c| {
+            bounds.is_none()
+                || c[2] <= 0.0
+                || c[3] <= 0.0
+                || c.iter().any(|v| !v.is_finite() || v.abs() > 65536.0)
+        })
         || html.as_ref().is_some_and(|s| s.len() > 2 * 1024 * 1024)
     {
         return Err(());
@@ -105,6 +113,7 @@ pub async fn artifact(
                     source.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                     live.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                     bounds.as_ref().map_or(std::ptr::null(), |b| b.as_ptr()),
+                    cutout.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
                 )
             };
             let mut still = None;

@@ -42,6 +42,7 @@ static NSEvent *filterPreviewReplay(NSEvent *event) {
 @property BOOL ready;
 @property BOOL loading;
 @property BOOL capturing;
+@property NSRect cutout;
 @property(copy) NSString *still;
 @property double lastSeen;
 @property double lastResponse;
@@ -53,6 +54,32 @@ static NSEvent *filterPreviewReplay(NSEvent *event) {
 - (void)keyDown:(NSEvent *)event {}
 - (void)keyUp:(NSEvent *)event {}
 - (BOOL)isFlipped { return YES; }
+// The host draws its menu below this native child. Yield both the pixels
+// and pointer events in that rectangle without moving or pausing WebKit.
+- (NSView *)hitTest:(NSPoint)point {
+    if (NSPointInRect([self convertPoint:point fromView:self.superview],self.cutout)) return nil;
+    return [super hitTest:point];
+}
+- (void)applyCutout:(NSRect)rect {
+    if (NSEqualRects(self.cutout,rect) &&
+        (NSIsEmptyRect(rect) || NSEqualRects(self.layer.mask.frame,self.bounds))) return;
+    self.cutout = rect;
+    CAShapeLayer *mask = nil;
+    if (!NSIsEmptyRect(rect)) {
+        CGMutablePathRef path = CGPathCreateMutable();
+        CGPathAddRect(path,NULL,self.bounds);
+        CGPathAddRect(path,NULL,rect);
+        mask = [CAShapeLayer layer];
+        mask.frame = self.bounds;
+        mask.fillRule = kCAFillRuleEvenOdd;
+        mask.path = path;
+        CGPathRelease(path);
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.layer.mask = mask;
+    [CATransaction commit];
+}
 - (void)stop {
     self.page.navigationDelegate = nil;
     self.page.UIDelegate = nil;
@@ -243,7 +270,7 @@ static void checkViews(void) {
     }
 }
 
-int artifact_place_source(void *parent, const char *identifier, const char *source, const char *live, const double *box) {
+int artifact_place_source(void *parent, const char *identifier, const char *source, const char *live, const double *box, const double *cutout) {
     WKWebView *main = (__bridge WKWebView *)parent;
     NSString *key = @(identifier);
     Artifact *view = views[key];
@@ -302,6 +329,12 @@ int artifact_place_source(void *parent, const char *identifier, const char *sour
         if (!NSEqualRects(view.frame,frame)) view.frame = frame;
         if (!NSEqualRects(view.page.frame,pageFrame)) view.page.frame = pageFrame;
     }
+    NSRect hole = NSZeroRect;
+    if (cutout && !hidden) {
+        NSRect menu = NSMakeRect(cutout[0]*scale,cutout[1]*scale,cutout[2]*scale,cutout[3]*scale);
+        hole = NSIntersectionRect(view.bounds,NSOffsetRect(menu,-clip.origin.x,-clip.origin.y));
+    }
+    [view applyCutout:hole];
     // Match the CSS viewport of a preset without injecting code into a live app.
     BOOL preset = (box[9] == 390 && box[10] == 844) ||
         (box[9] == 820 && box[10] == 1180) || (box[9] == 1280 && box[10] == 800);
