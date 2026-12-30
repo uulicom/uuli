@@ -317,3 +317,17 @@ test('a connected client discovers context tools and opens the same prefix hits 
     await client.close();
   }
 });
+
+test('explicit search reuses its exact candidates for the second passage lookup', async (t) => {
+  const mem = await memory();
+  const repeated = t.mock.method(mem, 'searchPassages');
+  const { searchContext } = await import('../src/lib/server/recall/search.ts');
+  const reply = await searchContext(
+    'the site on what to throw cups from',
+    await openGate('chat'),
+    NOW,
+    { vector: near(10) }
+  );
+  assert.equal(reply.items[0]?.cite, 'passage:page-clay:0');
+  assert.equal(repeated.mock.callCount(), 0);
+});

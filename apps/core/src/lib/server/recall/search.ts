@@ -6,7 +6,7 @@ import { timeRead } from '../timing.ts';
 import { FIND_MEANING, listFound, memoryMatches, searchWords, tokensOf } from '../kept-search.ts';
 import { recall, type SentLine } from './index.ts';
 import { findLines, type FoundLine } from './find.ts';
-import { maySend } from './passages.ts';
+import { maySend, PASSAGES_GATHERED } from './passages.ts';
 import { passageBudget } from './budget.ts';
 import { roomOf, omittedLines } from './prompt.ts';
 
@@ -43,7 +43,8 @@ export async function searchContext(
         vector,
         FIND_MEANING,
         (p) => maySend(p, gate, gate.passages),
-        signal
+        signal,
+        PASSAGES_GATHERED * 2
       ),
       listFound(words, { most: true, limit, vector, min: FIND_MEANING, now, signal }),
       words.length === 2 && tokensOf(query).length === 2 && !options.about?.length
