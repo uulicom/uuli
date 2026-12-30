@@ -1368,7 +1368,7 @@ export function codexApp(turn: Turn): ChatDriver {
             await turn.writes.complete(
               name(item.id),
               item.status === 'completed' && !item.error && !!item.result && !isError,
-              item.error ? undefined : item.result
+              item.error ? { isError: true, error: item.error } : item.result
             );
           }
           emit({

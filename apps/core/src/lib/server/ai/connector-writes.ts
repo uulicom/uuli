@@ -223,7 +223,7 @@ export function connectorWrites(call: PermitCall) {
     entry: Receipt,
     operation: string,
     mutable: boolean,
-    create: boolean,
+    create: boolean | 'issue',
     samePayload: (receipt: Receipt) => boolean,
     reviewedSend = false
   ): Promise<Prior | undefined> {
@@ -241,9 +241,11 @@ export function connectorWrites(call: PermitCall) {
           samePayload(r) && (!r.confirmed || r.prompt === entry.prompt || !mutable)
       );
       if (exact) return exact;
-      if (!create) {
+      // A regenerated Linear request can reword a previously created issue.
+      if (create !== true) {
         const matches = rows.filter(
           ({ receipt: r, source }) =>
+            (create !== 'issue' || r.attempt !== entry.attempt) &&
             r.target === entry.target &&
             (r.prompt === entry.prompt || source === line) &&
             (r.attempt !== entry.attempt || !r.confirmed)
@@ -311,7 +313,7 @@ export function connectorWrites(call: PermitCall) {
       // A later edit can restore a previous value. A recipient or container ID
       // alone must not make a send or create operation safe to replay.
       const send =
-        /^(?:[a-z0-9_-]+\.)?(?:gmail_|mail_|email_)?(?:send_(?:message|email|mail|draft)|reply|reply_to_(?:message|email)|forward_(?:message|email))$/i.test(
+        /^(?:[a-z0-9_-]+\.)?(?:gmail_|mail_|email_|slack_)?(?:send_(?:message|email|mail|draft)|reply|reply_to_(?:message|email)|forward_(?:message|email))$/i.test(
           tool
         );
       const mutable =
@@ -320,13 +322,15 @@ export function connectorWrites(call: PermitCall) {
         (hasId &&
           /^(?:[a-z0-9_-]+\.)?(?:batch_)?(?:update|edit|set|patch|rsvp)(?:_|$)/i.test(tool));
       // Some servers expose one manage_* tool for several explicit actions.
-      const verb = /^(?:[a-z0-9_-]+\.)?(?:batch_)?(create|add|insert|manage)_\w+$/i
+      const verb = /^(?:[a-z0-9_-]+[._])?(?:batch_)?(create|add|insert|manage)_\w+$/i
         .exec(tool)?.[1]
         .toLowerCase();
       const create =
-        !!verb &&
-        (verb !== 'manage' || /^(?:create|add|insert)$/i.test(string(args.action))) &&
-        !hasRecordId(args);
+        tool === 'save_issue' && !hasRecordId(args) && !!string(args.title)
+          ? 'issue'
+          : !!verb &&
+            (verb !== 'manage' || /^(?:create|add|insert)$/i.test(string(args.action))) &&
+            !hasRecordId(args);
       let prior = await claim(entry, operation, mutable, create, samePayload);
       // A new "send it" can refer to a different email for the same person. Ask outside
       // the lock, then check again for exact copies, uncertain writes and same-line retries.
