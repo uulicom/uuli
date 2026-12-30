@@ -80,6 +80,99 @@ test('the queue observes the global and folder caps, records worker usage and se
   assert.equal(new Set(seen).size, 4);
   await until(queueIdle);
 });
+test('Try again requeues a failed teammate and reports the retry through the same plan', async (t) => {
+  const { getChat } = await import('#lib/server/chats.ts');
+  const { POST } = await import('../src/routes/api/chats/[id]/+server.ts');
+  const { sidebarRuns } = await import('#lib/server/workflows/sidebar.ts');
+  const a = await team(t, ['queued', 'queued']);
+  const gate = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  await mem.setSetting('maxConcurrentWorkers', 2);
+  useCliRunner(
+    fakeCli(async () => {
+      const turn = workflowUsage.getStore();
+      if (!turn?.taskId) return { text: 'Summary.' };
+      calls.push(turn.taskId);
+      if (turn.stageAttempt === 1) return { code: 1 };
+      await gate.promise;
+      return { text: 'Checked after signing in.' };
+    }).runner
+  );
+  await drain();
+  await until(() => calls.length >= 2 && workerCapacity().active === 0);
+  cancelWake(a.id);
+  assert.deepEqual(
+    (await a.tasks()).map((t) => t.status),
+    ['failed', 'failed']
+  );
+  const ids = a.rows.map((task) => task.child_chat_id!);
+  const failures = await Promise.all(ids.map(async (id) => (await getChat(id))!.messages.at(-1)!));
+  const retry = (i: number) =>
+    POST({
+      params: { id: ids[i] },
+      request: new Request('http://localhost/api/chats/' + ids[i], {
+        method: 'POST',
+        headers: { Prefer: 'respond-async' },
+        body: JSON.stringify({ again: failures[i].id })
+      })
+    } as Parameters<typeof POST>[0]);
+  try {
+    await mem.setSetting('maxConcurrentWorkers', 0);
+    const { retryWorker } = await import('#lib/server/workflows/runner.ts');
+    const card = (await getChat(ids[0]))!.messages.at(-2)!.trail!.handoff!;
+    assert.equal(await retryWorker(ids[1], card), false);
+    assert.equal(await retryWorker(ids[0], { ...card, attempt: 0 }), false);
+    await db.query("update workflow_runs set status='cancelled' where id=$1", [a.id]);
+    await assert.rejects(retry(0), { status: 409 });
+    await db.query("update workflow_runs set status='running' where id=$1", [a.id]);
+    await db.query('update workflow_tasks set target=target||$2::jsonb where id=$1', [
+      card.taskId,
+      JSON.stringify({ profileId: 'other' })
+    ]);
+    await assert.rejects(retry(0), { status: 409 });
+    await db.query('update workflow_tasks set target=$2 where id=$1', [
+      card.taskId,
+      JSON.stringify(a.rows[0].target)
+    ]);
+    for (const i of [0, 1]) {
+      assert.equal(failures[i].failed, true);
+      assert.equal((await retry(i)).status, 202);
+      await assert.rejects(retry(i), { status: 409 });
+    }
+    assert.deepEqual(
+      (await a.tasks()).map((t) => t.status),
+      ['queued', 'queued']
+    );
+    await mem.setSetting('maxConcurrentWorkers', 2);
+    await drain();
+    await until(() => calls.length === 4);
+    const runs = await sidebarRuns(db, { ...workerCapacity(), limit: 2 }, ids[0]);
+    const plan = runs.find((r) => r.id === a.id)!;
+    assert.deepEqual(
+      plan.stages.map((s) => s.attempts.at(-1)?.status),
+      ['running', 'running']
+    );
+  } finally {
+    await mem.setSetting('maxConcurrentWorkers', 2);
+    gate.resolve();
+  }
+  await until(() => workerCapacity().active === 0);
+  cancelWake(a.id);
+  const done = await a.tasks();
+  assert.deepEqual(
+    done.map((t) => t.child_chat_id),
+    ids
+  );
+  assert.ok(
+    done.every(
+      (t) =>
+        t.status === 'completed' &&
+        t.stage_attempt === 2 &&
+        t.receipt?.summary === 'Checked after signing in.'
+    )
+  );
+  assert.equal(calls.length, 4);
+});
 test('a parent message to a live worker keeps the in-flight turn and reuses its chat exactly once', async (t) => {
   const a = await team(t, ['queued']);
   const turn = await parentTurn(t, a.parent);
@@ -284,6 +377,23 @@ test('a rejected login reaches the parent as a recoverable failure and prevents 
       assert.doesNotMatch(JSON.stringify(notice), /Private detail/);
     }
     assert.equal(requests, 1);
+    const { getChat, tryAgain } = await import('#lib/server/chats.ts');
+    const child = rows[0].child_chat_id!;
+    const failed = (await getChat(child))!.messages.at(-1)!;
+    assert.ok(failed.failed);
+    const retry = () => tryAgain(child, failed.id, () => {});
+    // The simulated parent reply above can also update this profile's health.
+    trackRequest(agent)({ ok: false, why: 'sign-in' });
+    await assert.rejects(retry(), { status: 409 });
+    assert.equal((await a.tasks())[0].stage_attempt, 1);
+    trackRequest(agent)({ ok: true });
+    useCliRunner(fakeCli(async () => ({ text: 'Reconnected.' })).runner);
+    await retry();
+    await until(queueIdle);
+    const [done] = await a.tasks();
+    assert.equal(done.status, 'completed');
+    assert.equal(done.stage_attempt, 2);
+    assert.equal(done.receipt?.summary, 'Reconnected.');
   } finally {
     cancelWake(a.id);
     trackRequest(agent)({ ok: true });

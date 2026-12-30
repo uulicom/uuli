@@ -624,16 +624,17 @@ export async function tryAgainLine(state: Thread, id: string, answer: string): P
   sending.get(id)!.add(answer);
   let ok = true;
   try {
-    await send(chatPath(id), 'POST', { again: answer });
+    await send(chatPath(id), 'POST', { again: answer }, { Prefer: 'respond-async' });
   } catch {
     ok = false;
   }
   sending.get(id)?.delete(answer);
-  if (!(await refresh(state, id)) && !sending.get(id)?.size) {
+  // Acceptance releases the connection while the answer runs. Only the
+  // activity watcher or a completed history read should mark a reply unread.
+  if (!(await refresh(state, id)) && !ok && !sending.get(id)?.size) {
     delete state.thinking[id];
     delete state.progress?.[id];
   }
-  if (state.open !== id) state.unread[id] = true;
   return ok;
 }
 

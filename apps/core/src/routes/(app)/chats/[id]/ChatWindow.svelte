@@ -36,6 +36,7 @@
   import { groupHandoffs, handoffId, runActivityLink } from '#lib/chats/sidebar-runs.ts';
   import RunAlerts from '#lib/chats/RunAlerts.svelte';
   import {
+    refreshRuns,
     resourceChildren,
     runForChat,
     runsByParent,
@@ -572,6 +573,18 @@
   const workerRun = $derived(
     chat?.context?.startsWith('handoff:') && !chat.private ? runForChat(id) : undefined
   );
+  const retryPending = $derived(
+    workerRun?.stages.some((stage) =>
+      stage.attempts.some(
+        (a) => a.child === id && (a.status === 'queued' || a.status === 'running')
+      )
+    )
+  );
+  async function retryAnswer(answer: string) {
+    const worker = workerRun;
+    await tryAgain(id, answer);
+    if (worker) void refreshRuns();
+  }
   // A run-only identity is for display. It is never a saved participant or a grant.
   const temporaryId = $derived(
     chat?.context?.startsWith('handoff:') && chat.agentId?.startsWith('standin-')
@@ -3529,7 +3542,7 @@
                     {/if}
                   {/if}
                   {#if l.failed && !l.trail?.stopped && l.text !== NO_AI}
-                    {@const retry = l.id === lines.at(-1)?.id && !thinking}
+                    {@const retry = l.id === lines.at(-1)?.id && !thinking && !retryPending}
                     {@const canRetry =
                       retry && !speaker && !l.trail?.attachments && !l.trail?.reviewed}
                     {#if retry && l.trail?.reviewed}
@@ -3567,7 +3580,7 @@
                             (!l.trail?.signIn?.id || signInId === l.trail.signIn.id)
                               ? signInId
                               : undefined}
-                            retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
+                            retry={canRetry ? () => void retryAnswer(l.id) : undefined}
                           />{/key}
                       {/snippet}
                       {#if claudeStop}
@@ -3583,7 +3596,7 @@
                       <InterruptedAnswer
                         reason={claudeStop}
                         diagnostic={l.trail?.diagnostic}
-                        retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
+                        retry={canRetry ? () => void retryAnswer(l.id) : undefined}
                       />
                     {/if}
                   {/if}
