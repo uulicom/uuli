@@ -35,7 +35,7 @@ import { startWatcher } from '#lib/server/watch/sweep.ts';
 import { answering, watchStalls } from '#lib/server/timing.ts';
 import {
   desktopDev,
-  installedWindows,
+  accountDesktop,
   isScratchCopy,
   macDesktop,
   worktreeDesktop
@@ -258,7 +258,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (
     event.url.pathname === '/api/connections/callback' &&
     event.request.method === 'GET' &&
-    (macDesktop() || installedWindows()) &&
+    (macDesktop() || accountDesktop()) &&
     !foreignHost(event.request)
   )
     return (await import('#lib/server/connections/oauth.ts')).callback(event.url);
