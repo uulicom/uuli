@@ -41,6 +41,7 @@ interface Turn {
   };
   native?: import('./native-work.ts').NativeWork;
   ask?: QuestionHandler;
+  requestAskMode?: () => void;
   bindInput?: import('./steering.ts').BindInput;
   cwd: string;
   model?: string;
@@ -306,6 +307,21 @@ export function claudeSdk(turn: Turn): ChatDriver {
             !options.mcpServer
           )
             return { behavior: 'allow', updatedInput: input };
+          if (
+            name === 'ExitPlanMode' &&
+            !options.mcpServer &&
+            turn.native?.reviewMode === 'plan' &&
+            turn.requestAskMode &&
+            !options.signal.aborted &&
+            turn.native.current()
+          ) {
+            turn.requestAskMode();
+            return {
+              behavior: 'deny',
+              message:
+                'Present your finished plan and wait for the user to click “Switch to Ask mode & continue” below. Do not start edits.'
+            };
+          }
           if (name === 'AskUserQuestion' && turn.ask && !options.mcpServer) {
             const questions = questionsOf('Claude', input.questions, turn.native?.trusted);
             // Claude cancels on both control_cancel_request and teardown.

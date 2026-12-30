@@ -206,6 +206,7 @@ export const EXITS = {
   'live:start_chats': ASKED,
   'live:open_application': ASKED,
   'live:capability_help': ASKED,
+  'live:request_permission': ASKED,
   'live:ask_question': ASKED,
   'live:show_image': ASKED,
   'live:share_update': ASKED,

@@ -1920,6 +1920,13 @@ async function send<T>(
                     : {})
                 },
                 driver: claudeSdk({
+                  requestAskMode:
+                    req.live?.chat && !req.live.teamWorker && !req.live.teamRun
+                      ? () => {
+                          if (req.live && !req.live.closed)
+                            (req.live.requestedPermissions ??= new Set()).add('switchToAsk');
+                        }
+                      : undefined,
                   providerTools,
                   plan: observePlan(req.agent),
                   lease,

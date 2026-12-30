@@ -558,6 +558,12 @@ export async function localTurn<T>(t: LocalTurn): Promise<LocalTurnResult<T>> {
       };
     }
     const hasTools = functions.length > 0;
+    if (loaded.has('request_permission')) {
+      const rule =
+        'Use request_permission for missing permissions instead of a JSON permissions field. In Plan mode request switchToAsk for edits. Use available tools first and respect refusals.';
+      if (messages[0].role === 'system') messages[0].content += '\n\n' + rule;
+      else messages.unshift({ role: 'system', content: rule });
+    }
     for (let round = 0; ; round++) {
       currentRound = round;
       issue = 'network';

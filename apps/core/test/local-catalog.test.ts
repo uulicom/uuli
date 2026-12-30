@@ -169,6 +169,35 @@ test('keyword loading is selective while explicit tool lists are complete', () =
   assert.deepEqual(match(names.join(', ')), names);
 });
 
+test('local and ACP permission tool accepts only known IDs and never grants them', async () => {
+  for (const cli of ['acp', 'ollama', 'lmstudio'] as const) {
+    const agent = { cli };
+    const access = { agent, aiReadsText: true, liveReads: true, sources: {}, folders: [] };
+    await (await (await import('@uuli/memory')).memory()).setSetting('access', access);
+    const turn = openTurn({
+      agent,
+      access,
+      chat: crypto.randomUUID(),
+      firstLine: 1,
+      now: new Date()
+    })!;
+    try {
+      for (const compact of [false, true]) {
+        const catalog = (await localCatalog(turn, compact))!;
+        assert.ok(catalog.spec.tools.some((t) => t.name === 'request_permission'));
+        const request = (permissions: string[]) =>
+          catalog.call('request_permission', { permissions }, turn.signal);
+        assert.ok((await request(['unknown'])).isError);
+        assert.match(JSON.stringify(await request(['liveWrites'])), /Permission button queued/);
+        assert.deepEqual([...(turn.requestedPermissions ?? [])], ['liveWrites']);
+        assert.ok(!turn.write);
+      }
+    } finally {
+      closeTurn(turn);
+    }
+  }
+});
+
 test('a foreground inline switch exposes folder settings and routes it through the write gate', async () => {
   const access = { agent, aiReadsText: true, liveReads: true, sources: {}, folders: [] };
   const chat = crypto.randomUUID();

@@ -424,9 +424,16 @@ export function acpDriver(
                   ? 'Use only the uuli-local tools offered for this request. Never use native tools.'
                   : 'Answer using only this conversation. No tools, file or command access is available.'
                 : '',
+            t.live && !t.workerSession && (t.native || t.acpChatReply)
+              ? 'Use uuli-local request_permission for missing permissions when offered. In Plan mode request switchToAsk for edits. Respect refusals.'
+              : '',
             resume ? t.native?.thread?.prompt : t.prompt,
             !preset && t.acpChatReply && t.schema
-              ? 'Return one JSON object with answer and sources, even for a greeting. Use [] for no sources. No code fences or commentary.'
+              ? 'Return one JSON object with answer and sources' +
+                (JSON.parse(t.schema).properties?.permissions
+                  ? ', and permissions (an empty array unless needed)'
+                  : '') +
+                ', even for a greeting. Use [] for no sources. No code fences or commentary.'
               : ''
           ]
             .filter(Boolean)

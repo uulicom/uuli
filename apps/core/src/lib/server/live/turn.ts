@@ -121,6 +121,7 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  requestedPermissions?: Set<import('#lib/chats/permissions.ts').Permission>;
   /** A server-originated parent wakeup can only use the team coordination tools. */
   coordinating?: boolean;
   connections?: import('../connections/gateway.ts').Scope[];

@@ -295,6 +295,7 @@ export const LIVE_TOOLS = {
   escalate_to_user: { label: 'Your chat asked for your decision', does: 'offer' },
   start_chats: { label: 'Your chat requested separate chats', does: 'offer' },
   open_application: { label: 'Your chat requested an app on this Mac', does: 'change' },
+  request_permission: { label: 'Your chat suggested a permission', does: 'offer' },
   ask_question: { label: 'Your chat asked for a decision', does: 'keep' },
   show_image: { label: 'Your chat displayed a local image', does: 'keep' },
   share_update: { label: 'Your chat shared a progress update', does: 'keep' },

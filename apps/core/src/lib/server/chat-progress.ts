@@ -1142,6 +1142,13 @@ function liveWords(
       return { kind, text: 'Preparing chats', done: 'requested separate chats', verb: 'use' };
     case 'open_application':
       return { kind, text: 'Opening an app', done: 'requested an app', verb: 'use' };
+    case 'request_permission':
+      return {
+        kind,
+        text: 'Preparing a permission button',
+        done: 'suggested a permission',
+        verb: 'use'
+      };
     case 'ask_question':
       return { kind, text: 'Asking a question', done: 'asked a question', verb: 'use' };
     case 'show_image':
