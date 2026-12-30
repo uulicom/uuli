@@ -1584,6 +1584,44 @@ test('Claude cannot promise automatic setup when connected tools are already on'
   assert.equal(permitAsks().length, 0);
 });
 
+for (const mode of ['plan', 'ask'] as const)
+  test('connector setup without replay in ' + mode, async (t) => {
+    const { useEmbedder } = await import('@uuli/models');
+    const { axis } = await import('./fake-embed.ts');
+    const { answerQuestion } = await import('#lib/server/ask.ts');
+    const { withChatTarget } = await import('#lib/server/chat-context.ts');
+    const { fakeCli, claudeStream } = await import('./fake-cli.ts');
+    useEmbedder(async (texts) => texts.map(() => axis(0)));
+    t.after(() => useEmbedder(null));
+    const db = await enable(false);
+    await clearPreviews();
+    const agent = { cli: 'claude' as const };
+    await db.setSetting('access', { ...settings, agent });
+    const seen: string[] = [];
+    t.after(
+      watchPermits((cards) => {
+        for (const c of cards)
+          if (c.setup) {
+            seen.push(c.setup.setting);
+            queueMicrotask(() => answerPermit(c.id, c.code, true));
+          }
+      })
+    );
+    const fake = fakeCli(() => ({
+      value: { answer: 'I need access.', sources: [], permissions: ['agentTools'] },
+      stream: claudeStream({
+        text: 'I need access.',
+        tools: mode === 'ask' ? [{ name: 'mcp__uuli-local__note', input: {}, result: 'Noted' }] : []
+      })
+    }));
+    useCliRunner(fake.runner);
+    await withChatTarget({ primary: agent, agent, mode, model: undefined, effort: undefined }, () =>
+      answerQuestion({ chat: scope.chat, question: 'Look up the ticket.' })
+    );
+    assert.deepEqual(seen, ['connectors']);
+    assert.equal(fake.runs.length, 1);
+  });
+
 test('a turn that already tried a tool never starts again for setup', async (t) => {
   const { useEmbedder } = await import('@uuli/models');
   const { axis } = await import('./fake-embed.ts');

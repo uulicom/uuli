@@ -1713,7 +1713,6 @@ async function answerTurn(
   progress?.shaped();
   const canSetUp =
     !managedTeam &&
-    currentTarget()?.mode !== 'plan' &&
     !!input.chat &&
     gate.fullText &&
     !!availableDriver(agent) &&
@@ -2264,7 +2263,15 @@ async function answerTurn(
     }
   }
   // A transport failure may follow a successful write. Never replay a tool attempt.
-  const retry = !!safeSetup && !afterWork?.offered;
+  const retry = currentTarget()?.mode !== 'plan' && !!safeSetup && !afterWork?.offered;
+  // A local side effect can prevent replay without blocking setup for later.
+  const setupOnly =
+    r.ok &&
+    !connectorAttempted &&
+    !preview?.connectors &&
+    (r.toolsUsed ?? []).every(
+      ({ server }) => server === 'builtin' || server === 'uuli-local' || server === 'uuli-lookups'
+    );
   const requested = r.ok && permissionRequests(r.value.permissions).includes('agentTools');
   let recoveryNote = '';
   if (
@@ -2273,7 +2280,7 @@ async function answerTurn(
     !shared.aborted &&
     !input.signal?.aborted &&
     sessionOf(input.chat)?.id === activeSession?.id &&
-    ((requested && (retry || signIns.size)) || authDuringCall)
+    ((requested && (retry || setupOnly || signIns.size)) || authDuringCall)
   ) {
     const provider = agent.cli === 'claude' ? 'Claude' : 'Codex';
     const targets = [...signIns.values()];
