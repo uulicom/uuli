@@ -207,7 +207,7 @@ with recursive originals as (
   select distinct on (chain.id) chain.id, p.text, chain.claim_id as current_id
   from chain join passages p on p.id = chain.id
   left join claims c on c.id = chain.claim_id
-  order by chain.id, (c.origin = 'open-brain' and c.status = 'standing') desc nulls last, c.seq desc
+  order by chain.id, (c.status = 'standing') desc nulls last, c.seq desc
 )
 insert into open_brain_rows (key, claim_id, base)
 select 'legacy:' || substring(id from 4), current_id, encode(sha256(convert_to(text, 'UTF8')), 'hex')
