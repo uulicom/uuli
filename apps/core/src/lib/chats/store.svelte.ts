@@ -204,6 +204,7 @@ export function followAnswer(id: string): () => void {
         // A queued turn can start without closing the stream. A review can arrive mid-answer.
         if (
           (previous?.stopLine && previous.stopLine !== next.stopLine) ||
+          (next.cardRevision && previous?.cardRevision !== next.cardRevision) ||
           (next.fileRevision && previous?.fileRevision !== next.fileRevision)
         )
           void refresh(chats, id);

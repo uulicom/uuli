@@ -412,6 +412,7 @@ async function putCard(c: CalendarChange): Promise<void> {
     c.line,
     JSON.stringify([...rest, card])
   ]);
+  if (c.chat) (await import('../chats.ts')).cardChanged(c.chat);
   for (const listener of offered) listener(c.id);
 }
 

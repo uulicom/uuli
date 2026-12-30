@@ -121,7 +121,8 @@ export interface ProgressView {
   contextReport?: import('./context.ts').ContextReport;
   followUps?: FollowUp[];
   started?: number;
-  /** Refresh the chat's own cards only when a file changes. Never stream their contents. */
+  /** Revisions refresh the chat without streaming card contents. */
+  cardRevision?: number;
   workApproval?: 'start' | 'commands';
   fileRevision?: number;
   updates?: ChatUpdate[];
