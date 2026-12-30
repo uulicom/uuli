@@ -97,6 +97,9 @@
       {#if question.detail && question.detail !== question.question}
         <QuestionDetail detail={question.detail} />
       {/if}
+      {#if instant && !custom[0].trim()}<p class="text-content-secondary text-caption">
+          Choose an option to reply, or type your own below.
+        </p>{/if}
       {#if question.multiple}<p class="text-content-secondary text-caption">
           Choose all that apply or write your own answer.
         </p>{/if}
@@ -105,7 +108,7 @@
           type="button"
           aria-pressed={selections[i].includes(choice.label) &&
             (question.multiple || !custom[i].trim())}
-          class="pressable flex items-center gap-3 rounded-8 border border-border-control bg-surface-page hover:bg-surface-card-hover aria-pressed:bg-accent-surface aria-pressed:border-accent-label px-3 py-2 text-start wrap-anywhere"
+          class="group pressable flex items-center gap-3 rounded-8 border border-border-control bg-surface-page hover:bg-surface-card-hover aria-pressed:bg-accent-surface aria-pressed:border-accent-label px-3 py-2 text-start wrap-anywhere"
           onclick={() => choose(i, choice.label)}
         >
           <span class="min-w-0 flex-1">
@@ -121,10 +124,11 @@
                 {choice.description}
               </span>{/if}
           </span>
-          {#if instant}<Icon
-              name="arrow-right"
-              size={16}
-            />{:else if selections[i].includes(choice.label) && (question.multiple || !custom[i].trim())}<Icon
+          {#if instant}<span
+              class="text-content-secondary group-hover:text-accent-label group-focus-visible:text-accent-label"
+            >
+              <Icon name="arrow-right" size={16} />
+            </span>{:else if selections[i].includes(choice.label) && (question.multiple || !custom[i].trim())}<Icon
               name="check"
               size={16}
             />{/if}
@@ -133,7 +137,7 @@
       <textarea
         rows="1"
         title="Enter to send, Shift+Enter for a new line"
-        class="focus-visible:outline-none focus:border-accent-label rounded-8 min-w-0 border border-border-control bg-surface-page px-3 py-2"
+        class="peer focus-visible:outline-none focus:border-accent-label rounded-8 min-w-0 border border-border-control bg-surface-page px-3 py-2"
         maxlength={input ? 40000 : 2000}
         placeholder={question.multiple
           ? 'Add a note or type your answer'
@@ -153,13 +157,24 @@
             if (!event.repeat) void reply(true);
           }
         }}></textarea>
+      <span class="invisible peer-focus:visible text-caption text-content-secondary">
+        Enter to send · Shift+Enter for new line
+      </span>
     </fieldset>
   {/each}
   {#if problem}<p role="alert" class="text-status-danger-label text-small">{problem}</p>{/if}
   <div class="flex flex-wrap items-center gap-2">
-    <Button size="sm" disabled={busy || !ready} onclick={() => reply(true)}>
-      {ask.recovered ? 'Send in new turn' : questions.length === 1 ? 'Send answer' : 'Send answers'}
-    </Button>
+    {#if !instant || custom[0].trim()}<Button
+        size="sm"
+        disabled={busy || !ready}
+        onclick={() => reply(true)}
+      >
+        {ask.recovered
+          ? 'Send in new turn'
+          : questions.length === 1
+            ? 'Send answer'
+            : 'Send answers'}
+      </Button>{/if}
     {#if input?.retryFiles}
       <Button size="sm" variant="secondary" disabled={busy} onclick={retryFromFiles}>
         Recheck files and retry

@@ -1705,3 +1705,30 @@ test('Home starters reach an ordinary chat as a draft or a reviewable proposal w
     assert.equal(await mem.getSetting(projectKey(id)), null);
   }
 });
+
+test('foreground switch requests give only inline file guidance', async () => {
+  const { createChat, say } = await import('#lib/server/chats.ts');
+  await (
+    await memory()
+  ).setSetting('access', { ...ACCESS, liveReads: false, liveWrites: false, liveInstalls: false });
+  const { id } = await createChat({});
+  const driver = fakeCli(() => ({ text: 'Ready.' }));
+  useCliRunner(driver.runner);
+  await say(id, 'Check the orchard file.');
+  const system = driver.runs.map(systemOf).join(' ');
+  assert.match(system, /asks for each missing permission inline|tool may ask for permission/);
+  assert.doesNotMatch(
+    system,
+    /offer live(?:Reads|Writes|Installs) in permissions|ask for a follow-up/i
+  );
+});
+
+test('read-only native drivers use the managed approval tools in Ask mode', async () => {
+  const { developerCodingRule } = await import('#lib/server/ask.ts');
+  for (const cli of ['grok', 'agy'] as const) {
+    const rule = developerCodingRule(cli, 'ask');
+    assert.doesNotMatch(rule, /Use native tools for coding/);
+    assert.match(rule, /uuli-local write_file, edit_file or run_command.*approval/);
+    assert.match(developerCodingRule(cli), /native tools/);
+  }
+});
