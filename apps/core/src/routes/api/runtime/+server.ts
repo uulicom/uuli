@@ -26,6 +26,26 @@ export const POST: RequestHandler = async ({ request }) => {
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') error(415);
   const body = await request.json().catch(() => null);
   if (fromShell(request)) {
+    const owners: unknown = body?.terminalOwners;
+    if (Array.isArray(owners)) {
+      if (
+        !owners.length ||
+        owners.length > 16 ||
+        !owners.every((id) => typeof id === 'string' && /^[a-z0-9_-]{1,128}$/i.test(id))
+      )
+        error(400);
+      const { rows } = await (
+        await memory()
+      ).db.query<{ id: string }>(
+        'select id from chats where id=any($1::text[]) and archived_at is null',
+        [owners]
+      );
+      const open = new Set(rows.map((row) => row.id));
+      return json(
+        owners.map((id) => !open.has(id)),
+        { headers }
+      );
+    }
     if (
       !body ||
       !/^[0-9a-f]{64}$/.test(body.id) ||

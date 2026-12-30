@@ -94,6 +94,7 @@ pub fn watch(app: AppHandle, port: u16) {
         thread::spawn(move || {
             let mut last = String::new();
             loop {
+                pty::check_owners();
                 let summary = current().summary();
                 if summary != last {
                     menu::show_counts(&app, &summary);

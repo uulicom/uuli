@@ -729,6 +729,46 @@ pub fn end_for_restart(version: &str, keys: &[String]) {
     }
 }
 
+// Ask Core about this snapshot only. A failed poll never ends a terminal.
+pub fn check_owners() {
+    let tabs = lock(&TABS).clone();
+    if tabs.is_empty() {
+        return;
+    }
+    let Some(key) = server::key() else {
+        return;
+    };
+    let port = PORT.load(std::sync::atomic::Ordering::Acquire);
+    let owners: Vec<_> = tabs.iter().map(|s| &s.scope.chat).collect();
+    let body = serde_json::json!({"terminalOwners":owners}).to_string();
+    let request=format!("POST /api/runtime HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: uuli_key_{port}={key}\r\nX-Uuli-Shell: {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len());
+    if let Some((200, reply)) = server::request(port, request) {
+        if let Ok(closed) = serde_json::from_str::<Vec<bool>>(&reply) {
+            reap_closed_chats(tabs, closed);
+        }
+    }
+}
+
+fn reap_closed_chats(tabs: Vec<Arc<Session>>, closed: Vec<bool>) {
+    if tabs.len() != closed.len() {
+        return;
+    }
+    for (tab, stop) in tabs.into_iter().zip(closed) {
+        if stop {
+            end_tab(tab);
+        }
+    }
+}
+
+// Keep exited scrollback until a new tab needs the slot.
+fn make_room(tabs: &mut Vec<Arc<Session>>, pending: usize) {
+    if tabs.len() + pending >= LIMIT {
+        if let Some(i) = tabs.iter().position(|t| !lock(&t.info).alive) {
+            tabs.remove(i);
+        }
+    }
+}
+
 pub fn reconcile() {
     let tabs = lock(&TABS).clone();
     for tab in tabs {
@@ -924,7 +964,7 @@ fn launch_tab(phone: Option<String>, spawn: impl FnOnce() -> Result<Arc<Session>
             || STOPPING.load(std::sync::atomic::Ordering::SeqCst)
     };
     {
-        let tabs = lock(&TABS);
+        let mut tabs = lock(&TABS);
         let mut pending = lock(&STARTING);
         if stopping() {
             return Err(CLOSED);
@@ -934,6 +974,7 @@ fn launch_tab(phone: Option<String>, spawn: impl FnOnce() -> Result<Arc<Session>
         {
             return Err(DENIED);
         }
+        make_room(&mut tabs, pending.len());
         if tabs.len() + pending.len() >= LIMIT {
             return Err("Close a terminal tab before opening another.");
         }
@@ -1169,6 +1210,32 @@ mod tests {
         cancel_restart();
         assert!(raced.is_err());
         assert!(!lock(&tab.info).alive);
+    }
+
+    #[test]
+    fn exited_tabs_free_capacity_and_closed_chats_are_reaped() {
+        let _serial = lock(&TAB_TEST);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut scope = sample(&tmp.path().canonicalize().unwrap());
+        scope.chat = "closing".into();
+        let spawn = || Session::spawn(scope.clone(), interactive(), dimensions(80, 20)).unwrap();
+        let dead = spawn();
+        dead.reap(true);
+        lock(&TABS).extend(vec![dead; LIMIT]);
+        let live = spawn();
+        let other = spawn();
+        launch_tab(None, || {
+            launch_tab(None, || Ok(other.clone()))?;
+            Ok(live.clone())
+        })
+        .unwrap();
+        assert_eq!(lock(&TABS).len(), LIMIT);
+        assert_eq!(active_count(), 2);
+        let snapshot = lock(&TABS).clone();
+        reap_closed_chats(snapshot, vec![true; LIMIT]);
+        assert_eq!(active_count(), 0);
+        assert!(!lock(&live.info).alive && !lock(&other.info).alive);
+        assert!(!lock(&TABS).iter().any(|s| s.scope.chat == "closing"));
     }
 
     fn interactive() -> Shell {

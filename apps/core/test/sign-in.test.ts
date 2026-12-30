@@ -239,3 +239,23 @@ test('desktop app preview grants are short lived and scoped separately from term
   );
   assert.ok(!ticket.includes(KEY));
 });
+
+test('only the shell can check which terminal owners were archived or deleted', async () => {
+  const { POST } = await import('../src/routes/api/runtime/+server.ts');
+  const { createChat, deleteChat } = await import('#lib/server/chats.ts');
+  const { archiveChats } = await import('#lib/server/chat-folders.ts');
+  const ids = await Promise.all([1, 2, 3].map(async () => (await createChat({})).id));
+  const flags = async (key: string) => {
+    const request = new Request('http://127.0.0.1:4600/api/runtime', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-uuli-shell': key },
+      body: JSON.stringify({ terminalOwners: ids })
+    });
+    return (await POST({ request } as Parameters<typeof POST>[0])).json();
+  };
+  await assert.rejects(flags('wrong'));
+  assert.deepEqual(await flags(KEY), [false, false, false]);
+  await archiveChats([ids[0]]);
+  await deleteChat(ids[1]);
+  assert.deepEqual(await flags(KEY), [true, true, false]);
+});
