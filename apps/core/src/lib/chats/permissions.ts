@@ -104,7 +104,7 @@ export const permissionChoices: Record<Permission, [string, string]> = {
   searches: ['Include searches and pages', 'You included searches and pages in future scans.'],
   files: ['Include selected folders', 'You included selected folders in future scans.'],
   documents: ['Allow document access', 'You let Uuli read the contents of your documents.'],
-  agentTools: ['Enable connected tools', 'You enabled connected tools for Claude.'],
+  agentTools: ['Enable connected tools', 'You enabled connected tools for your AI.'],
   writingStudy: ['Learn my writing style', 'You let your AI learn your writing style.'],
   noteDay: ['Turn on Note my day', 'You turned on Note my day.'],
   aiSort: ['Enable AI sorting', 'You let your AI sort what Uuli flags.'],
