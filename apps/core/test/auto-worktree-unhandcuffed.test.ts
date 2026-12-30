@@ -649,9 +649,24 @@ test(
     assert.equal((await card())?.needsSetup, false);
     assert.equal((await card())?.preview, undefined);
     assert.ok(!JSON.stringify(await card()).includes(command));
+    const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const click = async (fields: object, id = parent) => {
+      const response = await POST({
+        params: { id },
+        request: new Request('http://localhost/api/chats/' + id + '/work', {
+          method: 'POST',
+          body: JSON.stringify(fields)
+        })
+      } as Parameters<typeof POST>[0]);
+      return (await response.json()).ok;
+    };
     let control: string | undefined;
+    let previous: string | undefined;
+    const { sessionOf, stopSession } = await import('#lib/server/live/session.ts');
+    let editing: string | undefined;
     try {
-      for (const action of ['preview', 'restart'] as const) {
+      for (const button of ['restart', 'sidebar', 'logs', 'all', 'card'] as const) {
+        const action = control ? 'restart' : 'preview';
         let ended = false;
         const pending = controlPreview(parent, line, task, action, control).finally(() => {
           ended = true;
@@ -674,6 +689,46 @@ test(
         control = current.control;
         assert.equal(current.preview, 'http://127.0.0.1:' + port + '/studio');
         assert.equal(await (await fetch(current.preview)).text(), 'checked app');
+        const server = previewRows().find((s) => s.port === port)!;
+        assert.equal(server.chat, parent);
+        assert.equal(server.session, control);
+        const { session, token } = server;
+        const stop = { session, port, token, stopPreview: true };
+        if (previous) {
+          // Even the right owner and port cannot stop a replacement launch.
+          assert.equal(await click({ ...stop, token: previous }), false);
+          assert.equal(await click({ session, stopPreviews: [previous] }), false);
+          assert.equal(await click({ session, previewOutput: previous, action: 'stop' }), false);
+        }
+        previous = token;
+        if (button === 'restart' || button === 'card') continue;
+        if (button === 'sidebar') {
+          const next = await beginWork(parent, repo, 'head');
+          assert.ok(next.ok, next.ok ? '' : next.message);
+          editing = next.session.id;
+          assert.notEqual(editing, session);
+        }
+        assert.equal(await click(stop, chat), false);
+        assert.equal(await click({ ...stop, session: made.session.id }), false);
+        assert.equal(await click({ ...stop, port: port + 1 }), false);
+        assert.equal(await click({ session, stop: true }), false);
+        assert.equal(await (await fetch(current.preview)).text(), 'checked app');
+        const fields =
+          button === 'logs'
+            ? { session, previewOutput: token, action: 'stop' }
+            : button === 'all'
+              ? { session, stopPreviews: [token] }
+              : stop;
+        assert.equal(await click(fields), true);
+        assert.equal(sessionOf(parent)?.id, editing);
+        assert.equal(await click(fields), false);
+        assert.equal((await card())?.preview, undefined);
+        await assert.rejects(fetch(current.preview, { signal: AbortSignal.timeout(1500) }));
+        control = undefined;
+        if (button === 'logs') {
+          assert.ok(stopSession(parent));
+          editing = undefined;
+        }
       }
     } finally {
       if (control)

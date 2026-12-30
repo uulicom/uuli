@@ -40,6 +40,25 @@ export async function resources(): Promise<ChatResources> {
   };
 }
 
+// A result preview has its own session. Match the exact launch the user saw
+// even if the chat's editing session changed or ended. Logs use the group ID.
+export async function stopListedPreview(
+  chat: string,
+  session: string,
+  token: string,
+  port?: number
+) {
+  const row = previewRows().find(
+    (r) =>
+      r.chat === chat &&
+      r.session === session &&
+      (port === undefined ? serviceId(r) === token : r.port === port && r.token === token)
+  );
+  if (!row) return false;
+  await stopPreview(session, row.port);
+  return true;
+}
+
 // Validate the whole displayed list before aborting anything. Stop each group
 // once, without ending the session or clearing its private access grants.
 export async function stopListedPreviews(chat: string, session: string, ids: unknown) {
