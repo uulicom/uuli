@@ -67,14 +67,15 @@ export async function agyAction(turn: LiveTurn, invoke: () => Promise<CallToolRe
   return collect(turn, id);
 }
 
-export async function settledAgyActions(turn: LiveTurn) {
+export async function settledAgyActions(turn: LiveTurn, interactive = false) {
   const queue = pending.get(turn);
   if (!queue?.size) return true;
-  // If the agent stops instead of polling, preserve its open approval. Never
-  // accept a provider's speculative final answer as a receipt for those actions.
+  // Keep the result available to a late poll until the driver exits.
+  // Bound the final wait so the caller can close the turn and abort work.
   if (turn.closed || turn.signal.aborted) return false;
   const stopped = Promise.withResolvers<void>();
   const abort = () => stopped.resolve();
+  const timer = setTimeout(abort, interactive ? 30000 : 2000);
   turn.signal.addEventListener('abort', abort, { once: true });
   try {
     await Promise.race([
@@ -83,6 +84,9 @@ export async function settledAgyActions(turn: LiveTurn) {
     ]);
     return !turn.closed && !turn.signal.aborted && !queue.size;
   } finally {
+    clearTimeout(timer);
+    queue.clear();
+    pending.delete(turn);
     turn.signal.removeEventListener('abort', abort);
   }
 }
