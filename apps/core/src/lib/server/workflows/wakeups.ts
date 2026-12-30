@@ -1,9 +1,10 @@
+import { WorkflowError } from './errors.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 import { say, waiting } from '../chats.ts';
 import { visibleRun } from './autonomy.ts';
-import type { Run, Task } from './store-types.ts';
+import { locked, transition, type Run, type Task } from './store-types.ts';
 import { workerPermissionsCurrent } from '../live/worker-grants.ts';
 
 type Notice = {
@@ -147,16 +148,33 @@ export const {
     }
     let sent: string | undefined;
     try {
-      await say(parent, 'Review team updates and coordinate the next action.', {
+      const result = await say(parent, 'Review team updates and coordinate the next action.', {
         team: { run, nonce: randomUUID() },
         internalPrompt: true,
         signal,
         onAccepted(line) {
           sent = line;
           packets.set(line, packet);
-          accepted();
         }
       });
+      if (!sent) return;
+      if (result === null || result?.reply.failed || result?.reply.trail?.stopped)
+        throw new WorkflowError('provider_failed');
+      accepted();
+    } catch {
+      if (signal.aborted) return;
+      // Resume rebuilds the coordination packet from the durable receipts.
+      await mem.db.transaction(async (tx) => {
+        const current = await locked(tx, run);
+        if (signal.aborted || current?.status !== 'running' || current.parent_chat_id !== parent)
+          return;
+        const active = await tx.query(
+          "select 1 from workflow_tasks where run_id=$1 and status not in ('completed','failed','cancelled') limit 1",
+          [run]
+        );
+        if (!active.rows.length) await transition(tx, current, 'interrupted');
+      });
+      accepted();
     } finally {
       if (sent) packets.delete(sent);
     }
