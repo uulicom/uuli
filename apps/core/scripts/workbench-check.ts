@@ -147,6 +147,7 @@ try {
       const archived = { ...row, id: 'past', title: 'Old plan', archived_at: row.updated_at };
       const madeFolders: { id: string; name: string; parent_id: string | null }[] = [];
       const madeChats: (typeof row)[] = [];
+      let manyFolders = false;
       let refuseChat = false;
       let twoChats = false;
       let privateHerbs = false;
@@ -323,6 +324,15 @@ try {
                     { id: 'outdoor', name: 'Outdoor', parent_id: 'plants' },
                     { id: 'beds', name: 'Herbs', parent_id: 'outdoor' }
                   ].map((f, position) => ({ ...f, position, created_at: row.updated_at }))
+                : []),
+              ...(manyFolders
+                ? Array.from({ length: 80 }, (_, i) => ({
+                    id: 'bed-' + i,
+                    name: 'Raised bed ' + (i + 1),
+                    parent_id: 'outdoor',
+                    position: i + 10,
+                    created_at: row.updated_at
+                  }))
                 : [])
             ]
           });
@@ -955,6 +965,7 @@ try {
           await reveal.waitFor();
           await button('Clear').click();
           await capture('empty-grid');
+          manyFolders = true;
           await load();
           await button('Multi Chat').click();
           await slots.first().getByText('Pick a chat from the sidebar').waitFor();
@@ -971,6 +982,40 @@ try {
           const create = empty.getByRole('button', { name: 'Create folder and chat' });
           await newChat.click();
           const filter = empty.getByLabel('Search folders');
+          const result = empty.getByRole('button', {
+            name: 'Plants / Outdoor / Raised bed 80',
+            exact: true
+          });
+          const fieldBox = await filter.locator('..').boundingBox();
+          const buttonBox = await addFolder.boundingBox();
+          const tileBox = await empty.boundingBox();
+          assert(fieldBox && buttonBox && tileBox);
+          assert.equal(fieldBox.height, buttonBox.height);
+          assert.equal(fieldBox.y, buttonBox.y);
+          assert(
+            fieldBox.y - tileBox.y < 60 &&
+              tileBox.x + tileBox.width - buttonBox.x - buttonBox.width <= 16
+          );
+          await capture('folder-browser');
+          await result.scrollIntoViewIfNeeded();
+          const lastBox = await result.boundingBox();
+          assert(lastBox && lastBox.y + lastBox.height > tileBox.y + tileBox.height - 20);
+          assert.deepEqual(await addFolder.boundingBox(), buttonBox);
+          await empty.getByRole('button', { name: 'Collapse all' }).click();
+          assert.equal(await result.count(), 0);
+          await filter.fill('Raised bed 80');
+          await result.waitFor();
+          await filter.press('ArrowDown');
+          assert(await result.evaluate((el) => el === document.activeElement));
+          await result.press('ArrowUp');
+          assert(await filter.evaluate((el) => el === document.activeElement));
+          await filter.fill('');
+          await empty.getByRole('button', { name: 'Expand all' }).click();
+          await empty
+            .getByRole('button', { name: 'Collapse Plants / Outdoor', exact: true })
+            .click();
+          assert.equal(await result.count(), 0);
+          await empty.getByRole('button', { name: 'Expand Plants / Outdoor', exact: true }).click();
           await filter.fill('Seedlings');
           await addFolder.click();
           assert.equal(await folderName.inputValue(), 'Seedlings');
@@ -1019,6 +1064,7 @@ try {
             localStorage.removeItem('uuli.multi-chat.v1');
             localStorage.removeItem('uuli.workbench.chat.herbs');
           });
+          manyFolders = false;
           privateHerbs = false;
           reviewing = false;
 

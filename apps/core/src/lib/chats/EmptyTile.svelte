@@ -6,6 +6,7 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Button from '#lib/ui/Button.svelte';
   import { onDestroy, tick } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
 
   let {
     selected,
@@ -23,7 +24,13 @@
   onDestroy(() => {
     disposed = true;
   });
-  const paths = $derived(new Map(folderTree(folders.list).map(({ f, path }) => [f.id, path])));
+  const tree = $derived(folderTree(folders.list));
+  const paths = $derived(new Map(tree.map(({ f, path }) => [f.id, path])));
+  const branches = $derived(new Set(tree.flatMap(({ f }) => (f.parent_id ? [f.parent_id] : []))));
+  const collapsed = new SvelteSet<string>();
+  const filter = $derived(query.trim().toLowerCase());
+  let results = $state<HTMLDivElement>();
+  let scroll = 0;
   const parents = $derived([
     { value: '', label: 'Top level' },
     ...Array.from(paths, ([value, label]) => ({ value, label }))
@@ -35,28 +42,58 @@
           .map((c) => ({
             id: c.id,
             label: c.title,
-            folder: c.folder_id ? paths.get(c.folder_id) : undefined
+            folder: c.folder_id ? paths.get(c.folder_id) : undefined,
+            depth: 0
           }))
       : [
-          { id: '', label: 'Outside folders', folder: '' },
-          ...Array.from(paths, ([id, label]) => ({ id, label, folder: '' }))
+          { id: '', label: 'Outside folders', folder: '', depth: 0 },
+          ...tree
+            .filter(({ ancestors }) => filter || !ancestors.some((id) => collapsed.has(id)))
+            .map(({ f, path, ancestors }) => ({
+              id: f.id,
+              label: filter ? path : f.name,
+              folder: '',
+              depth: ancestors.length
+            }))
         ]
   );
   const hits = $derived(
-    rows.filter((r) =>
-      (r.label + ' ' + (r.folder ?? '')).toLowerCase().includes(query.trim().toLowerCase())
-    )
+    filter
+      ? rows.filter((r) => (r.label + ' ' + (r.folder ?? '')).toLowerCase().includes(filter))
+      : rows
   );
+  function browse(event: KeyboardEvent) {
+    if (event.isComposing || event.defaultPrevented) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      void open(undefined);
+    } else if (event.key === 'Enter' && event.currentTarget === field && hits[0]) {
+      event.preventDefault();
+      void pick(hits[0].id);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const items = Array.from(results?.querySelectorAll<HTMLButtonElement>('[data-pick]') ?? []);
+      const at = items.findIndex((el) => el === event.currentTarget);
+      const next = event.key === 'ArrowDown' ? at + 1 : at < 0 ? items.length - 1 : at - 1;
+      (items[next] ?? field)?.focus();
+    }
+  }
   async function open(next: typeof mode) {
     if (busy) return;
     if (next === 'new') {
+      scroll = results?.scrollTop ?? 0;
       name = hits.length ? '' : query.trim().slice(0, 60);
       parent = '';
       retryFolder = undefined;
-    } else if (mode !== 'new') query = '';
+    } else if (mode !== 'new') {
+      query = '';
+      scroll = 0;
+      collapsed.clear();
+    }
     mode = next;
     await tick();
     field?.focus();
+    if (results) results.scrollTop = scroll;
   }
   async function pick(id: string) {
     if (busy) return;
@@ -82,11 +119,13 @@
 </script>
 
 <div
-  class="flex h-full min-w-0 flex-col items-center justify-center p-4 text-small text-content-secondary"
+  class="flex h-full min-w-0 flex-col text-small text-content-secondary {mode
+    ? 'bg-surface-page'
+    : 'items-center justify-center p-4'}"
 >
   {#if mode === 'new'}
     <form
-      class="flex max-h-full w-full max-w-96 flex-col gap-3 overflow-y-auto p-1"
+      class="flex min-h-0 w-full flex-col gap-3 overflow-y-auto p-4"
       aria-label="New Folder"
       onsubmit={(e) => {
         e.preventDefault();
@@ -136,18 +175,35 @@
       </div>
     </form>
   {:else if mode}
-    <div class="flex h-72 min-h-0 w-full max-w-96 flex-col gap-2">
+    <div class="flex shrink-0 flex-col gap-2 border-b border-border-subtle p-3">
       <div class="flex items-center gap-2">
         <button
-          class="pressable rounded-8 p-2 hover:bg-surface-inset"
+          class="pressable -ms-1 grid size-7 place-items-center rounded-8 hover:bg-surface-inset"
           aria-label="Back"
           disabled={busy}
           onclick={() => open(undefined)}
         >
-          <Icon name="arrow-right" class="rotate-180" />
+          <Icon name="arrow-right" class="rotate-180 rtl:rotate-0" />
         </button>
+        <h3 class="flex-1 text-body font-semibold text-content-primary">
+          {mode === 'folder' ? 'New chat' : 'Choose chat'}
+        </h3>
+        {#if mode === 'folder' && branches.size && !filter}
+          <Button
+            size="sm"
+            variant="quiet"
+            onclick={() => {
+              if (collapsed.size) collapsed.clear();
+              else for (const id of branches) collapsed.add(id);
+            }}
+          >
+            {collapsed.size ? 'Expand all' : 'Collapse all'}
+          </Button>
+        {/if}
+      </div>
+      <div class="flex h-8.5 items-stretch gap-2">
         <label
-          class="flex min-w-0 flex-1 items-center gap-2 rounded-10 border border-border-control bg-surface-card px-3 py-2 text-content-muted shadow-1 focus-within:border-accent-line focus-within:text-accent-label"
+          class="flex min-w-0 flex-1 items-center gap-2 rounded-10 border border-border-control bg-surface-card px-3 text-content-muted shadow-1 focus-within:border-accent-line focus-within:text-accent-label"
         >
           <Icon name="search" size={16} />
           <input
@@ -156,28 +212,58 @@
             class="min-w-0 flex-1 bg-transparent text-content-primary outline-none"
             placeholder={mode === 'chat' ? 'Search chats' : 'Search folders'}
             aria-label={mode === 'chat' ? 'Search chats' : 'Search folders'}
-            onkeydown={(e) => {
-              if (e.isComposing) return;
-              if (e.key === 'Escape') void open(undefined);
-              if (e.key === 'Enter' && hits[0]) void pick(hits[0].id);
+            oninput={() => {
+              if (results) results.scrollTop = 0;
             }}
+            onkeydown={browse}
           />
         </label>
         {#if mode === 'folder'}
-          <Button variant="secondary" size="sm" disabled={busy} onclick={() => open('new')}>
+          <Button
+            variant="secondary"
+            class="bg-surface-card shadow-1"
+            disabled={busy}
+            onclick={() => open('new')}
+          >
             <Icon name="folder-plus" size={16} class="text-accent-label" />New Folder
           </Button>
         {/if}
       </div>
-      <div class="min-h-0 max-h-60 overflow-y-auto">
-        {#each hits as row (row.id)}
+    </div>
+    <div bind:this={results} class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+      {#each hits as row (row.id)}
+        {@const nested = mode === 'folder' && !filter && row.id}
+        {@const branch = nested && branches.has(row.id)}
+        <div
+          class="flex min-w-0 items-center rounded-8 hover:bg-surface-inset focus-within:bg-surface-inset"
+          style:padding-inline-start={nested ? Math.min(row.depth, 6) + 'rem' : undefined}
+        >
+          {#if branch}
+            <button
+              class="pressable grid size-7 shrink-0 place-items-center rounded-6 text-content-muted hover:bg-surface-card hover:text-content-primary"
+              aria-label={(collapsed.has(row.id) ? 'Expand ' : 'Collapse ') + paths.get(row.id)}
+              aria-expanded={!collapsed.has(row.id)}
+              onclick={() =>
+                collapsed.has(row.id) ? collapsed.delete(row.id) : collapsed.add(row.id)}
+            >
+              <Icon name={collapsed.has(row.id) ? 'chevron-right' : 'chevron-down'} size={14} />
+            </button>
+          {/if}
           <button
-            class="pressable flex w-full items-center gap-2 rounded-8 px-2.5 py-2 text-start hover:bg-surface-inset hover:text-content-primary"
+            data-pick
+            class="pressable flex min-h-8.5 min-w-0 flex-1 items-center gap-2 rounded-8 pe-2.5 py-1.5 text-start hover:text-content-primary focus-visible:-outline-offset-2 {branch
+              ? ''
+              : nested && branches.size
+                ? 'ps-7'
+                : 'ps-2.5'}"
+            aria-label={mode === 'folder' ? paths.get(row.id) : undefined}
+            title={mode === 'folder' ? paths.get(row.id) : row.label}
             disabled={busy}
+            onkeydown={browse}
             onclick={() => pick(row.id)}
           >
             <Icon name={mode === 'chat' || !row.id ? 'chat-bubble' : 'chat-folder'} size={16} />
-            <span class={mode === 'chat' ? 'truncate' : 'min-w-0 break-words'}>
+            <span class={mode === 'chat' ? 'truncate' : 'min-w-0 wrap-anywhere'}>
               {row.label}
             </span>
             {#if row.folder}<span
@@ -187,8 +273,8 @@
                 {row.folder}
               </span>{/if}
           </button>
-        {:else}<p class="p-4 text-center">No matches</p>{/each}
-      </div>
+        </div>
+      {:else}<p class="p-4 text-center">No matches</p>{/each}
     </div>
   {:else}
     <button
