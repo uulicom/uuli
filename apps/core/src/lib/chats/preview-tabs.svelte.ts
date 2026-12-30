@@ -56,7 +56,7 @@ export class InspectorPane {
 }
 
 // A user can type in a Chat tile while viewing its app in another tile.
-const visiblePanes = new Set<PreviewTabs>();
+const visiblePanes = new Map<PreviewTabs, { chat: string; slot: number }>();
 // Keep the approval with the tile that answered, even when focus moves before the next poll.
 const approvals = new Map<string, symbol>();
 export class PreviewTabs {
@@ -101,8 +101,18 @@ export class PreviewTabs {
   teams = $derived(this.has('teams'));
   reviewing = $derived(this.has('changes'));
   previewing = $derived(this.has('preview'));
+  // Inline media still belongs to the message that rendered it. Keep track
+  // of its host for playback and cleanup without retaining a removed card.
+  private forwarded = new Map<string, { host: WeakRef<PreviewTabs>; tab: Preview }>();
+  private host(id: string) {
+    return this.forwarded.get(id)?.host.deref() ?? this;
+  }
+  pinned(id: string) {
+    return this.host(id).tabs.some((t) => t.id === id);
+  }
   showing(id: string) {
-    return this.panes.some((p) => this.view(p) === 'preview' && p.preview === id);
+    const host = this.host(id);
+    return host.panes.some((p) => host.view(p) === 'preview' && p.preview === id);
   }
   selection = $derived(
     JSON.stringify([
@@ -114,16 +124,31 @@ export class PreviewTabs {
     ])
   );
 
-  registerVisible() {
-    visiblePanes.add(this);
+  registerVisible(chat: string, slot: number) {
+    visiblePanes.set(this, { chat, slot });
     return () => {
       visiblePanes.delete(this);
     };
   }
+  // A drag changes the grid order without remounting the cards. Choose at
+  // open time, after any approval, and keep focus in the originating chat.
+  private destination() {
+    const source = visiblePanes.get(this);
+    if (!this.multi || !source) return this;
+    let first = Infinity;
+    let target: PreviewTabs = this;
+    for (const [pane, { chat, slot }] of visiblePanes) {
+      if (slot < first && chat === source.chat && pane.multi && pane.previewing) {
+        target = pane;
+        first = slot;
+      }
+    }
+    return target;
+  }
   closeView(request: PreviewRequest) {
     const matches = (tab?: Preview) =>
       tab?.app?.parent === request.chat && samePreview(tab.app.target, request);
-    const visible = [...visiblePanes].flatMap((owner) =>
+    const visible = [...visiblePanes.keys()].flatMap((owner) =>
       owner.panes
         .filter((p) => owner.view(p) === 'preview' && matches(p.current))
         .map((p) => ({ owner, p }))
@@ -222,8 +247,10 @@ export class PreviewTabs {
   }
 
   openView(app: AppView) {
-    this.showRight('preview');
-    this.active.openView(app);
+    const target = this.destination();
+    target.layout.bottom.expanded = false;
+    target.showRight('preview');
+    target.active.openView(app);
   }
   show(tab: Preview) {
     if (tab.log) {
@@ -231,11 +258,22 @@ export class PreviewTabs {
       this.log = tab.id;
       this.showBottom('servers');
     } else {
-      this.showRight('preview');
-      this.active.show(tab);
+      const target = this.destination();
+      target.showRight('preview');
+      const previous = this.host(tab.id);
+      if (previous !== target) this.close(tab.id);
+      target.active.show(tab);
+      if (target !== this && target.active.current === tab)
+        this.forwarded.set(tab.id, { host: new WeakRef(target), tab });
     }
   }
   close(id: string) {
+    const sent = this.forwarded.get(id);
+    if (sent) {
+      this.forwarded.delete(id);
+      for (const pane of sent.host.deref()?.panes ?? [])
+        if (pane.tabs.includes(sent.tab)) pane.close(id);
+    }
     if (this.logs.some((t) => t.id === id)) this.logs = this.logs.filter((t) => t.id !== id);
     if (this.log === id) this.log = '';
     for (const pane of this.panes) pane.close(id);

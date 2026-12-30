@@ -236,6 +236,7 @@
   }
   let {
     tile,
+    slotIndex,
     memberThread,
     memberOf,
     focused,
@@ -247,6 +248,7 @@
     enter
   }: {
     tile: Tile;
+    slotIndex: number;
     memberThread?: import('svelte').Snippet<[Tile]>;
     memberOf?: string;
     focused: boolean;
@@ -1742,7 +1744,9 @@
   const view = $derived<ChatView>(right.open ? right.tab : bottom.open ? bottom.tab : 'chat');
   const storage = $derived(chat && !chat.archived_at ? 'uuli.workbench.chat.' + id : '');
   let restored = $state(false);
-  $effect(() => (visible ? previews.registerVisible() : undefined));
+  $effect.pre(() =>
+    visible && !tile.member ? previews.registerVisible(id, slotIndex) : undefined
+  );
   let wasThinking = false;
   $effect(() => {
     const finished = wasThinking && !thinking;
@@ -1759,10 +1763,7 @@
     untrack(() => {
       for (const action of actions) {
         if (action.action === 'close') previews.closeView(action.request);
-        else {
-          bottom.expanded = false;
-          previews.openView(action.app);
-        }
+        else previews.openView(action.app);
       }
     });
   });

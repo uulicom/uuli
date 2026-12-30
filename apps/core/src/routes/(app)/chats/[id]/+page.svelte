@@ -580,6 +580,7 @@
         {:else if tile}
           <svelte:boundary onerror={(error) => reportError(error, 'the page')}>
             <ChatWindow
+              slotIndex={i}
               {tile}
               {multi}
               {visible}
@@ -595,6 +596,7 @@
               {#snippet memberThread(member: Tile)}
                 {#key member}
                   <ChatWindow
+                    slotIndex={i}
                     tile={member}
                     memberOf={tile.id}
                     {multi}

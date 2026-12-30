@@ -68,7 +68,7 @@
       stop = placePreview(
         source,
         () => (tabs?.showing(key) ? expandedHost : inlineHost),
-        () => !!tabs?.tabs.some((t) => t.id === key),
+        () => !!tabs?.pinned(key),
         () => !!tabs?.answering,
         (url) => (still = url),
         (s) => (mode = s),

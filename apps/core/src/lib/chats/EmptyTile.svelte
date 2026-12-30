@@ -125,7 +125,12 @@
         <Button variant="quiet" disabled={busy} onclick={() => open('folder')}>
           {retryFolder ? 'Back' : 'Cancel'}
         </Button>
-        <Button type="submit" disabled={!name.trim()} {busy}>
+        <Button
+          type="submit"
+          class="bg-accent! hover:bg-accent-label!"
+          disabled={!name.trim()}
+          {busy}
+        >
           {retryFolder ? 'Retry chat' : 'Create folder and chat'}
         </Button>
       </div>

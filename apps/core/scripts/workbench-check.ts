@@ -186,6 +186,9 @@ try {
               : { body: Buffer.from(chunk.source) }
           );
         const json = (value: unknown) => route.fulfill({ json: value });
+        // The fixture injects approvals directly. Keep the event stream idle between them.
+        if (key === '/api/permits')
+          return route.fulfill({ contentType: 'text/event-stream', body: 'retry: 60000\n\n' });
         if (key.startsWith('/api/permits/card-')) {
           assert.equal(req.postDataJSON().allow, true);
           return json({ ok: true });
@@ -733,29 +736,36 @@ try {
           await twin.pressSequentially('Shared draft');
           assert.equal(await input.inputValue(), 'Shared draft');
           // Open in one pane and ask to close it from the same chat's other pane.
-          const approve = async (action: 'open' | 'close', pos: number) => {
-            await page.evaluate(async (action) => {
-              const entry = '/entry.js';
-              (await import(entry)).permits.asks = [
-                {
-                  id: 'card-' + action,
-                  code: 'fixture',
-                  chat: 'chat',
-                  where: 'A chat',
-                  server: 'Uuli',
-                  tool: 'local',
-                  fields: [],
-                  once: true,
-                  created: Date.now(),
-                  local: {
-                    preview: action + '-preview',
-                    previewRequest: 'multi-' + action,
-                    title: action + ' app preview',
-                    detail: 'Local preview'
+          const approve = async (
+            action: 'open' | 'close',
+            pos: number,
+            request = 'multi-' + action
+          ) => {
+            await page.evaluate(
+              async ({ action, request }) => {
+                const entry = '/entry.js';
+                (await import(entry)).permits.asks = [
+                  {
+                    id: 'card-' + action,
+                    code: 'fixture',
+                    chat: 'chat',
+                    where: 'A chat',
+                    server: 'Uuli',
+                    tool: 'local',
+                    fields: [],
+                    once: true,
+                    created: Date.now(),
+                    local: {
+                      preview: action + '-preview',
+                      previewRequest: request,
+                      title: action + ' app preview',
+                      detail: 'Local preview'
+                    }
                   }
-                }
-              ];
-            }, action);
+                ];
+              },
+              { action, request }
+            );
             await slots.nth(pos).getByRole('button', { name: 'Allow once', exact: true }).click();
           };
           liveApp = true;
@@ -1011,6 +1021,64 @@ try {
           });
           privateHerbs = false;
           reviewing = false;
+
+          // Register the later card first. Neither creation order nor focus determines
+          // where a request lands, and another chat's preview is never eligible.
+          liveApp = true;
+          await load();
+          await button('Multi Chat').click();
+          const preparePreview = async (title: string, pos: number) => {
+            const slot = slots.nth(pos);
+            await slot.getByRole('button', { name: 'Open a chat from the sidebar here' }).click();
+            await list.getByRole('link', { name: new RegExp(title) }).click();
+            await slot.getByTitle('Rename chat').waitFor();
+            if (!(await slot.locator('[data-preview-panel]').isVisible())) {
+              await slot.getByRole('button', { name: /^View · / }).click();
+              await page
+                .getByRole('dialog', { name: /View/ })
+                .getByRole('button', { name: 'Preview', exact: true })
+                .click();
+            }
+            await slot.getByText('Open a local preview').waitFor();
+          };
+          await preparePreview('Kitchen herbs', 1);
+          await preparePreview('Watering reminders', 5);
+          await preparePreview('Watering reminders', 3);
+          const originCard = slots.first();
+          const originEditor = originCard.locator('.chat-composer textarea:visible').first();
+          await originEditor.fill('Keep typing here');
+          await approve('open', 0, 'land-in-preview');
+          await slots.nth(5).locator('[data-tile-handle]').dragTo(slots.nth(2));
+          await slots.nth(2).getByText('Open a local preview').waitFor();
+          await tile.getByRole('button', { name: 'View · Preview' }).focus();
+          previewAction = { action: 'open', id: 'land-in-preview', expires: Date.now() + 30000 };
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          const landing = slots.nth(2);
+          await landing.getByRole('img', { name: 'Live' }).waitFor();
+          await tile.getByText('Open a local preview').waitFor();
+          await slots.nth(3).getByText('Open a local preview').waitFor();
+          assert.equal(await originEditor.inputValue(), 'Keep typing here');
+          assert.equal(await tile.getAttribute('data-current'), '');
+          await originCard.getByRole('link', { name: 'Open Garden' }).click();
+          await landing.locator('a[href="http://127.0.0.1:3201/plants"]').waitFor();
+          await originCard.getByRole('button', { name: 'Open attached image 1' }).click();
+          await landing
+            .locator('[data-preview-panel]')
+            .getByRole('img', { name: 'Attached image 1' })
+            .waitFor();
+          assert.equal(await originEditor.inputValue(), 'Keep typing here');
+          assert.equal(await originCard.getAttribute('data-current'), '');
+          await capture('preview-destination');
+          // Both matching previews are now off the visible page.
+          await button('2 chats').click();
+          await originCard.getByRole('link', { name: 'Open Garden' }).click();
+          await originCard.getByRole('img', { name: 'Live' }).waitFor();
+          await tile.getByText('Open a local preview').waitFor();
+          await button('Exit Multi Chat').click();
+          await page.evaluate(() => localStorage.removeItem('uuli.multi-chat.v1'));
+          liveApp = false;
+          previewAction = undefined;
+          previewRequests = 0;
           twoChats = false;
           await page.setViewportSize({ width: 1280, height: 800 });
         }
