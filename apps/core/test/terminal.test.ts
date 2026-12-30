@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
+import { reconcilePanes } from '../src/lib/chats/terminal-panes.ts';
 import { shortcut, terminalClient, terminalExcerpt } from '../src/lib/chats/terminal-client.ts';
 import { startSignIn, terminalEndGrant, terminalGrant } from '../src/lib/server/sign-in.ts';
 
@@ -11,6 +12,46 @@ test('terminal data cannot terminate its fence or send a question on its own', (
   assert.match(out, /\n`{7}text\nfailure\n/);
   assert.match(out, /\n`{7}$/);
   assert.doesNotMatch(terminalExcerpt('sample', false), /Can you explain/);
+});
+
+const listing = (...ids: string[]) =>
+  ids.map((ptyId, pid) => ({
+    ptyId,
+    pid,
+    title: 'zsh',
+    worktreePath: '/Garden',
+    projectId: 'garden',
+    cols: 80,
+    rows: 24,
+    alive: true,
+    exitCode: null
+  }));
+
+test('reconnecting keeps each split’s own tabs and selection even if the shell list changes order', () => {
+  const panes = [
+    { key: 0, ids: ['a', 'c'], selected: 'c' },
+    { key: 1, ids: ['b', 'd'], selected: 'b' }
+  ];
+  assert.deepEqual(reconcilePanes(panes, listing('d', 'c', 'b', 'a'), 'b'), { panes, active: 'b' });
+  const next = reconcilePanes(panes, listing('d', 'b', 'a', 'e'), 'c');
+  assert.deepEqual(next, {
+    panes: [{ key: 0, ids: ['a', 'e'], selected: 'a' }, panes[1]],
+    active: 'a'
+  });
+  assert.deepEqual(panes[0].ids, ['a', 'c']);
+});
+test('closing the last shell in a split keeps the surviving pane and its selection', () => {
+  const panes = [
+    { key: 0, ids: ['a'], selected: 'a' },
+    { key: 1, ids: ['b', 'd'], selected: 'd' }
+  ];
+  const next = reconcilePanes(panes, listing('b', 'd'), 'a');
+  assert.deepEqual(next, { panes: [panes[1]], active: 'd' });
+  assert.deepEqual(reconcilePanes(next.panes, [], next.active), { panes: [], active: '' });
+  assert.deepEqual(reconcilePanes([], listing('x', 'y'), ''), {
+    panes: [{ key: 0, ids: ['x', 'y'], selected: 'y' }],
+    active: 'y'
+  });
 });
 
 test('drawer shortcuts use the host modifier, avoid IME and leave other keys alone', () => {
