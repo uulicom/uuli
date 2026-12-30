@@ -661,15 +661,11 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     if (!workerTurn.run.stages[workerTurn.run.current_stage_index].handoff)
       segments.push(WORKER_SCOPE);
     segments.push(
-      'You are a team worker. Deliver a clear answer in normal prose with the result, checks, and any limitations. Optional report_handoff records structured findings. Ask a human only for a genuine decision using ask_user or report_blocker with directly relevant choices. Fix local setup and test failures within your assignment using the available tools. Return unresolved issues to the parent with the checks you ran. Never delegate, publish, push, commit, merge, fetch, or repeat refused requests.' +
-        (live?.workflowPreview
-          ? ' For an assigned visual check, use dev_server status and reuse one preview across all edits, paths, viewports and checks. If needed, start the project script (e.g. npm run dev) without port to reserve one automatically via PORT. For a required port flag, call dev_server lease first and use that number in both command and port. Use dev_server inspect repeatedly on the same server. Keep it running between checks. Use dev_server stop by port only at final handoff or on request. Never cycle ports or ask again for a stopped preview. If startup fails, read the logs and use the correction offered by dev_server with start, not restart. Report any unverified checks and continue other work. Temporary Auto previews end with the step. Respect refusals. Never start a shell server or open a browser.'
-          : activity?.previewWorker(workerTurn)
-            ? ' The user approved a preview task. Inspect folder_settings and dev_server status. Use dev_server start for the requested managed preview, respect additional approvals and report the verified local URL. Use dev_server stop by port for requested teardown. Never launch a shell server.'
-            : ' Never launch servers. Inspect existing previews only.') +
-        (workerTurn.run.stages[workerTurn.run.current_stage_index].interaction === 'collaborate'
-          ? ' Use propose_stage_complete to submit a specification for user approval.'
-          : '')
+      workerInstructions(
+        workerTurn.run.stages[workerTurn.run.current_stage_index].interaction === 'collaborate',
+        !!live?.workflowPreview,
+        !!activity?.previewWorker(workerTurn)
+      )
     );
   } else if (live?.native && !live.native.reviewMode && live.write?.session?.worktree)
     segments.push(NATIVE_DEV_SERVER_RULE);
@@ -2548,4 +2544,22 @@ function readAnswer<T>(answer: string, structured: boolean): Answer<T> {
   } catch {
     return { ok: false, why: 'unreadable' };
   }
+}
+
+export function workerInstructions(
+  collaborate: boolean,
+  workflowPreview: boolean,
+  preview: boolean
+) {
+  return (
+    'You are a team worker. Deliver a clear answer in normal prose with the result, checks, and any limitations. Optional report_handoff records structured findings. Ask a human only for a genuine decision using report_blocker for a blocking question or decision with 2 to 4 relevant choices, or escalate_to_user when input or approval is required. Fix local setup and test failures within your assignment using the available tools. Return unresolved issues to the parent with the checks you ran. Never delegate, publish, push, commit, merge, fetch, or repeat refused requests.' +
+    (workflowPreview
+      ? ' For an assigned visual check, use dev_server status and reuse one preview across all edits, paths, viewports and checks. If needed, start the project script (e.g. npm run dev) without port to reserve one automatically via PORT. For a required port flag, call dev_server lease first and use that number in both command and port. Use dev_server inspect repeatedly on the same server. Keep it running between checks. Use dev_server stop by port only at final handoff or on request. Never cycle ports or ask again for a stopped preview. If startup fails, read the logs and use the correction offered by dev_server with start, not restart. Report any unverified checks and continue other work. Temporary Auto previews end with the step. Respect refusals. Never start a shell server or open a browser.'
+      : preview
+        ? ' The user approved a preview task. Inspect folder_settings and dev_server status. Use dev_server start for the requested managed preview, respect additional approvals and report the verified local URL. Use dev_server stop by port for requested teardown. Never launch a shell server.'
+        : ' Never launch servers. Inspect existing previews only.') +
+    (collaborate
+      ? ' Use report_handoff for the specification and escalate_to_user to ask for approval.'
+      : '')
+  );
 }
