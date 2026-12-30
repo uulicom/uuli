@@ -476,7 +476,7 @@ describe('callAi integration with local Ollama', () => {
         assert.deepEqual(names[3], [...names[0], 'list_items', 'add_item']);
         const add = bodies[3].tools.find((t) => t.function.name === 'add_item')!;
         const { because, due } = add.function.parameters.properties;
-        assert.match(because.description, /Copy the user's words this turn.*exactly/);
+        assert.match(because.description, /Copy the user's own unquoted words this turn.*exactly/);
         assert.match(due.description, /2026-12-10T11:30/);
         assert.doesNotMatch(JSON.stringify(bodies[3].tools), /write_file|\$schema/);
         if (provider === 'lmstudio') assert.equal(bodies[3].messages.at(-1)?.tool_call_id, 'id3');
@@ -983,7 +983,10 @@ describe('callAi integration with local Ollama', () => {
       const short = await localCatalog(live, true);
       assert.ok(short);
       const names = short.spec.tools.map((t) => t.name);
-      assert.ok(names.length <= 8);
+      const actions = ['delete_file', 'move_file', 'list_checks', 'run_check', 'commit', 'draft'];
+      assert.ok(names.filter((n) => !actions.includes(n)).length <= 8, names.join(','));
+      assert.ok(names.includes('delete_file') && names.includes('move_file'));
+
       assert.equal(names.includes('run_command'), process.platform !== 'linux');
       if (process.platform === 'linux') {
         assert.match(prompt.system, /cannot run tests/);
