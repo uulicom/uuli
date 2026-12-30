@@ -1366,9 +1366,10 @@ test('a Plan file request can switch only this chat and continue once with revie
   const mem = await memory();
   const prompt = 'Create a PDF in Documents.';
   const agent = ACCESS.agent;
-  for (const [offer, enabled, allow] of [
+  for (const [offer, enabled, allow, proceed = allow] of [
     ['liveWrites', true, true],
     ['liveInstalls', false, true],
+    ['switchToAsk', true, true, false],
     ['switchToAsk', false, false]
   ] as const) {
     const chat = (await createChat({})).id;
@@ -1412,7 +1413,7 @@ test('a Plan file request can switch only this chat and continue once with revie
             id: 'switchToAsk',
             allow,
             reviewed,
-            continue: allow
+            continue: proceed
           })
         }),
         fetch: async (path: keyof typeof endpoints, init: RequestInit) => {
@@ -1424,7 +1425,7 @@ test('a Plan file request can switch only this chat and continue once with revie
       } as never);
     if (!enabled && allow) await assert.rejects(click(['switchToAsk']), { status: 409 });
     const result = await (await click(grants)).json();
-    assert.equal(result.continued ?? false, allow);
+    assert.equal(result.continued ?? false, proceed);
     assert.deepEqual(calls, !allow || enabled ? [] : ['/api/live-reads', '/api/live-writes']);
     assert.deepEqual(await mem.getSetting(chatChoiceKey(chat)), {
       ...choice,
@@ -1434,7 +1435,7 @@ test('a Plan file request can switch only this chat and continue once with revie
     for (let i = 0; i < 400 && waiting(chat).thinking; i++)
       await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(waiting(chat).thinking, false);
-    assert.equal(resumed, allow ? 1 : 0);
+    assert.equal(resumed, proceed ? 1 : 0);
     const messages = (await getChat(chat))!.messages;
     assert.equal(messages.filter((m) => m.role === 'you').length, 1);
     if (allow)

@@ -47,7 +47,9 @@
     if (id === 'switchToAsk')
       return grants.length > 1
         ? 'Allow file changes and switch to Ask mode?'
-        : 'Continue in Ask mode?';
+        : canContinue
+          ? 'Continue in Ask mode?'
+          : 'Switch this chat to Ask mode?';
     if (id === 'liveWrites' && grants.includes('liveReads'))
       return 'Allow file access and document creation?';
     if (id === 'liveCalendar' && grants.includes('calendar'))
@@ -116,7 +118,9 @@
       title={titleFor(id, grants)}
       meta={id === 'documents' && platform.os === 'linux'
         ? 'Read text in your selected folders, including PDFs with selectable text.'
-        : scope[id]}
+        : switching && !canContinue
+          ? 'Plan mode is read-only. This switches just this chat to Ask mode. Review the remaining choices before continuing.'
+          : scope[id]}
     >
       {#each grants.filter((key) => key !== id) as key}
         <p class="text-small text-content-secondary">{scope[key]}</p>
