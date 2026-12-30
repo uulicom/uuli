@@ -22,7 +22,8 @@ export async function registeredTurn(
   worker = false,
   progress?: (
     agent: Fields<'acp.failure'>['agent'],
-    reason: Fields<'acp.failure'>['reason']
+    reason: Fields<'acp.failure'>['reason'],
+    meta?: { phase: 'turn'; transport: 'http' | 'stdio' | 'none' }
   ) => void
 ) {
   const id = t.agent.profileDir;
@@ -34,7 +35,18 @@ export async function registeredTurn(
   if (t.pictures.length && !entry.connection.images) throw Error('No image capability');
   if (t.model && !entry.connection.models.includes(t.model)) throw Error('Unknown model');
   const signal = AbortSignal.any([lease, ...(t.signal ? [t.signal] : [])]);
-  const stage = (reason: Fields<'acp.failure'>['reason']) => progress?.(acpCategory(entry), reason);
+  const transport: 'http' | 'stdio' | 'none' =
+    process.platform === 'win32'
+      ? entry.connection.stdio
+        ? 'stdio'
+        : 'none'
+      : entry.connection.http
+        ? 'http'
+        : entry.connection.stdio
+          ? 'stdio'
+          : 'none';
+  const stage = (reason: Fields<'acp.failure'>['reason']) =>
+    progress?.(acpCategory(entry), reason, { phase: 'turn', transport });
   stage('verify');
   await verifyLaunch(entry);
   stage('start');

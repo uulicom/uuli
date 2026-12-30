@@ -1,8 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { get, send } from '#lib/api.ts';
-  import { acpConnectionIssue } from './words.ts';
+  import {
+    ACP_DOCTOR_STEP_LABEL,
+    acpConnectionIssue,
+    acpSignInHint,
+    formatAcpReport
+  } from './words.ts';
   import type { AcpSpec, AcpConnection } from '#lib/server/ai/acp/registry.ts';
+  import type { ConnectReport } from '#lib/server/ai/acp/connect.ts';
   import Button from '#lib/ui/Button.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Icon, { type IconName } from '#lib/ui/Icon.svelte';
@@ -29,7 +35,9 @@
   let catalog = $state<Catalog | null>(null);
   let busy = $state(false),
     custom = $state(false),
-    message = $state('');
+    message = $state(''),
+    copied = $state(false);
+  let lastReport = $state<ConnectReport | null>(null);
   let name = $state(''),
     binary = $state(''),
     badge = $state(''),
@@ -74,13 +82,21 @@
     try {
       if (remove) await post({ action: 'remove', id: remove.id });
       else if (review) {
-        const result = await post<{ ok: true } | { ok: false; issue: ConnectionIssue }>({
+        const result = await post<
+          | { ok: true; report?: ConnectReport }
+          | { ok: false; issue: ConnectionIssue; report?: ConnectReport }
+        >({
           action: 'connect',
           confirmed: true,
           token: review.token
         });
+        lastReport = result.report ?? null;
+        copied = false;
         if (!result.ok) {
-          message = acpConnectionIssue(result.issue, catalog?.windows === true);
+          const base = acpConnectionIssue(result.issue, catalog?.windows === true);
+          const hint =
+            !catalog?.windows && result.issue === 'auth' ? acpSignInHint(review.preset) : null;
+          message = hint ? `${base} Run "${hint}" in Terminal, then try again.` : base;
           return;
         }
         custom = false;
@@ -97,6 +113,15 @@
       busy = false;
       review = null;
       remove = null;
+    }
+  }
+  async function copyReport() {
+    if (!lastReport) return;
+    try {
+      await navigator.clipboard.writeText(formatAcpReport(lastReport));
+      copied = true;
+    } catch {
+      copied = false;
     }
   }
 </script>
@@ -223,6 +248,53 @@
         {/if}
       </div>
     </div>
+    {#if lastReport}
+      <div class="card grid gap-2 p-4 text-small">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="font-medium">
+            Compatibility check: {lastReport.ok ? 'Connected' : 'Needs attention'}
+          </p>
+          <div class="flex items-center gap-2">
+            <Button variant="quiet" size="sm" onclick={copyReport}>
+              {copied ? 'Copied report' : 'Copy compatibility report'}
+            </Button>
+            <Button variant="quiet" size="sm" onclick={() => (lastReport = null)}>Dismiss</Button>
+          </div>
+        </div>
+        <ul class="grid gap-1">
+          {#each lastReport.steps as step (step.id)}
+            <li class="flex items-center justify-between gap-3">
+              <span>{ACP_DOCTOR_STEP_LABEL[step.id]}</span>
+              <span
+                class={step.status === 'failed'
+                  ? 'text-status-danger-label font-medium'
+                  : step.status === 'warn'
+                    ? 'text-status-caution-label'
+                    : step.status === 'ok'
+                      ? 'text-status-success-label'
+                      : 'text-content-secondary'}
+              >
+                {step.status === 'ok'
+                  ? 'Passed'
+                  : step.status === 'warn'
+                    ? lastReport.transport === 'none'
+                      ? 'Chat only'
+                      : 'Advertised'
+                    : step.status === 'failed'
+                      ? 'Failed'
+                      : 'Skipped'}
+              </span>
+            </li>
+          {/each}
+        </ul>
+        {#if lastReport.ok && lastReport.transport === 'none'}
+          <p class="text-content-secondary">
+            Connected as chat only. This agent did not attach Uuli tools, so file, memory and team
+            tools stay off.
+          </p>
+        {/if}
+      </div>
+    {/if}
     {#if message}<p role="alert" class="text-small text-status-danger-label">{message}</p>{/if}
   </section>
 {:else if message}<p role="alert">{message}</p>{/if}
