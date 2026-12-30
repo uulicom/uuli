@@ -448,6 +448,14 @@ test('Home carries the override through the first send, independent chats call t
     await create.POST(send({ choice }) as Parameters<typeof create.POST>[0])
   ).json();
   const otherChat = await createChat({});
+  const marks = async () => {
+    const { chats } = await (await create.GET()).json();
+    return new Map(chats.map((c: { id: string; providerMark?: string }) => [c.id, c.providerMark]));
+  };
+  assert.equal(chat.providerMark, 'codex');
+  const initial = await marks();
+  assert.equal(initial.get(chat.id), 'codex');
+  assert.equal(initial.get(otherChat.id), 'claude');
   assert.deepEqual((await catalog(chat.id)).choice, choice);
   const [left, right] = await Promise.all([
     say(chat.id, 'Describe an apple'),
@@ -467,6 +475,7 @@ test('Home carries the override through the first send, independent chats call t
   assert.equal((await chatTarget(chat.id))?.effort, 'low');
   await save({ chat: chat.id, choice: null });
   assert.equal((await chatTarget(chat.id))?.model, 'opus');
+  assert.equal((await marks()).get(chat.id), 'claude');
   assert.deepEqual(await mem.getSetting('access'), access);
   await deleteChat(chat.id);
   assert.equal(await mem.getSetting(chatChoiceKey(chat.id)), null);

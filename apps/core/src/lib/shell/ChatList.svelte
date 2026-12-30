@@ -77,6 +77,7 @@
   import { get } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import Confirm from '#lib/ui/Confirm.svelte';
+  import ProviderMark from '#lib/chats/ProviderMark.svelte';
   import Icon, { type IconName } from '#lib/ui/Icon.svelte';
   import { FLIP, land, ms } from '#lib/ui/motion.ts';
   import { palette } from './palette.svelte.ts';
@@ -1122,17 +1123,13 @@
             {/each}
           </span>
           <span class="sr-only">With {agents.map((a) => a.name).join(', ')}. </span>
-        {:else}<Icon name="chat-bubble" size={16} class="opacity-75" />{/if}
+        {:else if c.providerMark && !c.private && !c.agentId && !c.context?.startsWith('agent:')}
+          <ProviderMark id={c.providerMark} />
+        {:else}
+          <Icon name="chat-bubble" size={16} class="opacity-75" />
+        {/if}
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="flex items-center gap-1">
-            {#if unread}
-              <span
-                role="img"
-                aria-label="Unread messages"
-                title="Unread messages"
-                class="size-2 shrink-0 rounded-full bg-accent"
-              ></span>
-            {/if}
             <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
             {#if !detail && status && (status.group === 'Needs you' || !group)}
               {@render signal(status.group, status.label)}
@@ -1157,6 +1154,14 @@
               </span>{/if}
             {#if unfinished('chat:' + c.id).entry}
               <span class="text-accent-label text-caption">Draft</span>
+            {/if}
+            {#if unread}
+              <span
+                role="img"
+                aria-label="Unread messages"
+                title="Unread messages"
+                class="ms-1 me-0.5 size-2 shrink-0 rounded-full bg-accent"
+              ></span>
             {/if}
           </span>
           {#if said}<span class="text-content-muted text-caption line-clamp-2 font-normal">

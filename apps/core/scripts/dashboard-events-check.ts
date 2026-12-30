@@ -31,6 +31,8 @@ const chats = ['Basil', 'Thyme', 'Rosemary', 'Dill', 'Mint', 'Sage'].map((title,
   id: 'plant' + i,
   title,
   count: 1,
+  providerMark: i === 0 ? 'gemini' : 'codex',
+  unreadReply: i === 1 ? 'new' : undefined,
   updated_at: '2026-01-15T09:30:00.000Z'
 }));
 const started = Date.now() - 120000;
@@ -99,6 +101,10 @@ async function dashboard(t: TestContext, route = '/chats/plant0') {
       );
       return res.end(readFileSync(new URL(entries.get(path) ?? path.slice(1), client)));
     }
+    if (path === '/chat-marks/gemini.svg' || path === '/chat-marks/codex.svg') {
+      res.setHeader('content-type', 'image/svg+xml');
+      return res.end(readFileSync(new URL(path.slice(1), client)));
+    }
     if (path === route) {
       res.setHeader('content-type', 'text/html');
       return res.end(html);
@@ -157,7 +163,17 @@ async function dashboard(t: TestContext, route = '/chats/plant0') {
       return json([]);
     }
     if (path === '/api/chats')
-      return json({ chats, active, links: {}, rows: {}, servers: [], previewRequests: [] });
+      return json({
+        chats:
+          route === '/chats/plant2'
+            ? chats.map((c, i) => (i === 3 ? { ...c, context: 'agent:scout' } : c))
+            : chats,
+        active,
+        links: {},
+        rows: {},
+        servers: [],
+        previewRequests: []
+      });
     const chat = chats.find((c) => path === '/api/chats/' + c.id);
     if (chat)
       return json({
@@ -171,7 +187,8 @@ async function dashboard(t: TestContext, route = '/chats/plant0') {
     if (path === '/api/chats/folders') return json({ folders: [] });
     if (path === '/api/chat-models') return json({ profiles: [], choice: null });
     if (path === '/api/projects') return json({ projects: [], chats: [], defaults: {} });
-    if (path === '/api/unfinished' || path === '/api/agents/faces') return json([]);
+    if (path === '/api/agents/faces') return json([{ id: 'scout', name: 'Scout', icon: '' }]);
+    if (path === '/api/unfinished') return json([]);
     if (path === '/api/platform')
       return json({
         os: 'darwin',
@@ -282,9 +299,25 @@ async function quick(target: Locator, ready: Locator) {
   assert(elapsed < 2000, target + ' took ' + elapsed + ' ms');
 }
 
+test('chat marks leave agent portraits intact and unread dots after the title', async (t) => {
+  const { page, link } = await dashboard(t, '/chats/plant2');
+  const ordinary = link('chats/plant1');
+  await ordinary.getByRole('img', { name: 'Codex' }).waitFor();
+  await page.locator('h1 [aria-label="Codex"] img').waitFor();
+  const agent = link('chats/plant3');
+  await agent.getByText('With Scout.', { exact: true }).waitFor({ state: 'attached' });
+  assert.equal(await agent.getByRole('img', { name: 'Codex' }).count(), 0);
+  await ordinary.hover();
+  const unread = ordinary.getByRole('img', { name: 'Unread messages' });
+  await unread.waitFor();
+  assert(await unread.evaluate((el) => el.parentElement?.lastElementChild === el));
+});
+
 test('six live answers and approvals use one stream and leave navigation responsive', async (t) => {
   const { page, link, agents, multi, checkStreams } = await dashboard(t);
-  await multi();
+  await page.locator('h1 [aria-label="Gemini CLI"] img').waitFor();
+  const first = await multi();
+  await first.locator('h1 [aria-label="Gemini CLI"] img').waitFor();
   checkStreams();
   await quick(link('agents'), agents);
   await quick(

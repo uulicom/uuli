@@ -92,7 +92,9 @@ export async function profiles(primary: AgentChoice) {
             !registered.has(desktopDev() ? 'dev-ai:' + a.cli + ':' + p.dir : id)
           )
             return [];
-          return [{ id, label: p.label, agent: id === idOf(primary) ? primary : agent }];
+          return [
+            { id, label: p.label, agent: id === idOf(primary) ? primary : agent, mark: a.cli }
+          ];
         })
   );
   return [...local, ...(await acpProfiles())];

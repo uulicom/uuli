@@ -118,6 +118,9 @@ export function watchActivity(events: EventTarget | null = null) {
     interrupted = true;
   }
   const modelChanged = () => window.dispatchEvent(new Event('uuli-chat-models'));
+  const refreshMarks = () => void loadChats().catch(() => {});
+  window.addEventListener('uuli-chat-choice', refreshMarks);
+  window.addEventListener('uuli-chat-models', refreshMarks);
   events?.addEventListener('model', modelChanged);
   events?.addEventListener('chat', changed);
   events?.addEventListener('error', lost);
@@ -129,6 +132,8 @@ export function watchActivity(events: EventTarget | null = null) {
   }, 3000);
   return () => {
     abort.abort();
+    window.removeEventListener('uuli-chat-choice', refreshMarks);
+    window.removeEventListener('uuli-chat-models', refreshMarks);
     events?.removeEventListener('model', modelChanged);
     events?.removeEventListener('chat', changed);
     events?.removeEventListener('error', lost);
