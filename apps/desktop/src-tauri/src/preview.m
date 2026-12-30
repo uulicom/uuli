@@ -1,12 +1,30 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+
+// WebKit resends unhandled keys through NSApp after focus may have moved
+// to chat. Mark only the original event, without keeping any key data.
+static char previewKey;
+static NSEvent *filterPreviewReplay(NSEvent *event) {
+    return objc_getAssociatedObject(event, &previewKey) ? nil : event;
+}
 
 // A plain WebKit view, never a Tauri window. No injected app code, URL
 // handlers, message handlers, file base URL, shared storage or window opener.
 @interface ArtifactWebView : WKWebView
 @end
 @implementation ArtifactWebView
+- (void)keyDown:(NSEvent *)event {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *key) {
+            return filterPreviewReplay(key);
+        }];
+    });
+    objc_setAssociatedObject(event, &previewKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [super keyDown:event];
+}
 - (NSMenu *)menuForEvent:(NSEvent *)event { return nil; }
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { return NSDragOperationNone; }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender { return NO; }
@@ -30,6 +48,10 @@
 @end
 
 @implementation Artifact
+// Keep the native responder chain inside the preview, too. Its superview
+// is the host web view, which can otherwise process the same key as input.
+- (void)keyDown:(NSEvent *)event {}
+- (void)keyUp:(NSEvent *)event {}
 - (BOOL)isFlipped { return YES; }
 - (void)stop {
     self.page.navigationDelegate = nil;

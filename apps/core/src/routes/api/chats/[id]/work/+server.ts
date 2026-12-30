@@ -4,12 +4,7 @@ import { developerStatus } from '#lib/server/ai/developer-status.ts';
 import { macCommandsAvailable } from '#lib/server/live/mac-command.ts';
 import { isSelection } from '#lib/server/live/checkout-review.ts';
 import { compatibleCheckout } from '#lib/chats/checkout.ts';
-import {
-  previewRows,
-  previewToken,
-  stopPreview,
-  workerPreviewPort
-} from '#lib/server/live/dev-server.ts';
+import { previewRows, stopPreview, workerPreviewPort } from '#lib/server/live/dev-server.ts';
 import { effectiveSession } from '#lib/server/live/mode.ts';
 import { chatChoiceKey } from '#lib/server/chat-models.ts';
 import { faster, type ChatChoice } from '#lib/chats/models.ts';
@@ -344,6 +339,11 @@ export async function POST({ params, request }) {
     return json(await reviewDiff(params.id, body));
   }
   if (typeof body.previewOutput === 'string') {
+    if (body.action === 'stop' && typeof body.session === 'string') {
+      const { stopListedPreview } = await import('#lib/server/live/resources.ts');
+      if (await stopListedPreview(params.id, body.session, body.previewOutput))
+        return json({ ok: true });
+    }
     const current = sessionOf(params.id);
     if (
       !(macCommandsAvailable() || desktopBoxAvailable()) ||
@@ -653,28 +653,29 @@ async function change(
     };
   }
   if (body.stopPreviews !== undefined) {
-    const session = sessionOf(chat);
-    if (!session || session.id !== body.session)
-      return { ok: false, message: 'This work session already ended.' };
     const { stopListedPreviews } = await import('#lib/server/live/resources.ts');
-    if (!(await stopListedPreviews(chat, session.id, body.stopPreviews)))
+    if (
+      typeof body.session !== 'string' ||
+      !(await stopListedPreviews(chat, body.session, body.stopPreviews))
+    )
       return { ok: false, message: 'The running services changed. Check the list again.' };
     return { ok: true, receipt: 'You stopped all running development services in this chat.' };
   }
-  if (body.stop === true || body.stopPreview === true) {
+  if (body.stopPreview === true) {
+    const { stopListedPreview } = await import('#lib/server/live/resources.ts');
+    if (
+      typeof body.session !== 'string' ||
+      typeof body.port !== 'number' ||
+      typeof body.token !== 'string' ||
+      !(await stopListedPreview(chat, body.session, body.token, body.port))
+    )
+      return { ok: false, message: 'This preview changed.' };
+    return { ok: true, receipt: 'You stopped the development server.' };
+  }
+  if (body.stop === true) {
     const session = sessionOf(chat);
     if (!session || body.session !== session.id)
       return { ok: false, message: 'This work session already ended.' };
-    if (body.stopPreview === true) {
-      if (
-        typeof body.port !== 'number' ||
-        typeof body.token !== 'string' ||
-        previewToken(session.id, body.port) !== body.token
-      )
-        return { ok: false, message: 'This preview changed.' };
-      await stopPreview(session.id, body.port);
-      return { ok: true, receipt: 'You stopped the development server.' };
-    }
     await stopPreview(session.id);
     if (body.trash !== undefined || body.deletePermanently !== undefined) {
       const permanent = body.deletePermanently !== undefined;

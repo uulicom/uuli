@@ -61,13 +61,16 @@ export async function queueSummary(tx: Tx, run: Run, status: RunStatus) {
   );
 }
 
+// A run can finish in a parent reply. Standalone summaries use the event ID.
+export const summaryLine = "coalesce(e.payload->>'line',e.id)";
+
 // The sidebar needs only new message IDs. Names and receipts stay in the chat.
 export async function postedSummaries(db: Db) {
   return (
     await db.query<{ id: string; parent: string }>(`
-    select e.id,m.chat_id as parent from workflow_events e
-    join chat_messages m on m.id=e.id join chats p on p.id=m.chat_id
-    where e.kind='parent_summary' and p.archived_at is null
+    select m.id,m.chat_id as parent from workflow_events e
+    join chat_messages m on m.id=${summaryLine} join chats p on p.id=m.chat_id
+    where e.kind='parent_summary' and e.payload->>'state'='posted' and p.archived_at is null
       and m.created_at>now()-interval '10 minutes'
     order by m.created_at desc limit 100`)
   ).rows;

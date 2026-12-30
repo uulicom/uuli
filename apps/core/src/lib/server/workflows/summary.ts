@@ -21,7 +21,7 @@ import { workerRead, workerJson, measured, type WorkerRead } from './telemetry.t
 type Notice = { id: string; parent: string; run: string; workflow: string | null; state: string };
 type Result = SummaryRun & {
   coordinated?: boolean;
-  summary?: string;
+  finish?: { summary?: string; answer?: string };
   finalStep?: string;
   receipts: WorkerRead[];
   version: number;
@@ -190,7 +190,7 @@ async function deliver(db: Db, notice: Notice) {
     `
     select r.id,r.title,r.status,r.version,r.current_stage_index=jsonb_array_length(r.stages)-1 as final,
     r.stages->0 ? 'envelope' as coordinated,
-    (select payload->>'summary' from workflow_events where run_id=r.id and kind='team_finished' order by created_at desc limit 1) as summary,
+    (select payload from workflow_events where run_id=r.id and kind='team_finished' order by created_at desc limit 1) as finish,
     case when r.stages->0 ? 'dependsOn' then r.stages->-1->>'name' end as "finalStep",
     coalesce((select jsonb_agg(to_jsonb(w) order by stage.ordinality,t.id)
       from jsonb_array_elements(r.stages) with ordinality stage
@@ -215,7 +215,7 @@ async function deliver(db: Db, notice: Notice) {
   // The parent already wrote the answer. Keep the result link and its
   // deliverables but do not call a second model or quote the last worker.
   const review = run?.coordinated
-    ? run.summary || localSummary(runs)
+    ? run.finish?.summary || localSummary(runs)
     : final
       ? run!.finalStep + '\n\n' + final
       : undefined;
@@ -267,17 +267,33 @@ async function deliver(db: Db, notice: Notice) {
       [runs.map((r) => r.id), runs.map((r) => r.version)]
     );
     if (current.rows.length !== runs.length) return false;
+    // finish_run can complete inside the parent's own answer. Keep its text,
+    // timings and citations, and attach only this run's result to that reply.
+    const answer = run?.coordinated && run.status === 'completed' && run.finish?.answer;
+    const attached =
+      answer &&
+      (
+        await tx.query<{ id: string }>(
+          `update chat_messages set trail=trail||$4::jsonb,others_read=true
+         where id=$1 and chat_id=$2 and role='uuli' and trail->>'teamRun'=$3
+           and not failed and not (trail ? 'stopped') and btrim(text)<>''
+           and created_at >= (select updated_at from workflow_runs where id=$3)
+         returning id`,
+          [answer, notice.parent, run.id, JSON.stringify({ runs: trail.runs })]
+        )
+      ).rows[0]?.id;
     await tx.query('update chats set updated_at=clock_timestamp() where id=$1', [notice.parent]);
-    await tx.query(
-      `insert into chat_messages(id,chat_id,role,text,trail,others_read,created_at)
-      select $1,$2,'uuli',$3,$4,true,greatest(clock_timestamp(),max(created_at)+interval '1 microsecond')
-      from chat_messages where chat_id=$2 on conflict(id) do nothing`,
-      [notice.id, notice.parent, text, JSON.stringify(trail)]
-    );
-    await tx.query(
-      `update workflow_events set payload=payload||'{"state":"posted"}'::jsonb where id=$1`,
-      [notice.id]
-    );
+    if (!attached)
+      await tx.query(
+        `insert into chat_messages(id,chat_id,role,text,trail,others_read,created_at)
+        select $1,$2,'uuli',$3,$4,true,greatest(clock_timestamp(),max(created_at)+interval '1 microsecond')
+        from chat_messages where chat_id=$2 on conflict(id) do nothing`,
+        [notice.id, notice.parent, text, JSON.stringify(trail)]
+      );
+    await tx.query(`update workflow_events set payload=payload||$2::jsonb where id=$1`, [
+      notice.id,
+      JSON.stringify({ state: 'posted', line: attached || undefined })
+    ]);
     return true;
   });
   if (posted) othersEntered(chatScope(notice.parent));

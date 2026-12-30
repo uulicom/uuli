@@ -12,6 +12,7 @@ import {
   workerMode,
   workerPreviewSignal
 } from './worker-grants.ts';
+import { recipeFor, previewTree } from './preview-delivery.ts';
 import { workers, type Worker } from '../workflows/active.ts';
 import { request as httpRequest } from 'node:http';
 import { captureSize, credentialOutput } from '../credential-output.ts';
@@ -93,6 +94,7 @@ type Server = Spec & {
   failure?: Issue;
 };
 type Input = Partial<Pick<Spec, 'port' | 'command' | 'configuration'>> & {
+  deliverPath?: string;
   action: 'start' | 'restart' | 'status' | 'stop' | 'logs' | 'lease';
 };
 type LaunchJob = {
@@ -1113,7 +1115,27 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     if (command) input = { action: 'start', command };
   }
   const restarting = automatic && input.action === 'restart';
-  if (input.action === 'lease' || (worker && starting)) {
+  const recipe =
+    input.deliverPath === undefined ? undefined : recipeFor(input.command, input.deliverPath);
+  const owner = recipe && !resultOnly(session) ? workers.get(session.chat) : undefined;
+  if (input.deliverPath !== undefined) {
+    if (
+      !recipe ||
+      input.action !== 'start' ||
+      named ||
+      input.port ||
+      (!resultOnly(session) &&
+        (!owner || owner.turnSession !== id || owner.controller?.signal.aborted))
+    )
+      return precondition(
+        'Use start with deliverPath, one local foreground command and no fixed port. Use PORT or {port} and an app path such as /. Leave out credentials and shell chains.'
+      );
+    if (owner && processes(id).some(active))
+      return precondition(
+        'Stop the current preview before starting the finished app with deliverPath.'
+      );
+  }
+  if (input.action === 'lease' || (worker && starting) || recipe) {
     if (!(await previewAllowed(turn))) return said('Check the session and command permission.');
     if (intent?.declined) return said('The request was declined. Do not retry.');
     const waiting = jobs.get(id);
@@ -1153,7 +1175,8 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       input = { ...input, port: reserved };
     }
   }
-  let profile = input.action === 'stop' ? undefined : await developmentFor(session, named, draft);
+  let profile =
+    input.action === 'stop' || recipe ? undefined : await developmentFor(session, named, draft);
   if (app && intent) {
     if (
       intent.pr &&
@@ -1330,10 +1353,14 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     : input.command;
   const originalCommand = command;
   const manager =
-    automatic && command && !env && !restart ? viteScript(session.folder, command) : undefined;
+    automatic && command && !env && !restart && !recipe
+      ? viteScript(session.folder, command)
+      : undefined;
+  if (recipe && port) command = recipe.command.replaceAll('{port}', String(port));
   if (manager === 'npm') command += ' --';
   if (
     automatic &&
+    !recipe &&
     command &&
     port &&
     (manager || /^(?:npx |pnpm exec |bunx )?vite(?: (?:preview|dev|serve))?$/.test(command.trim()))
@@ -1347,7 +1374,14 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   )
     return precondition('Provide the foreground command and loopback port with start.');
   let services = env?.launch.services ?? [
-    { name: 'App', port, command: command!, files: [], credentials: [] }
+    {
+      name: 'App',
+      port,
+      command: command!,
+      files: [],
+      credentials: [],
+      ...(recipe && { readinessPath: recipe.path, launchUrl: recipe.path })
+    }
   ];
   if (
     process.platform !== 'darwin' &&
@@ -1434,6 +1468,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     turn.closed ||
     turn.write?.macCommand?.signal.aborted;
   try {
+    if (recipe && !portClaim) return precondition('The preview port reservation expired.');
     await Promise.all(matching.filter((s) => !active(s)).map((s) => s.done));
     for (const p of ports) {
       const existing = servers.get(p);
@@ -1783,6 +1818,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       cancelled()
     )
       return said('Session or preview settings changed.');
+    if (owner) owner.previewProof = undefined;
+    const tree = owner && (await previewTree(session.folder));
+    if (owner && !tree) return said('Cannot verify the preview checkout. No launch was recorded.');
     const developer = live.preset?.native ? live.preset.native.developer : undefined;
     for (const [index, service] of services.entries()) {
       const spec = {
@@ -1922,6 +1960,22 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         });
       if (name && env && !env.draft && !retry?.omit && started.every(active))
         rememberPreview(id, name, env.ctx.path[0].id);
+      if (recipe) {
+        if (!primary?.ready || !primary.token)
+          return said('The app did not answer on the requested path. No preview was saved.');
+        if (owner) {
+          if (
+            !tree ||
+            workers.get(session.chat) !== owner ||
+            owner.controller?.signal.aborted ||
+            (await previewTree(session.folder)) !== tree ||
+            cancelled() ||
+            !(await allowed())
+          )
+            return said('The checkout or access changed. Verify the finished app again.');
+          owner.previewProof = { ...recipe, token: primary.token, tree };
+        }
+      }
       if (name) notices.delete(noticeKey(id, name));
       keep = true;
       if (attempt && !automatic) attempt.finished = true;

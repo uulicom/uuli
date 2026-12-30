@@ -153,6 +153,7 @@ export interface LiveTurn {
   handoffProposal?: string;
   onTeam?: (run: string) => void;
   teamRun?: string;
+  teamAnswerId?: string;
   devTools?: import('./dev-tools.ts').DevTools;
   pagePermit?: import('../ai/permits.ts').PermitCall;
   webModel?: string;

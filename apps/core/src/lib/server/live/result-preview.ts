@@ -1,11 +1,9 @@
-import { randomInt } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import { localPreviewUrl } from '../../chats/development.ts';
 import { chatAgent, idOf } from '../chat-models.ts';
 import { developerFolder, projectKey } from '../folder-defaults.ts';
 import { sharingSignal, fullTextAllowed } from '../mcp-grants.ts';
 import { shareableCheckout, previewTarget, workflowResults } from '../workflows/results.ts';
-import { developmentFor, needsSetup, projectScripts } from './development.ts';
 import { manageServer, resultLaunch, resultUrl, stopPreview } from './dev-server.ts';
 import { previewSession, resultSession } from './preview-session.ts';
 import { sessionOf, type Session } from './session.ts';
@@ -62,12 +60,12 @@ export async function controlPreview(
   parent: string,
   line: string,
   task: string,
-  action: 'preview' | 'stop' | 'restart',
+  action: 'preview' | 'static' | 'stop' | 'restart',
   control?: string
 ) {
   const old = previews.get(task);
   if (
-    action !== 'preview' &&
+    (action === 'stop' || action === 'restart') &&
     (!old || old.session.chat !== parent || old.line !== line || old.session.id !== control)
   )
     return 'unavailable';
@@ -84,7 +82,9 @@ export async function controlPreview(
     if (result.copy.starting) return 'busy';
     const target = await previewTarget(parent, line, task);
     if (!target) return 'unavailable';
-    const { tree, paths, access, commit } = target;
+    const { tree, paths, access, commit, recipe } = target;
+    const staticRequest = action === 'static' || (action === 'restart' && !!old?.site);
+    if (staticRequest ? !result.copy.staticFiles || recipe : !recipe) return 'unverified';
     const owner = await chatAgent(parent);
     if (!owner) return 'profile';
     const profile = idOf(owner.agent);
@@ -102,6 +102,8 @@ export async function controlPreview(
       if (
         !current ||
         current.commit !== commit ||
+        current.recipe?.command !== recipe?.command ||
+        current.recipe?.path !== recipe?.path ||
         current.tree.folder !== tree.folder ||
         current.tree.branch !== tree.branch ||
         current.tree.source !== tree.source ||
@@ -113,7 +115,7 @@ export async function controlPreview(
       if (launching && action === 'preview') {
         const existing = await current.existing();
         if (existing) {
-          reuse = existing.preview ? 'ready' : 'busy';
+          reuse = 'ready';
           return false;
         }
       }
@@ -152,13 +154,7 @@ export async function controlPreview(
     const p: Preview = { session, line, cancel, ready: false };
     previews.set(task, p);
     try {
-      const config = await developmentFor(session);
-      const scripts = projectScripts(tree.folder);
-      const command = ['dev', 'start', 'serve', 'preview']
-        .map((name) => scripts.find((s) => s.endsWith(' run ' + name)))
-        .find(Boolean);
-      if (!config && !command) {
-        if (scripts.length) return 'unsupported';
+      if (!recipe) {
         p.site = await staticPreview(tree.folder, paths, valid);
         if (!p.site) return reuse ?? 'unsupported';
         if (cancel.signal.aborted) {
@@ -168,15 +164,6 @@ export async function controlPreview(
       } else {
         runningCommand = true;
         if ((await chatAgent(parent))?.pick?.mode === 'plan') return 'plan';
-        if (
-          config &&
-          (config.launch.trusted ||
-            needsSetup(tree.folder, config.launch) ||
-            config.launch.services.some(
-              (s) => s.credentials.length || s.files.length || s.internet
-            ))
-        )
-          return 'unsupported';
         const launch = AbortSignal.any([signal, cancel.signal, AbortSignal.timeout(120000)]);
         const turn = openTurn({
           chat: parent,
@@ -193,16 +180,11 @@ export async function controlPreview(
           turn.write.session = session;
           turn.write.canPreview = true;
           turn.write.macCommand = { signal: launch, decision: () => {} };
-          const result = await manageServer(
-            turn,
-            config
-              ? { action: 'start', configuration: config.launch.name }
-              : {
-                  action: 'start',
-                  command,
-                  port: process.platform === 'darwin' ? undefined : randomInt(49152, 65536)
-                }
-          );
+          const result = await manageServer(turn, {
+            action: 'start',
+            command: recipe.command,
+            deliverPath: recipe.path
+          });
           if (cancel.signal.aborted) return 'stopped';
           if (reuse) return reuse;
           if (turn.write.previewIntent?.declined) return 'declined';

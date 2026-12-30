@@ -16,7 +16,7 @@ process.env.PATH = join(home, 'bin') + delimiter + process.env.PATH;
 const { useCliRunner } = await import('#lib/server/ai/run.ts');
 const { fakeCli } = await import('./fake-cli.ts');
 const { toolThrough } = await import('./tool-notes.ts');
-const { createChat, say } = await import('#lib/server/chats.ts');
+const { createChat, say, getChat } = await import('#lib/server/chats.ts');
 const { memory } = await import('@uuli/memory');
 const { permitAsks } = await import('#lib/server/ai/permits.ts');
 const { answerHandoff, restoreHandoffs } = await import('#lib/server/workflows/proposals.ts');
@@ -92,7 +92,7 @@ test('one approval for parallel MCP calls, fenced results wake the parent and fi
             summary: 'The count is complete.'
           })
         );
-        return { text: 'The count is complete.' };
+        return { text: 'Both fruit counts are ready.' };
       }
       return { text: 'Fruit tally ' + launches };
     }).runner
@@ -142,15 +142,17 @@ test('one approval for parallel MCP calls, fenced results wake the parent and fi
     4,
     'one initial parent, two workers and one parent wake with no summary call'
   );
-  assert.equal(
-    (
-      await db.query(
-        "select m.text from chat_messages m join workflow_events e on e.id=m.id where e.kind='parent_summary' and e.run_id=$1",
-        [team.id]
-      )
-    ).rows[0]?.text,
-    'The count is complete.'
-  );
+  const { postedSummaries } = await import('#lib/server/workflows/posted.ts');
+  const { workflowResults } = await import('#lib/server/workflows/results.ts');
+  const messages = (await getChat(id))!.messages.filter((m) => m.role === 'uuli');
+  assert.equal(messages.length, 2, 'one launch review and one closing answer');
+  const reply = messages[1];
+  assert.equal(reply.text, 'Both fruit counts are ready.');
+  assert.equal(reply.trail?.teamRun, team.id);
+  assert.equal(reply.trail?.runs?.[0]?.id, team.id);
+  assert.deepEqual(await postedSummaries(db), [{ id: reply.id, parent: id }]);
+  assert.equal((await workflowResults(id, reply.id)).length, 2);
+  assert.deepEqual(await workflowResults(id, messages[0].id), []);
   assert.match(prompt, /Fruit tally/);
   assert.match(results[2], /Fruit tally/);
   assert.equal((await current()).rows[0].status, 'completed', JSON.stringify(results));

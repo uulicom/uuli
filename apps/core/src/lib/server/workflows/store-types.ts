@@ -76,6 +76,7 @@ export interface Task {
   workspace: StageDefinition['workspace'] & {
     claim?: string;
     snapshot?: GitSnapshot;
+    preview?: import('../live/preview-delivery.ts').DeliveredPreview;
     unstarted?: boolean;
     contextLeftPct?: number;
     consecutiveFailures?: number;

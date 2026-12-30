@@ -14,7 +14,7 @@ import {
 const noStore = { headers: { 'cache-control': 'private, no-store' } };
 const id = z.string().min(1).max(160);
 const body = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.enum(['preview', 'help']), line: id, task: id }),
+  z.strictObject({ action: z.enum(['preview', 'static', 'help']), line: id, task: id }),
   z.strictObject({ action: z.enum(['restart', 'stop']), line: id, task: id, control: id }),
   z.strictObject({ action: z.literal('folder'), line: id, task: id }),
   z.strictObject({ action: z.literal('review'), line: id, task: id, file: z.string().min(1) }),
@@ -49,7 +49,12 @@ export async function POST({ params, request }) {
       record('file.reuse', { outcome: ok ? 'ready' : 'unavailable' });
     }
   }
-  if (data.action === 'preview' || data.action === 'restart' || data.action === 'stop') {
+  if (
+    data.action === 'preview' ||
+    data.action === 'static' ||
+    data.action === 'restart' ||
+    data.action === 'stop'
+  ) {
     const { controlPreview } = await import('#lib/server/live/result-preview.ts');
     const status = await controlPreview(
       params.id,

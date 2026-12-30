@@ -116,6 +116,7 @@
   let help = $state('');
   const launchWindow = 120_000;
   let generation = 0;
+  let setup: { task: string; until: number } | undefined;
   let launch = $state<{
     run: string;
     task: string;
@@ -134,6 +135,7 @@
     selected = '';
     showSource = false;
     review = undefined;
+    setup = undefined;
     launch = undefined;
     help = '';
     message = '';
@@ -196,12 +198,20 @@
         results = next;
         failed = false;
         checkLaunch(next);
+        if (setup && next.some((r) => r.task === setup?.task && r.copy?.needsSetup === false)) {
+          setup = undefined;
+          message = '';
+        }
       } catch {
         if (signal.aborted) return;
         failed = true;
         if (launch && Date.now() - launch.since >= launchWindow) launch = undefined;
       }
-      if (launch || results.some((r) => r.copy?.preview || r.copy?.starting || r.copy?.control))
+      if (
+        launch ||
+        (setup && Date.now() < setup.until) ||
+        results.some((r) => r.copy?.preview || r.copy?.starting || r.copy?.control)
+      )
         timer = setTimeout(refresh, launch ? 1000 : 5000);
     }
     void refresh();
@@ -213,7 +223,7 @@
 
   async function preview(
     row: WorkflowResult,
-    action: 'preview' | 'restart' | 'stop' | 'help' = 'preview'
+    action: 'preview' | 'static' | 'restart' | 'stop' | 'help' = 'preview'
   ) {
     if (busy || !results.includes(row)) return;
     if (action === 'preview' && row.copy?.preview) {
@@ -221,9 +231,10 @@
       openApp(row);
       return;
     }
-    const start = action === 'preview' || action === 'restart';
+    const start = action === 'preview' || action === 'restart' || action === 'static';
     if (start && (launch?.task === row.task || row.copy?.starting)) return;
     const current = generation;
+    setup = undefined;
     busy = true;
     if (start)
       launch = { run: row.run, task: row.task, active: tabs?.active, observed: false, since: 0 };
@@ -250,12 +261,16 @@
             : r
         );
       if (status === 'stopped') return;
-      if (status === 'failed' || status === 'unsupported') help = row.task;
+      if (status === 'waiting' && row.copy?.needsSetup)
+        setup = { task: row.task, until: Date.now() + 10 * 60 * 1000 };
+      if (status === 'failed' || status === 'unsupported' || status === 'unverified')
+        help = row.task;
       const messages: Record<string, string> = {
         waiting: 'Review “Troubleshoot app preview” in this chat to continue.',
         developer: 'Enable Developer Mode with isolated copies in Folder settings, then try again.',
         profile: 'Choose a chat profile that supports Developer Mode, then try again.',
         plan: 'Switch out of Plan mode to run a server command.',
+        unverified: 'This version needs a verified preview. Ask Uuli to set it up.',
         failed: 'The preview didn’t start. Try again or ask Uuli to investigate.',
         unsupported: 'This app needs help choosing a launch command.',
         declined: 'Preview cancelled.'
@@ -334,7 +349,21 @@
       </Button>
     {/if}
   {:else if row.copy?.preview || row.copy?.app}
-    {#if !row.copy.preview || tabs}
+    {#if row.copy.needsSetup && !row.copy.preview}
+      <Button variant="primary" size="sm" disabled={busy} onclick={() => void preview(row, 'help')}>
+        Set up preview
+      </Button>
+      {#if row.copy.staticFiles}
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={busy}
+          onclick={() => void preview(row, 'static')}
+        >
+          Preview static files
+        </Button>
+      {/if}
+    {:else if !row.copy.preview || tabs}
       <Button
         variant={apps[0] === row ? 'primary' : 'secondary'}
         size="sm"
@@ -431,11 +460,13 @@
             {#if app.copy?.preview && launch?.task !== app.task}
               <p class="flex items-center gap-1.5 text-small text-content-secondary">
                 <span class="size-1.5 rounded-full bg-status-success"></span>
-                {app.copy.parentPreview ? 'Live preview from this chat' : 'Running locally'}
+                Running locally
               </p>
             {:else if !app.copy?.starting && !app.copy?.control && launch?.task !== app.task}
               <p class="text-small text-content-secondary">
-                Preview the full app locally from this working copy.
+                {app.copy?.needsSetup
+                  ? 'No verified launch for this version. Review a request for Uuli to check it in this working copy.'
+                  : 'Preview the full app locally from this working copy.'}
               </p>
             {/if}
             <div class="action-footer">{@render copyActions(app)}</div>

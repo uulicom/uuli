@@ -8,17 +8,19 @@ type Output = {
   offset?: number;
   unchanged?: boolean;
 };
-export function readLog(
+export async function readLog(
   s: PreviewActivity,
   action?: 'stop' | 'dismiss' | 'tail',
   revision?: number,
   signal?: AbortSignal
 ) {
-  return send<Output>(
+  const result = await send<Output & { ok?: boolean }>(
     '/api/chats/' + encodeURIComponent(s.chat) + '/work',
     'POST',
     { session: s.session, previewOutput: s.token, action, lastEventSeq: revision },
     undefined,
     signal
   );
+  if (action === 'stop' && !result.ok) throw new Error('This preview changed.');
+  return result;
 }

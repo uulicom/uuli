@@ -834,7 +834,7 @@ try {
   await page.unroute(origin + 'api/chats/demo/creations');
   await page.goto(origin);
   let previewTask = '';
-  let previewState: 'idle' | 'starting' | 'ready' | 'linked' = 'idle';
+  let previewState: 'idle' | 'starting' | 'ready' | 'linked' | 'unverified' = 'idle';
   let failLaunch = false;
   const previewActions: string[] = [];
   await page.route('**/api/chats/demo/results*', async (route) => {
@@ -857,6 +857,12 @@ try {
       }
       return route.fulfill({ json: { status } });
     }
+    if (new URL(route.request().url()).searchParams.get('line') === 'setup')
+      return route.fulfill({
+        json: [
+          { run: 'setup', task: 'check', child: 'checker', files: [], checks: [], blockers: 0 }
+        ]
+      });
     return route.fulfill({
       json: [
         {
@@ -878,13 +884,12 @@ try {
           blockers: 0,
           copy: {
             app: true,
+            needsSetup: previewState === 'unverified',
             ...(previewState === 'starting' ? { starting: true } : {}),
             ...(previewState === 'ready'
               ? { control: 'lease', preview: 'http://127.0.0.1:4444/' }
               : {}),
-            ...(previewState === 'linked'
-              ? { parentPreview: true, preview: 'http://127.0.0.1:5555/' }
-              : {}),
+            ...(previewState === 'linked' ? { preview: 'http://127.0.0.1:5555/' } : {}),
             changes: [{ path: 'index.html' }, { path: 'main.js' }]
           }
         }
@@ -1043,10 +1048,37 @@ try {
     'false'
   );
 
-  // A ready parent server has no local controls, but still refreshes on exit.
-  previewState = 'linked';
+  previewState = 'unverified';
   await resultCard.getByRole('button', { name: 'Refresh files' }).click();
-  await resultCard.getByText('Live preview from this chat').waitFor();
+  await resultCard.getByRole('button', { name: 'Set up preview' }).waitFor();
+  assert.equal(await previewButton.count(), 0);
+  await resultCard.getByRole('button', { name: 'Set up preview' }).click();
+  await resultCard.getByText(/Review “Troubleshoot app preview”/).waitFor();
+  assert.equal(previewActions.at(-1), 'help');
+  // A verified worker's live server has no local controls, but still refreshes on exit.
+  previewState = 'linked';
+  const setupResult = page.waitForResponse((response) =>
+    response.url().includes('results?line=setup')
+  );
+  await page.evaluate(async () => {
+    const url = '/fixture.js';
+    const { mount, Results } = await import(url);
+    mount(Results, {
+      target: document.body,
+      props: {
+        parent: 'demo',
+        line: 'setup',
+        folder: 'fixture',
+        runs: [{ id: 'setup', title: 'Troubleshoot app preview', status: 'Completed' }],
+        live: []
+      }
+    });
+  });
+  await page.getByRole('link', { name: /Troubleshoot app preview/ }).scrollIntoViewIfNeeded();
+  await setupResult;
+  await resultCard.getByText('Running locally').waitFor({ timeout: 10000 });
+  assert.equal(await previewButton.count(), 1);
+  assert.equal(await page.getByRole('region', { name: 'Troubleshoot app preview' }).count(), 0);
   assert.equal(await browserLink.getAttribute('href'), 'http://127.0.0.1:5555/');
   assert.equal(await resultCard.getByRole('button', { name: 'Restart' }).count(), 0);
   assert.equal(await previewCount(), '3');
@@ -1061,7 +1093,15 @@ try {
   previewState = 'ready';
   await browserLink.waitFor();
   assert.equal(await previewCount(), '3');
-  assert.deepEqual(previewActions, ['preview', 'restart', 'stop', 'preview', 'help', 'preview']);
+  assert.deepEqual(previewActions, [
+    'preview',
+    'restart',
+    'stop',
+    'preview',
+    'help',
+    'help',
+    'preview'
+  ]);
 
   // Long prompts keep their references in a single row and leave the controls usable.
   await page.goto(origin);
@@ -2375,7 +2415,10 @@ try {
     assert.equal(decision.decision, 'resume');
     assert.equal(decision.renewAccess, true);
     assert.equal(decision.content, '');
-    assert.equal(decision.switchTo, undefined);
+    assert.deepEqual(
+      decision.switchTo,
+      state === 'paused_quota' ? { task: paused.task } : undefined
+    );
   }
   // A sign-in problem belongs to a step. The parent and the team chat stay available.
   await page.setViewportSize({ width: 1250, height: 800 });

@@ -504,7 +504,8 @@ export function showSummaries(rows: { id: string; parent: string }[]) {
   seenSummaries = new Set(rows.map((r) => r.id));
   if (!seen) return;
   const fresh = rows.filter(
-    (r) => !seen.has(r.id) && !chats.lines[r.parent]?.some((l) => l.id === r.id)
+    (r) =>
+      !seen.has(r.id) && !chats.lines[r.parent]?.some((l) => l.id === r.id && l.trail?.runs?.length)
   );
   if (!fresh.length) return;
   for (const parent of new Set(fresh.map((r) => r.parent))) {
