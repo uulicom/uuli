@@ -18,8 +18,8 @@ const hosts: Record<AgentCli, string[]> = {
 // as a fallback, never a localhost callback or an arbitrary URL from diagnostics.
 export function providerPage(cli: AgentCli, output: string) {
   const plain = output.replace(/\x1b\[[0-9;]*m/g, '');
-  for (const [link] of plain.matchAll(/https:\/\/[^\s"'<>\x1b\x07]+(?=[\s"'<>\x1b\x07])/g)) {
-    const url = URL.parse(link);
+  for (const [link] of plain.matchAll(/https:\/\/[^\s"'<>\x1b\x07]+/g)) {
+    const url = URL.parse(link.replace(/[.)]+$/, ''));
     if (
       url &&
       !url.username &&
@@ -52,7 +52,7 @@ export function loginProgress(id: unknown, cancel: boolean): ProviderProgress {
   const job = [...jobs.values()].find((j) => j.id === id);
   if (!job) return { ok: false, message: 'This sign-in ended. Choose the profile again.' };
   if (cancel && job.progress.pending) {
-    job.abort.abort();
+    job.abort.abort('cancelled');
     jobs.delete(job.cli);
     return { ok: false, message: 'Sign-in cancelled.' };
   }
@@ -88,8 +88,8 @@ export function startLogin(
 
 async function signIn(job: Login, launch: (watch: LoginWatch) => Promise<{ ok: boolean }>) {
   const { cli, abort } = job;
-  const timer = setTimeout(() => abort.abort(), 5 * 60_000);
-  const stop = () => abort.abort();
+  const timer = setTimeout(() => abort.abort('timeout'), 5 * 60_000);
+  const stop = () => abort.abort('cancelled');
   process.once('exit', stop);
   let message = 'Sign-in didn’t finish. Choose the profile to try again.';
   let ok = false;
@@ -103,13 +103,16 @@ async function signIn(job: Login, launch: (watch: LoginWatch) => Promise<{ ok: b
         const answer = await launch({
           signal: abort.signal,
           output(channel, chunk) {
-            if (job.progress.signInUrl || abort.signal.aborted) return;
+            if (abort.signal.aborted) return;
             pending[channel] = (pending[channel] + chunk).slice(-16384);
-            job.progress.signInUrl = providerPage(cli, pending[channel]);
+            // A URL at the end of a chunk may grow on the next read.
+            const page = providerPage(cli, pending[channel]);
+            if (page) job.progress.signInUrl = page;
           }
         });
         return { ok: answer.ok && !abort.signal.aborted, tokens: null };
-      }
+      },
+      abort.signal
     );
     if (result.ledgerId === null) message = 'Uuli couldn’t record this sign-in. Try again.';
     else ok = result.out.ok;
@@ -118,7 +121,11 @@ async function signIn(job: Login, launch: (watch: LoginWatch) => Promise<{ ok: b
   } finally {
     clearTimeout(timer);
     process.off('exit', stop);
-    if (abort.signal.aborted) message = 'Sign-in timed out. Choose the profile to try again.';
+    if (abort.signal.aborted)
+      message =
+        abort.signal.reason === 'timeout'
+          ? 'Sign-in timed out. Choose the profile to try again.'
+          : 'Sign-in cancelled.';
     job.progress = { ok, message: ok ? '' : message };
     if (jobs.get(cli) === job)
       setTimeout(() => {

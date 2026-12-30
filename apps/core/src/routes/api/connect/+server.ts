@@ -100,7 +100,14 @@ function run(
       })
     );
     child.stdin?.on('error', () => {});
-    child.stdin?.end(input);
+    if (watch) {
+      const closeInput = () => child.stdin?.end();
+      watch.signal.addEventListener('abort', closeInput, { once: true });
+      child.once('close', () => {
+        watch.signal.removeEventListener('abort', closeInput);
+        closeInput();
+      });
+    } else child.stdin?.end(input);
   });
 }
 
