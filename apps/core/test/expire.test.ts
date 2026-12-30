@@ -79,3 +79,48 @@ test('reset is cancellable and happens once before collection', async () => {
   for (const table of ['chats', 'chat_messages', 'passages', 'events'])
     assert.deepEqual((await mem.db.query('select id from ' + table)).rows, []);
 });
+
+test('personal reset removes account credentials and directories and retries a locked vault', async (t) => {
+  const { memorySecrets, useSecretStore } = await import('@uuli/platform');
+  const { add, environment, key } = await import('#lib/server/connections/store.ts');
+  const { existsSync } = await import('node:fs');
+  const store = memorySecrets();
+  useSecretStore(store);
+  t.after(() => useSecretStore(null));
+  const mem = await memory();
+  const ids = [];
+  for (const slug of ['orchard-one', 'orchard-two']) {
+    const id = await add({
+      kind: 'orchard',
+      slug,
+      label: 'Grove',
+      description: 'Harvest',
+      config: { url: 'https://orchard.example/mcp', auth: 'headers', headerNames: ['X-Orchard'] },
+      secrets: { 'X-Orchard': 'sample' }
+    });
+    ids.push({ id, dir: (await environment(id, {})).HOME });
+    assert.ok(await store.read(key(id)));
+  }
+  const [first, locked] = ids;
+  useSecretStore({
+    ...store,
+    read: async (item) => {
+      if (item.account === locked.id) throw Error('locked');
+      return store.read(item);
+    }
+  });
+  await mem.db.query(
+    "insert into phone_alerts(device,pairing,item,kind) values('device','sample','seed','chat')"
+  );
+  await send({ action: 'reset', confirm: 'DELETE' });
+  await maintainMemory();
+  for (const table of ['mcp_connections', 'phone_alerts'])
+    assert.equal((await mem.db.query('select * from ' + table)).rows.length, 0);
+  assert.equal(await store.read(key(first.id)), null);
+  assert.equal(existsSync(first.dir), false);
+  assert.ok(await store.read(key(locked.id)));
+  useSecretStore(store);
+  await maintainMemory();
+  assert.equal(await store.read(key(locked.id)), null);
+  assert.equal(existsSync(locked.dir), false);
+});
