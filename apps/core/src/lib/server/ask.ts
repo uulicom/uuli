@@ -1967,7 +1967,8 @@ async function answerTurn(
   }
   const call = {
     ...request,
-    acpChatReply: agent.cli === 'acp' && !!input.chat && !input.spoken && !worker,
+    acpChatReply:
+      (agent.cli === 'acp' || agent.cli === 'agy') && !!input.chat && !input.spoken && !worker,
     backgroundBytes,
     onGeneratedImage: input.onGeneratedImage,
     onThreadReuse: () => {
