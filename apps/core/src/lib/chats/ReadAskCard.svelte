@@ -75,7 +75,7 @@
           </Button>
         {/if}
         <Button
-          variant={latest ? 'quiet' : 'primary'}
+          variant={latest ? 'secondary' : 'primary'}
           size="sm"
           disabled={busy}
           onclick={() => void reply(a, true)}

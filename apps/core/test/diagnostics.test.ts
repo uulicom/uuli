@@ -343,3 +343,24 @@ test('a full pre-telemetry history upgrades within its cap and retains recent ev
   assert.equal(reopened.read(0).at(-1)?.event, 'ui.failed');
   reopened.close();
 });
+
+test('Codex diagnostics reject arbitrary reasons, provider codes and message fields', async () => {
+  const db = openHistory(join(root, 'codex-errors'));
+  try {
+    await withHistory(db, () =>
+      trace(async () => {
+        for (const data of [
+          { reason: 'private' },
+          { reason: 'turn-failed', info: 'private' },
+          { reason: 'turn-failed', message: 'private' }
+        ])
+          record('codex.failed', data as never);
+        record('codex.failed', { reason: 'turn-failed', info: 'other' });
+      })
+    );
+    assert.equal(db.read(0).filter((row) => row.event === 'codex.failed').length, 1);
+    assert.doesNotMatch(JSON.stringify(db.read(0)), /private/);
+  } finally {
+    db.close();
+  }
+});

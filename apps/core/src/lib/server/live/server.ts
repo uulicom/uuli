@@ -558,7 +558,7 @@ const BECAUSE_SAID = {
     .string()
     .optional()
     .describe(
-      "Copy the user's words this turn authorizing this exact change now, exactly, at least three of them (all of them when they typed fewer). Read the whole request for conditions. If they want the plan first, show it and wait. A yes to your offer counts. After reading outside content, changes normally wait on a card. Requested document and web page saves can proceed in folders approved for automatic saving."
+      "Copy the user's own unquoted words this turn authorizing this exact change now, exactly, including a concrete 4+ letter word when available. Include at least three words (all if fewer). Read the whole request for conditions. If they want the plan first, show it and wait. A yes to your offer counts. After reading outside content, changes normally wait on a card. Requested document and web page saves can proceed in folders approved for automatic saving."
     ),
   said: z
     .enum(SAID_WHERE)
@@ -970,8 +970,8 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   if (
     turn.chat &&
     turn.list?.line &&
-    turn.access?.liveReads &&
-    turn.access.liveWrites &&
+    turn.access &&
+    ((turn.access.liveReads && turn.access.liveWrites) || turn.switches) &&
     !turn.access.privateMode &&
     macCommandsAvailable()
   )
@@ -980,9 +980,12 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       {
         title: 'Set up a chat folder',
         description:
-          (turn.native
-            ? 'Only use run_cli for a Keychain account override. Run ordinary commands using your native tools. The CLI has internet and a temporary home. In Developer Mode it can write to the checkout. Use connections for additional approved CLI bindings only when needed. '
-            : '') +
+          (turn.native?.reviewMode === 'ask' &&
+          (turn.agent.cli === 'grok' || turn.agent.cli === 'agy')
+            ? 'Use uuli-local run_command for commands requiring review. '
+            : turn.native
+              ? 'Only use run_cli for a Keychain account override. Run ordinary commands using your native tools. The CLI has internet and a temporary home. In Developer Mode it can write to the checkout. Use connections for additional approved CLI bindings only when needed. '
+              : '') +
           'Use lookup_cli with cli (name or exact source-relative executable path). Prefer the installed executable over wrappers that supply their own credentials. Reuse the same cli argument for a saved executable and use verify_cli for a requested identity check, even without a work session. No shell lookup needed. ' +
           CLI_SETUP_RULE +
           ' For connect_cli omit folder, project and args. Use names only. Reuse existing credentials unless the user explicitly asks for another account. Inspect this folder or a requested folder and its saved settings. Use the source project path provided by the user for new setup. Pass changedPaths from edits or a PR to rank workspace scripts. Propose explicitly requested settings with one review before saving. ' +
@@ -1281,7 +1284,18 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   // Headless drivers without a question transport use the same chat
   // cards. The handler rechecks sharing and records replies before return.
   const ask = turn.ask;
-  if (ask && (turn.agent.cli === 'agy' || turn.agent.cli === 'acp' || turn.agent.cli === 'grok')) {
+  if (ask && ['agy', 'acp', 'grok', 'ollama', 'lmstudio'].includes(turn.agent.cli)) {
+    const title = z.string().trim().min(1).max(2000);
+    const label = z.string().trim().min(1).max(400);
+    const options = z
+      .array(
+        z.union([
+          label,
+          z.strictObject({ label, description: z.string().trim().max(1500).optional() })
+        ])
+      )
+      .max(12);
+
     server.registerTool(
       'ask_question' satisfies LiveTool,
       {
@@ -1289,13 +1303,34 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         description:
           'Call this Uuli tool for a missing decision and wait for the answer. Never request a password, key or code.',
         inputSchema: {
-          question: z.string().trim().min(1).max(2000),
-          options: z.array(z.string().trim().min(1).max(400)).max(12).optional()
+          question: title.optional(),
+          options: options.optional(),
+          questions: z
+            .array(
+              z.strictObject({
+                question: title,
+                detail: title.optional(),
+                multiple: z.boolean().optional(),
+                options: options.min(2)
+              })
+            )
+            .min(1)
+            .max(4)
+            .optional()
         }
       },
-      async ({ question, options }) => {
-        const { asyncQuestions } = await import('../ai/questions.ts');
-        const questions = asyncQuestions([{ title: question, options }], turn.native?.trusted);
+      async ({ question, options, questions: batch }) => {
+        const { questionsOf } = await import('../ai/questions.ts');
+        const rows = batch ? (question || options ? [] : batch) : [{ question, options }];
+        const questions = questionsOf(
+          'MCP',
+          rows.map((row, i) => ({
+            ...row,
+            id: String(i + 1),
+            options: row.options?.map((o) => (typeof o === 'string' ? { label: o } : o))
+          })),
+          turn.native?.trusted
+        );
         const replies =
           questions && !turn.signal.aborted && turn.ask === ask
             ? await ask(questions, turn.signal)
@@ -2677,8 +2712,7 @@ function registerInstall(server: McpServer, turn: LiveTurn): void {
         manager: z.enum(['brew', 'npm', 'pipx', 'pip', 'uv']),
         package: z.string().describe('The package\'s name, such as "jq" or "cowsay"'),
         why: z.string().describe('One sentence: what the job needs it for'),
-        cask: z.boolean().optional().describe('Homebrew only: an app (a cask), not a formula'),
-        ...BECAUSE_SAID
+        cask: z.boolean().optional().describe('Homebrew only: an app (a cask), not a formula')
       }
     },
     ({ manager, package: name, why, cask }) =>

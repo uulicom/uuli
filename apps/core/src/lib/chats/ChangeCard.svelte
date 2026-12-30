@@ -354,6 +354,7 @@
           permission. You’ll review these changes before saving.
         </p>
         <Button
+          variant="secondary"
           size="sm"
           disabled={blocked}
           onclick={() => void act({ saveIn: f.path, yes: true })}

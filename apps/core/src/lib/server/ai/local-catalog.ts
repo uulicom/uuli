@@ -35,15 +35,23 @@ const codingDescriptions: Record<string, string> = {
   show_image: 'Show a local screenshot or mockup inline in this chat.',
   read_file: 'Read a project file.',
   search_files: 'Find files or search their text.',
-  write_file: 'Create a file.',
-  edit_file: 'Replace exact text in a file.',
-  run_command: 'Run a foreground shell command in this checkout. Never push or start a server.',
+  write_file: 'Create a file. Quote exact consent in because or wait for approval.',
+  edit_file: 'Replace exact text. Quote exact consent in because or wait for approval.',
+  delete_file: 'Remove a file with consent or approval.',
+  move_file: 'Move a file with consent or approval.',
+  list_checks: 'List available project checks.',
+  run_check: 'Run a listed project check.',
+  commit: 'Commit approved changes only on explicit request.',
+  draft: 'Prepare a draft for review without sending it.',
+  run_command:
+    'Run a foreground shell command in this checkout. Never push, commit via shell or start a server.',
   dev_server:
     'Check status, lease an available port, start or inspect a loopback preview. Reuse it across edits. Only open the browser when asked.',
   folder_settings: 'Inspect folder scripts or look up and run a connected CLI with literal args.'
 };
 function codingTool(tool: Tool): Tool[] {
-  if (workerTools.has(tool.name) || handoffTools.has(tool.name)) return [tool];
+  if (tool.name === 'ask_question' || workerTools.has(tool.name) || handoffTools.has(tool.name))
+    return [tool];
   if (!Object.hasOwn(codingDescriptions, tool.name)) return [];
   const inputSchema = compactSchema(tool.inputSchema) as { properties: Record<string, object> };
   if (tool.name === 'folder_settings') {
@@ -88,7 +96,14 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
   const tools = coding ? listed.tools?.flatMap(codingTool) : listed.tools;
   if (!tools?.length) return;
   const allowed = new Set(tools.map((t) => t.name));
-  const ready = new Set([...workerTools, 'show_image', 'search_memory', 'read_file', 'write_file']);
+  const ready = new Set([
+    ...workerTools,
+    'ask_question',
+    'show_image',
+    'search_memory',
+    'read_file',
+    'write_file'
+  ]);
   if (
     turn.write?.session ||
     turn.native?.trusted ||

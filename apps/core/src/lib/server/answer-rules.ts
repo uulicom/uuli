@@ -113,7 +113,13 @@ const startRepoSession =
  * What a chat with Uuli's read tools is told it can do: look before answering when the lines do not
  * answer, never say it cannot open what a tool can, and say plainly what a tool refused.
  */
-function liveWords(live: LiveReach, w: Words, tools: boolean, inline: boolean): string[] {
+function liveWords(
+  live: LiveReach,
+  w: Words,
+  tools: boolean,
+  inline: boolean,
+  switches: boolean
+): string[] {
   const can = [
     live.files &&
       "list a folder, open a file's text, search file names and text, read a repo's history",
@@ -140,7 +146,7 @@ function liveWords(live: LiveReach, w: Words, tools: boolean, inline: boolean): 
     ...(live.history ? [HISTORY_WORDS] : []),
     ...(live.writes ? writesWords(w) : []),
     ...(w.computer === 'Mac' && live.installs ? installWords(w) : []),
-    w.computer === 'Mac' && live.writes && !live.installs
+    !switches && w.computer === 'Mac' && live.writes && !live.installs
       ? inline
         ? 'Offer liveInstalls in permissions if the user needs a tool installed.'
         : `Tool installs need “${installSwitch}” in Settings > Actions & permissions and their approval.`
@@ -176,7 +182,14 @@ export function sourcesRule(
   tools = false,
   live: LiveReach | null = null,
   /** The lean turn's map of what is stored is sent: it already says what is read and what is off. */
-  { mapSent = false, webSearch = false, inline = false, planMode = false, canSwitch = true } = {}
+  {
+    mapSent = false,
+    webSearch = false,
+    inline = false,
+    switches = false,
+    planMode = false,
+    canSwitch = true
+  } = {}
 ): string {
   const windows = w.system === 'Windows';
   const on = (k: keyof AccessChoice['sources']) => access?.sources?.[k] === true;
@@ -184,12 +197,14 @@ export function sourcesRule(
   const linux = w.system === 'Linux';
   const writeHelp = planMode
     ? planWriteRule(access, inline && canSwitch)
-    : fileWritePrerequisite(
-        access?.liveReads === true,
-        access?.liveWrites === true,
-        inline,
-        !windows && !linux
-      );
+    : switches
+      ? ''
+      : fileWritePrerequisite(
+          access?.liveReads === true,
+          access?.liveWrites === true,
+          inline,
+          !windows && !linux
+        );
   const reads = [
     linux
       ? on('apps') && 'app activity when the desktop reports it'
@@ -247,9 +262,9 @@ export function sourcesRule(
       ? ['Live file reads are off. Use search_memory and read_text for stored evidence.']
       : []),
     ...(live && !live.listOnly
-      ? liveWords(live, w, tools, inline)
+      ? liveWords(live, w, tools, inline, switches)
       : [
-          tools && !live?.listOnly
+          switches || (tools && !live?.listOnly)
             ? ''
             : inline
               ? 'For live files or pages, offer liveReads in permissions.'

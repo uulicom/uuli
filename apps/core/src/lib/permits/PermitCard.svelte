@@ -56,6 +56,29 @@
   const fields = $derived(
     ask.once ? ask.fields.filter((f) => f.name !== 'arguments' || f.value !== '{}') : ask.fields
   );
+  function readable(name: string) {
+    const words = name.replace(/_+/g, ' ').trim();
+    return words ? words[0].toUpperCase() + words.slice(1) : name;
+  }
+  const summary = $derived.by(() => {
+    if (ask.local) return [];
+    return fields
+      .flatMap(({ name, value }) => {
+        if (name === 'arguments' && value.trimStart().startsWith('{')) {
+          try {
+            const args = JSON.parse(value);
+            return Object.entries(args)
+              .filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))
+              .map(([name, v]) => ({ name, value: String(v) }));
+          } catch {
+            return [];
+          }
+        }
+        return [{ name, value }];
+      })
+      .filter((f) => f.value.trim() && !/^[{[]/.test(f.value.trim()))
+      .slice(0, 3);
+  });
   const setup = $derived(ask.setup);
   const copy = $derived(
     setup?.setting === 'connector-reconnect'
@@ -126,6 +149,43 @@
   }
 </script>
 
+{#snippet parameters()}
+  {#if fields.length}
+    <dl class="action-detail text-small flex flex-col gap-1.5">
+      {#each fields as f (f.name)}
+        {@const long = !ask.local && f.value.length > SHORT}
+        <div class="flex flex-col gap-0.5">
+          <dt class="text-content-muted">{f.name}</dt>
+          <dd>
+            <pre
+              class="bg-surface-inset max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono break-words whitespace-pre-wrap">{long &&
+              !whole[f.name]
+                ? `${f.value.slice(0, SHORT)}…`
+                : f.value}</pre>
+            {#if long}
+              <button
+                type="button"
+                class="pressable text-content-muted hover:text-content-primary text-caption mt-0.5 rounded-4"
+                aria-expanded={!!whole[f.name]}
+                onclick={() => (whole[f.name] = !whole[f.name])}
+              >
+                {whole[f.name] ? 'Show less' : `Show all ${f.value.length} characters`}
+              </button>
+            {/if}
+          </dd>
+        </div>
+      {/each}
+    </dl>
+    {#if ask.cut}
+      <p class="text-content-muted text-caption">
+        It is longer than a card can show. The rest is not shown here.
+      </p>
+    {/if}
+  {:else if !ask.once}
+    <p class="text-content-muted text-caption">It would send nothing.</p>
+  {/if}
+{/snippet}
+
 {#if ask.local?.fileReview && ask.chat}
   <ChangeCard set={ask.local.fileReview} chat={ask.chat} wholeSet={false} />
 {:else if ask.local?.planChange}
@@ -146,10 +206,10 @@
       {/each}
     </dl>
     <div class="flex items-center justify-end gap-2">
+      <Button size="sm" disabled={busy} onclick={() => reply(true)}>Apply change</Button>
       <Button size="sm" variant="quiet" disabled={busy} onclick={() => reply(false)}>
         Keep plan
       </Button>
-      <Button size="sm" disabled={busy} onclick={() => reply(true)}>Apply change</Button>
     </div>
   </ActionCard>
 {:else if ask.local?.orchestration}
@@ -347,14 +407,12 @@
         Open or update the {abbr}, watch checks and merge this commit when green. Stop at merge.
       {:else}
         Open or update the {abbr}, merge when green and follow GitHub Actions on the merged commit.
-        {ask.local.detail.toLowerCase() === 'uulicom/uuli'
-          ? 'Check the Mac draft for this change.'
-          : 'A passing workflow alone cannot confirm a release.'}
+        A passing workflow alone cannot confirm a release.
       {/if}
       {#if merges(step)}
         Repository rules may deploy on merge.{/if}
       {#if step !== 'create'}
-        Watch for up to 24 hours while Dev is open.{/if}
+        Watch for up to 24 hours while Uuli is open.{/if}
     </p>
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
@@ -651,8 +709,8 @@
   <ActionCard {busy} icon="key" label="Chat settings" title={copy.title} meta={copy.detail}>
     {#if setup?.setting !== 'connector-reconnect'}
       <p class="text-small text-content-muted">
-        Applies across chats with {ask.profileLabel ?? 'this profile'}. Turn off in Settings →
-        Clients.
+        Applies across chats with {ask.profileLabel ?? 'this profile'}. Turn off in Settings → AI
+        providers.
       </p>
     {/if}
     <div class="action-footer">
@@ -683,44 +741,32 @@
                   : ask.chat && !ask.once
                     ? 'Permission for this chat'
                     : 'One-time permission'}
-    title={ask.local?.title ?? `Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
+    title={ask.local?.title ?? `${readable(ask.tool)} on ${ask.connection?.label ?? ask.server}?`}
   >
     {#if where}<p class="text-content-muted text-caption">From: {ask.where}</p>{/if}
     {#if ask.local}<p class="text-small text-content-muted">{ask.local.detail}</p>{/if}
-    {#if fields.length}
-      {#if !ask.local}<p class="text-content-muted text-caption">What it would send:</p>{/if}
-      <dl class="action-detail text-small flex flex-col gap-1.5">
-        {#each fields as f (f.name)}
-          {@const long = !ask.local && f.value.length > SHORT}
-          <div class="flex flex-col gap-0.5">
-            <dt class="text-content-muted">{f.name}</dt>
-            <dd>
-              <pre
-                class="bg-surface-inset max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono break-words whitespace-pre-wrap">{long &&
-                !whole[f.name]
-                  ? `${f.value.slice(0, SHORT)}…`
-                  : f.value}</pre>
-              {#if long}
-                <button
-                  type="button"
-                  class="pressable text-content-muted hover:text-content-primary text-caption mt-0.5 rounded-4"
-                  aria-expanded={!!whole[f.name]}
-                  onclick={() => (whole[f.name] = !whole[f.name])}
-                >
-                  {whole[f.name] ? 'Show less' : `Show all ${f.value.length} characters`}
-                </button>
-              {/if}
+    {#if summary.length}
+      <dl class="grid gap-2 text-small">
+        {#each summary as field}
+          <div>
+            <dt class="text-caption text-content-secondary">{readable(field.name)}</dt>
+            <dd class="copyable whitespace-pre-wrap wrap-anywhere">
+              {field.value.length > 180 ? field.value.slice(0, 180) + '…' : field.value}
             </dd>
           </div>
         {/each}
       </dl>
-      {#if ask.cut}
-        <p class="text-content-muted text-caption">
-          It is longer than a card can show. The rest is not shown here.
-        </p>
-      {/if}
-    {:else if !ask.once}
-      <p class="text-content-muted text-caption">It would send nothing.</p>
+    {/if}
+
+    {#if ask.local}{@render parameters()}{:else}
+      <details class="min-w-0 text-small">
+        <summary class="cursor-pointer font-medium text-accent-label">Technical details</summary>
+        <p class="my-2 copyable font-mono wrap-anywhere">{ask.tool}</p>
+        {@render parameters()}
+      </details>
+      {#if ask.cut}<p class="text-caption text-content-secondary">
+          Some arguments are too long to show in full.
+        </p>{/if}
     {/if}
     {#if ask.connection && ask.profileLabel}<p class="text-caption text-content-secondary">
         Always allow applies to all {ask.connection.label} tools across chats with {ask.profileLabel}.
@@ -729,7 +775,8 @@
       <p class="text-small">
         Allow all {ask.connection.label} tools ({ask.connection.host}) across chats with this {ask
           .connection.provider} profile? This approves pending {ask.connection.label} requests in this
-        turn and future reads, edits and deletions without asking again. Change this in Settings → Clients.
+        turn and future reads, edits and deletions without asking again. Change this in Settings → AI
+        providers.
       </p>
       <div class="action-footer">
         <Button size="sm" disabled={busy} onclick={() => void reply(true, true)}>

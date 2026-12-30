@@ -166,7 +166,12 @@
           <Button size="sm" disabled={busy} onclick={() => void refresh(id, true, true)}>
             {scopeLabels.continue}
           </Button>
-          <Button variant="quiet" size="sm" disabled={busy} onclick={() => void refresh(id, true)}>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onclick={() => void refresh(id, true)}
+          >
             Allow only
           </Button>
         {:else}

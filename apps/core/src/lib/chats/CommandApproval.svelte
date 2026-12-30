@@ -37,15 +37,6 @@
   </div>
   <div class="ms-auto flex flex-wrap items-center justify-end gap-1.5">
     <Button
-      variant="quiet"
-      size="sm"
-      disabled={busy}
-      onclick={() =>
-        void post({ session: session.id, requestId: session.requestId, skipCommands: true })}
-    >
-      {scopeLabels.no}
-    </Button>
-    <Button
       size="sm"
       class="bg-accent-label hover:bg-accent-label h-8 px-3 hover:brightness-110"
       disabled={busy}
@@ -53,6 +44,15 @@
         void post({ session: session.id, requestId: session.requestId, commandsFine: true })}
     >
       {scopeLabels.continue}
+    </Button>
+    <Button
+      variant="quiet"
+      size="sm"
+      disabled={busy}
+      onclick={() =>
+        void post({ session: session.id, requestId: session.requestId, skipCommands: true })}
+    >
+      {scopeLabels.no}
     </Button>
   </div>
 </div>

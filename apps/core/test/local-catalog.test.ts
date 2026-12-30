@@ -39,6 +39,7 @@ test('worktrees surface managed previews without adding tools to other chats', a
     aiReadsText: true,
     liveReads: true,
     liveWrites: true,
+    liveInstalls: true,
     sources: {},
     folders: [],
     agent
@@ -60,7 +61,7 @@ test('worktrees surface managed previews without adding tools to other chats', a
     assert.ok(add);
     assert.match(
       JSON.stringify(compactSchema(add.inputSchema)),
-      /Copy the user's words this turn authorizing this exact change now, exactly/
+      /Copy the user's own unquoted words this turn authorizing this exact change now, exactly/
     );
     assert.equal(before?.spec.tools.find((t) => t.name === 'folder_settings')?.deferLoading, true);
     assert.ok(!before?.spec.tools.some((t) => t.name === 'dev_server'));
@@ -74,6 +75,28 @@ test('worktrees surface managed previews without adding tools to other chats', a
     }
     const coding = (await localCatalog(turn, true))!;
     const compact = coding.spec.tools;
+    for (const name of [
+      'delete_file',
+      'move_file',
+      'list_checks',
+      'run_check',
+      'commit',
+      'draft',
+      'write_file',
+      'edit_file'
+    ]) {
+      const full = tools.find((t) => t.name === name),
+        short = compact.find((t) => t.name === name);
+      assert.equal(!!short, !!full, name);
+      if (process.platform === 'darwin') assert.ok(short, name);
+      if (short && (name === 'write_file' || name === 'edit_file')) {
+        assert.match(short.description, /approval/i);
+        assert.match(JSON.stringify(short.inputSchema), /unquoted.*4\+/);
+      }
+    }
+    const install = tools.find((t) => t.name === 'install_tool');
+    if (process.platform === 'darwin') assert.ok(install);
+    if (install) assert.doesNotMatch(JSON.stringify(install.inputSchema), /"because"|"said"/);
     for (const name of ['spawn_worker', 'message_worker', 'check_workers', 'control_workers']) {
       for (const list of [tools, compact])
         assert.equal(list.find((t) => t.name === name)?.deferLoading, false, name);
@@ -144,4 +167,34 @@ test('keyword loading is selective while explicit tool lists are complete', () =
   assert.equal(match('read').length, 5);
   assert.equal(match('read cal')[0], 'read_calendar');
   assert.deepEqual(match(names.join(', ')), names);
+});
+
+test('a foreground inline switch exposes folder settings and routes it through the write gate', async () => {
+  const access = { agent, aiReadsText: true, liveReads: true, sources: {}, folders: [] };
+  const chat = crypto.randomUUID();
+  const { ownWords } = await import('#lib/server/chat/own-words.ts');
+  const turn = openTurn({
+    agent,
+    access,
+    chat,
+    firstLine: 1,
+    now: new Date(),
+    list: { chat, line: crypto.randomUUID(), own: ownWords(''), done: [] }
+  })!;
+  try {
+    const called: string[] = [];
+    turn.switches = {
+      answered: new Set(),
+      request: async (name) => {
+        called.push(name);
+        return { refusal: 'Declined.' };
+      }
+    };
+    const catalog = await localCatalog(turn);
+    assert.ok(catalog?.spec.tools.some((t) => t.name === 'folder_settings'));
+    await catalog!.call('folder_settings', { action: 'inspect' }, turn.signal);
+    assert.deepEqual(called, ['folder_settings']);
+  } finally {
+    closeTurn(turn);
+  }
 });
