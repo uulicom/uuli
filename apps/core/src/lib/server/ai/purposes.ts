@@ -290,7 +290,6 @@ export const LIVE_TOOLS = {
   team_message: { label: 'Parallel agents coordinated their work', does: 'offer' },
   report_handoff: { label: 'Your chat reported a result', does: 'change' },
   report_blocker: { label: 'Your chat reported a blocker', does: 'change' },
-  propose_stage_complete: { label: 'Your chat proposed a stage result', does: 'offer' },
   reply_to_worker: { label: 'Your chat suggested worker guidance', does: 'offer' },
   manage_handoffs: { label: 'Your chat managed handoffs', does: 'offer' },
   escalate_to_user: { label: 'Your chat asked for your decision', does: 'offer' },

@@ -55,7 +55,6 @@ test('handoff tools seal file passages and record only the gated result', async 
     'start_chats',
     'workflow_plan',
     'team_message',
-    'propose_stage_complete',
     'reply_to_worker',
     'manage_handoffs',
     'report_handoff',
@@ -127,6 +126,28 @@ test('local handoff endpoint scopes questions and reports to the active child', 
       turn.native = mode === 'native' ? ({ trusted: true } as typeof turn.native) : undefined;
       const catalog = await localCatalog(turn, mode === 'compact');
       const tools = catalog!.spec.tools;
+      const { workerInstructions } = await import('#lib/server/ai/call.ts');
+      for (const collaborate of [false, true]) {
+        const prompt = workerInstructions(collaborate, false, false);
+        turn.workflowPreview = {} as NonNullable<typeof turn.workflowPreview>;
+        const previewTools = (await localCatalog(turn, mode === 'compact'))!.spec.tools;
+        delete turn.workflowPreview;
+        for (const name of workerInstructions(collaborate, true, false).match(
+          /\b[a-z]+(?:_[a-z]+)+\b/g
+        ) ?? [])
+          assert.ok(
+            previewTools.some((t) => t.name === name),
+            mode + ' ' + name
+          );
+        assert.doesNotMatch(prompt, /ask_user|propose_stage_complete/);
+        for (const name of ['report_handoff', 'report_blocker', 'escalate_to_user'])
+          assert.ok(prompt.includes(name));
+        for (const name of prompt.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [])
+          assert.ok(
+            tools.some((t) => t.name === name),
+            mode + ' ' + name
+          );
+      }
       for (const name of ['report_handoff', 'report_blocker', 'escalate_to_user']) {
         assert.equal(tools.find((t) => t.name === name)?.deferLoading, false, mode + ' ' + name);
       }
