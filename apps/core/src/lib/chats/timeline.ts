@@ -116,12 +116,15 @@ export function withCards(
         });
       }
     }
-    for (const permit of pending)
+    for (const permit of pending) {
+      const review = permit.local?.fileReview;
+      if (review && seen.has(review.id)) continue;
       cards.push({
         id: 'permit-' + permit.id,
         at: permit.created,
         permit
       });
+    }
     const events: { at: number; seq?: number; entry: ThreadLine | Card }[] = [];
     for (let i = start; i < end; i++) {
       const row = rows[i];

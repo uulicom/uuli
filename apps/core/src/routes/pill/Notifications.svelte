@@ -5,7 +5,7 @@
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { toasts, toast } from '#lib/ui/toast.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
-  import { HUD_CHANNEL, activityTarget, type HudChat } from '#lib/chats/hud.ts';
+  import { HUD_CHANNEL, activityTarget, remainingReviews, type HudChat } from '#lib/chats/hud.ts';
   import MissionControl from '#lib/chats/MissionControl.svelte';
   import HudReviews from './HudReviews.svelte';
   import { shell, inShell } from './shell.ts';
@@ -31,7 +31,9 @@
     channel.close();
   }
   const workflows = $derived(rows.filter((r) => r.workflow));
-  const reviewing = $derived(rows.filter((r) => r.reviews > Number(!!r.workflow)));
+  const reviewing = $derived(
+    rows.filter((r) => remainingReviews(r, permits.asks) > Number(!!r.workflow))
+  );
   onMount(() => hudEvent('shown'));
 
   async function open(id: string, target: string) {

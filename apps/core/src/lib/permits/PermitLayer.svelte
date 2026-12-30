@@ -20,7 +20,8 @@
       (a) =>
         !a.recovered &&
         (!a.chat || a.chat !== permits.shownIn) &&
-        !(a.local?.workflowInput && inlineRuns.has(a.local.workflowInput.runId))
+        !(a.local?.workflowInput && inlineRuns.has(a.local.workflowInput.runId)) &&
+        !(a.local?.fileReview && inlineRuns.has(a.local.fileReview.runId))
     )
   );
   const listId = $props.id();

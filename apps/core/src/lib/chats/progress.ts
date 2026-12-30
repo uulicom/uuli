@@ -105,6 +105,7 @@ export interface ChatActivity {
   updates: number;
   review?: boolean;
   fileReviews?: number;
+  fileReviewIds?: string[];
   fileRevision?: number;
   workApproval?: ProgressView['workApproval'];
   provider?: AgentCli;

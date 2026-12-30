@@ -97,8 +97,7 @@ export async function POST({ params, request, url }) {
   const set = getSet(params.id);
   if (!set) error(404);
   async function refreshWorker() {
-    if (!set?.workerTask || !set.message || set.items.some((item) => item.state === 'waiting'))
-      return;
+    if (!set?.workerTask) return;
     const { restoreWorkflowInputs } = await import('#lib/server/workflows/input.ts');
     await restoreWorkflowInputs((await memory()).db);
   }
