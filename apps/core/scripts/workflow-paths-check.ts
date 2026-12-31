@@ -3269,7 +3269,12 @@ try {
             ]
           },
           teamHistory: [
-            { id: 'post-a', task: 'skin0-step', text: 'I started the first theme.', at: stamp(3) },
+            {
+              id: 'post-a',
+              task: 'skin0-step',
+              text: 'I started the first theme.\n\n' + 'Contrast details. '.repeat(24),
+              at: stamp(3)
+            },
             ...(update === initialComment
               ? []
               : [
@@ -3358,9 +3363,13 @@ try {
     await composer.fill('Draft in the team panel');
     assert(await sendTeam.isEnabled());
     await team.getByText('I started the first theme.').waitFor();
+    const report = team.getByRole('article').filter({ hasText: 'I started the first theme.' });
+    await report.getByRole('button', { name: 'Read more' }).click();
+    assert.match(await report.innerText(), /Contrast details/);
     update = 'All seven themes passed the contrast check.';
     await team.getByText(update).waitFor();
     await team.getByText('The contrast fix is in.').waitFor();
+    assert.match(await report.innerText(), /Contrast details/);
     assert.equal(await team.getByText(initialComment).count(), 1);
     assert.equal(await team.getByText('I started the first theme.').count(), 1);
     assert.equal(await composer.inputValue(), 'Draft in the team panel');
@@ -3467,6 +3476,10 @@ try {
     await mapShot('teams');
     await page.getByRole('button', { name: /Open team chat · Build the theme picker/ }).click();
     assert.equal(await composer.inputValue(), 'Draft in the team panel');
+    await report.waitFor();
+    assert.match(await report.innerText(), /Contrast details/);
+    await report.getByRole('button', { name: 'Show less' }).click();
+    assert.doesNotMatch(await report.innerText(), /Contrast details/);
     await page.getByRole('button', { name: 'Close teams' }).click();
     assert.equal(await page.title(), 'Closed');
     for (const active of [0, 2]) {
