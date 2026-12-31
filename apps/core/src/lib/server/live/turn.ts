@@ -210,6 +210,7 @@ export interface LiveTurn {
    * (`noRepair` in `ask.ts`).
    */
   made?: string[];
+  closeAfterReply?: () => Promise<import('./lines.ts').LiveRead>;
   closed: boolean;
   /**
    * Hears each tool answer's lines as they leave, before the AI reads them, so tier 1 of the chat

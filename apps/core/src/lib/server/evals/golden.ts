@@ -302,6 +302,7 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:convert_image': { unitOnly: WRITE_UNIT },
   'live:combine_pdf': { unitOnly: WRITE_UNIT },
   'live:offer_work_session': { unitOnly: WRITE_UNIT },
+  'live:work_session': { unitOnly: WRITE_UNIT },
   'live:list_checks': { unitOnly: WRITE_UNIT },
   'live:run_check': { unitOnly: WRITE_UNIT },
   'live:run_command': { unitOnly: WRITE_UNIT },

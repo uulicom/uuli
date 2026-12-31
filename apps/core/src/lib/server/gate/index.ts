@@ -160,6 +160,7 @@ export const EXITS = {
   'live:convert_image': ASKED,
   'live:combine_pdf': ASKED,
   'live:offer_work_session': ASKED,
+  'live:work_session': ASKED,
   'live:list_checks': ASKED,
   'live:run_check': ASKED,
   'live:run_command': ASKED,
