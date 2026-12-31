@@ -162,6 +162,8 @@ export type Details = {
     agent: string;
     attempt: number;
     tokens: number;
+    hasUsage?: boolean;
+    liveUsage?: { tokens: number; context?: { used: number; limit: number } };
     inputTokens?: number;
     outputTokens?: number;
     cacheReadTokens?: number;

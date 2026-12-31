@@ -200,6 +200,30 @@ export function nativePolicy(data: Frame, trusted: boolean, reviewMode?: 'plan' 
   );
 }
 
+// Codex reports thread totals. Only a fresh thread starts at zero.
+// Use the same deltas for the live display and the final ledger row.
+export function codexTurnUsage(counts: Frame, prior: Frame | undefined, resumed: boolean) {
+  const delta = (field: string) => {
+    const value = counts[field];
+    const base = prior ? prior[field] : resumed ? undefined : 0;
+    if (
+      typeof value === 'number' &&
+      Number.isSafeInteger(value) &&
+      typeof base === 'number' &&
+      Number.isSafeInteger(base) &&
+      base >= 0 &&
+      value >= base
+    )
+      return value - base;
+  };
+  return {
+    input_tokens: delta('inputTokens'),
+    cached_input_tokens: delta('cachedInputTokens'),
+    output_tokens: delta('outputTokens'),
+    total_tokens: delta('totalTokens')
+  };
+}
+
 interface Turn {
   onGeneratedImage?: (bytes: Buffer) => void;
   linearList?: { server: string; receive: (value: unknown) => void };
@@ -1134,19 +1158,7 @@ export function codexApp(turn: Turn): ChatDriver {
           if (uploads?.assets.size) uploadOrder = 'after-usage-update';
           observe?.(obj(p.tokenUsage));
           counts = obj(obj(p.tokenUsage).total);
-          // Codex reports thread totals, including earlier turns on this connection.
-          const delta = (field: string) =>
-            old && typeof counts[field] === 'number' && typeof old.counts[field] === 'number'
-              ? Number(counts[field]) >= Number(old.counts[field])
-                ? Number(counts[field]) - Number(old.counts[field])
-                : undefined
-              : counts[field];
-          usage = {
-            input_tokens: delta('inputTokens'),
-            cached_input_tokens: delta('cachedInputTokens'),
-            output_tokens: delta('outputTokens'),
-            total_tokens: delta('totalTokens')
-          };
+          usage = codexTurnUsage(counts, old?.counts, !!resuming);
           turn.observeUsage?.(usage);
         }
         if (turn.native?.progress && method === 'item/commandExecution/outputDelta') {

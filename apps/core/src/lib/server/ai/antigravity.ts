@@ -689,6 +689,7 @@ export function agyStreamAdapter(
     progress?: NativeWork['progress'];
     structured?: boolean;
     model?: string;
+    onStepUsage?: (id: string, usage: unknown) => void;
     onConversationId?: (id: string) => void;
   } = {}
 ): (rawLine: string) => void {
@@ -782,6 +783,8 @@ export function agyStreamAdapter(
         return;
       }
       if (stepType === 'agent_response' && step.usage) {
+        if (Number.isSafeInteger(step.step_index) && stepIndex >= 0)
+          opts.onStepUsage?.(id, step.usage);
         const used = agyUsedTokens(step.usage);
         if (used) {
           latestContextUsed = used;
