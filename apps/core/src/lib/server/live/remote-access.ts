@@ -108,7 +108,16 @@ async function scope(turn: LiveTurn, fetch: boolean) {
   const repo = await github.origin(source);
   if (source !== project && (await github.origin(project)) !== repo) return;
   const login = await githubLogin(owner);
-  return { owner, source, project, common, repo, login, grant: grant?.signal };
+  const preset = session?.preset;
+  const automatic =
+    turn.mode === 'auto' &&
+    (worker
+      ? grant?.mode === 'auto' && grant.permissions.envelope?.posture === 'auto_worktree'
+      : !!session?.worktree &&
+        preset?.mode === 'auto' &&
+        preset.profile === idOf(turn.agent) &&
+        (!fetch || preset.downloads || !!session.fetchesFine));
+  return { owner, source, project, common, repo, login, automatic, grant: grant?.signal };
 }
 
 export async function remoteAccess(
@@ -134,6 +143,7 @@ export async function remoteAccess(
       const now = await scope(turn, fetch);
       return (
         !!now &&
+        now.automatic === start.automatic &&
         now.grant === grant &&
         now.owner === owner &&
         now.source === start.source &&
@@ -144,35 +154,41 @@ export async function remoteAccess(
         !signal.aborted
       );
     };
-    const call = openPermitCall({ scope: 'chat:' + owner, chat: owner, where: 'A chat' }, [], true);
-    try {
-      const ok = await withPausedIdle(turn, () =>
-        askLocal(
-          call,
-          {
-            repository: true,
-            title: fetch ? 'Fetch this GitHub revision once?' : 'Read from GitHub once?',
-            detail:
-              (turn.teamWorker ? 'A team worker requested this. ' : '') +
-              (fetch
-                ? 'Download Git objects only. Files, branches and remote-tracking refs stay unchanged.'
-                : 'Share branch and revision details with this AI. No files will change.')
-          },
-          {
-            Repository: repo,
-            Account: login || 'Active GitHub CLI account',
-            Action: reviewLabel[q.action],
-            ...(q.branch && { Branch: q.branch }),
-            ...(q.number && { PR: String(q.number) }),
-            ...(q.expectedSha && { Commit: q.expectedSha }),
-            ...(q.page && { Page: String(q.page) })
-          },
-          signal
-        )
+    if (!start.automatic) {
+      const call = openPermitCall(
+        { scope: 'chat:' + owner, chat: owner, where: 'A chat' },
+        [],
+        true
       );
-      if (!ok || !(await current())) return denied();
-    } finally {
-      closePermitCall(call);
+      try {
+        const ok = await withPausedIdle(turn, () =>
+          askLocal(
+            call,
+            {
+              repository: true,
+              title: fetch ? 'Fetch this GitHub revision once?' : 'Read from GitHub once?',
+              detail:
+                (turn.teamWorker ? 'A team worker requested this. ' : '') +
+                (fetch
+                  ? 'Download this revision without changing your files or branches.'
+                  : 'Share branch and revision details with this AI. No files will change.')
+            },
+            {
+              Repository: repo,
+              Account: login || 'Active GitHub CLI account',
+              Action: reviewLabel[q.action],
+              ...(q.branch && { Branch: q.branch }),
+              ...(q.number && { PR: String(q.number) }),
+              ...(q.expectedSha && { Commit: q.expectedSha }),
+              ...(q.page && { Page: String(q.page) })
+            },
+            signal
+          )
+        );
+        if (!ok || !(await current())) return denied();
+      } finally {
+        closePermitCall(call);
+      }
     }
 
     // Keep the same login throughout a multi-request operation, even if gh switches accounts.
@@ -186,7 +202,7 @@ export async function remoteAccess(
       githubLedger(Buffer.byteLength(input), async () => {
         if (signal.aborted) throw Error();
         return withGithubLogin(account, github.signedInUser, async () => {
-          if (signal.aborted || (fetch && !(await current()))) throw Error();
+          if (signal.aborted || !(await current())) throw Error();
           return run();
         });
       });

@@ -267,11 +267,23 @@ export function startSession(
     commitsFine: null,
     fetchesFine: null
   };
+  // A timed-out Auto session can return to its exact isolated checkout.
+  // Preserve the existing team grant without minting or extending one.
+  const sameExpiredAuto =
+    previous?.preset?.mode === 'auto' &&
+    !previous.stopped &&
+    !persistent(previous) &&
+    Date.parse(previous.ends) <= now &&
+    worktree?.identity &&
+    previous.worktree?.identity?.folder === worktree.identity.folder &&
+    previous.worktree.identity.common === worktree.identity.common &&
+    previous.worktree.common === worktree.common &&
+    linked(worktree);
   // Returning to the same closed checkout still requires the original team grant.
   // Replacing a live session or changing checkouts invalidates that grant.
   if (
     previous &&
-    (!previous.stopped ||
+    ((!previous.stopped && !sameExpiredAuto) ||
       !worktree ||
       previous.folder !== a.path ||
       previous.worktree?.branch !== worktree.branch ||
