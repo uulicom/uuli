@@ -730,8 +730,31 @@ async function execute(worker: Worker) {
             'Access changed while saving. Your edits are still in the working copy.'
           )
         : interrupted;
+    // Capture evidence before the worker grant ends. Never commit a failed attempt.
+    let partial;
+    if (!completed && child && worker.turnSession && problem.code === 'provider_failed') {
+      const current = sessionOf(child);
+      if (
+        current?.id === worker.turnSession &&
+        activeWorkerGrant(current) &&
+        !stop.signal.aborted
+      ) {
+        const evidence = receipt(problem.userMessage);
+        try {
+          await collectReceipt(child, current, evidence);
+          if (
+            !stop.signal.aborted &&
+            sessionOf(child)?.id === current.id &&
+            activeWorkerGrant(current)
+          )
+            partial = evidence;
+        } catch {
+          // Keep the original failure if the working copy is unavailable.
+        }
+      }
+    }
     const result = {
-      ...(completed ?? receipt(problem.userMessage)),
+      ...(completed ?? partial ?? receipt(problem.userMessage)),
       outcome: 'failed' as const,
       error: problem.toJSON()
     };

@@ -357,7 +357,10 @@ test('a finished worker can return to its checkout after success or failure unti
       const current = sessionOf(child)!;
       assert.equal(workerMode(current), 'auto');
       sessions.add(current.id);
-      if (sessions.size === 2) return { code: 1 };
+      if (sessions.size === 2) {
+        writeFileSync(join(current.folder, 'notes.txt'), 'Partial work');
+        return { code: 1 };
+      }
       writeFileSync(join(current.folder, 'notes.txt'), 'Pass ' + sessions.size);
       return { text: 'Saved.' };
     }).runner
@@ -382,6 +385,15 @@ test('a finished worker can return to its checkout after success or failure unti
     checkout ??= done.workspace.checkout;
     assert.ok(checkout);
     assert.equal(done.workspace.checkout, checkout);
+    if (attempt === 2) {
+      assert.ok(done.receipt?.changedFiles.some((f) => f.path === 'notes.txt'));
+      const { workerNotice } = await import('#lib/server/workflows/wakeups.ts');
+      const recovery = JSON.parse(workerNotice(a.run, done)).recovery;
+      assert.equal(recovery.recordedFiles, 1);
+      assert.equal(recovery.hasCheckoutRecord, true);
+      assert.equal(recovery.unstarted, false);
+      assert.equal(git('show', done.workspace.snapshot!.commit + ':notes.txt'), 'Pass 1');
+    }
     if (attempt !== 2)
       assert.equal(git('show', done.workspace.snapshot!.commit + ':notes.txt'), 'Pass ' + attempt);
   }
