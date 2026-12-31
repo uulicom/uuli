@@ -1,3 +1,5 @@
+import { tableClipboardHtml } from '#lib/ui/copy-selection.ts';
+
 // Actions only read visible answer text. Never infer an instruction from the selection.
 export function quotePassage(text: string) {
   return text
@@ -19,7 +21,7 @@ export function explainPassage(text: string) {
   );
 }
 
-export type Passage = { text: string; label: string };
+export type Passage = { text: string; label: string; clipboardHtml?: () => string | undefined };
 export type Target = {
   line: string;
   rect: DOMRect;
@@ -66,18 +68,21 @@ export function choicesFor(el: HTMLElement): Passage[] {
     if (section.length > 1) choices.push({ label: 'Section', text: section.join('\n\n') });
     return choices;
   }
-  return [
-    {
-      label: el.matches('pre')
-        ? 'Code'
-        : el.matches('.markdown-table')
-          ? 'Table'
-          : el.matches('blockquote')
-            ? 'Quotation'
-            : 'Paragraph',
-      text: blockText(el)
-    }
-  ];
+  const text = blockText(el);
+  if (el.matches('.markdown-table')) {
+    return [
+      {
+        label: 'Table',
+        text,
+        clipboardHtml() {
+          const table = el.querySelector('table');
+          return table && el.isConnected ? tableClipboardHtml(table, text) : undefined;
+        }
+      }
+    ];
+  }
+  const label = el.matches('pre') ? 'Code' : el.matches('blockquote') ? 'Quotation' : 'Paragraph';
+  return [{ label, text }];
 }
 
 export function selectedPassage(root: HTMLElement, selection: Selection | null): Target | null {

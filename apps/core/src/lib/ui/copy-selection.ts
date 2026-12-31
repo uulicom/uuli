@@ -28,6 +28,31 @@ function markup(node: Node): string {
   return node.nodeType === 1 ? wrap(node as Element, body) : body;
 }
 
+export function tableClipboardHtml(table: HTMLTableElement, text: string) {
+  const range = table.ownerDocument.createRange();
+  range.selectNode(table);
+  const html = formatted(range, text);
+  return html && forClipboard(html);
+}
+
+export async function writeClipboard(text: string, html?: string) {
+  const clipboard = navigator.clipboard;
+  if (html && clipboard.write && typeof ClipboardItem !== 'undefined') {
+    try {
+      await clipboard.write([
+        new ClipboardItem({
+          'text/html': new Blob([html], { type: 'text/html' }),
+          'text/plain': new Blob([text], { type: 'text/plain' })
+        })
+      ]);
+      return;
+    } catch {
+      // Some webviews allow only plain text writes.
+    }
+  }
+  await clipboard.writeText(text);
+}
+
 function formatted(range: Range, text: string) {
   const fragment = range.cloneContents();
   // A range can contain hidden or unselectable text. Only offer HTML when the words agree.

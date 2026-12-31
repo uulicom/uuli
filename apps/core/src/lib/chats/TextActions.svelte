@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { writeClipboard } from '#lib/ui/copy-selection.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -135,9 +136,9 @@
       scroller?.removeEventListener('scroll', reset);
     };
   });
-  async function copy(value: string) {
+  async function copy(value: string, html?: string) {
     try {
-      await navigator.clipboard.writeText(value);
+      await writeClipboard(value, html);
       if (editing) copied = true;
       else toast('Copied');
     } catch {
@@ -147,11 +148,11 @@
   }
   function use(action: 'copy' | 'quote' | 'explain' | 'edit') {
     if (!target || !passage.trim()) return;
-    const text = passage,
+    const { text, clipboardHtml } = target.choices[selected],
       line = target.line;
     dismiss(action === 'copy' || action === 'edit');
     window.getSelection()?.removeAllRanges();
-    if (action === 'copy') void copy(text);
+    if (action === 'copy') void copy(text, clipboardHtml?.());
     else if (action === 'quote') quote(text);
     else if (action === 'explain') explain(explainPassage(text));
     else {

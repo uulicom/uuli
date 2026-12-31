@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { copySelection } from '#lib/ui/copy-selection.ts';
+import { choicesFor } from '#lib/chats/passages.ts';
+import { copySelection, writeClipboard } from '#lib/ui/copy-selection.ts';
 
 // Just the parts of a DOM range and copy event used by the handler. No system clipboard.
 const text = (textContent: string) => ({ nodeType: 3, textContent });
@@ -148,4 +149,88 @@ test('a dark chat never sets a foreground or background on a partial inline sele
     'text/html': wrap('span', '<em>words</em>')
   });
   assert.deepEqual(copy('words'), { 'text/plain': 'words' });
+});
+
+test('the table handle offers the same safe HTML as selecting the whole table', () => {
+  const table = el('table', [
+    el('thead', [el('tr', [el('th', [text('A')]), el('th', [text('B')])])]),
+    el('tbody', [
+      el('tr', [
+        el('td', [el('strong', [text('On')])]),
+        el('td', [el('a', [text('More')], { href: 'https://example.org/', onclick: 'bad()' })])
+      ])
+    ])
+  ]);
+  const fragment = el('div', [table]);
+  const plain = 'A\tB\nOn\tMore';
+  const wrapper = {
+    tagName: 'DIV',
+    innerText: plain,
+    isConnected: true,
+    matches: (selector: string) => selector === '.markdown-table',
+    querySelector: () => ({
+      ownerDocument: {
+        createRange: () => ({
+          selectNode() {},
+          cloneContents: () => ({ ...fragment, nodeType: 11 }),
+          commonAncestorContainer: fragment
+        })
+      }
+    })
+  };
+  const choice = () => choicesFor(wrapper as unknown as HTMLElement)[0];
+  const html = copy(plain, fragment)?.['text/html'];
+  assert.match(html!, /<th>A<\/th>/);
+  assert.match(html!, /<strong>On<\/strong>/);
+  assert.doesNotMatch(html!, /onclick/);
+  const passage = choice();
+  assert.equal(passage.label, 'Table');
+  assert.equal(passage.text, plain);
+  assert.equal(passage.clipboardHtml?.(), html);
+  wrapper.isConnected = false;
+  assert.equal(passage.clipboardHtml?.(), undefined);
+  wrapper.isConnected = true;
+  wrapper.innerText = 'A\tB\nOn';
+  assert.equal(choice().clipboardHtml?.(), undefined);
+});
+
+test('Copy offers both formats together and falls back when rich writes fail', async () => {
+  const plain = 'A\tB';
+  const html = '<table><tr><th>A</th><th>B</th></tr></table>';
+  class Item {
+    constructor(publicData: Record<string, Blob>) {
+      this.data = publicData;
+    }
+    data: Record<string, Blob>;
+  }
+  const items: Item[] = [];
+  const fallback: string[] = [];
+  const clipboard = {
+    async write(batch: Item[]) {
+      items.push(...batch);
+      if (items.length > 1) throw new Error('Unsupported');
+    },
+    async writeText(value: string) {
+      fallback.push(value);
+    }
+  };
+  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const item = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem');
+  try {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
+    Object.defineProperty(globalThis, 'ClipboardItem', { configurable: true, value: Item });
+    await writeClipboard(plain, html);
+    assert.equal(items.length, 1);
+    assert.equal(await items[0].data['text/html'].text(), html);
+    assert.equal(await items[0].data['text/plain'].text(), plain);
+    assert.deepEqual(fallback, []);
+    await writeClipboard(plain, html);
+    await writeClipboard('Paragraph');
+    assert.deepEqual(fallback, [plain, 'Paragraph']);
+  } finally {
+    if (original) Object.defineProperty(navigator, 'clipboard', original);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+    if (item) Object.defineProperty(globalThis, 'ClipboardItem', item);
+    else Reflect.deleteProperty(globalThis, 'ClipboardItem');
+  }
 });
