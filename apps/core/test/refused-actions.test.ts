@@ -23,6 +23,7 @@ import {
   takeBack,
   tryAgainLine,
   type Thread,
+  undoQueued,
   undoTakeBack
 } from '../src/lib/chats/thread.ts';
 import { heldReady } from '../src/lib/held.ts';
@@ -587,6 +588,20 @@ async function sentNow(t: Thread) {
 
 const waitingLines = (t: Thread) =>
   t.lines.c1.map((l) => ({ text: l.text, queued: l.queued, failed: l.failed }));
+
+test('Undo adds the waiting text to the current draft only after confirmation', async () => {
+  const t = thread('c1');
+  const line: Line = { id: 'm1', role: 'you', text: 'Keep the morning free', queued: true };
+  t.lines.c1 = [line];
+  const draft = { text: 'Already typing', files: [], attach: () => assert.fail() };
+  sendNowCore(200, { ok: false }, [line], [line.id]);
+  assert.equal(await undoQueued(t, 'c1', line, draft), null);
+  assert.equal(draft.text, 'Already typing');
+  sendNowCore(200, { ok: true });
+  await undoQueued(t, 'c1', line, draft);
+  assert.equal(draft.text, 'Already typing\n\nKeep the morning free');
+  assert.deepEqual(t.lines.c1, []);
+});
 
 test('a refused Send now whose lines still wait says they will send after this answer, and shows them waiting', async () => {
   const t = thread('c1');

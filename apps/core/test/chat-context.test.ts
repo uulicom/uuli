@@ -690,6 +690,41 @@ describe('one turn at a time', () => {
     }
   );
 
+  test('Undo removes only the selected queued message from history and future turns', async () => {
+    asked = [];
+    answerNext = [];
+    const { id } = await createChat({});
+    const first = say(id, 'Plan my Saturday');
+    await until(() => asked.length === 1);
+    const removed = say(id, 'Visit the aquarium');
+    const kept = say(id, 'Keep the morning free');
+    await until(() => waiting(id).queued.length === 2);
+    const [line, other] = waiting(id).queued;
+    const undo = async (undoQueued: string) =>
+      (
+        await chatRoute.POST({
+          params: { id },
+          request: new Request(`http://127.0.0.1/api/chats/${id}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ undoQueued })
+          })
+        } as Parameters<typeof chatRoute.POST>[0])
+      ).json();
+    assert.deepEqual(await undo(line), { ok: true });
+    assert.equal(await removed, null);
+    assert.deepEqual(await undo(line), { ok: false });
+    assert.deepEqual(waiting(id).queued, [other]);
+    await answer(1);
+    await until(() => asked.length === 2);
+    assert.deepEqual(await undo(other), { ok: false });
+    await answer(2);
+    await Promise.all([first, kept]);
+    assert.match(asked[1], /Keep the morning free/);
+    assert.doesNotMatch(asked[1], /aquarium/);
+    assert.doesNotMatch((await transcript(id)).join(' '), /aquarium/);
+  });
+
   test('the chat route passes Send now on, so the line joins the answer being written', async () => {
     asked = [];
     answerNext = [];

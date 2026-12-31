@@ -467,6 +467,7 @@ interface Live {
   deleted?: boolean;
   steering?: Promise<void>;
   steerThrough?: string;
+  undoing?: Promise<boolean>;
   /** The turn being answered. */
   asking: Waiting[];
   /** What was sent meanwhile, for the next turn. */
@@ -846,13 +847,48 @@ export async function say(
   }
 }
 
+// Keep the line queued until deletion succeeds. Neither Send now nor the next
+// turn can claim it during the write, and an active delivery cannot be recalled.
+export async function undoQueued(id: string, line: string): Promise<boolean> {
+  const { db } = await memory();
+  const turn = live.get(id);
+  while (turn?.undoing) await turn.undoing;
+  const item = turn?.queued.find((w) => w.line === line);
+  if (!turn || live.get(id) !== turn || turn.deleted || turn.steering || !item || item.teamRun) {
+    record('chat.undoQueued', { outcome: 'unavailable' });
+    return false;
+  }
+  turn.undoing = db
+    .query(`delete from chat_messages where chat_id=$1 and id=$2 and role='you' returning id`, [
+      id,
+      line
+    ])
+    .then(({ rows }) => {
+      if (!rows.length) return false;
+      turn.queued = turn.queued.filter((w) => w !== item);
+      item.done(null);
+      chatListChanged();
+      chatUpdated();
+      return true;
+    })
+    .catch(() => false);
+  try {
+    const ok = await turn.undoing;
+    record('chat.undoQueued', { outcome: ok ? 'removed' : 'failed' });
+    return ok;
+  } finally {
+    turn.undoing = undefined;
+  }
+}
+
 /**
  * "Send now" on what is waiting: it joins the turn being answered, which starts again with all of
  * it. False when nothing waits or the answer is already in.
  */
 export function sendNow(id: string): boolean {
   const l = live.get(id);
-  if (!l?.queued.length || !l.stop || l.stop.signal.reason === STOP_ANSWER) return false;
+  if (!l?.queued.length || l.undoing || !l.stop || l.stop.signal.reason === STOP_ANSWER)
+    return false;
   if (
     !l.asking.length ||
     !sameTarget(l.asking[0], l.queued[0]) ||
@@ -934,6 +970,7 @@ function joinTeam(id: string, l: Live) {
 }
 
 function joinNow(l: Live) {
+  if (l.undoing) return;
   const progress = l.progress;
   if (!l.queued.length || !sameTarget(l.asking[0], l.queued[0])) return;
   if (!progress?.workTurn) {
@@ -1335,6 +1372,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         const teamRun = l.asking[0].teamRun;
         const outcomes = new Map<string, NonNullable<Turn['writes']>>();
         const summaries = new Map<string, Compaction>();
+        // A history read can overlap Undo and still contain the deleted row.
+        const waitingLines = new Set(l.queued.map((w) => w.line));
         const [found, refs] = await Promise.all([
           loadChat(id, outcomes, summaries),
           lastRefs(id).catch(() => [])
@@ -1349,7 +1388,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             ])
           ).rows.length;
         // More messages can queue while history loads.
-        const waitingLines = new Set(l.queued.map((w) => w.line));
+        for (const w of l.queued) waitingLines.add(w.line);
         // History leaves out this turn, what waits, and failed lines.
         const previous = found.messages.filter(
           (m) =>
@@ -1717,6 +1756,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           })
         );
         // What waited is the next turn, placed after this answer.
+        while (l.undoing) await l.undoing;
         const split = l.queued.findIndex((w) => !sameTarget(l.queued[0], w));
         l.asking = l.queued.splice(0, split < 0 ? l.queued.length : split);
         // Restamped one by one after the answer, keeping their order.
