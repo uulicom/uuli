@@ -18,6 +18,7 @@ const handoffTools = new Set([
   'spawn_worker',
   'message_worker',
   'check_workers',
+  'request_access_review',
   'control_workers'
 ]);
 const workerTools = new Set([

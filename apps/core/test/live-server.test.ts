@@ -769,6 +769,7 @@ test('Plan only registers inspection tools even with writes enabled', async () =
       'message_worker',
       'check_workers',
       'control_workers',
+      'request_access_review',
       'write_file',
       'draft',
       'add_item',

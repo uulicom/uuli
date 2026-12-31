@@ -1,5 +1,5 @@
 import { toolOutcome } from './tool-outcome.ts';
-import { spawn, message, check, control, orchestration } from '../workflows/tools.ts';
+import { spawn, message, check, control, accessReview, orchestration } from '../workflows/tools.ts';
 import { activeWorkerGrant, workerMode } from './worker-grants.ts';
 import { desktopBoxAvailable } from './desktop-box.ts';
 import { workerRead, workerStatus, type WorkerRead } from '../workflows/telemetry.ts';
@@ -146,6 +146,7 @@ export const TOOL_MS = {
   message_worker: null,
   check_workers: null,
   control_workers: null,
+  request_access_review: null,
   handoff_work: null,
   handoff_status: null,
   workflow_plan: null,
@@ -702,7 +703,12 @@ function filePath(turn: LiveTurn) {
 
 function registerHandoff(server: McpServer, turn: LiveTurn) {
   const register = (
-    name: 'spawn_worker' | 'message_worker' | 'check_workers' | 'control_workers',
+    name:
+      | 'spawn_worker'
+      | 'message_worker'
+      | 'check_workers'
+      | 'control_workers'
+      | 'request_access_review',
     description: string,
     schema: z.ZodObject
   ) => {
@@ -725,6 +731,12 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
     'Read current workers, contextLeftPct (null if unknown), consecutiveFailures, approved access, references, questions and errors for this chat. Set resultFor to one worker ID for its full result, checks, changed files and findings. Use the returned offset for more. Do not poll.',
     check
   );
+  if (!turn.teamWorker && !turn.guest && turn.chat && !workflowWorkers.has(turn.chat))
+    register(
+      'request_access_review',
+      'Only after access_review_required offers this action, pass its runId and operationId once. Review the same team access. Nothing is retried. On approval check workers and decide how to continue. Never repeat or escalate a refusal.',
+      accessReview
+    );
   register(
     'control_workers',
     'For post_update send only runId, action and summary (up to 1200 characters) to speak directly in Team chat. Use workerIds to target specific workers for stop, set_mode or merge_branches into an isolated integration copy. Use finish_run once the result is ready.',
@@ -1932,6 +1944,7 @@ function hearTurn(
             'message_worker',
             'check_workers',
             'control_workers',
+            'request_access_review',
             'handoff_work',
             'handoff_status',
             'workflow_plan',

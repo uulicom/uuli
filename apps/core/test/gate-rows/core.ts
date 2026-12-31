@@ -159,6 +159,7 @@ export const BUILDERS = {
   'live:spawn_worker': viaLive('live:spawn_worker'),
   'live:message_worker': viaLive('live:message_worker'),
   'live:control_workers': viaLive('live:control_workers'),
+  'live:request_access_review': viaLive('live:request_access_review'),
   'live:check_workers': viaLive('live:check_workers'),
   'live:handoff_work': viaLive('live:handoff_work'),
   'live:handoff_status': viaLive('live:handoff_status'),

@@ -97,7 +97,13 @@ test('worktrees surface managed previews without adding tools to other chats', a
     const install = tools.find((t) => t.name === 'install_tool');
     if (process.platform === 'darwin') assert.ok(install);
     if (install) assert.doesNotMatch(JSON.stringify(install.inputSchema), /"because"|"said"/);
-    for (const name of ['spawn_worker', 'message_worker', 'check_workers', 'control_workers']) {
+    for (const name of [
+      'spawn_worker',
+      'message_worker',
+      'check_workers',
+      'control_workers',
+      'request_access_review'
+    ]) {
       for (const list of [tools, compact])
         assert.equal(list.find((t) => t.name === name)?.deferLoading, false, name);
     }
