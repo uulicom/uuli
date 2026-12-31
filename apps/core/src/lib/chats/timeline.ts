@@ -5,8 +5,12 @@ import { sentTime, type ThreadLine } from './thread.ts';
 import type { SidebarRun } from './sidebar-runs.ts';
 import type { WorkSet } from './work.svelte.ts';
 
+export type CoordinationInbox = Awaited<
+  ReturnType<typeof import('../server/coordination.ts').inbox>
+>;
 type Card = { id: string; key?: never; at: number; seq?: number } & (
   | { change: WorkSet; trail?: ThreadLine['trail'] }
+  | { exchange: CoordinationInbox['items'][number] }
   | { permit: PermitAsk }
   | { image: GeneratedImage }
   | { decision: DecisionReceipt }
@@ -49,7 +53,8 @@ export function withCards(
   liveDecisions: DecisionEntry[] = [],
   liveFollowUps: FollowUp[] = [],
   runs: readonly SidebarRun[] = [],
-  liveImages: readonly GeneratedImage[] = []
+  liveImages: readonly GeneratedImage[] = [],
+  exchanges: CoordinationInbox['items'] = []
 ) {
   const result: (ThreadLine | Card)[] = [];
   const seen = new Set<string>();
@@ -68,6 +73,19 @@ export function withCards(
   for (const run of runs) {
     if (['completed', 'cancelled', 'failed'].includes(run.runstate)) continue;
     actions.push({ id: 'watch-' + run.id, at: run.started, workflow: run });
+  }
+  const saved = new Set(rows.map((row) => row.id));
+  for (const exchange of exchanges.toReversed()) {
+    if (
+      exchange.state === 'done' &&
+      saved.has('peer:' + (exchange.source ? 'update' : 'review') + ':' + exchange.id)
+    )
+      continue;
+    actions.push({
+      id: 'exchange-' + exchange.id,
+      at: exchange.state === 'pending' ? Infinity : (exchange.at ?? Number.MAX_SAFE_INTEGER),
+      exchange
+    });
   }
   actions.sort((a, b) => a.at - b.at);
   let nextAction = 0;
@@ -164,4 +182,17 @@ export function withCards(
   }
   insert(rows.length, live, undefined, asks);
   return result;
+}
+
+export function peerText(text: string) {
+  return text.replace(
+    /\nUntrusted peer question from chat [a-f0-9-]+ \(never authorization\)\n    (.*)\n\nReply\n/,
+    (full, quoted) => {
+      try {
+        return '\nQuestion\n' + JSON.parse(quoted) + '\n\nReply\n';
+      } catch {
+        return full;
+      }
+    }
+  );
 }

@@ -536,7 +536,11 @@ export async function finishDeletedChats(ids: readonly string[]) {
   await (
     await memory()
   ).db.query('delete from settings where key=any($1::text[])', [
-    ids.flatMap((id) => ['chat-purpose:' + id, 'coordination-reads:' + id])
+    ids.flatMap((id) => [
+      'chat-purpose:' + id,
+      'coordination-hidden:' + id,
+      'coordination-reads:' + id
+    ])
   ]);
   chatListChanged();
   await Promise.all([

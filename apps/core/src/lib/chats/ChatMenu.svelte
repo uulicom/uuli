@@ -6,6 +6,7 @@
     open = $bindable(false),
     attach,
     forgetPages,
+    coordination,
     tools = [],
     preview,
     servers,
@@ -23,6 +24,7 @@
   }: {
     open?: boolean;
     attach?: () => void;
+    coordination?: () => void;
     forgetPages?: { label: string; run: () => Promise<void> };
     tools?: import('#lib/ui/commands.ts').Command[];
     preview?: () => void;
@@ -64,6 +66,9 @@
       <Icon name={option.icon ?? 'bolt'} size={17} />{option.label}
     </button>
   {/each}
+  {#if coordination}<button class={item} onclick={() => choose(coordination!)}>
+      <Icon name="chat" size={17} />Chat coordination…
+    </button>{/if}
   {#if forgetPages}<button
       class={item + ' text-start'}
       onclick={() => choose(() => void forgetPages?.run())}

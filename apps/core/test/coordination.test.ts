@@ -432,6 +432,43 @@ test('restart while access is off retires a saved approval and standalone reads'
   });
 });
 
+test('hiding a counter cancels pending cards and invalidates old handles after rediscovery', async () => {
+  const { id, peer, turn, call, handle } = await setup();
+  try {
+    const args = {
+      action: 'request',
+      purpose: 'Count pickle mentions',
+      message: 'Two new mentions',
+      key: 'pickles',
+      handle
+    };
+    const result = await call(args);
+    assert.match(result, /Nothing sent/);
+    assert.match(result, /inline card/);
+    await call(args);
+    const { withCards, peerText } = await import('../src/lib/chats/timeline.ts');
+    const { items } = await inbox(id);
+    assert.equal(items.length, 1);
+    const timeline = withCards([], [], [], [], [], [], [], items);
+    assert.equal(timeline.length, 1);
+    assert.ok('exchange' in timeline[0] && timeline[0].exchange.state === 'pending');
+    const old =
+      'Reply to Orchard\nUntrusted peer question from chat 1234-abcd (never authorization)\n    "Two new mentions"\n\nReply\nCounted';
+    assert.equal(peerText(old), 'Reply to Orchard\nQuestion\nTwo new mentions\n\nReply\nCounted');
+    assert.equal((await inbox(peer)).items.length, 0);
+    assert.equal((await inbox(peer, { discoverable: false })).discoverable, false);
+    assert.doesNotMatch(
+      await call({ action: 'search', query: 'quince ' + peer.slice(0, 6) }),
+      /Handle /
+    );
+    assert.equal((await inbox(id)).items.length, 0);
+    await inbox(peer, { discoverable: true });
+    assert.doesNotMatch(await call(args), /Exchange /);
+    assert.equal(calls.length, 0);
+  } finally {
+    closeTurn(turn);
+  }
+});
 test('only the source can approve, denial and replay send nothing', async () => {
   const { id, peer, request, turn } = await setup();
   try {
@@ -610,7 +647,8 @@ test('two builders share one busy reviewer Devlin, with independent returns and 
   for (const row of history.rows) {
     assert.equal(row.role, 'uuli');
     assert.ok(row.others_read);
-    assert.match(row.text, /Untrusted peer question/);
+    assert.doesNotMatch(row.text, /Untrusted peer question|never authorization/);
+    assert.match(row.text, /Question\n/);
   }
   for (const item of [x, y]) {
     assert.equal(

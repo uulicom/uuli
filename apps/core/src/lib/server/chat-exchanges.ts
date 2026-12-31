@@ -17,6 +17,7 @@ type State =
   | 'stopped'
   | 'denied';
 export interface Exchange {
+  at?: number;
   id: string;
   from: Endpoint;
   to: Endpoint;
@@ -116,6 +117,7 @@ export class Exchanges {
     )?.id;
     const x: Exchange = {
       id: randomUUID(),
+      at: Date.now(),
       from,
       to,
       purpose,

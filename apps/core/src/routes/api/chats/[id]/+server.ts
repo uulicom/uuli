@@ -425,6 +425,7 @@ export async function PATCH({ params, request }) {
   if (!request.headers.get('content-type')?.startsWith('application/json')) error(415);
   const body = z
     .union([
+      z.strictObject({ discoverable: z.boolean() }),
       z.strictObject({ reads: z.boolean() }),
       z.strictObject({
         purpose: z

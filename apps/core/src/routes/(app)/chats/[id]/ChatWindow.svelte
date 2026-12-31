@@ -141,7 +141,7 @@
   import SaveCsv from '#lib/chats/SaveCsv.svelte';
   import FileSaving from '#lib/chats/FileSaving.svelte';
   import { draftInFile, saveReceipt } from '#lib/chats/change-head.ts';
-  import { withCards } from '#lib/chats/timeline.ts';
+  import { withCards, peerText } from '#lib/chats/timeline.ts';
   import ChangeSummary from '#lib/chats/ChangeSummary.svelte';
   import ReadAskCard from '#lib/chats/ReadAskCard.svelte';
   import { readAsksIn } from '#lib/chats/read-asks.ts';
@@ -175,6 +175,7 @@
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import { grid, type Tile } from '#lib/chats/multi.svelte.ts';
   import { readWorkbenchLayout, type RightTab, type ChatView } from '#lib/chats/workbench.ts';
+  import CoordinationRow from './CoordinationRow.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import LinkLine from '#lib/ui/LinkLine.svelte';
   import StillRightChip from '#lib/truth/StillRightChip.svelte';
@@ -567,6 +568,9 @@
     await tick();
     previews.active.teamPanel?.focus({ preventScroll: true });
   }
+  let coordination = $state<Coordination>();
+  const snapshot = $derived(coordination?.snapshot());
+  const inbox = $derived(snapshot?.id === id ? snapshot?.data : undefined);
   const timeline = $derived(
     withCards(
       messages,
@@ -575,7 +579,8 @@
       thinking ? progress?.decisions : undefined,
       thinking ? progress?.followUps : undefined,
       historyReady ? delegatedRuns : undefined,
-      historyReady ? progress?.images : undefined
+      historyReady ? progress?.images : undefined,
+      inbox?.items
     )
   );
   const awaitingApproval = $derived(
@@ -2995,6 +3000,7 @@
             attach={projectPicker && !hasWorkspace && !projectId ? attachProject : undefined}
             {forgetPages}
             tools={menuTools}
+            coordination={inbox ? () => coordination?.settings() : undefined}
             extra={workspaceMenu}
             preview={!terminalAvailable && canInspect ? () => show('preview') : undefined}
             servers={views.includes('servers') ? () => show('servers') : undefined}
@@ -3024,7 +3030,7 @@
       </div>
     {/key}
   </header>
-  {#key id}{#if id}<Coordination {id} />{/if}{/key}
+  {#key id}{#if id}<Coordination bind:this={coordination} {id} />{/if}{/key}
   {#snippet pieceActions()}
     <div
       class="settle-in mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap gap-2"
@@ -3288,7 +3294,109 @@
             <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
              error goes to the server's log. -->
             <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
-              {#if 'image' in l}
+              {#if 'exchange' in l}
+                {@const item = l.exchange}
+                {@const pending = item.state === 'pending' && item.source}
+                {@const act = (decision: string) => coordination?.decide(item.id, decision)}
+                {@const status = {
+                  pending: 'Permission needed',
+                  ready: 'Approved · Waiting for a message',
+                  queued: 'Queued',
+                  answering: 'Awaiting reply',
+                  returning: 'Reply received',
+                  done: 'Completed',
+                  failed: 'Delivery interrupted',
+                  stopped: 'Stopped',
+                  denied: 'Declined'
+                }[item.state]}
+                {@const peer = (item.source ? 'To ' + item.to : 'From ' + item.from).split(
+                  ' · '
+                )[0]}
+                <CoordinationRow
+                  compact={item.state !== 'pending' && item.state !== 'failed'}
+                  label={status + ' · ' + peer}
+                  preview={item.reply || item.update || ''}
+                >
+                  <ActionCard
+                    icon="chat"
+                    approval={pending}
+                    label={status}
+                    title={pending
+                      ? (item.message ? 'Share this with ' : 'Allow a future message to ') +
+                        item.to +
+                        '?'
+                      : item.source
+                        ? 'To ' + item.to
+                        : 'From ' + item.from}
+                    meta={item.purpose}
+                    tone={pending
+                      ? 'review'
+                      : item.state === 'failed'
+                        ? 'danger'
+                        : item.state === 'done'
+                          ? 'done'
+                          : 'neutral'}
+                  >
+                    {#if item.message}<p class="whitespace-pre-wrap wrap-anywhere text-small">
+                        <bdi>{item.message}</bdi>
+                      </p>{/if}
+                    {#if item.reply}<p class="whitespace-pre-wrap wrap-anywhere text-small">
+                        <strong>Reply from {item.to}</strong>
+                        {item.reply}
+                      </p>{/if}
+                    {#if item.update}<p class="whitespace-pre-wrap wrap-anywhere text-small">
+                        {item.update}
+                      </p>{/if}
+                    {#if pending}
+                      <p class="text-small text-content-secondary">
+                        Allow once includes one reply. Ongoing lets this chat send future messages
+                        for this purpose until you revoke access in Chat options. Each AI can read
+                        its own last 24 lines and approved project context.
+                      </p>
+                    {:else if item.progress && ['ready', 'answering', 'returning', 'failed'].includes(item.state)}<p
+                        role="status"
+                      >
+                        {item.progress}
+                      </p>{/if}
+                    {#if pending || ['ready', 'queued', 'answering', 'returning', 'failed'].includes(item.state)}
+                      <fieldset class="flex flex-wrap gap-2" disabled={snapshot?.busy}>
+                        {#if pending}
+                          <Button size="sm" onclick={() => act('once')}>Allow once</Button>
+                          <Button size="sm" variant="secondary" onclick={() => act('ongoing')}>
+                            Allow ongoing
+                          </Button>
+                          <Button size="sm" variant="quiet" onclick={() => act('deny')}>
+                            Deny
+                          </Button>
+                        {:else}
+                          {#if item.source && item.state === 'failed'}<Button
+                              size="sm"
+                              onclick={() => act('retry')}
+                            >
+                              Retry failed step
+                            </Button>{/if}
+                          <Button size="sm" variant="quiet" onclick={() => act('stop')}>
+                            Stop
+                          </Button>
+                        {/if}
+                      </fieldset>
+                    {/if}
+                  </ActionCard>
+                </CoordinationRow>
+              {:else if 'role' in l && l.id.startsWith('peer:')}
+                {@const parts = peerText(l.text).split('\n')}
+                {@const body = parts.slice(1).join('\n')}
+                <CoordinationRow
+                  label={parts[0].split(' · ')[0]}
+                  preview={body.split('\n\nReply\n').at(-1) ?? ''}
+                >
+                  <ActionCard icon="chat" tone="done" label="Chat coordination" title={parts[0]}>
+                    <p class="whitespace-pre-wrap wrap-anywhere text-small">
+                      {body}
+                    </p>
+                  </ActionCard>
+                </CoordinationRow>
+              {:else if 'image' in l}
                 <GeneratedImages chat={id} images={[l.image]} />
               {:else if 'decision' in l}
                 <div
@@ -3982,6 +4090,7 @@
               {/if}
             {/if}
           {/each}
+          {#if snapshot?.problem}<p role="alert">{snapshot.problem}</p>{/if}
           {#if room && invitation && specialist && !thinking && !chat?.private}
             {#key id + ':' + invitation.to.id + ':' + room.library?.teamRevision}
               <div>
