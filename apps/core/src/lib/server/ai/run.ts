@@ -598,6 +598,13 @@ export function providerBox(
     const loginDb = join(home, 'Library/Keychains/login.keychain-db');
     args.push('-D', 'LOGIN_DB=' + loginDb);
     if (command[0] === '-p') {
+      // Claude serializes refreshes across processes before rotating the Keychain item.
+      // Match direct children only. Keep the actual profile path out of the policy source.
+      const parent = '/[^/]+'.repeat(profile.split('/').filter(Boolean).length);
+      const nonce = '[0-9a-f]'.repeat(8);
+      rules.push(
+        `(allow file-read* file-write* (require-all (subpath (param "PROFILE")) (regex #"^${parent}/[.]oauth_refresh[.]lock([.]owner([.]tmp[.]${nonce})?)?$")))`
+      );
       args.push('-D', 'KEYCHAIN_DIR=' + join(home, 'Library/Keychains'));
       rules.push(
         '(allow file-read* file-write* (require-all (process-attribute is-platform-binary) (process-path "/usr/bin/security") (literal (param "LOGIN_DB"))))',

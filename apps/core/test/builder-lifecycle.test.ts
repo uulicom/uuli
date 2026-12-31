@@ -230,3 +230,16 @@ test('a low five-hour Codex window defers sorting even with weekly capacity', as
     clearPlan(profile);
   }
 });
+
+test('Claude retry replay retains bounded diagnostics and drops free text', () => {
+  const summary = new DriverSummary();
+  const retry = { type: 'system', subtype: 'api_retry' };
+  summary.add({ ...retry, error: 'private', error_status: 600, message: 'private' });
+  summary.add({ ...retry, error: 'authentication_failed', error_status: 401 });
+  summary.add({ ...retry, error: 'unknown', error_status: null });
+  assert.deepEqual(jsonEvents(summary.stdout()), [
+    retry,
+    { ...retry, error: 'authentication_failed', error_status: 401 },
+    { ...retry, error: 'unknown', error_status: null }
+  ]);
+});

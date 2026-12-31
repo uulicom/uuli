@@ -4,6 +4,34 @@ type Event = Record<string, unknown>;
 function obj(value: unknown): Event {
   return value && typeof value === 'object' ? (value as Event) : {};
 }
+export const retryReasons = [
+  'authentication_failed',
+  'oauth_org_not_allowed',
+  'account_on_hold',
+  'verification_required',
+  'billing_error',
+  'rate_limit',
+  'overloaded',
+  'invalid_request',
+  'model_not_found',
+  'server_error',
+  'unknown',
+  'max_output_tokens',
+  'cloud_credential_error'
+] as const;
+
+export function retryDetails(e: Event) {
+  const status = e.error_status;
+  const reason = retryReasons.find((value) => value === e.error);
+  return {
+    ...(reason ? { error: reason } : {}),
+    ...(status === null ||
+    (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599)
+      ? { error_status: status }
+      : {})
+  };
+}
+
 function reduced(e: Event): Event | undefined {
   const { type } = e;
   if (e.event === 'init') return { event: 'init', conversation_id: e.conversation_id };
@@ -66,7 +94,8 @@ function reduced(e: Event): Event | undefined {
     }
     if (content.length) return { type, message: { content } };
   }
-  if (type === 'system' && e.subtype === 'api_retry') return { type, subtype: e.subtype };
+  if (type === 'system' && e.subtype === 'api_retry')
+    return { type, subtype: e.subtype, ...retryDetails(e) };
   if (type === 'thread.started') return { type };
   if (type === 'result' || type === 'turn.completed') {
     const {

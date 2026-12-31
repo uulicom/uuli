@@ -1,3 +1,4 @@
+import { retryDetails } from './driver-summary.ts';
 import { WORKER_SCOPE } from '../workflows/assignment.ts';
 import { storyWatch, STORY_CEILING_MS } from '../reveal/request.ts';
 import { here } from '../words.ts';
@@ -2094,8 +2095,21 @@ async function send<T>(
               });
       const parsed = stream ? null : parseClaudeJson(out.stdout);
       const events = stream ? jsonEvents(out.stdout) : (parsed?.events ?? []);
-      const retries = events.filter((e) => e.type === 'system' && e.subtype === 'api_retry').length;
-      if (retries) record('provider.retries', { provider: req.agent.cli, retries }, 'warn');
+      const retries = events.filter((e) => e.type === 'system' && e.subtype === 'api_retry');
+      const lastRetry = retries.at(-1);
+      if (lastRetry) {
+        const details = retryDetails(lastRetry);
+        record(
+          'provider.retries',
+          {
+            provider: req.agent.cli,
+            retries: retries.length,
+            lastRetryReason: details.error,
+            lastRetryStatus: details.error_status
+          },
+          'warn'
+        );
+      }
       if (debugDir()) clock.outline = outlineOf(events);
       const result = stream
         ? events.findLast((e) => e.type === 'result')
