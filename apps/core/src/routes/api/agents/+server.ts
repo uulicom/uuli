@@ -152,6 +152,15 @@ export async function GET({ url }) {
         agents,
         removed,
         profiles,
+        // Folder workflows are links only. Load their agents and revision in the owning folder.
+        folderWorkflows:
+          !folder && url.searchParams.has('directory')
+            ? (
+                await db.query(`select w.id,w.name,w.folder_id as "folderId",jsonb_array_length(w.stages) as steps
+              from workflows w join chat_folders f on f.id=w.folder_id
+              where w.scope='folder' order by w.updated_at desc, w.name`)
+              ).rows
+            : undefined,
         teamRevision: launchRevision([], agents, defaults.agentNotes),
         workflows: workflows.map((w) => ({
           ...w,

@@ -37,6 +37,7 @@
   let {
     folder,
     openDevelopment = false,
+    returnToWorkflow = false,
     defaults,
     ids,
     done,
@@ -46,6 +47,7 @@
   }: {
     folder: ChatFolder;
     openDevelopment?: boolean;
+    returnToWorkflow?: boolean;
     defaults: FolderDefaults & {
       developerStale?: boolean;
       inherited?: { name: string; project: string; isolated: boolean };
@@ -413,7 +415,12 @@
             return;
           }
           if ('kind' in result) {
-            plan = { ...result, path, closeAfter: intent === 'save', suggested };
+            plan = {
+              ...result,
+              path,
+              closeAfter: intent === 'save' || (suggested && returnToWorkflow),
+              suggested
+            };
             return;
           }
           if (suggested) {
@@ -678,7 +685,11 @@
       <div class="mx-auto max-w-[68rem]">
         {#if data}
           <div hidden={tab !== 'General'}>
-            <p class="mb-5">New chats use these defaults. Existing chats keep their settings.</p>
+            <p class="mb-5">
+              {#if returnToWorkflow}Choose a Git project or select New project. Saving returns you
+                to the workflow for review.
+              {:else}New chats use these defaults. Existing chats keep their settings.{/if}
+            </p>
             {#if specialists.length}
               <details class="mb-5">
                 <summary class="cursor-pointer text-accent-label">
@@ -1105,14 +1116,14 @@
         {:else if dirty}<p class="text-caption text-content-muted">Unsaved changes</p>{/if}
         <div class="ms-auto flex gap-2">
           <Button variant="quiet" disabled={busy} onclick={close}>
-            {dirty ? 'Cancel' : 'Back'}
+            {dirty ? 'Cancel' : returnToWorkflow ? 'Back to workflow' : 'Back'}
           </Button>
           {#if tab !== 'CLI access' || dirty}<Button
               {busy}
               disabled={!data || !dirty || choosing}
               onclick={() => submit()}
             >
-              Save settings
+              {returnToWorkflow ? 'Save and return' : 'Save settings'}
             </Button>{/if}
         </div>
       </div>

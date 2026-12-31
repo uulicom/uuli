@@ -203,6 +203,7 @@ try {
     }
     if (url.startsWith(origin + 'api/agents?sidebar'))
       return route.fulfill({ json: { runs: [], waiting: [], summaries: [] } });
+    if (url === origin + 'api/unfinished') return route.fulfill({ json: { ok: true } });
     if (url === origin + 'api/agents') {
       if (['launch', 'parallel', 'handoff', 'set_mode'].includes(request.postDataJSON().action))
         return route.fulfill({ json: { ok: true, parent: 'demo' } });
@@ -252,6 +253,9 @@ try {
                 agents,
                 folder: 'fixture',
                 template: flow,
+                slot: 'workflow:fixture',
+                destination: 'Garden',
+                draft: { folder: 'fixture', prompt: '' },
                 close: () => {},
                 done: () => {
                   document.title = 'Saved';

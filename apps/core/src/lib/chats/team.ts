@@ -11,6 +11,7 @@ export type TeamLibrary = {
   removed?: AgentDefinition[];
   profiles: ChatProfile[];
   workflows: (WorkflowDefinition & { revision?: string })[];
+  folderWorkflows?: { id: string; name: string; folderId: string; steps: number }[];
   maxWorkers: number;
   defaultWorkflowId?: string;
   project?: string;

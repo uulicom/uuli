@@ -109,7 +109,13 @@ test('drafting sends only the task and team labels and neither persists nor laun
   }
   await assert.rejects(generate({ ...body, launch: true }), { status: 400 });
   await assert.rejects(generate({ ...body, agentIds: ['not-visible'] }), { status: 409 });
+  const echo = fakeCli(() => ({
+    value: { name: 'Orchard', steps: [{ ...plan.steps[0], goal: 'Build  an orchard.' }] }
+  }));
+  useCliRunner(echo.runner);
+  await assert.rejects(generate(body), { status: 422 });
+  assert.equal(echo.runs.length, 1);
   await mem.setSetting('access', { ...access, privateMode: true });
   await assert.rejects(generate(body), { status: 403 });
-  assert.equal(fake.runs.length, 1);
+  assert.equal(echo.runs.length, 1);
 });

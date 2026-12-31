@@ -254,7 +254,7 @@ export async function library(db: Db, folder?: string) {
     folderId: string | null;
   }>(
     `select id,name,slug,stages,folder_id as "folderId",soft_token_alert::float8 as "softTokenAlert" from workflows
-      where scope='global' or folder_id=$1 order by name`,
+      where scope='global' or folder_id=$1 order by updated_at desc, name`,
     [folder ?? null]
   );
   return [
