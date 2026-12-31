@@ -36,7 +36,7 @@ function transport() {
       calls.push(ref);
       return ref === 'HEAD' ? sha : old;
     },
-    fetch: async (id: string) => {
+    fetchCommit: async (id: string) => {
       calls.push('fetch ' + id);
       return id;
     }
@@ -128,10 +128,10 @@ test('branch and PR downloads pin the exact object and reject moving heads', asy
     assert.deepEqual(await remoteQuery(repo, q, before.io), { moved: true });
     assert.equal(before.calls.length, 2);
     const during = transport();
-    const fetch = during.io.fetch;
-    during.io.fetch = async (id) => {
+    const fetchCommit = during.io.fetchCommit;
+    during.io.fetchCommit = async (id) => {
       during.move();
-      return fetch(id);
+      return fetchCommit(id);
     };
     assert.deepEqual(await remoteQuery(repo, q, during.io), { moved: true });
     assert.equal(during.calls[2], 'fetch ' + sha);
@@ -139,7 +139,7 @@ test('branch and PR downloads pin the exact object and reject moving heads', asy
     const result = await remoteQuery(repo, q, good.io);
     assert.ok('fetched' in result && result.fetched && result.sha === sha);
     assert.equal(good.calls[1], good.calls[3]);
-    good.io.fetch = async () => old;
+    good.io.fetchCommit = async () => old;
     await assert.rejects(remoteQuery(repo, q, good.io));
   }
 });
