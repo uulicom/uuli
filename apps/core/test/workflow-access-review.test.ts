@@ -259,3 +259,16 @@ test('the blocked operation stays with its parent turn and cannot request a wide
   expectWait(gap);
   assert.match(gap.modelHint, /renew access in Team chat/);
 });
+
+test('Auto cannot turn a revocation into a new approval or a waiting card', async (t) => {
+  const a = await team(t, ['completed']);
+  const turn = await parentTurn(t, a.parent);
+  turn.mode = 'auto';
+  turn.teamRun = a.id;
+  revokeWorkerPermissions([a.parent]);
+  const result = await orchestration(turn, 'check_workers', { runId: a.id });
+  assert.ok(result.refused);
+  expectWait(JSON.parse(result.notes[0]));
+  assert.ok(!permitAsks().some((p) => p.chat === a.parent));
+  assert.equal((await a.current()).version, a.run.version);
+});
