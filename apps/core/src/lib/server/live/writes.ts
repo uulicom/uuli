@@ -1822,11 +1822,13 @@ export async function runCommand(
     }
   }
   if (workerMode(s) && fetchOf(command)) {
-    if (dir !== s.folder || !w.requestDownloads)
+    if (dir !== s.folder || (!w.requestDownloads && !scope?.allowDependencySetup))
       return said(
         'Team dependency setup needs an interactive work session at the checkout root. No download ran.'
       );
-    const setup = await withPausedIdle(turn, () => workerSetup(s, command.trim(), turn.signal));
+    const setup = await withPausedIdle(turn, () =>
+      workerSetup(s, command.trim(), turn.signal, !!w.requestDownloads)
+    );
     if ('refused' in setup) return said(setup.refused);
     return boxed(turn, w, s, {
       kind: 'command',

@@ -2249,3 +2249,16 @@ test('linked previews keep an approved server through an editing session and sto
     if (lease) await stopPreview(lease.id);
   }
 });
+
+test('Auto verification starts an offline preview without an explicit launch request', async () => {
+  const { turn } = await setup('codex', 'Verify the layout.');
+  session.preset!.commands = true;
+  const start = { kind: 'dev-server', command, port: 4321, restart: false } as const;
+  assert.equal(await approvePreview(turn, start, 'Preview?', 'Check', {}), 'auto');
+  assert.equal(permitAsks().length, 0);
+  await decline(
+    approvePreview(turn, { ...start, internet: true }, 'Preview?', 'Check', {}),
+    'dev-server'
+  );
+  assert.equal(await approvePreview(turn, start, 'Preview?', 'Check', {}), false);
+});

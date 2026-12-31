@@ -218,11 +218,29 @@ export async function approvePreview(
     );
     return true;
   }
-  if (intent && (await previewAllowed(turn, preview)) && requested(turn, action)) {
+  // An offline sandbox launch uses the same checkout access as a boxed command.
+  const isolated =
+    !intent &&
+    action.kind === 'dev-server' &&
+    !action.setup &&
+    !action.explicitReview &&
+    !action.trusted &&
+    !action.privateSettings &&
+    !action.internet &&
+    !action.remember &&
+    !action.configuration &&
+    !action.workerGrant &&
+    !turn.teamWorker &&
+    !turn.guest &&
+    w.session.preset?.commands &&
+    previewCommand(action.command, action.port);
+  if ((isolated || (intent && requested(turn, action))) && (await previewAllowed(turn, preview))) {
     if (cancel?.aborted) return false;
     // Reserve before awaiting the audit write so parallel calls cannot reuse this request.
-    if (preview === 'dev-server') delete intent.failedStart;
-    (intent.used ??= new Set()).add(preview);
+    if (intent) {
+      if (preview === 'dev-server') delete intent.failedStart;
+      (intent.used ??= new Set()).add(preview);
+    }
     if (
       !(await logApproval(
         w.chat,
