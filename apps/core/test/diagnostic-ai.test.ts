@@ -62,7 +62,13 @@ test('a tool on another request resumes the AI call without its bearer token, pa
       );
       return {
         stream: [
-          { type: 'system', subtype: 'api_retry', error: secret },
+          { type: 'system', subtype: 'api_retry', error: secret, error_status: secret },
+          {
+            type: 'system',
+            subtype: 'api_retry',
+            error: 'authentication_failed',
+            error_status: 401
+          },
           ...claudeStream({
             text: secret,
             tools: [
@@ -110,7 +116,11 @@ test('a tool on another request resumes the AI call without its bearer token, pa
     toolsDone: 1,
     liveCalls: 1
   });
-  assert.partialDeepStrictEqual(get('provider.retries').data, { retries: 1 });
+  assert.partialDeepStrictEqual(get('provider.retries').data, {
+    retries: 2,
+    lastRetryReason: 'authentication_failed',
+    lastRetryStatus: 401
+  });
   for (const canary of [secret, live.token, root, out.ledgerId])
     assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(canary));
 });

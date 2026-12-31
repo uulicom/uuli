@@ -585,3 +585,58 @@ test('only the default sandboxed Claude chat can hide the global configuration',
   ])
     assert.ok(!defaultClaudeChat({ ...run, ...change }, {}));
 });
+
+test(
+  'Claude prompts contend for one profile refresh lock and can replace only its owner record',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const home = join(root, 'lock home');
+    const folder = join(root, 'uuli-ai-lock');
+    const profile = join(home, '.claude');
+    const nested = join(profile, 'nested');
+    const other = join(home, 'other');
+    for (const path of [folder, nested, other]) mkdirSync(path, { recursive: true });
+    const lock = join(profile, '.oauth_refresh.lock');
+    const run = (command: string[], tool: string, ...args: string[]) =>
+      spawnSync(
+        '/usr/bin/sandbox-exec',
+        [...providerBox('claude', home, profile, folder, { command }), tool, ...args],
+        { encoding: 'utf8', timeout: 5000 }
+      );
+    const prompt = ['-p'];
+    const result = run(
+      prompt,
+      '/bin/sh',
+      '-c',
+      `
+ /bin/mkdir "$1" & a=$!
+ /bin/mkdir "$1" & b=$!
+ wait "$a"; x=$?
+ wait "$b"; y=$?
+ [ "$((x+y))" = 1 ] || exit 2
+ set -e
+ echo first > "$1.owner.tmp.0123abcd"
+ /bin/mv "$1.owner.tmp.0123abcd" "$1.owner"
+ echo second > "$1.owner.tmp.0123abcd"
+ /bin/mv "$1.owner.tmp.0123abcd" "$1.owner"
+ /bin/rm "$1.owner"
+ /bin/rmdir "$1"
+ `,
+      'sh',
+      lock
+    );
+    assert.equal(result.status, 0, result.stderr);
+    for (const path of [
+      lock + '.owner.tmp.0123abc',
+      lock + '.owner.tmp.0123abcde',
+      lock + '.other',
+      join(profile, 'settings.json'),
+      join(nested, '.oauth_refresh.lock'),
+      join(other, '.oauth_refresh.lock')
+    ]) {
+      assert.equal(run(prompt, '/usr/bin/touch', path).status, 1, path);
+      assert.equal(existsSync(path), false);
+    }
+    assert.equal(run(['auth', 'status', '--json'], '/bin/mkdir', lock).status, 1);
+  }
+);

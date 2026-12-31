@@ -1,3 +1,4 @@
+import { retryReasons } from './ai/driver-summary.ts';
 import { errorCodes } from './workflows/errors.ts';
 import { claudeRecovery, type ClaudeStop } from '../chats/claude-recovery.ts';
 import { localStops } from './ai/local-stop.ts';
@@ -229,7 +230,12 @@ export const aiEvents = {
       .nullable()
   }),
   'sort.retry': z.strictObject({ provider, attempt: count, items: count }),
-  'provider.retries': z.strictObject({ provider, retries: count }),
+  'provider.retries': z.strictObject({
+    provider,
+    retries: count,
+    lastRetryReason: z.enum(retryReasons).optional(),
+    lastRetryStatus: z.int().min(400).max(599).nullable().optional()
+  }),
   'provider.cleanup': z.strictObject({ outcome: z.enum(['recovered', 'failed']) }),
   'provider.failure': z.strictObject({
     provider,
