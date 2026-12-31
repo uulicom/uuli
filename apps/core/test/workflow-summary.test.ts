@@ -404,6 +404,10 @@ test('parent results select only the posted workers’ saved files and recheck a
     await db.query('update chats set title_private=false where id=$1', [id]);
   }
   writeFileSync(item.path, 'Changed on disk');
+  assert.deepEqual(
+    (await workflowResults(parent, line)).flatMap((r) => r.files),
+    []
+  );
   assert.equal(await resultItem(parent, line, set, item.id), undefined);
   await db.query("update workflow_runs set updated_at=now()+interval '1 second' where id=$1", [
     task.id
@@ -464,6 +468,7 @@ test('working copy review needs a matching checkout, receipt and current branch'
   const [message] = (await getChat(parent))!.messages;
   const line = message.id;
   const [result] = await workflowResults(parent, line);
+  assert.deepEqual(result.files, []);
   assert.equal(result.copyTask, task.id);
   assert.deepEqual(result.copy?.changes, [{ path: file }]);
   assert.equal((await resultCopy(parent, line, task.id))?.folder, folder);

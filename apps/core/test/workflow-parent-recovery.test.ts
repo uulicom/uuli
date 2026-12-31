@@ -8,7 +8,7 @@ useThrowawayHome('workflow-parent-recovery', { scan: true });
 // starting a provider, and hold a busy parent until the review is complete.
 const chats = await import('#lib/server/chats.ts');
 const busy = new Set<string>();
-let outcome = 'success';
+let outcome = 'permission';
 const sent: { parent: string; entries: string[] }[] = [];
 mock.module('#lib/server/chats.ts', {
   exports: {
@@ -21,7 +21,15 @@ mock.module('#lib/server/chats.ts', {
       const packet = coordinationPacket(parent, line);
       if (packet) sent.push({ parent, entries: packet.entries });
       if (outcome === 'throw') throw Error('provider unavailable');
-      return { reply: { failed: outcome === 'failed', trail: { stopped: outcome === 'stopped' } } };
+      return {
+        reply: {
+          failed: outcome === 'failed',
+          trail: {
+            stopped: outcome === 'stopped',
+            permissions: outcome === 'permission' ? ['files'] : []
+          }
+        }
+      };
     }
   }
 });
@@ -38,7 +46,7 @@ await mem.setSetting('access', access);
 await mem.setSetting('maxConcurrentWorkers', 0);
 const renew = (id: string, version: number) => resume(id, version, '', undefined, undefined, true);
 
-test('an explicit review wakes a busy parent once after a permission failure, without replaying any workers', async (t) => {
+test('a parent requesting permission gets no extra reminder or replayed workers', async (t) => {
   const a = await team(t, ['completed', 'running']);
   busy.add(a.parent);
   revokeWorkerPermissions([a.parent]);
@@ -236,8 +244,12 @@ for (const failure of ['failed', 'stopped', 'throw']) {
     outcome = 'success';
     assert.ok(await resume(a.id, paused.version, ''));
     await idle();
-    assert.equal((await a.current()).status, 'running');
-    assert.equal(JSON.parse(sent.at(-1)!.entries[0]).workers[0].summary, 'Garden checked.');
+    // The mock answers but never signs off, even on the reminder.
+    assert.equal((await a.current()).status, 'interrupted');
+    const packets = sent.filter((packet) => packet.parent === a.parent);
+    assert.equal(packets.length, 3);
+    assert.equal(JSON.parse(packets[1].entries[0]).workers[0].summary, 'Garden checked.');
+    assert.deepEqual(packets[2].entries, ['All assignments have settled.']);
     assert.equal((await a.tasks())[0].stage_attempt, 1);
   });
 }

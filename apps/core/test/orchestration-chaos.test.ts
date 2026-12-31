@@ -161,3 +161,16 @@ test('8. A busy parent receives the pending packet exactly once as soon as it be
   assert.deepEqual(packets, [['finished']]);
 });
 await import('./orchestration-archive.ts');
+
+test('only the parent can sign off after the last assignment settles', async (t) => {
+  const { needsFinalReview } = await import('#lib/server/workflows/wakeups.ts');
+  const { id, parent, current } = await team(t, ['completed', 'running']);
+  const review = (retry = false) => db.transaction((tx) => needsFinalReview(tx, id, parent, retry));
+  assert.equal(await review(), false);
+  await db.query("update workflow_tasks set status='completed' where run_id=$1", [id]);
+  assert.equal(await review(), true);
+  assert.equal((await current()).status, 'running');
+  assert.equal(await review(true), false);
+  assert.equal((await current()).status, 'interrupted');
+  assert.equal(await review(), false);
+});
