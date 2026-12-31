@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { longDayWords } from '@uuli/contract';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import { goto } from '$app/navigation';
   import { send } from '#lib/api.ts';
   import { platform } from '#lib/platform.svelte.ts';
@@ -163,21 +165,21 @@
         </Button>
       </div>
       {#if rows}
-        <label class="flex gap-2 items-center text-small my-2">
+        <div class="flex gap-2 items-center text-small my-2">
           Keep files after archive or deletion
-          <select
-            class="ms-auto bg-surface-card rounded-6 p-1"
+          <Dropdown
+            class="ms-auto"
+            size="sm"
+            label="Keep files after archive or deletion"
             disabled={busy}
             value={days}
-            onchange={(e) => void saveDays(Number(e.currentTarget.value))}
-          >
-            {#each [1, 7, 14, 30, 90, 0] as period}
-              <option value={period}>
-                {period === 0 ? 'Indefinitely' : period === 1 ? '1 day' : period + ' days'}
-              </option>
-            {/each}
-          </select>
-        </label>
+            options={[1, 7, 14, 30, 90, 0].map((value) => ({
+              value,
+              label: value === 0 ? 'Indefinitely' : value === 1 ? '1 day' : value + ' days'
+            }))}
+            onchange={saveDays}
+          />
+        </div>
         <p class="text-caption text-content-muted">
           {#if days}Uuli checks daily and moves expired, clean, unused worktrees to {platform.words
               .trash}, including ignored files. Changes and shared copies stay for review.{:else}Uuli
@@ -214,7 +216,7 @@
                     ? 'Shared copy. Select all linked chats to clean up.'
                     : row.expires && row.expires <= Date.now()
                       ? 'Retention expired. Review files.'
-                      : 'Eligible for cleanup ' + new Date(row.expires!).toLocaleDateString()}
+                      : 'Eligible for cleanup ' + longDayWords(new Date(row.expires!))}
                 </p>
               {/if}
               {#if status?.branch}<code class="text-caption text-content-muted wrap-anywhere">

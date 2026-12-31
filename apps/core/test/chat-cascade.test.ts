@@ -120,8 +120,13 @@ async function review(ids: string[], archive: boolean) {
 
 test('archive stops active runs and restores only descendants with the matching stamp', async () => {
   const { parent, ids, live, paused, done, older, stopped, folder } = await fixture();
-  assert.deepEqual(await review([parent, live], true), { workers: 4, count: 1, trees: [] });
-  assert.deepEqual(await review([parent], false), { workers: 5, count: 1, trees: [] });
+  assert.deepEqual(await review([parent, live], true), {
+    workers: 4,
+    count: 1,
+    days: 7,
+    trees: []
+  });
+  assert.deepEqual(await review([parent], false), { workers: 5, count: 1, days: 7, trees: [] });
   assert.equal(await archiveChats([parent]), 5);
   await stopped();
   const statuses = await db.query<{ id: string; run: string; task: string }>(
