@@ -186,6 +186,9 @@ test('Native Git: parallel worker snapshots, forks, conflicts, shared fixes and 
   const again = await start('next-integration', { sharedChat: integration.chat });
   assert.equal(again.folder, integration.folder);
   assert.equal(again.worktree.branch, integration.worktree.branch);
+  assert.equal(revision.baseCommit, initial);
+  assert.equal(revision.dirty, false);
+  await assert.rejects(mergeBranches(again, [aa, bb, cc]), { code: 'worker_busy' });
   const merged = await mergeBranches(again, [revision, bb, cc]);
   assert.equal(merged.merged, true);
   assert.equal(readFileSync(join(integration.folder, 'notes.txt'), 'utf8'), 'apples and pears\n');

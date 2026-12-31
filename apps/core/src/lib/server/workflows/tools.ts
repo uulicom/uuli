@@ -175,7 +175,22 @@ function pendingQuestion(t: Task) {
     card?.questions?.[0]?.question ?? card?.local?.title ?? (card ? 'Waiting for approval.' : null)
   );
 }
-function summary(t: Task, run: Run) {
+export function staleInputs(task: Task, peers: Task[]) {
+  return (
+    task.workspace.inputs
+      ?.filter((input) => {
+        const current = peers.find((t) => t.id === input.workerId);
+        return (
+          !current ||
+          current.stage_attempt !== input.attempt ||
+          current.workspace.snapshot?.commit !== input.commit
+        );
+      })
+      .map((i) => i.workerId) ?? []
+  );
+}
+function summary(t: Task, run: Run, peers: Task[]) {
+  const stale = staleInputs(t, peers);
   const question = pendingQuestion(t);
   const step = run.stages.find((s) => s.id === t.stage_id);
   return {
@@ -205,6 +220,7 @@ function summary(t: Task, run: Run) {
     pendingQuestion: question,
     parentAction: t.receipt?.parentAction,
     error: t.receipt?.error ?? null,
+    ...(stale.length && { staleInputs: stale, previewVerified: false }),
     conflictingFiles: t.workspace.conflicts
   };
 }
@@ -1165,7 +1181,7 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
         (s) => !tasks.some((t) => t.id === s.id)
       );
       const rows = [
-        ...tasks.map((t) => ({ id: t.id, info: summary(t, current!) })),
+        ...tasks.map((t) => ({ id: t.id, info: summary(t, current!, tasks) })),
         ...pendingWorkers.map((s) => ({
           id: s.id,
           info: { workerId: s.id, label: s.name, status: 'awaiting_approval' }
@@ -1362,6 +1378,13 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
         )
           throw new WorkflowError('worker_busy', 'The team still has work or decisions pending.');
         const latest = run.stages.findLast((s) => s.mergeIds);
+        const integration = all.find((t) => t.id === latest?.id);
+        if (integration?.status === 'completed' && staleInputs(integration, all).length)
+          throw new WorkflowError(
+            'worker_busy',
+            'The integration inputs changed.',
+            'Check the worker revisions and merge the intended inputs again before sign-off.'
+          );
         const done =
           all.some((t) => t.status === 'completed') &&
           (!latest || all.find((t) => t.id === latest.id)?.status === 'completed');
@@ -1391,10 +1414,11 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
     if (result.merged) {
       const start = Date.now();
       do {
-        const task = (await tasksFor(db, id)).find((t) => t.id === result.merged);
+        const peers = await tasksFor(db, id);
+        const task = peers.find((t) => t.id === result.merged);
         if (!task) throw new WorkflowError('worker_not_found');
         if (!['running', 'queued'].includes(task.status) || Date.now() - start > 15000)
-          return data({ runId: id, ...summary(task, result.run) });
+          return data({ runId: id, ...summary(task, result.run, peers) });
         await sleep(100, undefined, { signal: turn.signal });
       } while (!turn.signal.aborted);
     }

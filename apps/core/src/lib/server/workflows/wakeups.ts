@@ -271,6 +271,12 @@ export function workerProgress(task: Task, waiting = task.status === 'waiting_us
         : undefined,
     contextLeftPct: task.workspace.contextLeftPct ?? null,
     consecutiveFailures: task.workspace.consecutiveFailures ?? 0,
+    revision: task.workspace.snapshot && {
+      base: task.workspace.snapshot.baseCommit,
+      commit: task.workspace.snapshot.commit,
+      dirty: task.workspace.snapshot.dirty
+    },
+    inputs: task.workspace.inputs,
     rework: task.workspace.rework
   };
 }
