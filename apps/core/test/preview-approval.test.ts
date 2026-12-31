@@ -55,6 +55,17 @@ test('a pending start is visible only to its session, blocks duplicate prompts a
     assert.doesNotMatch((await manageServer(mine, { action: 'status' })).notes[0], /approval/);
     await manageServer(mine, start);
     assert.equal(cards, 2);
+    const status = async (turn: LiveTurn, port?: number) =>
+      (await manageServer(turn, { action: 'status', port })).notes[0];
+    for (const port of [undefined, 4400]) {
+      const note = await status(mine, port);
+      assert.match(note, /declined, cancelled or expired/);
+      assert.doesNotMatch(note, /never-run/);
+      assert.doesNotMatch(await status(other, port), /Last preview/);
+    }
+    assert.doesNotMatch(await status(mine, 4401), /Last preview/);
+    await stopPreview('first', 4400);
+    assert.doesNotMatch(await status(mine), /Last preview/);
   } finally {
     await stopPreview('first');
   }

@@ -83,6 +83,7 @@ type Spec = Pick<PreviewService, 'readinessPath' | 'acceptedStatuses' | 'launchU
   dynamic?: boolean;
 };
 type Server = Spec & {
+  published?: boolean;
   workerPreview: boolean;
   folder: string;
   group?: number;
@@ -123,6 +124,7 @@ const state = globalThis as typeof globalThis & {
   uuliServers?: Map<number, Server>;
   uuliPreviewRequests?: Map<string, PreviewRequest>;
   uuliDiscovering?: Set<Server>;
+  uuliPreviewOutcomes?: Map<string, PreviewOutcome>;
   uuliLaunchJobs?: Map<string, LaunchJob>;
 };
 type LogEntry = {
@@ -329,8 +331,27 @@ const servers = (state.uuliServers ??= new Map<number, Server>());
 // A launch can be active before it has a visible endpoint, including across a Dev reload.
 const discovering = (state.uuliDiscovering ??= new Set<Server>());
 const jobs = (state.uuliLaunchJobs ??= new Map<string, LaunchJob>());
+// Keep only host-written summaries. Never retain the command, path, logs or approval fields.
+type PreviewOutcome = { ports: number[]; detail: string; at: number };
+const outcomes = (state.uuliPreviewOutcomes ??= new Map<string, PreviewOutcome>());
+function rememberOutcome(id: string, ports: number[], detail: string) {
+  outcomes.delete(id);
+  outcomes.set(id, { ports: ports.slice(0, 32), detail, at: Date.now() });
+  if (outcomes.size > 64) outcomes.delete(outcomes.keys().next().value!);
+}
+function lastOutcome(id: string, port?: number) {
+  const item = outcomes.get(id);
+  if (!item || Date.now() - item.at > 600000 || (port && !item.ports.includes(port))) return '';
+  return 'Last preview: ' + item.detail;
+}
+function exitReason(s: Server) {
+  if (!s.controller.signal.aborted) return 'The server process exited.';
+  if (s.failure === 'listener' || s.exit?.startsWith('Could not verify'))
+    return 'Listener verification failed.';
+  return 'Preview access ended or the session changed.';
+}
 export const previewActive = (chat: string) =>
-  [...logs.values()].some((row) => row.chat === chat && row.stop) ||
+  [...jobs.values()].some((job) => job.chat === chat && !job.cancel.signal.aborted) ||
   [...servers.values(), ...discovering].some((s) => s.chat === chat && active(s));
 export const previewCount = () =>
   jobs.size + [...servers.values(), ...discovering].filter(active).length;
@@ -561,10 +582,14 @@ export async function readyUrl(id: string, port: number) {
         ownsListener(result.stdout, await currentGroups(s.group!), s.port, s.trusted))
     );
   };
-  if (!(await owned())) return;
+  const reset = () => {
+    s.ready = false;
+    s.httpStatus = undefined;
+  };
+  if (!(await owned())) return reset();
   const url = localPreviewUrl(s.port, s.readinessPath);
   const launch = localPreviewUrl(s.port, s.launchUrl);
-  if (!url || !launch) return;
+  if (!url || !launch) return reset();
   // No proxy, credentials, response body or redirects. Check ownership again after probing.
   const response =
     process.platform !== 'darwin'
@@ -610,7 +635,7 @@ export async function readyUrl(id: string, port: number) {
     s.httpStatus = Number(response.stdout.trim());
     s.ready = s.acceptedStatuses?.includes(s.httpStatus) ?? s.httpStatus < 300;
     if (s.ready) return launch;
-  }
+  } else reset();
 }
 
 // Bind stops to one launch, never to a port that can be reused.
@@ -641,7 +666,7 @@ export function restartPreviews() {
   ];
 }
 async function endLaunch(s: Server) {
-  s.controller.abort();
+  s.controller.abort('stop');
   await s.done;
   removeEndpoints(s);
 }
@@ -670,6 +695,7 @@ export async function stopPreview(id: string, port?: number, configuration?: str
     for (const [token, log] of logs) if (log.session === id) logs.delete(token);
     for (const [key, n] of notices) if (n.session === id) notices.delete(key);
   }
+  if (!configuration && lastOutcome(id, port)) outcomes.delete(id);
   const job = jobs.get(id);
   if (job && (!configuration || configuration === job.name) && (!port || job.ports.includes(port)))
     job.cancel.abort();
@@ -858,6 +884,19 @@ export function supervise(
     controller,
     done: Promise.resolve()
   };
+  function reportExit() {
+    const ports = [...servers.values()]
+      .filter((row) => row.controller === controller)
+      .map((row) => row.port);
+    rememberOutcome(s.session, ports, exitReason(s));
+  }
+  controller.signal.addEventListener(
+    'abort',
+    () => {
+      if (s.published && controller.signal.reason !== 'stop') reportExit();
+    },
+    { once: true }
+  );
   const finish = track({
     chat: s.chat,
     session: s.session,
@@ -867,7 +906,7 @@ export function supervise(
     service: s.service,
     snapshot: s.evidence.snapshot,
     command: spec.configuration ? undefined : spec.command,
-    stop: () => controller.abort()
+    stop: () => controller.abort('stop')
   });
   if (spec.dynamic) discovering.add(s);
   else servers.set(s.port, s);
@@ -932,6 +971,7 @@ export function supervise(
       s.exit = 'The server could not start.';
     })
     .finally(() => {
+      if (s.published && !controller.signal.aborted) reportExit();
       settings?.grant?.removeEventListener('abort', revoke);
       settings?.release?.();
       settings?.portClaim?.release();
@@ -1299,15 +1339,23 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     return precondition(
       'Unknown launch configuration. Use status to list this folder’s configurations.'
     );
-  if (input.action === 'status' && !input.port)
+  if (input.action === 'status' && !input.port) {
+    if (mine.length) {
+      if (!(await previewAllowed(turn))) return said('Check the session and command permission.');
+      await Promise.all(mine.map((row) => readyUrl(id, row.port)));
+    }
+    const current = previewRows().filter((row) => row.session === id);
+    const previous = lastOutcome(id);
     return actionResult(
       configurations(profile) +
-        (mine.length
-          ? 'Managed server ports: ' + describeAll(mine)
+        (current.length
+          ? 'Managed server ports: ' + describeAll(current)
           : 'No managed servers in this session.') +
+        (previous ? ' ' + previous : '') +
         (stopped ? ' ' + stopped : ''),
       'read'
     );
+  }
   const port =
     input.port ??
     (!named && input.action !== 'start' && mine.length === 1 ? mine[0].port : undefined);
@@ -1361,22 +1409,25 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   if (!(await previewAllowed(turn))) return said('Check the session and command permission.');
   if (input.action === 'status' && port) {
     const url = await readyUrl(id, port);
+    const previous = lastOutcome(id, port);
     return actionResult(
       url
         ? 'Ready at ' + url
-        : old?.httpStatus
-          ? 'Server on port ' +
-            port +
-            ' returned HTTP ' +
-            old.httpStatus +
-            ' at ' +
-            (old.readinessPath ?? '/') +
-            '.' +
-            hint(port)
-          : (old?.exit ??
-            (old
-              ? 'The local HTTP page is not ready.'
-              : stopped || 'No managed server at that port.')),
+        : (!old || !active(old)) && previous
+          ? previous
+          : old && active(old) && old.httpStatus
+            ? 'Server on port ' +
+              port +
+              ' returned HTTP ' +
+              old.httpStatus +
+              ' at ' +
+              (old.readinessPath ?? '/') +
+              '.' +
+              hint(port)
+            : (old?.exit ??
+              (old
+                ? 'The local HTTP page is not ready.'
+                : stopped || 'No managed server at that port.')),
       'read'
     );
   }
@@ -1545,6 +1596,15 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
   jobs.set(id, currentJob);
   const started: Server[] = [];
   let keep = false;
+  let reason = '';
+  const conflict = (port: number) => {
+    reason = 'The port is already in use.';
+    return conflictMessage(port, profile);
+  };
+  const failure = (detail: string) => {
+    reason = detail;
+    return said(detail);
+  };
   let stage: 'bindings' | 'files' | 'install' | 'launch' = 'bindings';
   const cancelled = () =>
     cancel.signal.aborted ||
@@ -1552,18 +1612,21 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     turn.closed ||
     turn.write?.macCommand?.signal.aborted;
   try {
-    if (recipe && !portClaim) return precondition('The preview port reservation expired.');
+    if (recipe && !portClaim) {
+      reason = 'The preview port reservation expired.';
+      return precondition(reason);
+    }
     await Promise.all(matching.filter((s) => !active(s)).map((s) => s.done));
     for (const p of ports) {
       const existing = servers.get(p);
       if (existing && active(existing)) {
         if (!previous.some((s) => s.controller === existing.controller))
-          return precondition(conflictMessage(p, profile));
+          return precondition(conflict(p));
       } else if (
         !portClaim &&
         (portReserved(p) || (process.platform === 'darwin' && (await listeners(p)).stdout.trim()))
       )
-        return precondition(conflictMessage(p, profile));
+        return precondition(conflict(p));
     }
     if (
       retry &&
@@ -1593,7 +1656,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     const fields = await launchFields(turn, env, services, install);
     if (!fields) return precondition('Enable connected tools to use Keychain variables.');
     if (retry?.omit) fields['Skipped this launch'] = retry.omit.join('\n');
-    if (cancel.signal.aborted) return said('Startup cancelled.');
+    if (cancel.signal.aborted) return failure('Startup cancelled.');
     const privateSettings = services.some(needsReview);
     const trusted = env?.launch.trusted === true;
     const internet = !trusted && services.some((s) => s.internet === true);
@@ -1638,7 +1701,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
           sessionDefault: !trust.revisionOnly && env?.launch.access === 'session'
         }
       : undefined;
-    if (cancel.signal.aborted) return said('Startup cancelled.');
+    if (cancel.signal.aborted) return failure('Startup cancelled.');
     const first = services[0];
     const setup: { save?: boolean } | undefined = env?.draft ? {} : undefined;
     if (setup && env) {
@@ -1761,10 +1824,16 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     );
     currentJob.waiting = false;
     if (!approved || cancel.signal.aborted) {
+      if (cancel.signal.aborted || turn.signal?.aborted) reason = 'Startup cancelled.';
+      else if (approved === null) reason = 'Preview review was blocked.';
+      else if (
+        grant?.aborted ||
+        (!turn.write?.previewIntent?.declined && !(await previewAllowed(turn)))
+      )
+        reason = 'Session or preview settings changed.';
+      else reason = 'Approval was declined, cancelled or expired. Do not retry.';
       if (env) record('chat.environment', { phase: 'launch', outcome: 'cancelled' });
-      return said(
-        'The server command did not run. Approval was declined, cancelled or expired. Do not retry.'
-      );
+      return said('The server command did not run. ' + reason);
     }
     const allowed = async () =>
       !cancelled() &&
@@ -1776,7 +1845,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       (!trusted ||
         ((await previewRevision(session)) === revision &&
           (dirty || (await previewClean(session)))));
-    if (!(await allowed())) return said('Session or preview settings changed.');
+    if (!(await allowed())) return failure('Session or preview settings changed.');
     if (env && setup?.save) {
       const folder = env.ctx.path[0].id;
       try {
@@ -1791,7 +1860,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         return said('The saved launch changed. Nothing ran.');
       env = saved;
       if (intent) delete intent.draft;
-      if (!(await allowed())) return said('Session or preview settings changed.');
+      if (!(await allowed())) return failure('Session or preview settings changed.');
     }
     if (env && trust && !trust.revisionOnly && remember?.selected === 'always') {
       const updated = await allowAlways(session, env);
@@ -1875,7 +1944,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         };
       }
     }
-    if (!(await allowed())) return said('Session or preview settings changed.');
+    if (!(await allowed())) return failure('Session or preview settings changed.');
     stage = 'bindings';
     const environment = env;
     const settings = environment
@@ -1901,14 +1970,14 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
           (portReserved(p) ||
             (process.platform === 'darwin' && (await listeners(p)).stdout.trim())))
       )
-        return said(conflictMessage(p, profile));
+        return said(conflict(p));
       if (existing && servers.get(p) === existing) servers.delete(p);
     }
-    if (!(await allowed()) || cancelled()) return said('Session or preview settings changed.');
+    if (!(await allowed()) || cancelled()) return failure('Session or preview settings changed.');
     stage = 'files';
     if (privateSettings && session.worktree) await checkPreviewFiles(session.worktree, paths);
     if (cancelled() || (protectedLaunch && !(await allowed())))
-      return said('Session or preview settings changed.');
+      return failure('Session or preview settings changed.');
     const live: Session | null = await previewSession(session);
     if (
       !live ||
@@ -1917,7 +1986,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       (!live.commandsFine && !projectPreview(live)) ||
       cancelled()
     )
-      return said('Session or preview settings changed.');
+      return failure('Session or preview settings changed.');
     if (owner) owner.previewProof = undefined;
     const tree = owner && (await previewTree(session.folder));
     if (owner && !tree) return said('Cannot verify the preview checkout. No launch was recorded.');
@@ -1982,9 +2051,10 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     for (const s of started) void s.done.then(() => wake.abort());
     const waiting = AbortSignal.any([wake.signal, cancel.signal, turn.signal]);
     while (true) {
-      if (cancelled()) return said('Startup cancelled.');
+      if (cancelled()) return failure('Startup cancelled.');
       if (Date.now() >= deadline) {
         record('chat.environment', { phase: 'launch', outcome: 'failed', issue: 'timeout' });
+        reason = 'Timed out waiting for HTTP readiness.';
         for (const s of started) s.failure ??= 'timeout';
         return said(
           'The preview did not serve HTTP on the expected loopback port within 45 seconds. Check logs and whether the script reads PORT or needs an explicit port flag. Do not guess another port.'
@@ -1992,6 +2062,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
       }
       const failed = started.find((s) => s.exit || !active(s));
       if (failed) {
+        reason = exitReason(failed);
         // The attempt never became ready. Only the identical trusted start can retry.
         if (
           intent &&
@@ -2030,6 +2101,14 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         started.filter((s) => !s.dynamic && !s.ready).map((s) => readyUrl(id, s.port))
       );
       const rows = launched();
+      const required = target ?? (recipe ? port : undefined);
+      const page = rows.find((row) => row.port === required);
+      if (page && !page.ready && page.httpStatus === 401) {
+        if (env || worker) record('chat.environment', { phase: 'launch', outcome: 'failed' });
+        return failure(
+          'HTTP 401. The requested page requires authentication. No preview was saved.'
+        );
+      }
       if (
         !started.every((s) =>
           rows.some((r) => servers.get(r.port)?.controller === s.controller && r.httpStatus)
@@ -2061,23 +2140,32 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         });
       if (name && env && !env.draft && !retry?.omit && started.every(active))
         rememberPreview(id, name, env.ctx.path[0].id);
+      if (cancelled() || !started.every(active))
+        return failure('The preview stopped during startup.');
       if (recipe) {
         if (!primary?.ready || !primary.token)
-          return said('The app did not answer on the requested path. No preview was saved.');
+          return failure(
+            page?.httpStatus
+              ? 'The requested page returned HTTP ' + page.httpStatus + '. No preview was saved.'
+              : 'The app did not answer on the requested path. No preview was saved.'
+          );
         if (owner) {
           if (
             !tree ||
             workers.get(session.chat) !== owner ||
             owner.controller?.signal.aborted ||
             (await previewTree(session.folder)) !== tree ||
+            !(await allowed()) ||
             cancelled() ||
-            !(await allowed())
+            previewToken(id, primary.port) !== primary.token
           )
-            return said('The checkout or access changed. Verify the finished app again.');
+            return failure('The checkout or access changed. Verify the finished app again.');
           owner.previewProof = { ...recipe, token: primary.token, tree };
         }
       }
       if (name) notices.delete(noticeKey(id, name));
+      outcomes.delete(id);
+      for (const s of started) s.published = true;
       keep = true;
       if (attempt && !automatic) attempt.finished = true;
       return actionResult(
@@ -2114,6 +2202,19 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
         })
       );
     portClaim?.release();
+    if (!keep) {
+      const fallback = {
+        install: 'Dependency setup failed.',
+        files: 'Preview file setup failed.',
+        bindings: 'Preview setup failed.',
+        launch: 'The server could not start.'
+      };
+      rememberOutcome(
+        id,
+        ports,
+        reason || (cancel.signal.aborted ? 'Startup cancelled.' : fallback[stage])
+      );
+    }
     jobs.delete(id);
   }
 }
