@@ -31,6 +31,10 @@ test('2. Plain prose and observed diff become a completed worker receipt', async
   const { id, rows, tasks, run } = await team(t);
   const text = 'Added an image and a regression test.';
   const r = receipt(text);
+  r.checks = [
+    { name: 'build', source: 'observed', passed: false },
+    { name: 'review', passed: true }
+  ];
   const snapshot = {
     branch: 'uuli/sample/a',
     commit: 'a'.repeat(40),
@@ -46,6 +50,15 @@ test('2. Plain prose and observed diff become a completed worker receipt', async
   const update = JSON.parse(workerNotice(run, saved));
   assert.equal(update.summary, text);
   assert.equal(update.diff.added, 6);
+  assert.deepEqual(update.evidence, {
+    observedPassed: 0,
+    observedFailed: 1,
+    reportedPassed: 1,
+    reportedFailed: 0
+  });
+  const queued = JSON.parse(workerNotice(run, { ...saved, status: 'queued', stage_attempt: 2 }));
+  assert.equal(queued.evidence, undefined);
+  assert.equal(queued.attempt, 2);
   cancelWake(id);
 });
 test('3. A pending question pauses the same chat and cannot be bypassed by a parent message', async (t) => {
@@ -55,6 +68,9 @@ test('3. A pending question pauses the same chat and cannot be bypassed by a par
   await settle(db, rows[0], r, turnOutcome({ text }, r, true, false));
   const [paused] = await tasks();
   assert.equal(paused.status, 'waiting_user');
+  const notice = JSON.parse(workerNotice(run, paused));
+  assert.equal(notice.decisionOwner, 'user');
+  assert.deepEqual(notice.supportedNextActions, ['wait_for_user']);
   await assert.rejects(steer(db, run, paused, 'guess'), { code: 'worker_busy' });
   await steer(db, run, paused, 'Medium', true);
   const [again] = await tasks();

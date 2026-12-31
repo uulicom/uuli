@@ -231,9 +231,31 @@ export const {
   },
   notices
 );
-export function workerProgress(task: Task) {
+export function workerProgress(task: Task, waiting = task.status === 'waiting_user') {
+  // Follow-ups can retain a prior receipt until the next attempt settles.
+  const settled = ['completed', 'failed', 'waiting_user', 'paused_quota'].includes(task.status);
+  const receipt = settled ? task.receipt : null;
+  const checks = receipt?.checks ?? [];
+  const observed = checks.filter((c) => c.source === 'observed');
   return {
+    attempt: task.stage_attempt,
+    decisionOwner: waiting
+      ? 'user'
+      : ['failed', 'interrupted', 'waiting_orchestrator', 'paused_quota'].includes(task.status)
+        ? 'parent'
+        : undefined,
+    supportedNextActions: waiting ? ['wait_for_user'] : receipt ? ['check_workers'] : [],
+    evidence: receipt
+      ? {
+          observedPassed: observed.filter((c) => c.passed).length,
+          observedFailed: observed.filter((c) => !c.passed).length,
+          reportedPassed: checks.filter((c) => c.source !== 'observed' && c.passed).length,
+          reportedFailed: checks.filter((c) => c.source !== 'observed' && !c.passed).length,
+          linkedPullRequest: receipt.pullRequest
+        }
+      : undefined,
     previewVerified:
+      task.status === 'completed' &&
       !!task.workspace.preview &&
       task.workspace.preview.attempt === task.stage_attempt &&
       task.workspace.preview.commit === task.workspace.snapshot?.commit,
