@@ -165,11 +165,21 @@
         </Button>
       </div>
       {#if rows}
-        <div class="flex gap-2 items-center text-small my-2">
-          Keep files after archive or deletion
+        <div class="my-3 flex flex-wrap items-start gap-4">
+          <div class="flex-1 basis-56">
+            <p class="text-small font-medium">Keep files after archive or deletion</p>
+            <p class="mt-1 text-caption text-content-muted leading-relaxed">
+              {#if days}
+                Uuli checks daily and moves clean, unused worktrees to {platform.words.trash} after
+                {days === 1 ? '1 day' : days + ' days'}, including ignored files. Shared worktrees
+                and those with changes stay for review.
+              {:else}
+                Files stay until you remove them manually.
+              {/if}
+            </p>
+          </div>
           <Dropdown
-            class="ms-auto"
-            size="sm"
+            class="w-32"
             label="Keep files after archive or deletion"
             disabled={busy}
             value={days}
@@ -180,11 +190,6 @@
             onchange={saveDays}
           />
         </div>
-        <p class="text-caption text-content-muted">
-          {#if days}Uuli checks daily and moves expired, clean, unused worktrees to {platform.words
-              .trash}, including ignored files. Changes and shared copies stay for review.{:else}Uuli
-            keeps worktrees until you clean them up.{/if}
-        </p>
       {/if}
       {#if note || !rows || !rows.length}
         <p class="text-caption text-content-muted" role="status">
