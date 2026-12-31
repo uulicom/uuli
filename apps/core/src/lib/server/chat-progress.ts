@@ -44,7 +44,7 @@ const codexSteps = new Map([
 ]);
 
 /** How often the page hears of a change at most, so a fast stream is not one message per word. */
-const EVERY_MS = 80;
+const EVERY_MS = 20;
 const FILE_CHANGES = new Set([
   'edit_file',
   'write_file',
@@ -324,7 +324,7 @@ export class AnswerProgress {
   /**
    * `say` is the never-say rules as they are now: a word from the question shown in a step must
    * pass them too, and with none (they could not be read) no word of it shows. `changed` hears of
-   * each change, at most every 80 ms.
+   * batched changes at most once every 20 ms.
    */
   constructor(question: string, say: Guardrail[] | null, changed: () => void = () => {}) {
     this.question = question;
