@@ -8,6 +8,7 @@ import { available, os } from '@uuli/platform';
 import { permissionIds } from '#lib/chats/permissions.ts';
 import { here } from '../words.ts';
 import { catalogSize, metricsEnabled } from '../ai/token-metrics.ts';
+import { observeDiscovery } from '../workflows/revision-evidence.ts';
 import { readService } from './service-read.ts';
 import { withLiveMetrics } from '../ai/turn-metrics.ts';
 import { history, record, resume, span } from '../diagnostics.ts';
@@ -493,6 +494,7 @@ async function answer(
     async () => ({ ok: !got.failed && !got.refused, tokens: null })
   );
   if (r.ledgerId === null) return { ...text(NOT_RECORDED), isError: true };
+  if (tool === 'pull_request') observeDiscovery(turn, read, got.failed || got.refused ? [] : kept);
   if (!got.failed && !got.refused) remember?.(kept, got.notes);
   turn.lines.push(...numbered);
   // Someone else's words reached the AI: the chat's tool permits ask again (`ai/permits.ts`).
@@ -704,13 +706,13 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
     description: string,
     schema: z.ZodObject
   ) => {
-    server.registerTool(name, { description, inputSchema: schema.shape }, (args) =>
+    server.registerTool(name, { description, inputSchema: schema }, (args) =>
       answer(turn, name, () => orchestration(turn, name, args))
     );
   };
   register(
     'spawn_worker',
-    'Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. For any replacement, set replacesWorkerId to the failed or stopped assignment ID so queued reviews follow its replacement. Keep agentId to retain a saved role across providers. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result (reset the same assignment only when looping or below 20% context), sharedWithWorkerId for an idle checkout. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
+    'Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. For any replacement, set replacesWorkerId to the failed or stopped assignment ID so queued reviews follow its replacement. Keep agentId to retain a saved role across providers. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result (reset the same assignment only when looping or below 20% context), sharedWithWorkerId for an idle checkout. Use worktree {revision: {kind: "branch", ref: full local ref, sha: full commit}} or {revision: {kind: "commit", sha}}. For a verified GitHub resolve or fetch result use revision {kind: "pull", number, sha} or {kind: "remote", branch, sha}. The object must be local. Set refreshWorkerId with revision or fromWorkerId to supersede an idle worker in a fresh copy and preserve its edits. Nothing fetches or updates automatically. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
     spawn
   );
   register(
@@ -759,7 +761,7 @@ function registerGuest(server: McpServer, turn: LiveTurn, guest: NonNullable<Liv
       'spawn_worker',
       {
         description: 'Propose your own assignment for human review. Never starts work directly.',
-        inputSchema: { task: spawn.shape.task, label: spawn.shape.label }
+        inputSchema: spawn.pick({ task: true, label: true })
       },
       (args) =>
         answer(turn, 'spawn_worker', () =>

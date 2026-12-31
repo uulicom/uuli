@@ -54,6 +54,14 @@ import { cancelTasks } from './cancellation.ts';
 import { startSummaries, summariesIdle } from './summary.ts';
 import { WorkflowError, failure } from './errors.ts';
 import { requireScope, ceiling, type Mode } from './envelope.ts';
+import {
+  checkAssignment,
+  describeRevision,
+  reviewStep,
+  refreshSource,
+  staleInputs,
+  staleRevision
+} from './revisions.ts';
 import { provisionWorker, snapshotWorker, mergeBranches, type GitSnapshot } from './git-handoff.ts';
 import {
   notifyParent,
@@ -233,6 +241,19 @@ export async function insertWorker(tx: Tx, run: Run, step: Step) {
     step.dependsOn?.some((id) => !run.stages.some((s) => s.id === id))
   )
     throw new WorkflowError('worker_not_found');
+  if (step.refreshWorkerId || step.dependsOn?.length) {
+    const peers = await tasksFor(tx, run.id);
+    if (peers.some((p) => p.workspace.supersededBy && step.dependsOn?.includes(p.id)))
+      throw staleRevision();
+    const old = refreshSource(step, peers, run.id);
+    if (old) {
+      if (run.stages.find((s) => s.id === old.stage_id)?.mergeIds) throw staleRevision();
+      await tx.query(
+        "update workflow_tasks set workspace=(workspace-'preview')||$2::jsonb where id=$1 and run_id=$3",
+        [old.id, JSON.stringify({ supersededBy: step.id }), run.id]
+      );
+    }
+  }
   if (step.replacesWorkerId) await redirectDependents(tx, run, step, step.replacesWorkerId);
   run.stages.push(step);
   await tx.query(
@@ -246,7 +267,7 @@ export async function insertWorker(tx: Tx, run: Run, step: Step) {
       step.briefTemplate,
       step.goal,
       JSON.stringify(target),
-      JSON.stringify(step.workspace)
+      JSON.stringify({ ...step.workspace, selection: step.revision?.selection })
     ]
   );
   await event(tx, run.id, 'worker_added', { index: run.stages.length - 1 }, step.id);
@@ -279,6 +300,14 @@ export async function settle(
       )
     ).rows[0];
     if (!saved || saved.stage_attempt !== task.stage_attempt) return;
+    const stage = current.stages.find((s) => s.id === task.stage_id);
+    if (
+      state === 'completed' &&
+      stage &&
+      (reviewStep(stage) || stage.revision) &&
+      staleInputs(task, await tasksFor(tx, current.id)).length
+    )
+      throw staleRevision();
     const messages = saved.workspace.messages ?? [];
     const queued = messages.length > 0 && state === 'completed';
     const unstarted =
@@ -400,6 +429,17 @@ export function checkWorker(run: Run, task: Task) {
   )
     throw new WorkflowError('permission_denied');
   requireScope(scope, task.target, 0, Date.now());
+  if (task.workspace.supersededBy) throw staleRevision();
+  if (
+    stage.revision &&
+    (!scope.project ||
+      (stage.revision.parent && stage.revision.parent !== run.parent_chat_id) ||
+      stage.resultsOnly ||
+      stage.sharedWithWorkerId ||
+      stage.fromWorkerId ||
+      stage.mergeIds)
+  )
+    throw new WorkflowError('permission_denied');
   if (task.target.mode !== 'plan' && stage.resultsOnly)
     throw new WorkflowError('permission_denied');
   return { stage, scope, p };
@@ -458,6 +498,8 @@ async function execute(worker: Worker) {
     workers.set(id, worker);
     await mem.setSetting(connectorKey(id), false);
     const peers = await tasksFor(db, run.id);
+    if (peers.some((t) => stage.dependsOn?.includes(t.id) && t.workspace.supersededBy))
+      throw staleRevision();
     task.workspace.inputs = peers
       .filter((t) => stage.dependsOn?.includes(t.stage_id))
       .map((t) => ({
@@ -485,6 +527,8 @@ async function execute(worker: Worker) {
         runId: run.id,
         workerId: task.id,
         project: scope.project,
+        revision: stage.revision,
+        previous: task.workspace.snapshot,
         signal: stop.signal,
         integrated: !!stage.mergeIds && !stage.sharedWithWorkerId,
         from: stage.fromWorkerId ? source?.workspace.snapshot : undefined,
@@ -532,6 +576,7 @@ async function execute(worker: Worker) {
         current.current_stage_index = current.stages.findIndex((s) => s.id === row.stage_id);
         const latest = checkWorker(current, row);
         if (
+          JSON.stringify(latest.stage.revision) !== JSON.stringify(stage.revision) ||
           row.target.profileId !== task.target.profileId ||
           row.target.cli !== task.target.cli ||
           latest.scope.project?.path !== scope.project?.path ||
@@ -623,6 +668,7 @@ async function execute(worker: Worker) {
     worker.assignment = [
       stage.workers[0].instructions,
       stage.name,
+      stage.revision && 'Assigned revision: ' + describeRevision(stage.revision.selection),
       task.stage_attempt > 1 && task.brief !== stage.briefTemplate ? stage.briefTemplate : '',
       task.brief,
       ...dependencyBrief(peers, stage.dependsOn)
@@ -663,6 +709,12 @@ async function execute(worker: Worker) {
     });
     worker.pendingInput = () => decisions > 0 || fileInputPending(id, task.id, session?.id);
     await refresh();
+    if (stage.revision && session)
+      await checkAssignment(
+        session.worktree,
+        stage.revision,
+        task.workspace.snapshot?.commit ?? stage.revision.selection.sha
+      );
     target.mode = task.target.mode;
     reason = 'provider_failed';
     const answer = await workflowUsage.run(usage, () =>
@@ -740,6 +792,12 @@ async function execute(worker: Worker) {
       task.workspace.snapshot = await snapshotWorker(session, writeSignal());
       withSnapshot(result, task.workspace.snapshot);
     }
+    if (state === 'completed' && stage.revision && session)
+      await checkAssignment(
+        session.worktree,
+        stage.revision,
+        task.workspace.snapshot?.commit ?? stage.revision.selection.sha
+      );
     const delivery =
       state === 'completed' && worker.previewProof && session?.worktree && task.workspace.snapshot
         ? await verifiedDelivery(

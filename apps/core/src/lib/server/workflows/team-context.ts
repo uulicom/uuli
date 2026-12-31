@@ -28,6 +28,10 @@ function result(t: Task) {
     workerId: t.id,
     label: t.title,
     status: t.status,
+    selection: t.workspace.selection,
+    supersededBy: t.workspace.supersededBy,
+    commit: t.workspace.snapshot?.commit,
+    inputs: t.workspace.inputs,
     contextLeftPct: t.workspace.contextLeftPct ?? null,
     consecutiveFailures: t.workspace.consecutiveFailures ?? 0,
     ...(r && {
