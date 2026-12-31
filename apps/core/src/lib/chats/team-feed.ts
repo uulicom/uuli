@@ -21,6 +21,7 @@ export type TeamDraft = {
   failure: string;
   attempt?: { text: string; nonce: string };
   accepted?: string;
+  expandedPosts?: string[];
 };
 
 export function teamRows(

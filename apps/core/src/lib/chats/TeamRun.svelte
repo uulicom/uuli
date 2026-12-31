@@ -11,7 +11,6 @@
         offset: number;
         rail: number;
         shown: string[];
-        more: string[];
         selected: string;
         mapVisible: boolean;
         mapStep: string;
@@ -333,7 +332,16 @@
     }
   }
   let shown = $state<string[]>(previous?.shown ?? []);
-  let more = $state<string[]>(previous?.more ?? []);
+  // Keep reading choices with the run when the dock rebuilds the conversation.
+  const more = $derived(draft.expandedPosts ?? []);
+  function togglePost(id: string) {
+    if (more.includes(id)) {
+      draft.expandedPosts = more.filter((key) => key !== id);
+    } else {
+      follow = false;
+      draft.expandedPosts = [...more, id];
+    }
+  }
   let selected = $state(previous?.selected ?? '');
   let mapVisible = $state(previous?.mapVisible ?? false);
   let mapStep = $state(previous?.mapStep ?? '');
@@ -467,7 +475,6 @@
       scroll: feed.scrollTop,
       rail: rail?.scrollTop ?? 0,
       shown: [...shown],
-      more: [...more],
       selected,
       mapVisible,
       mapStep,
@@ -581,7 +588,7 @@
       type="button"
       class="block mt-1 text-small text-content-link hover:underline"
       aria-expanded={expandedNote}
-      onclick={() => (more = expandedNote ? more.filter((key) => key !== id) : [...more, id])}
+      onclick={() => togglePost(id)}
     >
       {expandedNote ? 'Show less' : 'Read more'}
     </button>
