@@ -573,6 +573,8 @@ await chat('Tell me about my day', `day:${today.toLocaleDateString('en-CA')}`, [
 const fake = join(uuliHome(), 'demo-home');
 const old = (days: number) => new Date(Date.now() - days * 86_400_000);
 const file = (folder: string, name: string, kb: number, daysOld: number, fill = 'x') => {
+  // The read-only preview uses the list, without the large Organize sample files.
+  if (!import.meta.main) return;
   const dir = join(fake, folder);
   mkdirSync(dir, { recursive: true });
   const path = join(dir, name);
@@ -787,20 +789,22 @@ await mem.upsertEdges(FIXTURE_GRAPH.edges);
 // A made-up Claude login in this memory's own folder, with two made-up MCP servers, so Settings
 // shows the AI's tools and own-setup rows without reading the real login's files.
 const login = join(uuliHome(), 'claude-priya');
-mkdirSync(login, { recursive: true });
-writeFileSync(
-  join(login, '.claude.json'),
-  JSON.stringify(
-    {
-      mcpServers: {
-        'studio-calendar': { type: 'stdio', command: 'studio-calendar-mcp' },
-        'bakery-orders': { type: 'stdio', command: 'bakery-orders-mcp' }
-      }
-    },
-    null,
-    2
-  )
-);
+if (import.meta.main) {
+  mkdirSync(login, { recursive: true });
+  writeFileSync(
+    join(login, '.claude.json'),
+    JSON.stringify(
+      {
+        mcpServers: {
+          'studio-calendar': { type: 'stdio', command: 'studio-calendar-mcp' },
+          'bakery-orders': { type: 'stdio', command: 'bakery-orders-mcp' }
+        }
+      },
+      null,
+      2
+    )
+  );
+}
 
 // What left for an AI over her day: every kind of request, one that failed, one to Codex, which
 // reports no tokens, and what ElevenLabs and her connected AI were sent. Counts only, as the
@@ -881,19 +885,20 @@ for (const s of sent) {
   await mem.finishEgress(id, { ok: s.ok ?? true, tokens: s.tokens, ms: s.ms });
 }
 
-await mem.setSetting('access', {
-  sources: { apps: true, browser: true, files: true },
-  folders: [join(fake, 'Downloads'), join(fake, 'Desktop')],
-  agent: { cli: 'claude', profileDir: login },
-  deep: {
-    documents: false,
-    searches: true,
-    aiPrompts: false,
-    fullDisk: true,
-    messages: true,
-    calendar: true
-  }
-});
+if (import.meta.main)
+  await mem.setSetting('access', {
+    sources: { apps: true, browser: true, files: true },
+    folders: [join(fake, 'Downloads'), join(fake, 'Desktop')],
+    agent: { cli: 'claude', profileDir: login },
+    deep: {
+      documents: false,
+      searches: true,
+      aiPrompts: false,
+      fullDisk: true,
+      messages: true,
+      calendar: true
+    }
+  });
 
 // Uuli's ideas, as a look after her reveal would leave them, so Home shows the idea card.
 const idea = (
@@ -955,16 +960,18 @@ await mem.setSetting('ideas', {
   ]
 });
 
-await mem.setSetting('watch', {
-  on: true,
-  pausedUntil: null,
-  aiSort: false,
-  lastSweep: new Date().toISOString()
-} satisfies WatchState);
-// Home's "Due soon" marks, as the ability's own clock would leave them.
-await runAbilities();
-const marks = await mem.notes(new Date());
-console.log(`Seeded an invented day into ${uuliHome()}`);
-console.log(`Ledger rows: ${(await mem.egress({ limit: 1_000 })).length}`);
-console.log(`Due soon (${marks.length}): ${marks.map((n) => n.text).join('; ')}`);
-process.exit(0);
+if (import.meta.main) {
+  await mem.setSetting('watch', {
+    on: true,
+    pausedUntil: null,
+    aiSort: false,
+    lastSweep: new Date().toISOString()
+  } satisfies WatchState);
+  // Home's "Due soon" marks, as the ability's own clock would leave them.
+  await runAbilities();
+  const marks = await mem.notes(new Date());
+  console.log(`Seeded an invented day into ${uuliHome()}`);
+  console.log(`Ledger rows: ${(await mem.egress({ limit: 1_000 })).length}`);
+  console.log(`Due soon (${marks.length}): ${marks.map((n) => n.text).join('; ')}`);
+  process.exit(0);
+}
