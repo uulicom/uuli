@@ -65,14 +65,17 @@ async function live(batch: ProviderQuestion[] = questions) {
     const found = cards.find((c) => c.questions && !c.recovered);
     if (found) resolve(found);
   });
-  const reply = askQuestions(call, 'Codex', batch, link.signal);
+  let restored = false;
+  const reply = askQuestions(call, 'Codex', batch, link.signal, () => {
+    restored = true;
+  });
   const card = await Promise.race([promise, reply.then(() => assert.fail('live card missing'))]);
   off();
-  return { call, card, reply, stop, link, cancelled: () => cancelled };
+  return { call, card, reply, stop, link, wasRestored: () => restored, cancelled: () => cancelled };
 }
 
 test('disconnect restores only projected display words, never the old reply or permission', async () => {
-  const { card, call, reply, link } = await live();
+  const { card, call, reply, link, wasRestored } = await live();
   const rows = await stored();
   assert.equal(rows.length, 1);
   const json = JSON.stringify(rows);
@@ -89,6 +92,7 @@ test('disconnect restores only projected display words, never the old reply or p
   assert.equal(await reply, null);
   closePermitCall(call);
   const [restored] = permitAsks();
+  assert.ok(wasRestored());
   assert.ok(restored.recovered);
   assert.deepEqual(restored.questions, [
     {

@@ -101,6 +101,7 @@ export async function restoreQuestions(id?: string, stop?: AbortSignal) {
      where m.role='you' and ($1::text is null or q.id=$1) order by q.created_at`,
     [id ?? null]
   );
+  let restored = false;
   for (const row of rows) {
     const checked = display.safeParse(row.questions);
     if (
@@ -114,7 +115,9 @@ export async function restoreQuestions(id?: string, stop?: AbortSignal) {
       continue;
     }
     showRecoveredQuestion(row.id, row.chat, row.provider, checked.data, row.created_at.getTime());
+    restored = true;
   }
+  return restored;
 }
 
 // A new request supersedes disconnected questions. Parallel live questions
