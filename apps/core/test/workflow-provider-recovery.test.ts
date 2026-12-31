@@ -246,6 +246,26 @@ test('an explicit replacement unblocks only its queued dependents and cannot cre
   assert.equal(runnable(run, peers[3], peers), true);
 });
 
+test('a replacement cannot take over an integration or depend on a blocked merge', async (t) => {
+  const a = await team(t, ['failed', 'failed', 'queued', 'queued']);
+  const [failed, oldMerge, pendingMerge, review] = a.run.stages;
+  oldMerge.mergeIds = [failed.id];
+  pendingMerge.mergeIds = [failed.id];
+  pendingMerge.dependsOn = [failed.id];
+  review.dependsOn = [pendingMerge.id];
+  await db.query('update workflow_runs set stages=$2 where id=$1', [
+    a.id,
+    JSON.stringify(a.run.stages)
+  ]);
+  const turn = await parentTurn(t, a.parent);
+  const replace = (replacesWorkerId: string, afterWorkerIds: string[] = []) =>
+    orchestration(turn, 'spawn_worker', { ...assignment, replacesWorkerId, afterWorkerIds });
+  assert.ok((await replace(oldMerge.id)).refused);
+  assert.ok((await replace(failed.id, [review.id])).refused);
+  assert.equal((await a.tasks()).length, 4);
+  assert.deepEqual((await a.current()).stages[2].dependsOn, [failed.id]);
+});
+
 test('a shared review changes owner only before it has a checkout', async (t) => {
   const { insertWorker, publish } = await import('#lib/server/workflows/runner.ts');
   const { step } = await import('./worker-fixture.ts');

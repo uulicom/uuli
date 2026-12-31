@@ -168,6 +168,8 @@ async function redirectDependents(tx: Tx, run: Run, replacement: Step, old: stri
   const peers = await tasksFor(tx, run.id);
   const source = peers.find((t) => t.id === old);
   if (!source) throw new WorkflowError('worker_not_found');
+  if (run.stages.find((s) => s.id === source.stage_id)?.mergeIds)
+    throw new WorkflowError('worker_busy', 'Use merge_branches to retry an integration.');
   if (
     !['failed', 'cancelled'].includes(source.status) ||
     run.stages.some((s) => s.replacesWorkerId === old)
@@ -188,19 +190,29 @@ async function redirectDependents(tx: Tx, run: Run, replacement: Step, old: stri
       'The replacement cannot wait for the failed assignment.'
     );
 
+  const changes: { stage: Step; task: Task; usesCheckout: boolean; dependsOn: string[] }[] = [];
   for (const stage of run.stages) {
-    if (!stage.dependsOn?.includes(old) || stage.mergeIds) continue;
+    if (!stage.dependsOn?.includes(old)) continue;
     const task = peers.find((t) => t.stage_id === stage.id);
     if (task?.status !== 'queued') continue;
     if (inputs.has(stage.id))
-      throw new WorkflowError('worker_busy', 'The replacement would depend on its own reviewer.');
-    if (stage.fromWorkerId === old || stage.sharedWithWorkerId === old) {
-      if (
-        task.workspace.checkout ||
+      throw new WorkflowError('worker_busy', 'The replacement would depend on its own output.');
+    // Integrations pin the exact branches the coordinator chose.
+    if (stage.mergeIds) continue;
+    const usesCheckout = stage.fromWorkerId === old || stage.sharedWithWorkerId === old;
+    if (
+      usesCheckout &&
+      (task.workspace.checkout ||
         replacement.resultsOnly ||
-        (stage.fromWorkerId === old && replacement.workers[0].target.mode === 'plan')
-      )
-        throw new WorkflowError('worker_busy', 'This review needs a compatible working copy.');
+        (stage.fromWorkerId === old && replacement.workers[0].target.mode === 'plan'))
+    )
+      throw new WorkflowError('worker_busy', 'This review needs a compatible working copy.');
+    const dependsOn = unique(stage.dependsOn.map((id) => (id === old ? replacement.id : id)));
+    changes.push({ stage, task, usesCheckout, dependsOn });
+  }
+
+  for (const { stage, task, usesCheckout, dependsOn } of changes) {
+    if (usesCheckout) {
       if (stage.fromWorkerId === old) stage.fromWorkerId = replacement.id;
       if (stage.sharedWithWorkerId === old) stage.sharedWithWorkerId = replacement.id;
       stage.workspace.fromStageId = replacement.id;
@@ -209,7 +221,7 @@ async function redirectDependents(tx: Tx, run: Run, replacement: Step, old: stri
         JSON.stringify({ fromStageId: replacement.id })
       ]);
     }
-    stage.dependsOn = unique(stage.dependsOn.map((id) => (id === old ? replacement.id : id)));
+    stage.dependsOn = dependsOn;
   }
 }
 
