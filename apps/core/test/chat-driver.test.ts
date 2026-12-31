@@ -5274,3 +5274,106 @@ test('Codex failed turns and pending requests leave only closed diagnostic reaso
   ]);
   assert.doesNotMatch(JSON.stringify(db.read(0)), /fictional-private/);
 });
+
+test('Codex completion cancels only a live preview approval and preserves the answer', async (t) => {
+  const { askLocal } = await import('../src/lib/server/ai/permits.ts');
+  const call = openPermitCall(scope, [], true);
+  t.after(() => closePermitCall(call));
+  const w = wire();
+  const events: unknown[] = [];
+  const decision = Promise.withResolvers<boolean | null>();
+  const result = codexApp({
+    ...base,
+    catalog: {
+      spec: { type: 'namespace', name: 'uuli_local', description: '', tools: [] },
+      async call(_tool, _args, signal) {
+        decision.resolve(
+          await askLocal(
+            call,
+            { preview: 'dev-server', title: 'Start', detail: 'Preview' },
+            {},
+            signal
+          )
+        );
+        return { content: [] };
+      }
+    }
+  })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (e) => events.push(e)
+  });
+  w.ready(false);
+  w.receive({
+    id: 52,
+    method: 'item/tool/call',
+    params: {
+      ...ids,
+      callId: 'preview',
+      namespace: 'uuli_local',
+      tool: 'dev_server',
+      arguments: { action: 'start' }
+    }
+  });
+  const card = await waitForUpload(() => permitAsks().find((c) => c.local?.preview));
+  w.done();
+  assert.equal(await result, true);
+  assert.equal(await decision.promise, null);
+  assert.equal(answerPermit(card.id, card.code, true), false);
+  assert.equal(
+    w.writes.some((f) => f.id === 52),
+    false
+  );
+  assert.match(JSON.stringify(events), /TEST-1/);
+  assert.match(JSON.stringify(events.at(-1)), /cancelledPreview/);
+});
+
+test('Codex requires confirmed question recovery and never replays a restored card', async () => {
+  for (const recovered of [true, false]) {
+    const w = wire();
+    const result = codexApp({
+      ...base,
+      ask: async (_questions, _signal, onRestored) => {
+        if (recovered) onRestored?.();
+        return null;
+      }
+    })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: () => {}
+    });
+    w.ready(false);
+    w.send('item/completed', { ...ids, item: asyncItem });
+    w.done();
+    assert.equal(await result, recovered);
+    assert.equal(w.writes.filter((f) => f.method === 'turn/start').length, 1);
+    assert.equal(
+      w.writes.some((f) => f.method === 'turn/steer'),
+      false
+    );
+  }
+});
+
+test('a completed question-only chat points to the saved card without inventing an answer', async () => {
+  await enable(false);
+  useCliRunner(async () => ({
+    code: 0,
+    stdout: JSON.stringify({ type: 'turn.completed', restoredQuestion: true }),
+    stderr: '',
+    timedOut: false
+  }));
+  const result = await callAi<{ answer: string }>({
+    ...(await sealedAsk('chat', 'Help', 'Original request')),
+    agent,
+    permit: { ...scope, cancelQuestion: () => assert.fail('cancelled') },
+    tools: false,
+    schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
+    ms: 5000
+  });
+  assert.ok(result.ok);
+  assert.match(result.value.answer, /saved question/);
+});

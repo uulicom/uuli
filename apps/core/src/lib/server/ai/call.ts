@@ -896,7 +896,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       canQuestion && asked.permit ? openPermitCall(asked.permit, [], true) : undefined;
     if (questionCall) questionCall.developer = live?.native?.trusted;
     const ask: import('./questions.ts').QuestionHandler | undefined = questionCall
-      ? async (questions, signal) => {
+      ? async (questions, signal, onRestored) => {
           const stopped = () => signal.aborted || asked.signal?.aborted || questionCall.closed;
           // Only a single informational question can use an already approved
           // specification. Choices and permission requests still go to the user.
@@ -938,7 +938,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
                             ? 'LM Studio'
                             : 'Codex',
                 questions,
-                signal
+                signal,
+                onRestored
               );
           if (!replies || stopped()) return null;
           try {
@@ -2352,12 +2353,24 @@ async function send<T>(
           ? turnText(turnSteps(events))
           : null;
     const exit = exited(out, req);
+    const final = events.findLast((e) => e.type === 'turn.completed');
+    // Only supply a receipt for an otherwise empty interactive response.
+    // Never replace provider text or convert a process failure to success.
     // A generated image or a plan can be the entire answer.
     let result = interactiveChat(req) ? includeCodexPlans(events, turn, schema !== null) : turn;
     if (!result && generatedImage && !exit && !req.signal?.aborted)
       result = schema
         ? JSON.stringify({ answer: 'Generated an image.', sources: [] })
         : 'Generated an image.';
+    if (app && interactiveChat(req) && !result && !exit && !req.signal?.aborted) {
+      const receipt = [
+        final?.restoredQuestion && 'You can reply to the saved question in this chat.',
+        final?.cancelledPreview && 'The preview request ended without approval.'
+      ]
+        .filter(Boolean)
+        .join(' ');
+      if (receipt) result = schema ? JSON.stringify({ answer: receipt, sources: [] }) : receipt;
+    }
     if (req.onPortrait && !exit && !req.signal?.aborted) {
       // Windows and Linux need not have a disposable CODEX_HOME. Use only
       // this turn's verified event or the existing request-local file fallback.
@@ -2382,7 +2395,6 @@ async function send<T>(
       (app && !result
         ? { ok: false, why: 'unreadable' }
         : codexAnswer<T>(outPath, result, schema !== null));
-    const final = events.findLast((e) => e.type === 'turn.completed');
     if (clock.metrics) clock.result = { usage: final?.usage };
     if (!answer.ok && !out.timedOut) {
       const issue = providerIssue(out, events, null);

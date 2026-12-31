@@ -1,3 +1,4 @@
+import { awaitingPreview, previewRequest } from './preview-wait.ts';
 import { toolSignal } from './debug-log.ts';
 import { workers } from '../workflows/active.ts';
 import { pauseForDecision } from '../decision-time.ts';
@@ -592,7 +593,8 @@ export async function askQuestions(
   call: PermitCall,
   provider: string,
   questions: NonNullable<PermitAsk['questions']>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onRestored?: () => void
 ): Promise<string[][] | null> {
   if (!call.chat || !call.once || !call.cancelQuestion || call.closed || signal.aborted)
     return null;
@@ -617,8 +619,11 @@ export async function askQuestions(
         await import('./recovery.ts')
       ).saveQuestion(call.line, call.chat, provider, questions, call.stop)
     : undefined;
+  const finish = async (settled: boolean) => {
+    if (await saved?.(settled)) onRestored?.();
+  };
   if (call.closed || signal.aborted || call.stop?.aborted) {
-    await saved?.(!!call.stop?.aborted || signal.reason === QUESTION_WITHDRAWN);
+    await finish(!!call.stop?.aborted || signal.reason === QUESTION_WITHDRAWN);
     return null;
   }
   let replies: string[][] | null = null;
@@ -634,7 +639,7 @@ export async function askQuestions(
       replies = values;
     }
   );
-  await saved?.(
+  await finish(
     answer.why !== NO_ANSWER || !!call.stop?.aborted || signal.reason === QUESTION_WITHDRAWN
   );
   if (!answer.allow && answer.why !== NO_ANSWER && !signal.aborted && !call.closed)
@@ -654,6 +659,11 @@ function waitForAnswer(
   credential?: (selection: unknown) => boolean
 ) {
   if (call.profileLabel) view.profileLabel = call.profileLabel;
+  const preview = view.local?.preview ? previewRequest.getStore() : undefined;
+  if (preview) {
+    awaitingPreview.add(preview);
+    signal = signal ? AbortSignal.any([signal, preview]) : preview;
+  }
   signal = toolSignal(signal);
   const { id } = view;
   return new Promise<{ allow: boolean; why?: string; launchScope?: 'chat' | 'always' }>(
@@ -670,6 +680,7 @@ function waitForAnswer(
       ) => {
         if (done) return;
         done = true;
+        if (preview) awaitingPreview.delete(preview);
         // A provider can close while its tool is still asking. The live card
         // expires, but the workflow must not interpret that as permission.
         if (worker && why === NO_ANSWER && signal?.reason !== QUESTION_WITHDRAWN)

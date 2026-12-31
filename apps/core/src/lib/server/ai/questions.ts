@@ -5,7 +5,8 @@ export const QUESTION_WITHDRAWN = Symbol.for('uuli.question.withdrawn');
 
 export type QuestionHandler = (
   questions: ProviderQuestion[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  onRestored?: () => void
 ) => Promise<string[][] | null>;
 
 function text(value: unknown, limit: number, developer: boolean): value is string {

@@ -1,3 +1,4 @@
+import { awaitingPreview, previewRequest } from './preview-wait.ts';
 import { decodeGeneratedImage, MAX_IMAGES } from '../chat-media.ts';
 import { developerKeys } from '../developer-env.ts';
 import { blockedMessage, type NativeBlock } from './native-approval.ts';
@@ -417,6 +418,8 @@ export function codexApp(turn: Turn): ChatDriver {
     };
     const questionIds = new Set<string>();
     const explained = new Set<string>();
+    let restoredQuestion = false;
+    let cancelledPreview = false;
     const answers: Promise<string | null>[] = [];
     // After turn/completed the reader can be awaiting a card instead of reading
     // the next frame. EOF or a dead child must still invalidate that answer.
@@ -459,7 +462,14 @@ export function codexApp(turn: Turn): ChatDriver {
       batch: number
     ) {
       if (questionSignal.aborted) return null;
-      const replies = await turn.ask?.(questions, questionSignal);
+      let restored = false;
+      const replies = await turn.ask?.(questions, questionSignal, () => {
+        restored = true;
+      });
+      if (restored && !replies) {
+        restoredQuestion = true;
+        return '';
+      }
       if (!replies || questionSignal.aborted) return null;
       const text =
         'Answers to question batch ' +
@@ -526,7 +536,11 @@ export function codexApp(turn: Turn): ChatDriver {
         const tool = name(p.tool);
         const step = { type: 'mcp_tool_call', server: LIVE_SERVER, tool, id: p.callId };
         emit({ type: 'item.started', item: step });
-        const reply = await turn.catalog.call(tool, p.arguments, controller.signal);
+        const catalog = turn.catalog;
+        const invoke = () => catalog.call(tool, p.arguments, controller.signal);
+        const reply = await (tool === 'dev_server'
+          ? previewRequest.run(controller.signal, invoke)
+          : invoke());
         if (signal.aborted || controller.signal.aborted) return;
         emit({
           type: 'item.completed',
@@ -1076,7 +1090,13 @@ export function codexApp(turn: Turn): ChatDriver {
             );
           }
           if (obj(p.turn).status !== 'completed') return fail('turn-interrupted');
-          if (pending.size) return fail('pending-at-complete');
+          if (pending.size) {
+            if (![...pending.values()].every((c) => awaitingPreview.has(c.signal)))
+              return fail('pending-at-complete');
+            // Abort the still-unanswered cards before returning control to the chat.
+            cancel();
+            cancelledPreview = true;
+          }
           answerId = '';
           if (answers.length) {
             active = '';
@@ -1103,7 +1123,12 @@ export function codexApp(turn: Turn): ChatDriver {
             await finishReads();
             if (signal.aborted) return fail();
           }
-          emit({ type: 'turn.completed', usage });
+          emit({
+            type: 'turn.completed',
+            usage,
+            ...(restoredQuestion ? { restoredQuestion } : {}),
+            ...(cancelledPreview ? { cancelledPreview } : {})
+          });
           if (lease?.possible && usage && detach && !signal.aborted) {
             const stop = old ? undefined : detach();
             lease.offer(
