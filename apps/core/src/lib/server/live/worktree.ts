@@ -244,7 +244,10 @@ ${
 }
 ${
   mode === 'worker'
-    ? `(allow file-write* (subpath (param "REG")) (subpath (param "DEST"))
+    ? // Packing refs can remove the empty directories above this branch.
+      `(allow file-write-create (literal (param "HEADS")) (literal (param "WORKER_HEADS"))
+  (literal (param "LOGS")) (literal (param "WORKER_LOGS")))
+(allow file-write* (subpath (param "REG")) (subpath (param "DEST"))
   (subpath (param "OBJECTS")) (literal (param "REF")) (literal (param "LOCK")) (literal (param "LOG")))`
     : ''
 }

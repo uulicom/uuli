@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { useThrowawayHome } from './home.ts';
@@ -245,6 +248,159 @@ test('a parent message to a live worker keeps the in-flight turn and reuses its 
   assert.match(prompts[1], /Check the west field/);
   assert.doesNotMatch(prompts[0], /Check the west field/);
   assert.deepEqual(permitAsks(), []);
+});
+
+function orchardRepo() {
+  const path = mkdtempSync(join(realpathSync(process.env.UULI_SCAN_HOME!), 'Orchard'));
+  const git = (...args: string[]) =>
+    execFileSync('/usr/bin/git', ['-C', path, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git(
+    '-c',
+    'user.name=Garden',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'Base'
+  );
+  return { path, git };
+}
+
+test('a queued reviewer forks the replacement’s commit instead of the failed worker’s checkout', async (t) => {
+  const { worktreeMissing } = await import('#lib/server/live/worktree.ts');
+  if (worktreeMissing() || process.platform === 'win32') return t.skip('Needs native Git');
+  const { sessionOf } = await import('#lib/server/live/session.ts');
+  const { projectKey } = await import('#lib/server/folder-defaults.ts');
+  const { path } = orchardRepo();
+  await mem.setSetting('access', { ...access, liveWrites: true });
+  t.after(async () => {
+    await mem.setSetting('access', access);
+  });
+  const a = await team(t, ['failed', 'queued'], undefined, {
+    ...plan,
+    project: { path, baseBranch: 'main' },
+    posture: 'auto_worktree'
+  });
+  await mem.setSetting(projectKey(a.parent), path);
+  const [failed, review] = a.run.stages;
+  review.dependsOn = [failed.id];
+  review.fromWorkerId = failed.id;
+  review.workspace.fromStageId = failed.id;
+  await db.query('update workflow_runs set stages=$2 where id=$1', [
+    a.id,
+    JSON.stringify(a.run.stages)
+  ]);
+  await db.query('update workflow_tasks set workspace=$2 where id=$1', [
+    review.id,
+    JSON.stringify(review.workspace)
+  ]);
+  const turn = await parentTurn(t, a.parent);
+  let reviewed: string | undefined;
+  useCliRunner(
+    fakeCli(async () => {
+      const taskId = workflowUsage.getStore()?.taskId;
+      if (!taskId) return { text: 'Summary.' };
+      const task = (await a.tasks()).find((row) => row.id === taskId)!;
+      const session = sessionOf(task.child_chat_id!)!;
+      if (taskId === review.id) reviewed = session.worktree!.initial;
+      else writeFileSync(join(session.folder, 'notes.txt'), 'New draft');
+      return { text: 'Done.' };
+    }).runner
+  );
+  const result = await orchestration(turn, 'spawn_worker', {
+    who: 'builtin-builder',
+    task: 'Prepare a new draft.',
+    mode: 'auto',
+    replacesWorkerId: failed.id
+  });
+  assert.ok(!result.refused && !result.waiting, JSON.stringify(result));
+  const { workerId } = JSON.parse(result.lines[0].passage!.passage);
+  await until(queueIdle);
+  const run = await a.current();
+  assert.equal(run.stages[1].fromWorkerId, workerId);
+  const rows = await a.tasks();
+  assert.equal(rows[1].workspace.fromStageId, workerId);
+  assert.equal(rows[1].status, 'completed', JSON.stringify(rows.map((t) => t.receipt)));
+  assert.ok(reviewed);
+  assert.equal(reviewed, rows.find((t) => t.id === workerId)!.workspace.snapshot!.commit);
+});
+
+test('a finished worker can return to its checkout after success or failure until explicitly stopped', async (t) => {
+  const { worktreeMissing } = await import('#lib/server/live/worktree.ts');
+  if (worktreeMissing() || process.platform === 'win32') return t.skip('Needs native Git');
+  const { sessionOf } = await import('#lib/server/live/session.ts');
+  const { workerMode, workerPermissionsCurrent } =
+    await import('#lib/server/live/worker-grants.ts');
+  const { projectKey } = await import('#lib/server/folder-defaults.ts');
+  const { setRunMode } = await import('#lib/server/workflows/modes.ts');
+  const { path, git } = orchardRepo();
+  await mem.setSetting('access', { ...access, liveWrites: true });
+  t.after(async () => {
+    await mem.setSetting('access', access);
+  });
+  const a = await team(t, ['queued'], undefined, {
+    ...plan,
+    project: { path, baseBranch: 'main' },
+    posture: 'auto_worktree'
+  });
+  await mem.setSetting(projectKey(a.parent), path);
+  await setRunMode({ runId: a.id, version: a.run.version, mode: 'auto' });
+  const turn = await parentTurn(t, a.parent);
+  const { id: workerId, child_chat_id: child } = a.rows[0];
+  assert.ok(child);
+  const sessions = new Set<string>();
+  useCliRunner(
+    fakeCli(async () => {
+      if (workflowUsage.getStore()?.taskId !== workerId) return { text: 'Summary.' };
+      const current = sessionOf(child)!;
+      assert.equal(workerMode(current), 'auto');
+      sessions.add(current.id);
+      if (sessions.size === 2) return { code: 1 };
+      writeFileSync(join(current.folder, 'notes.txt'), 'Pass ' + sessions.size);
+      return { text: 'Saved.' };
+    }).runner
+  );
+  await drain();
+  let checkout: string | undefined;
+  for (const attempt of [1, 2, 3]) {
+    if (attempt > 1) {
+      const result = await orchestration(turn, 'message_worker', {
+        workerId,
+        message: 'Check again.'
+      });
+      assert.ok(!result.refused, JSON.stringify(result));
+    }
+    await until(() => sessions.size === attempt && workerCapacity().active === 0);
+    cancelWake(a.id);
+    const [done] = await a.tasks();
+    assert.equal(done.status, attempt === 2 ? 'failed' : 'completed', JSON.stringify(done.receipt));
+    assert.equal(done.stage_attempt, attempt);
+    assert.equal(sessions.size, attempt);
+    assert.equal(sessionOf(child), null);
+    checkout ??= done.workspace.checkout;
+    assert.ok(checkout);
+    assert.equal(done.workspace.checkout, checkout);
+    if (attempt !== 2)
+      assert.equal(git('show', done.workspace.snapshot!.commit + ':notes.txt'), 'Pass ' + attempt);
+  }
+  const grant = (await a.current()).stages[0].permissions!;
+  assert.equal(workerPermissionsCurrent(grant, child), true);
+  const stop = await orchestration(turn, 'control_workers', {
+    action: 'stop',
+    workerIds: [workerId]
+  });
+  assert.ok(!stop.refused);
+  assert.equal(workerPermissionsCurrent(grant, child), false);
+  const blocked = await orchestration(turn, 'message_worker', {
+    workerId,
+    message: 'Check again.'
+  });
+  assert.ok(blocked.refused);
+  const [preserved] = await a.tasks();
+  assert.equal(preserved.status, 'completed');
+  assert.equal(preserved.stage_attempt, 3);
 });
 
 test('a silent provider failure is actionable and a structured review survives a lost final message', async (t) => {

@@ -147,13 +147,23 @@ test('Native Git: parallel worker snapshots, forks, conflicts, shared fixes and 
   const { locked } = await import('#lib/server/workflows/store-types.ts');
   const parent = (await createChat({})).id;
   const sql = mem.db;
+  const target = { cli: 'codex', profileId: 'primary', mode: 'auto' };
+  const envelope = {
+    version: 1,
+    project: { path: source, baseBranch: 'main' },
+    posture: 'auto_worktree' as const,
+    allowLocalPreviews: false,
+    maxConcurrency: 2,
+    approvedProviders: [target]
+  };
+  const permissions = envelopePermissions(parent, [], envelope);
   await sql.query(
     "insert into workflow_runs(id,parent_chat_id,status,title,stages) values('orchard',$1,'running','Fruit',$2)",
-    [parent, JSON.stringify([{ id: 'part', project: source }])]
+    [parent, JSON.stringify([{ id: 'part', project: source, envelope, permissions }])]
   );
   await sql.query(
-    "insert into workflow_tasks(id,run_id,stage_id,child_chat_id,status,title,brief,target,workspace) values('part','orchard','part',$1,'completed','Fruit','Build','{}',$2)",
-    [a.chat, JSON.stringify({ checkout: a.folder, snapshot: aa })]
+    "insert into workflow_tasks(id,run_id,stage_id,child_chat_id,status,title,brief,target,workspace) values('part','orchard','part',$1,'completed','Fruit','Build',$3,$2)",
+    [a.chat, JSON.stringify({ checkout: a.folder, snapshot: aa }), JSON.stringify(target)]
   );
   await sql.transaction(async (tx) =>
     steer(
@@ -389,7 +399,7 @@ test('Native Git: a worker checkout stays intact until a fresh cleanup review, e
   await deleteChat(parent);
 });
 
-for (const scenario of ['caches', 'many paths', 'tracked link']) {
+for (const scenario of ['packed branch', 'caches', 'many paths', 'tracked link']) {
   test('Native Git snapshot with ' + scenario, async (t) => {
     if (worktreeMissing() || process.platform === 'win32') return t.skip('Needs native Git');
     const home = realpathSync(process.env.UULI_SCAN_HOME!);
@@ -431,7 +441,13 @@ for (const scenario of ['caches', 'many paths', 'tracked link']) {
     });
     const path = (name: string) => join(session.folder, name);
     writeFileSync(path('a'), 'updated');
-    if (scenario === 'caches') {
+    if (scenario === 'packed branch') {
+      git('pack-refs', '--all', '--prune');
+      assert.ok(!existsSync(join(source, '.git', 'refs', 'heads', session.worktree.branch)));
+      const snap = await snapshotWorker(session);
+      assert.equal(git('show', snap.commit + ':a'), 'updated');
+      assert.equal(git('show', 'main:a'), 'one');
+    } else if (scenario === 'caches') {
       mkdirSync(path('node_modules/.bin'), { recursive: true });
       symlinkSync('../../a', path('node_modules/.bin/tool'));
       mkdirSync(path('target/.uuli-cargo'), { recursive: true });

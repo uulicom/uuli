@@ -96,6 +96,11 @@ export const spawn = z.object({
   task: body,
   label: key.optional(),
   mode,
+  replacesWorkerId: key
+    .optional()
+    .describe(
+      'When taking over a failed or stopped assignment, give its worker ID so queued reviews follow the replacement. Omit for independent work.'
+    ),
   afterWorkerIds: z
     .array(key)
     .max(100)
@@ -174,6 +179,7 @@ function summary(t: Task, run: Run) {
   const step = run.stages.find((s) => s.id === t.stage_id);
   return {
     workerId: t.id,
+    replacesWorkerId: step?.replacesWorkerId,
     ...workerProgress(t),
     label: step?.name,
     who: [
@@ -419,6 +425,7 @@ function workerStep(
         ? { mode: 'shared_worktree', fromStageId: sharedWithWorkerId }
         : { mode: 'new_worktree', fromStageId: fromWorkerId },
       dependsOn,
+      replacesWorkerId: input.replacesWorkerId,
       fromWorkerId,
       sharedWithWorkerId,
       requestedMode,
