@@ -459,14 +459,29 @@ test('early approval binds one future message, revocation cancels queued work an
     assert.ok(ticket);
     const send = { action: 'send', ticket, message: 'When to plant?' };
     assert.match(await call(send), /unavailable/);
-    await inbox(id, { ticket, decision: 'ongoing' });
-    assert.match(await call({ action: 'status' }), new RegExp(ticket));
-    assert.match(await call(send), /queued/);
-    assert.match(await call({ ...send, message: 'Different' }), /unavailable/);
-    const second = await request('summer');
-    assert.equal((await inbox(id)).items.find((x) => x.id === second)?.state, 'queued');
-    await inbox(peer, { ticket, decision: 'revoke' });
-    assert.match(await call({ action: 'status', ticket: second }), /stopped/);
+    // Approval can wake the sender. Sending can wake the peer. Hold both chats
+    // busy until revocation so the queue can run between any two calls.
+    const secondTicket = await withIdleChat(id, () =>
+      withIdleChat(peer, async () => {
+        await inbox(id, { ticket, decision: 'ongoing' });
+        exchanges.drain();
+        assert.match(await call({ action: 'status' }), new RegExp(ticket));
+        assert.match(await call(send), /queued/);
+        assert.match(await call({ ...send, message: 'Different' }), /unavailable/);
+        const second = await request('summer');
+        exchanges.drain();
+        const { items } = await inbox(id);
+        assert.equal(items.find((x) => x.id === ticket)?.state, 'queued');
+        assert.equal(items.find((x) => x.id === second)?.state, 'queued');
+        await inbox(peer, { ticket, decision: 'revoke' });
+        return second;
+      })
+    );
+    exchanges.drain();
+    assert.equal(exchanges.busy.has(id), false);
+    assert.equal(exchanges.busy.has(peer), false);
+    for (const stopped of [ticket, secondTicket])
+      assert.match(await call({ action: 'status', ticket: stopped }), /stopped/);
     const fresh = await request('fall');
     assert.equal((await inbox(id)).items.find((x) => x.id === fresh)?.state, 'pending');
     await inbox(peer, { purpose: 'Changed' });
