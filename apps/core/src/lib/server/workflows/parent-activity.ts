@@ -22,6 +22,7 @@ const statuses: Record<Step['kind'], string> = {
 const tools = new Map([
   ['spawn_worker', 'Assigning work'],
   ['check_workers', 'Checking team progress'],
+  ['request_access_review', 'Reviewing team access'],
   ['control_workers', 'Updating the team'],
   ['control_workers.merge_branches', 'Combining changes'],
   ['control_workers.finish_run', 'Finishing the run'],

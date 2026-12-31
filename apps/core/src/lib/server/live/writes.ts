@@ -1,3 +1,4 @@
+import { idOf } from '../chat-models.ts';
 import { here } from '../words.ts';
 import { WorkflowError } from '../workflows/errors.ts';
 import { checkoutSettings } from '../folder-defaults.ts';
@@ -1822,11 +1823,13 @@ export async function runCommand(
     }
   }
   if (workerMode(s) && fetchOf(command)) {
-    if (dir !== s.folder || !w.requestDownloads)
+    if (dir !== s.folder || (!w.requestDownloads && !scope?.allowDependencySetup))
       return said(
         'Team dependency setup needs an interactive work session at the checkout root. No download ran.'
       );
-    const setup = await withPausedIdle(turn, () => workerSetup(s, command.trim(), turn.signal));
+    const setup = await withPausedIdle(turn, () =>
+      workerSetup(s, command.trim(), turn.signal, !!w.requestDownloads)
+    );
     if ('refused' in setup) return said(setup.refused);
     return boxed(turn, w, s, {
       kind: 'command',
@@ -1910,10 +1913,36 @@ export async function commit(
     if (!forgeProgram('git'))
       return said('Install Git for Windows in its standard location before committing.');
   }
-  // Commits are fine by the user's click on the session bar, or by their own words this turn as
-  // the consent gate finds them (`because`). No word of theirs is read here.
+  // Isolated Auto covers journaled paths only. Exclusions still require review.
   let reason = '';
-  if (!w.session.commitsFine || !s.commitsFine) {
+  const auto =
+    os === 'darwin' &&
+    turn.mode === 'auto' &&
+    !turn.guest &&
+    !turn.native &&
+    !turn.teamWorker &&
+    !workerMode(s) &&
+    !access.privateMode &&
+    !!s.worktree &&
+    w.session.preset?.mode === 'auto' &&
+    w.session.preset.profile === idOf(turn.agent) &&
+    w.session.preset.edits &&
+    w.session.preset.commands;
+  if (auto) {
+    stillManaged = () => {
+      const live = sessionOf(w.chat);
+      return (
+        live?.id === s.id &&
+        live.preset?.mode === 'auto' &&
+        live.preset.profile === idOf(turn.agent) &&
+        live.preset.edits &&
+        live.preset.commands &&
+        live.worktree?.branch === s.worktree?.branch &&
+        !workerMode(live)
+      );
+    };
+  }
+  if (!auto && (!w.session.commitsFine || !s.commitsFine)) {
     const v = chatConsent(turn, w.typed, { kind: 'file', tool: 'commit', undoable: true, ...bs });
     if (v.act !== 'act' || !v.because) reason = whyWaiting(v);
   }

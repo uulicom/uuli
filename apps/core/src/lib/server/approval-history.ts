@@ -123,7 +123,7 @@ function categoryOf(view: PermitAsk): Category {
   if (view.setup) return view.setup.setting;
   if (view.upload) return 'upload';
   if (view.launch) return 'launch';
-  if (view.chats) return 'child-chats';
+  if (view.chats || view.local?.orchestration) return 'child-chats';
   const local = view.local;
   if (!local) return 'connected-tool';
   if (local.credential?.cliSetup?.existing) return 'cli:verify';

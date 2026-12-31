@@ -1,5 +1,5 @@
 import { toolOutcome } from './tool-outcome.ts';
-import { spawn, message, check, control, orchestration } from '../workflows/tools.ts';
+import { spawn, message, check, control, accessReview, orchestration } from '../workflows/tools.ts';
 import { activeWorkerGrant, workerMode } from './worker-grants.ts';
 import { desktopBoxAvailable } from './desktop-box.ts';
 import { workerRead, workerStatus, type WorkerRead } from '../workflows/telemetry.ts';
@@ -8,6 +8,7 @@ import { available, os } from '@uuli/platform';
 import { permissionIds } from '#lib/chats/permissions.ts';
 import { here } from '../words.ts';
 import { catalogSize, metricsEnabled } from '../ai/token-metrics.ts';
+import { observeDiscovery } from '../workflows/revision-evidence.ts';
 import { readService } from './service-read.ts';
 import { withLiveMetrics } from '../ai/turn-metrics.ts';
 import { history, record, resume, span } from '../diagnostics.ts';
@@ -145,6 +146,7 @@ export const TOOL_MS = {
   message_worker: null,
   check_workers: null,
   control_workers: null,
+  request_access_review: null,
   handoff_work: null,
   handoff_status: null,
   workflow_plan: null,
@@ -493,6 +495,7 @@ async function answer(
     async () => ({ ok: !got.failed && !got.refused, tokens: null })
   );
   if (r.ledgerId === null) return { ...text(NOT_RECORDED), isError: true };
+  if (tool === 'pull_request') observeDiscovery(turn, read, got.failed || got.refused ? [] : kept);
   if (!got.failed && !got.refused) remember?.(kept, got.notes);
   turn.lines.push(...numbered);
   // Someone else's words reached the AI: the chat's tool permits ask again (`ai/permits.ts`).
@@ -700,17 +703,22 @@ function filePath(turn: LiveTurn) {
 
 function registerHandoff(server: McpServer, turn: LiveTurn) {
   const register = (
-    name: 'spawn_worker' | 'message_worker' | 'check_workers' | 'control_workers',
+    name:
+      | 'spawn_worker'
+      | 'message_worker'
+      | 'check_workers'
+      | 'control_workers'
+      | 'request_access_review',
     description: string,
     schema: z.ZodObject
   ) => {
-    server.registerTool(name, { description, inputSchema: schema.shape }, (args) =>
+    server.registerTool(name, { description, inputSchema: schema }, (args) =>
       answer(turn, name, () => orchestration(turn, name, args))
     );
   };
   register(
     'spawn_worker',
-    'Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. For any replacement, set replacesWorkerId to the failed or stopped assignment ID so queued reviews follow its replacement. Keep agentId to retain a saved role across providers. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result (reset the same assignment only when looping or below 20% context), sharedWithWorkerId for an idle checkout. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
+    'Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. For any replacement, set replacesWorkerId to the failed or stopped assignment ID so queued reviews follow its replacement. Keep agentId to retain a saved role across providers. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result (reset the same assignment only when looping or below 20% context), sharedWithWorkerId for an idle checkout. Use worktree {revision: {kind: "branch", ref: full local ref, sha: full commit}} or {revision: {kind: "commit", sha}}. For a verified GitHub resolve or fetch result use revision {kind: "pull", number, sha} or {kind: "remote", branch, sha}. The object must be local. Set refreshWorkerId with revision or fromWorkerId to supersede an idle worker in a fresh copy and preserve its edits. Nothing fetches or updates automatically. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
     spawn
   );
   register(
@@ -723,6 +731,12 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
     'Read current workers, contextLeftPct (null if unknown), consecutiveFailures, approved access, references, questions and errors for this chat. Set resultFor to one worker ID for its full result, checks, changed files and findings. Use the returned offset for more. Do not poll.',
     check
   );
+  if (!turn.teamWorker && !turn.guest && turn.chat && !workflowWorkers.has(turn.chat))
+    register(
+      'request_access_review',
+      'Only after access_review_required offers this action, pass its runId and operationId once. Review the same team access. Nothing is retried. On approval check workers and decide how to continue. Never repeat or escalate a refusal.',
+      accessReview
+    );
   register(
     'control_workers',
     'For post_update send only runId, action and summary (up to 1200 characters) to speak directly in Team chat. Use workerIds to target specific workers for stop, set_mode or merge_branches into an isolated integration copy. Use finish_run once the result is ready.',
@@ -759,7 +773,7 @@ function registerGuest(server: McpServer, turn: LiveTurn, guest: NonNullable<Liv
       'spawn_worker',
       {
         description: 'Propose your own assignment for human review. Never starts work directly.',
-        inputSchema: { task: spawn.shape.task, label: spawn.shape.label }
+        inputSchema: spawn.pick({ task: true, label: true })
       },
       (args) =>
         answer(turn, 'spawn_worker', () =>
@@ -1930,6 +1944,7 @@ function hearTurn(
             'message_worker',
             'check_workers',
             'control_workers',
+            'request_access_review',
             'handoff_work',
             'handoff_status',
             'workflow_plan',

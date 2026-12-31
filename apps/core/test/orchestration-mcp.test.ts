@@ -56,13 +56,9 @@ async function orchard(t: TestContext, missed: boolean) {
       const supplied = JSON.stringify([run.input, run.args, run.chatInput]);
       if (!launches++) {
         await toolThrough(run, 'draft', { as: 'note', text: 'Orchard tally sheet' });
-        results.push(
-          await toolThrough(run, 'spawn_worker', {
-            who: 'mira',
-            task: 'Count the pear trees.',
-            extra: true
-          })
-        );
+        const pears = { who: 'mira', task: 'Count the pear trees.' };
+        assert.match(await toolThrough(run, 'spawn_worker', { ...pears, extra: true }), /extra/);
+        results.push(await toolThrough(run, 'spawn_worker', pears));
         sizes.push(permitAsks().length);
         await restoreHandoffs();
         sizes.push(permitAsks().length);

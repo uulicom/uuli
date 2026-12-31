@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { forgeProgram } from '@uuli/platform';
 import { forge } from './forges/index.ts';
 import { reviewURL, reviewNumber, forgeName } from '../../chats/forge.ts';
@@ -234,6 +235,24 @@ export async function publish(
     const parentBranch = tree?.parentBranch;
     if (parentBranch && (!validRef(parentBranch) || parentBranch.startsWith('refs/')))
       return said(stopped);
+    // Only a continuation of this exact user request can reuse its publication decision.
+    const source = turn.questionSource;
+    const continuation = !!(
+      prior?.auto &&
+      prior.request &&
+      source &&
+      !source.stop?.aborted &&
+      prior.request.line === source.line &&
+      prior.request.session === session.id &&
+      prior.step === step &&
+      prior.until > Date.now() &&
+      (prior.state === 'created' || prior.state === 'failed') &&
+      turn.mode === 'auto' &&
+      !turn.teamWorker &&
+      !turn.coordinating &&
+      !turn.guest &&
+      !work.typed.trim()
+    );
     const auto =
       !guest &&
       gitHub &&
@@ -242,7 +261,7 @@ export async function publish(
       session.preset?.mode === 'auto' &&
       session.preset.profile === profile &&
       (step === 'create' || step === 'merge') &&
-      directRequest(work.typed, merges(step));
+      (continuation || directRequest(work.typed, merges(step)));
     const proposal: PullProposal = {
       kind: 'pull',
       folder,
@@ -281,8 +300,10 @@ export async function publish(
           },
           signal
         );
-        if (!ok || !pullRequest.selected)
+        if (!ok || !pullRequest.selected) {
+          if (prior?.request) await (await import('./pull-watch.ts')).forgetRequest(chat, prior);
           return said('The request was declined or expired. Do not retry.');
+        }
         step = pullRequest.selected;
         if (!gitHub && step === 'ci') return said(stopped);
       } finally {
@@ -291,6 +312,10 @@ export async function publish(
     } else if (!(await logApproval(chat, `pull-request:${step}`, 'allowed', 'request', turn.agent)))
       return said('Could not save the approval.');
     const stillValid = async () =>
+      (!continuation ||
+        (!source?.stop?.aborted &&
+          prior!.until > Date.now() &&
+          isDeepStrictEqual(await load(chat), prior))) &&
       (await valid()) &&
       (!auto || ((await effectiveSession(chat)) as Session | null)?.preset?.mode === 'auto') &&
       (await checkout(folder).then((local) => local.branch === branch && local.parent === sha)) &&
@@ -353,13 +378,14 @@ export async function publish(
           base,
           account,
           auto,
+          ...(auto && source && { request: { line: source.line, session: session.id } }),
           ...(guest ? { reviewedOnGuest: true as const } : {}),
           profile,
           step,
           merge: merges(step),
           ...(reviewed ? { reviewedBase: reviewed.oid } : {}),
           state: step === 'create' ? 'created' : 'waiting',
-          until: Date.now() + 86400000
+          until: continuation ? prior!.until : Date.now() + 86400000
         });
         await linkPull(chat, { repo, number, sha, kind: 'published' }).catch(() => {
           work.macCommand?.decision('Could not keep a separate link to the PR.');
