@@ -95,7 +95,7 @@ elif mode == "worker":
     grant(join(common,"worktrees",registration),ro|rw)
     grant(join(common,"objects"),ro|rw|refer)
     for parent in (common,join(common,"logs")):
-        grant(join(parent,"refs","heads",namespace),ro|files)
+        grant(join(parent,"refs","heads",namespace),ro|files,make=True)
     grant(dest,ro|rw|refer)
 elif mode in ("remove", "unregister"):
     parent = join(common, "worktrees")

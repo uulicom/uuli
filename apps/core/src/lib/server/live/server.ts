@@ -691,7 +691,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
   };
   register(
     'spawn_worker',
-    'Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. To replace a failed worker, keep agentId and choose another provider. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result (reset the same assignment only when looping or below 20% context), sharedWithWorkerId for an idle checkout. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
+    'Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. For any replacement, set replacesWorkerId to the failed or stopped assignment ID so queued reviews follow its replacement. Keep agentId to retain a saved role across providers. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result (reset the same assignment only when looping or below 20% context), sharedWithWorkerId for an idle checkout. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
     spawn
   );
   register(

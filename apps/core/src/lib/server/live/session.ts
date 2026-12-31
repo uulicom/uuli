@@ -248,7 +248,9 @@ export function startSession(
     )
   )
     return { ok: false, message: 'Wait for worktree cleanup to finish.' };
-  const list = all().map((s) =>
+  const sessions = all();
+  const previous = sessions.findLast((s) => s.chat === chat);
+  const list = sessions.map((s) =>
     s.chat === chat && live(s, now) ? { ...s, stopped: new Date(now).toISOString() } : s
   );
   const session: Session = {
@@ -265,7 +267,17 @@ export function startSession(
     commitsFine: null,
     fetchesFine: null
   };
-  if (list.some((s) => s.chat === chat)) revokeWorkerPermissions([chat]);
+  // Returning to the same closed checkout still requires the original team grant.
+  // Replacing a live session or changing checkouts invalidates that grant.
+  if (
+    previous &&
+    (!previous.stopped ||
+      !worktree ||
+      previous.folder !== a.path ||
+      previous.worktree?.branch !== worktree.branch ||
+      previous.worktree.source !== worktree.source)
+  )
+    revokeWorkerPermissions([chat]);
   save([...list, session]);
   return { ok: true, session };
 }
@@ -304,6 +316,17 @@ export function sessionDeadline({ chat, id, folder }: Session) {
   }
   check();
   return controller.signal;
+}
+
+// The runner has released this turn's grant. Close only its session, leaving
+// the reviewed team scope subject to all existing and future revocations.
+export function finishWorkerSession(chat: string, id: string) {
+  const sessions = all();
+  const current = sessions.find((s) => s.chat === chat && s.id === id && s.worktree);
+  if (!current || !live(current, Date.now()) || activeWorkerGrant(current)) return;
+  deferred.delete(chat);
+  current.stopped = new Date().toISOString();
+  save(sessions);
 }
 
 /** Ends the chat's session now. */

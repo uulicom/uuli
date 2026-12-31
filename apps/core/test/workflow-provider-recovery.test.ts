@@ -209,15 +209,124 @@ test('older worker receipts use only a matching failed turn from that attempt fo
   assert.doesNotMatch(JSON.stringify(step), /Private error|legacySignIn/);
 });
 
+test('an explicit replacement unblocks only its queued dependents and cannot create a cycle', async (t) => {
+  const { runnable } = await import('#lib/server/workflows/runner.ts');
+  const a = await team(t, ['failed', 'completed', 'queued', 'queued', 'completed', 'queued']);
+  const [failed, other, first, second, done, later] = a.run.stages;
+  first.dependsOn = [failed.id, other.id];
+  second.dependsOn = [failed.id];
+  done.dependsOn = [failed.id];
+  later.dependsOn = [first.id];
+  await db.query('update workflow_runs set stages=$2 where id=$1', [
+    a.id,
+    JSON.stringify(a.run.stages)
+  ]);
+  const turn = await parentTurn(t, a.parent);
+  const replace = { ...assignment, replacesWorkerId: failed.id };
+  const spawn = (input: unknown) => orchestration(turn, 'spawn_worker', input);
+  assert.ok((await spawn({ ...replace, afterWorkerIds: [later.id] })).refused);
+  assert.ok((await spawn({ ...replace, afterWorkerIds: [failed.id] })).refused);
+  assert.ok((await spawn({ ...replace, replacesWorkerId: other.id })).refused);
+  assert.ok((await spawn({ ...replace, replacesWorkerId: 'another-run' })).refused);
+  assert.equal((await a.tasks()).length, 6);
+  info(await spawn(assignment));
+  assert.deepEqual((await a.current()).stages[2].dependsOn, [failed.id, other.id]);
+  const { workerId } = info(await spawn(replace));
+  const run = await a.current();
+  assert.deepEqual(run.stages[2].dependsOn, [workerId, other.id]);
+  assert.deepEqual(run.stages[3].dependsOn, [workerId]);
+  assert.deepEqual(run.stages[4].dependsOn, [failed.id]);
+  assert.deepEqual(run.stages[5].dependsOn, [first.id]);
+  assert.ok((await spawn(replace)).refused);
+  const peers = await a.tasks();
+  assert.equal(peers[0].status, 'failed');
+  assert.equal(runnable(run, peers[2], peers), false);
+  peers.find((p) => p.id === workerId)!.status = 'completed';
+  assert.equal(runnable(run, peers[2], peers), true);
+  assert.equal(runnable(run, peers[3], peers), true);
+});
+
+test('a replacement cannot take over an integration or depend on a blocked merge', async (t) => {
+  const a = await team(t, ['failed', 'failed', 'queued', 'queued']);
+  const [failed, oldMerge, pendingMerge, review] = a.run.stages;
+  oldMerge.mergeIds = [failed.id];
+  pendingMerge.mergeIds = [failed.id];
+  pendingMerge.dependsOn = [failed.id];
+  review.dependsOn = [pendingMerge.id];
+  await db.query('update workflow_runs set stages=$2 where id=$1', [
+    a.id,
+    JSON.stringify(a.run.stages)
+  ]);
+  const turn = await parentTurn(t, a.parent);
+  const replace = (replacesWorkerId: string, afterWorkerIds: string[] = []) =>
+    orchestration(turn, 'spawn_worker', { ...assignment, replacesWorkerId, afterWorkerIds });
+  assert.ok((await replace(oldMerge.id)).refused);
+  assert.ok((await replace(failed.id, [review.id])).refused);
+  assert.equal((await a.tasks()).length, 4);
+  assert.deepEqual((await a.current()).stages[2].dependsOn, [failed.id]);
+});
+
+test('a shared review changes owner only before it has a checkout', async (t) => {
+  const { insertWorker, publish } = await import('#lib/server/workflows/runner.ts');
+  const { step } = await import('./worker-fixture.ts');
+  const { locked } = await import('#lib/server/workflows/store-types.ts');
+  const scope = {
+    ...plan,
+    posture: 'ask' as const,
+    project: { path: '/orchard', baseBranch: 'main' }
+  };
+  const a = await team(t, ['failed', 'queued'], undefined, scope);
+  const [failed, review] = a.run.stages;
+  review.dependsOn = [failed.id];
+  review.sharedWithWorkerId = failed.id;
+  review.workspace = { mode: 'shared_worktree', fromStageId: failed.id };
+  await db.query('update workflow_runs set stages=$2 where id=$1', [
+    a.id,
+    JSON.stringify(a.run.stages)
+  ]);
+  const workspace = (checkout?: string) =>
+    db.query('update workflow_tasks set workspace=$2 where id=$1', [
+      review.id,
+      JSON.stringify({ ...review.workspace, checkout })
+    ]);
+  const replacement = step(a.parent, scope);
+  replacement.replacesWorkerId = failed.id;
+  replacement.workers[0].target.mode = 'ask';
+  const add = () =>
+    db.transaction(async (tx) => {
+      const run = (await locked(tx, a.id))!;
+      await insertWorker(tx, run, replacement);
+      await publish(tx, run);
+    });
+  await workspace('/orchard/existing');
+  await assert.rejects(add(), { code: 'worker_busy' });
+  assert.equal((await a.current()).stages[1].sharedWithWorkerId, failed.id);
+  await workspace();
+  await add();
+  const updated = (await a.current()).stages[1];
+  assert.equal(updated.sharedWithWorkerId, replacement.id);
+  assert.equal(updated.workspace.fromStageId, replacement.id);
+  assert.equal((await a.tasks())[1].workspace.fromStageId, replacement.id);
+});
+
 test('the parent can explicitly retain a role on a different provider without editing the saved profile', async (t) => {
-  const a = await team(t, ['failed'], undefined, { ...plan, approvedProviders: [old] });
+  const a = await team(t, ['failed', 'queued'], undefined, { ...plan, approvedProviders: [old] });
+  const [failed, review] = a.run.stages;
+  review.dependsOn = [failed.id];
+  await db.query('update workflow_runs set stages=$2 where id=$1', [
+    a.id,
+    JSON.stringify(a.run.stages)
+  ]);
   const turn = await parentTurn(t, a.parent);
   await db.query(
     "insert into agents(id,name,slug,role,scope,icon,summary,instructions,target) values('editor','Mai','editor','custom','global','layers','Editor','Review the words.',$1)",
     [JSON.stringify({ ...old, mode: 'plan' })]
   );
   const replacement = { ...assignment, who: { agentId: 'editor', provider: agent.cli } };
-  const result = info(await orchestration(turn, 'spawn_worker', replacement));
+  const result = info(
+    await orchestration(turn, 'spawn_worker', { ...replacement, replacesWorkerId: failed.id })
+  );
+  assert.deepEqual((await a.current()).stages[1].dependsOn, [failed.id]);
   assert.equal(result.status, 'awaiting_approval');
   if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
   closeTurn(turn);
@@ -231,6 +340,7 @@ test('the parent can explicitly retain a role on a different provider without ed
     }),
     'started'
   );
+  assert.deepEqual((await a.current()).stages[1].dependsOn, [result.workerId]);
   const followUp = await parentTurn(t, a.parent);
   assert.equal(info(await orchestration(followUp, 'spawn_worker', replacement)).status, 'queued');
   assert.equal(permitAsks().length, 0);

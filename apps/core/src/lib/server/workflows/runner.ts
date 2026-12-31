@@ -35,7 +35,7 @@ import { projectLink } from '../live/scope.ts';
 import { addable } from '../live/write-scope.ts';
 
 import { envelopePermissions } from '../live/worker-grants.ts';
-import { sessionOf, stopSession } from '../live/session.ts';
+import { finishWorkerSession, sessionOf, stopSession } from '../live/session.ts';
 import { visibleRun } from './autonomy.ts';
 import { workers, terminalReport, type Worker } from './active.ts';
 import { event, locked, transition, type Run, type Step, type Task } from './store-types.ts';
@@ -151,6 +151,80 @@ export async function workerFileReview(chat: string, taskId: string, waiting: bo
   await restoreWorkflowInputs(db, run.id);
 }
 
+function suppliesInput(stage: Step, task: Task) {
+  return (
+    task.status === 'completed' ||
+    (task.status === 'failed' &&
+      ((task.id === stage.fromWorkerId && !!task.workspace.snapshot) ||
+        (task.id === stage.sharedWithWorkerId &&
+          !!task.workspace.checkout &&
+          !!task.child_chat_id)))
+  );
+}
+
+// Only an explicit replacement can redirect queued work. A saved agent can
+// have several unrelated assignments, even in the same run.
+async function redirectDependents(tx: Tx, run: Run, replacement: Step, old: string) {
+  const peers = await tasksFor(tx, run.id);
+  const source = peers.find((t) => t.id === old);
+  if (!source) throw new WorkflowError('worker_not_found');
+  if (run.stages.find((s) => s.id === source.stage_id)?.mergeIds)
+    throw new WorkflowError('worker_busy', 'Use merge_branches to retry an integration.');
+  if (
+    !['failed', 'cancelled'].includes(source.status) ||
+    run.stages.some((s) => s.replacesWorkerId === old)
+  )
+    throw new WorkflowError(
+      'worker_busy',
+      'Only a failed or stopped assignment without a replacement can be replaced.'
+    );
+
+  const inputs = new Set(replacement.dependsOn);
+  for (const id of inputs) {
+    const stage = run.stages.find((s) => s.id === id);
+    for (const dependency of stage?.dependsOn ?? []) inputs.add(dependency);
+  }
+  if (replacement.dependsOn?.includes(old) && !suppliesInput(replacement, source))
+    throw new WorkflowError(
+      'worker_busy',
+      'The replacement cannot wait for the failed assignment.'
+    );
+
+  const changes: { stage: Step; task: Task; usesCheckout: boolean; dependsOn: string[] }[] = [];
+  for (const stage of run.stages) {
+    if (!stage.dependsOn?.includes(old)) continue;
+    const task = peers.find((t) => t.stage_id === stage.id);
+    if (task?.status !== 'queued') continue;
+    if (inputs.has(stage.id))
+      throw new WorkflowError('worker_busy', 'The replacement would depend on its own output.');
+    // Integrations pin the exact branches the coordinator chose.
+    if (stage.mergeIds) continue;
+    const usesCheckout = stage.fromWorkerId === old || stage.sharedWithWorkerId === old;
+    if (
+      usesCheckout &&
+      (task.workspace.checkout ||
+        replacement.resultsOnly ||
+        (stage.fromWorkerId === old && replacement.workers[0].target.mode === 'plan'))
+    )
+      throw new WorkflowError('worker_busy', 'This review needs a compatible working copy.');
+    const dependsOn = unique(stage.dependsOn.map((id) => (id === old ? replacement.id : id)));
+    changes.push({ stage, task, usesCheckout, dependsOn });
+  }
+
+  for (const { stage, task, usesCheckout, dependsOn } of changes) {
+    if (usesCheckout) {
+      if (stage.fromWorkerId === old) stage.fromWorkerId = replacement.id;
+      if (stage.sharedWithWorkerId === old) stage.sharedWithWorkerId = replacement.id;
+      stage.workspace.fromStageId = replacement.id;
+      await tx.query('update workflow_tasks set workspace=workspace||$2::jsonb where id=$1', [
+        task.id,
+        JSON.stringify({ fromStageId: replacement.id })
+      ]);
+    }
+    stage.dependsOn = dependsOn;
+  }
+}
+
 export async function insertWorker(tx: Tx, run: Run, step: Step) {
   const target = step.workers[0]?.target;
   if (
@@ -159,6 +233,7 @@ export async function insertWorker(tx: Tx, run: Run, step: Step) {
     step.dependsOn?.some((id) => !run.stages.some((s) => s.id === id))
   )
     throw new WorkflowError('worker_not_found');
+  if (step.replacesWorkerId) await redirectDependents(tx, run, step, step.replacesWorkerId);
   run.stages.push(step);
   await tx.query(
     `insert into workflow_tasks(id,run_id,stage_id,agent_id,title,brief,goal,target,workspace,status)
@@ -290,7 +365,7 @@ export function signInFailure(cli: Task['target']['cli']) {
   return new WorkflowError(
     'provider_unavailable',
     `${AI_NAME[cli]} couldn’t sign in. Reconnect it in Settings under AI providers, or use another AI for this work.`,
-    'Do not retry this login until it reconnects. Use spawn_worker for a replacement with an available provider. Wait for approval if the team needs new access.'
+    'Do not retry this login until it reconnects. Use spawn_worker with replacesWorkerId and an available provider. Wait for approval if the team needs new access.'
   );
 }
 
@@ -682,8 +757,10 @@ async function execute(worker: Worker) {
         ['completed', 'failed', 'cancelled'].includes(task.status) &&
         sessionOf(child)?.id === worker.turnSession &&
         !previewActive(child)
-      )
-        stopSession(child);
+      ) {
+        if (task.status === 'cancelled') stopSession(child);
+        else finishWorkerSession(child, worker.turnSession);
+      }
     }
   }
 }
@@ -710,16 +787,7 @@ export function runnable(run: Run, task: Task, peers: Task[]) {
   )
     return false;
   if (
-    stage.dependsOn?.some(
-      (id) =>
-        !peers.some(
-          (p) =>
-            p.stage_id === id &&
-            (p.status === 'completed' ||
-              (p.id === stage.fromWorkerId && p.status === 'failed' && p.workspace.snapshot) ||
-              (p.id === stage.sharedWithWorkerId && p.status === 'failed' && p.workspace.checkout))
-        )
-    )
+    stage.dependsOn?.some((id) => !peers.some((p) => p.stage_id === id && suppliesInput(stage, p)))
   )
     return false;
   const root = (s: Step): string =>
@@ -889,8 +957,12 @@ export async function steer(tx: Tx, run: Run, task: Task, message: string, answe
       'The worker is waiting for your answer.',
       'Wait for the person to answer in the question card. Never bypass a review.'
     );
-  if (task.status === 'cancelled' || run.stages.find((s) => s.id === task.stage_id)?.mergeIds)
+  const index = run.stages.findIndex((s) => s.id === task.stage_id);
+  if (index < 0 || task.status === 'cancelled' || run.stages[index].mergeIds)
     throw new WorkflowError('permission_denied');
+  // Keep the last receipt intact if an explicit Stop revoked this chat.
+  if (task.status === 'completed' || task.status === 'failed')
+    checkWorker({ ...run, current_stage_index: index }, task);
   if (task.status === 'running') {
     const messages = [...(task.workspace.messages ?? []), message];
     await tx.query('update workflow_tasks set workspace=workspace||$2::jsonb where id=$1', [
@@ -898,13 +970,7 @@ export async function steer(tx: Tx, run: Run, task: Task, message: string, answe
       JSON.stringify({ messages })
     ]);
   } else {
-    if (
-      await stageFileInputPending(
-        tx,
-        { ...run, current_stage_index: run.stages.findIndex((s) => s.id === task.stage_id) },
-        task.id
-      )
-    )
+    if (await stageFileInputPending(tx, { ...run, current_stage_index: index }, task.id))
       throw new WorkflowError('worker_busy');
     const text = [
       task.status === 'queued' ? task.brief : '',

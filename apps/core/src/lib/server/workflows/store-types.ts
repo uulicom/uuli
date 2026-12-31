@@ -20,6 +20,7 @@ export interface Step extends StageDefinition {
   preset?: boolean;
   previewChat?: string;
   requestedMode?: import('./envelope.ts').Mode;
+  replacesWorkerId?: string;
   fromWorkerId?: string;
   sharedWithWorkerId?: string;
   mergeIds?: string[];
