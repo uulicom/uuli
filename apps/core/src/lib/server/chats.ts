@@ -1364,7 +1364,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
   try {
     while (!l.deleted && l.asking.length) {
       const generated: NonNullable<ReturnType<typeof stageImage>>[] = [];
-      const foundTurn = await resume(l.asking.at(-1)?.diagnosticScope, async () => {
+      const turn = resume(l.asking.at(-1)?.diagnosticScope, async () => {
         const answerId = randomUUID();
         const stop = new AbortController();
         l.stop = stop;
@@ -1771,10 +1771,13 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             [w.line, id]
           );
         return true;
-      }).finally(() => {
-        for (const staged of generated) staged.release();
       });
-      if (!foundTurn) break;
+      // An extra promise hop here lets a retry see the finished turn as busy.
+      try {
+        if (!(await turn)) break;
+      } finally {
+        for (const staged of generated) staged.release();
+      }
     }
   } catch (e) {
     if (!l.deleted) record('chat.failed', { reason: 'exception' }, 'error', framesOf(e));
