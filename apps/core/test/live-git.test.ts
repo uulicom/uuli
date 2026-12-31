@@ -51,6 +51,9 @@ test('local Git inspection without a session', async () => {
   assert.match(await read('merged', { ref: 'topic', target: 'main' }), /not an ancestor/);
   assert.match(await read('merged', { ref: 'base', target: 'topic' }), /is an ancestor/);
   assert.match(await read('merged', { ref: 'topic', target: 'origin/main' }), /is an ancestor/);
+  assert.equal(await read('resolve'), git('rev-parse', 'HEAD'));
+  assert.equal(await read('resolve', { ref: 'origin/main' }), git('rev-parse', 'topic'));
+  assert.match(await read('resolve', { ref: 'absent' }), /Unknown local revision/);
   assert.match(await read('branches', { ref: 'topic' }), /topic/);
   assert.match(await read('tags'), /base/);
   assert.match(await read('worktrees'), /main/);

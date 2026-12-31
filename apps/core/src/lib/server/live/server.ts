@@ -1,6 +1,6 @@
 import { toolOutcome } from './tool-outcome.ts';
 import { spawn, message, check, control, orchestration } from '../workflows/tools.ts';
-import { workerMode } from './worker-grants.ts';
+import { activeWorkerGrant, workerMode } from './worker-grants.ts';
 import { desktopBoxAvailable } from './desktop-box.ts';
 import { workerRead, workerStatus, type WorkerRead } from '../workflows/telemetry.ts';
 import { registerAgyReceipts } from '../ai/agy-receipts.ts';
@@ -90,6 +90,8 @@ import { CALENDAR_TOOLS_RULE } from './calendar-rule.ts';
 import { actionResult, said, type LiveRead } from './lines.ts';
 import { withReadOffer } from './read-asks.ts';
 import { repoHistory } from './repo.ts';
+import { remoteActions, type RemoteQuery } from './repo-remote.ts';
+import { remoteAccess } from './remote-access.ts';
 import { searchFiles } from './search.ts';
 import { ENDED, turnOf, withPausedIdle, type LiveTurn } from './turn.ts';
 import type { ToolCallTrace } from '#lib/chats/turn-trace.ts';
@@ -321,7 +323,8 @@ function searchCheck(turn: LiveTurn, tool: LiveTool, args: object) {
 async function answer(
   turn: LiveTurn,
   tool: LiveTool,
-  read: (gate: Gate, signal: AbortSignal) => Promise<LiveRead>,
+  // Workers can submit only structured GitHub queries. Publish callbacks stay parent-only.
+  read: ((gate: Gate, signal: AbortSignal) => Promise<LiveRead>) | RemoteQuery,
   search?: object,
   emitImage?: (bytes: Uint8Array) => void
 ) {
@@ -329,8 +332,10 @@ async function answer(
   if (turn.closed) return { ...text(ENDED), isError: true };
   if (
     turn.chat &&
-    workflowWorkers.has(turn.chat) &&
-    ['pull_request', 'commit', 'request_mac_command'].includes(tool)
+    (turn.teamWorker || workflowWorkers.has(turn.chat)) &&
+    (tool === 'commit' ||
+      tool === 'request_mac_command' ||
+      (tool === 'pull_request' && typeof read === 'function'))
   )
     return {
       ...text(
@@ -367,7 +372,12 @@ async function answer(
       ? { ...said(permission.refusal), refused: true }
       : await within(
           // Let approvals report cancellation and complete their cleanup before returning.
-          (signal) => read(gate, toolSignal(signal)),
+          (signal) =>
+            typeof read === 'function'
+              ? read(gate, toolSignal(signal))
+              : tool === 'pull_request' && gate.fullText
+                ? remoteAccess(turn, read, toolSignal(signal))
+                : Promise.resolve({ ...said('Repository access unavailable.'), refused: true }),
           TOOL_MS[tool],
           tool === 'search_web'
             ? { ...said(WEB_TIMEOUT), failed: true, webFailure: 'timeout' }
@@ -528,12 +538,11 @@ async function answer(
     !got.refused
   )
     return { ...text(out || 'Nothing to give.'), _meta: { 'uuli/outcome': 'read' } };
-  // PR and server tools report a receipt or status, not a file change or citation.
-  // CLI setup also returns its executable as a gated passage.
+  // Repository and CLI receipts can include gated passages.
   if (
     got.actionOutcome &&
     !got.refused &&
-    (!got.lines.length || tool === 'folder_settings') &&
+    (!got.lines.length || tool === 'folder_settings' || tool === 'pull_request') &&
     WRITES.has(tool)
   ) {
     if (got.actionOutcome === 'changed') (turn.made ??= []).push(tool);
@@ -1701,7 +1710,7 @@ function buildServer(
       'repo_history' satisfies LiveTool,
       {
         title: "A repo's history",
-        description: `Read Git without a work session. log supports literal message query, allRefs (local branches, remote-tracking refs and tags), skip, since, ref and file. merged checks if ref is an ancestor of target. branches and tags optionally filter by ref contained. worktrees lists checkouts. show gives commit and stat or a file patch. diff compares ref (default HEAD) to target or working tree. diff and blame require a repo-relative file. status and changes summarize the checkout. For merge questions check both main and origin/main if present and distinguish them. Local refs may be stale. ${FENCED}`,
+        description: `Read Git without a work session. log supports literal message query, allRefs (local branches, remote-tracking refs and tags), skip, since, ref and file. merged checks if ref is an ancestor of target. branches and tags optionally filter by ref contained. worktrees lists checkouts. show gives commit and stat or a file patch. diff compares ref (default HEAD) to target or working tree. diff and blame require a repo-relative file. status and changes summarize the checkout. resolve returns the full local commit SHA for ref or HEAD. For merge questions check both main and origin/main if present and distinguish them. Local refs may be stale. Use pull_request remote_status for live GitHub data when offered. ${FENCED}`,
         inputSchema: {
           path: filePath(turn),
           what: z
@@ -1712,6 +1721,7 @@ function buildServer(
               'branches',
               'tags',
               'worktrees',
+              'resolve',
               'merged',
               'show',
               'diff',
@@ -2383,6 +2393,18 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
   );
 }
 
+const remoteHelp =
+  'For the selected GitHub origin only, remote_status compares a branch (default if omitted) with local tracking and HEAD. branches and open_pulls list one page. resolve takes a branch or an open same-repository PR number. For an explicit download use fetch with that branch or number and its full expectedSha. It downloads objects only, without checkout or ref updates. Each action needs approval. Do not retry refusals. ' +
+  FENCED;
+const remoteFields = {
+  branch: z.string().min(1).max(200).optional(),
+  expectedSha: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
+  page: z.number().int().min(1).max(1000).optional()
+};
+
 /**
  * The write tools: in every turn that may write, change, write, move and delete; in a work
  * session also the checks, commands and commit (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
@@ -2651,6 +2673,40 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
   if (!available('live-commands') && !installedLinux() && !guest) return;
   if (available('live-commands') && (turn.tools.installs || turn.switches))
     registerInstall(server, turn);
+  const teammate = !!turn.teamWorker || (!!turn.chat && workflowWorkers.has(turn.chat));
+  const workerGrant =
+    turn.teamWorker && turn.write?.session && activeWorkerGrant(turn.write.session);
+  const remote =
+    !guest &&
+    macCommandsAvailable() &&
+    !!turn.write &&
+    !!turn.project &&
+    turn.tools.files &&
+    turn.mode !== 'plan' &&
+    (teammate
+      ? !!workerGrant?.permissions.envelope?.project &&
+        workerGrant.mode !== 'plan' &&
+        workerGrant.permissions.envelope.project === turn.write.session?.worktree?.source
+      : !turn.handoff);
+  const publishTools =
+    !teammate &&
+    turn.write?.macCommand &&
+    turn.write.session &&
+    (turn.write.session.worktree || turn.native);
+  if (remote && !publishTools)
+    server.registerTool(
+      'pull_request' satisfies LiveTool,
+      {
+        title: 'Inspect the selected GitHub repository',
+        description: remoteHelp,
+        inputSchema: {
+          action: z.enum(remoteActions),
+          number: z.number().int().positive().max(2147483647).optional(),
+          ...remoteFields
+        }
+      },
+      (q) => answer(turn, 'pull_request', q)
+    );
   if (!turn.write?.session) {
     if (turn.write && turn.project && turn.mode !== 'plan' && macCommandsAvailable()) {
       server.registerTool(
@@ -2697,7 +2753,6 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     );
     return;
   }
-  const teammate = !!turn.chat && workflowWorkers.has(turn.chat);
   const workerBox = teammate && workerMode(turn.write.session) === 'auto';
   const box = workerBox
     ? 'Run local shell commands in the writable isolated checkout. Use relative paths. Use dev_server for browser checks. Run project installs as separate commands when enabled. Package scripts run in the same sandbox. Do not install global tools, use credentials, commit or publish.'
@@ -2732,12 +2787,13 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     !!turn.write.session.commandsFine;
   if (turn.write.macCommand) {
     if (!turn.workflowPreview && turn.write.session?.worktree) registerPreview(server, turn, guest);
-    if (!teammate && (managedReview || (!guest && (turn.write.session?.worktree || turn.native))))
+    if (!teammate && (managedReview || (!guest && publishTools)))
       server.registerTool(
         'pull_request' satisfies LiveTool,
         {
           title: 'Manage a pull or merge request',
           description:
+            (remote ? remoteHelp + ' ' : '') +
             (guest
               ? 'Use only open and status. Publishing requires separate approval every time. '
               : 'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. Use update with number to push this chat’s commits back to a checked-out PR when requested. Native tools can commit directly with Git on a feature branch. Review the range before publishing. Managed Auto can honor direct requests without another review. This stops after the push and uses the signed-in GitHub CLI. Never ask for a token. ') +
@@ -2746,15 +2802,29 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
             action: z.enum(
               guest
                 ? (['open', 'status'] as const)
-                : (['open', 'status', 'checkout', 'update'] as const)
+                : ([
+                    'open',
+                    'status',
+                    'checkout',
+                    'update',
+                    ...(remote ? remoteActions : [])
+                  ] as const)
             ),
+            ...(remote ? remoteFields : {}),
             number: z.number().int().positive().max(2147483647).optional(),
             title: z.string().trim().min(1).max(120).optional(),
             stopAfter: z.enum(['create', 'checks', 'merge', 'ci']).default('create')
           }
         },
-        ({ action, title, stopAfter, number }) =>
-          answer(turn, 'pull_request', (_gate, signal) =>
+        ({ action, title, stopAfter, number, ...fields }) => {
+          if (
+            action !== 'checkout' &&
+            action !== 'update' &&
+            action !== 'open' &&
+            action !== 'status'
+          )
+            return answer(turn, 'pull_request', { action, number, ...fields });
+          return answer(turn, 'pull_request', (_gate, signal) =>
             action === 'checkout'
               ? checkoutPull(turn, number)
               : action === 'update'
@@ -2770,7 +2840,8 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
                   : title
                     ? publish(turn, title, stopAfter)
                     : Promise.resolve(said('Supply a pull request title.'))
-          )
+          );
+        }
       );
 
     if (!teammate && !guest && (!turn.native || turn.native.reviewMode === 'ask'))

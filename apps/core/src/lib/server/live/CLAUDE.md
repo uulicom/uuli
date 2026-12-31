@@ -87,6 +87,7 @@ File tools default to Apply. Direct request shortcuts use `autoCreateFiles` and 
 - `commit-message.ts` checks a selection against the active review and asks the chat provider for a subject. See `docs/decisions/2026-12-18_commit-subject.md`.
 - `commit.ts`: `commitFiles` (only the active session’s Git differences from `changes.ts` `sessionFiles`, separate from command snapshots, hooks off, `--no-verify`, no prompt for signing: `signingWithoutPrompt`), `undoCommit` (newest, same branch, on no remote: soft reset, then its files unstaged).
 - `github-profile.ts` scopes the GitHub CLI login to one folder’s work.
+- `repo-remote.ts` and `remote-access.ts` handle GitHub discovery and object downloads through `pull_request`. See `docs/decisions/2026-12-31_repository-discovery.md`.
 - `pull-request.ts`, `github.ts` `pull-watch.ts`, `review-feedback.ts` and `forges/` handle code host approval, publishing and check monitoring in installed Uuli and daily Dev. Windows and Linux require the desktop isolation helper, a verified worktree and explicit review for each publish. See `docs/decisions/2026-12-18_worktree-pull-requests.md`.
 - `guard.ts`: `whileCommandsRun`, in `hooks.server.ts`: while a boxed run is going, only requests with a page cookie given before it are answered; `/mcp/local` is left to its token.
 - `diff.ts`: `counts` and `shownDiff` for the card.
