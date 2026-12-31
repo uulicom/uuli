@@ -3,6 +3,7 @@
 // read that gave its answer. The work session and the repos offered for one come from
 // `/api/chats/<id>/work`. Tiles for the same chat share one session.
 // docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
+import type { EndReview, Removal } from '../end-review.ts';
 import { chats } from './store.svelte.ts';
 
 export interface WorkDiffLine {
@@ -71,7 +72,8 @@ export interface WorkSession {
   services?: { name: string; status: string }[];
   id: string;
   isolated: boolean;
-  cleanup?: { token: string; deleteToken: string; dirty: boolean } | { reason: string };
+  cleanup?: Removal;
+  endReview?: EndReview;
   requestId?: string;
   grant?: { kind: 'commandsFine' | 'fetchesFine' | 'commitsFine'; answerId: string };
   connectors?: boolean;

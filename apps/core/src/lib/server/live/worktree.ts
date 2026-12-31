@@ -1,5 +1,6 @@
 // Worktree setup uses only folder settings and the selected local Git revision.
 // docs/decisions/2026-12-17_isolated-worktrees.md
+import { changeCounts, type ChangeCounts, type Removal } from '../../end-review.ts';
 import { selectionKey, switching } from '../hosts/selection.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import {
@@ -1508,13 +1509,15 @@ function blocked(session: Checkout, tree: Worktree, chats: ReadonlySet<string>, 
   if (!checkout) return unsafe;
   const reg = registration(tree);
   if (lstatSync(join(reg, 'locked'), { throwIfNoEntry: false }))
-    return 'Unlock this worktree in Git before cleanup.';
+    return 'Check why Git locked this worktree. When it’s safe, unlock it in Git and review again.';
   if (lstatSync(join(reg, 'modules'), { throwIfNoEntry: false }))
     return 'This worktree has Git submodules. Check them before removing it manually.';
+  for (const name of ['index.lock', 'HEAD.lock']) {
+    if (lstatSync(join(reg, name), { throwIfNoEntry: false }))
+      return `A Git operation holds ${name}. Wait for Git to finish and review again, or keep the files.`;
+  }
   if (
     [
-      'index.lock',
-      'HEAD.lock',
       'MERGE_HEAD',
       'REBASE_HEAD',
       'rebase-merge',
@@ -1548,8 +1551,6 @@ async function orphanSnapshot(folder: string) {
   return hash.digest('hex');
 }
 
-type Removal =
-  { token: string; deleteToken: string; dirty: boolean; orphan?: boolean } | { reason: string };
 export async function workflowUsesCheckout(
   chat: string,
   tree: Pick<Worktree, 'folder' | 'common'>
@@ -1614,14 +1615,14 @@ export async function reviewRemoval(
           return { reason: unsafe };
       }
     }
-    function reviewed(snapshot: unknown, dirty: boolean): Removal {
+    function reviewed(snapshot: unknown, dirty: boolean, counts?: ChangeCounts): Removal {
       const token = createHash('sha256')
         .update(JSON.stringify([[...chats], locks, tree, orphan, snapshot]))
         .digest('hex');
       const deleteToken = createHash('sha256')
         .update('delete:' + token)
         .digest('hex');
-      return { token, deleteToken, dirty, ...(orphan ? { orphan: true } : {}) };
+      return { token, deleteToken, dirty, counts, ...(orphan ? { orphan: true } : {}) };
     }
     if (orphan) return reviewed(await orphanSnapshot(tree.folder), true);
     const inspect = (args: string[]) => git(tree, tree.folder, args, 'inspect');
@@ -1646,9 +1647,12 @@ export async function reviewRemoval(
       return { reason: unsafe };
     const entries = status.split('\0').filter(Boolean);
     // The Git index may hold a staged version that no longer exists in the folder.
-    if (entries.some((e) => ![' ', '?', '!'].includes(e[0])))
+    const counts = changeCounts(entries);
+    if (counts.staged)
       return {
-        reason: 'Commit or unstage your staged changes before cleaning up this worktree.'
+        counts,
+        reason:
+          'Git has staged changes. Keep the files, or save the staged versions in a commit and review again.'
       };
     const dirty = entries.some((e) => e[0] !== '!');
     const identity = (path: string) => {
@@ -1672,7 +1676,8 @@ export async function reviewRemoval(
         identity(registration(tree)),
         identity(join(tree.folder, '.git'))
       ],
-      dirty
+      dirty,
+      counts
     );
   } catch {
     return { reason: unsafe };
