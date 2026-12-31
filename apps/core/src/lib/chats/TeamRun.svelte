@@ -23,6 +23,8 @@
 
 <script lang="ts">
   import { AI_NAME } from './progress.ts';
+  import TextActions from './TextActions.svelte';
+  import { addQuote } from './passages.ts';
   import { renderMarkdown } from '#lib/ui/markdown.ts';
   import Segmented from '#lib/ui/Segmented.svelte';
   import ToolbarMenu from './ToolbarMenu.svelte';
@@ -505,28 +507,29 @@
       });
   });
   const maxText = 16_000;
-  const ready = $derived(
-    !!details &&
-      !problem &&
-      !stalePair &&
-      !reconnecting &&
-      !draft.sending &&
-      draft.text.length <= maxText &&
-      !!draft.text.trim()
-  );
+  const canSend = $derived(!!details && !problem && !stalePair && !reconnecting && !draft.sending);
+  const ready = $derived(canSend && draft.text.length <= maxText && !!draft.text.trim());
   async function draftRetry(message: string) {
     if (draft.sending || !composer) return;
     if (!draft.text.includes(message)) {
       draft.text = [draft.text, message].filter(Boolean).join('\n\n');
       draft.failure = '';
     }
+    await focusDraft();
+  }
+  async function focusDraft() {
     await tick();
     composer?.focus();
     composer?.setSelectionRange(draft.text.length, draft.text.length);
   }
-  async function postMessage() {
-    if (!ready) return;
-    const text = draft.text.trim();
+  async function postMessage(explanation?: string) {
+    if (!canSend) return;
+    const text = (explanation ?? draft.text).trim();
+    if (!text) return;
+    if (text.length > maxText) {
+      draft.failure = 'Select a shorter passage to explain.';
+      return;
+    }
     draft.failure = '';
     draft.sending = true;
     try {
@@ -542,7 +545,7 @@
       draft.accepted = accepted;
       filter = '';
       draft.attempt = undefined;
-      draft.text = '';
+      if (!explanation) draft.text = '';
       follow = true;
     } catch (error) {
       draft.failure =
@@ -570,6 +573,7 @@
   {@const expandedNote = more.includes(id)}
   <div
     class="markdown"
+    data-answer-line={id}
     {@attach (node) => renderWords(node, expandedNote ? text : split.preview, to)}
   ></div>
   {#if split.more}
@@ -1615,6 +1619,19 @@
             Jump to latest<Icon name="arrow-right" size={14} class="rotate-90" />
           </button>
         </div>
+      {/if}
+      {#if feed && !hidden && details && !diffing}
+        <TextActions
+          root={feed}
+          quote={(words) => {
+            draft.text = addQuote(draft.text, words);
+            draft.failure = '';
+            void focusDraft();
+          }}
+          explain={postMessage}
+          disabled={!canSend}
+          sending={draft.sending}
+        />
       {/if}
       {#if !hidden && (details || draft.text)}
         <div class="inset reply pt-3 pb-5">
