@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dropdown from '../ui/Dropdown.svelte';
   import Button from '../ui/Button.svelte';
   import { AI_NAME, type ChatOffer } from './progress.ts';
   import { startChat } from './store.svelte.ts';
@@ -74,15 +75,13 @@
       maxlength="8000"
       class="min-w-0 rounded-8 border border-border-control p-2"
       bind:value={prompt}></textarea>
-    <select
-      aria-label="AI for new chat"
-      class="min-w-0 rounded-8 border border-border-control p-2"
+    <Dropdown
+      label="Choose an AI for the new chat"
+      disabled={busy}
       value={profile?.id ?? ''}
-      onchange={(e) => (selected = e.currentTarget.value)}
-    >
-      <option disabled value="">Choose an AI</option>
-      {#each profiles as p}<option value={p.id}>{AI_NAME[p.cli]} · {p.label}</option>{/each}
-    </select>
+      options={profiles.map((p) => ({ value: p.id, label: AI_NAME[p.cli] + ' · ' + p.label }))}
+      onchange={(id) => (selected = id)}
+    />
     {#if offer.provider && !matches.length}<p>
         {AI_NAME[offer.provider]} is unavailable. Choose another AI to continue.
       </p>{/if}
