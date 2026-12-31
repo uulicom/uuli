@@ -82,6 +82,14 @@ export function offerChatDraft(chat: string, body: string) {
   return true;
 }
 
+export function unfinishedWorkflows() {
+  return Object.keys(entries).flatMap((slot) => {
+    if (!slot.startsWith('workflow:')) return [];
+    const entry = entries[slot];
+    return entry ? [{ slot, body: entry.body }] : [];
+  });
+}
+
 export function unfinished(slot: string) {
   function update(entry: Entry | null) {
     submitting.delete(slot);

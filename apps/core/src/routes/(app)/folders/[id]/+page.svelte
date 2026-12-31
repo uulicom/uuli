@@ -1,10 +1,13 @@
 <script lang="ts">
   import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
+  import { page } from '$app/state';
+  import { agentsLink } from '#lib/chats/team.ts';
   import FolderSettings from '#lib/chats/FolderSettings.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
   import type { PageData } from './$types';
   let { data }: { data: PageData } = $props();
   let back = '/home';
+  const workflow = $derived(page.url.searchParams.get('workflow'));
   let dirty = $state(false);
   let pending = $state<string>();
   let busy = $state(false);
@@ -27,7 +30,14 @@
 </script>
 
 {#key data.folder.id}
-  <FolderSettings {...data} bind:dirty bind:busy close={() => leave(back)} />
+  <FolderSettings
+    {...data}
+    bind:dirty
+    bind:busy
+    returnToWorkflow={workflow !== null}
+    close={() =>
+      leave(workflow === null ? back : agentsLink(data.folder.id, 'workflows', workflow))}
+  />
 {/key}
 {#if pending}
   <Confirm

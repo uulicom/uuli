@@ -1,5 +1,6 @@
 <script lang="ts">
   import { grid, dragChat, openInSlot } from '#lib/chats/multi.svelte.ts';
+  import { agentsLink } from '#lib/chats/team.ts';
   import { watch } from './watch.svelte.ts';
   import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
   import { chatSetupAction } from '#lib/no-ai.ts';
@@ -800,6 +801,7 @@
           icon: setup ? 'settings' : 'plus',
           run: () => newChatHere(f.id)
         },
+        { label: 'Workflows', icon: 'flow', run: () => goto(agentsLink(f.id, 'workflows')) },
         { label: 'New subfolder…', icon: 'folder-plus', run: () => newFolder(f.id) },
         { label: 'Settings…', icon: 'settings', run: () => review(f) },
         { label: 'Rename', icon: 'pencil', run: () => (naming = { id: f.id, text: f.name }) },

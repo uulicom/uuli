@@ -53,7 +53,7 @@
     problem = '';
     try {
       const data = await get<TeamLibrary>(
-        '/api/agents?library&folder=' + encodeURIComponent(folder),
+        '/api/agents?library&directory&folder=' + encodeURIComponent(folder),
         signal
       );
       if (signal.aborted) return;

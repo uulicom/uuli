@@ -6,7 +6,10 @@
   import Icon from '#lib/ui/Icon.svelte';
   import { missingAgents, roleLabel } from './team.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
+  import { unfinished } from '#lib/unfinished.svelte.ts';
+  import type { WorkflowDraft } from './workflow-drafts.ts';
   import { untrack } from 'svelte';
+  import { platform } from '#lib/platform.svelte.ts';
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import type { AgentDefinition, StageDefinition, WorkflowDefinition } from '@uuli/contract';
@@ -17,6 +20,8 @@
     folder,
     template,
     draft,
+    slot,
+    destination,
     close,
     done
   }: {
@@ -24,19 +29,23 @@
     updating?: boolean;
     folder: string;
     template?: WorkflowDefinition;
-    draft?: Pick<WorkflowDefinition, 'name' | 'stages'>;
+    draft: WorkflowDraft;
+    slot: string;
+    destination: string;
     close: () => void;
     done: () => Promise<void>;
   } = $props();
   let name = $state(
     untrack(
       () =>
-        draft?.name ??
+        draft.steps?.name ??
         (template ? (updating ? template.name : (template.name + ' copy').slice(0, 100)) : '')
     )
   );
   let softTokenAlert = $state<number | undefined>(
-    untrack(() => template?.softTokenAlert ?? undefined)
+    untrack(() =>
+      draft.steps ? draft.steps.softTokenAlert : (template?.softTokenAlert ?? undefined)
+    )
   );
   let busy = $state(false);
   let problem = $state('');
@@ -56,15 +65,37 @@
   }
   let stages = $state<StageDefinition[]>(
     untrack(() =>
-      draft
-        ? $state.snapshot(draft.stages)
+      draft.steps
+        ? $state.snapshot(draft.steps.stages)
         : template
           ? $state.snapshot(template.stages)
           : [blank()]
     )
   );
+  const storage = untrack(() => unfinished(slot));
+  const original = untrack(() => JSON.stringify({ name, stages, softTokenAlert }));
+  let saved = $state(false);
+  $effect(() => {
+    if (saved) return;
+    const steps = { name, stages, softTokenAlert };
+    const changed = JSON.stringify(steps) !== original;
+    const keep = changed || draft.steps || draft.prompt || (template && !updating);
+    const body = keep ? JSON.stringify({ ...draft, steps }) : '';
+    untrack(() => {
+      if (storage.text !== body) storage.text = body;
+    });
+  });
   const paths = $derived(!!stages[0]?.dependsOn);
   const issue = $derived(pathProblem(stages));
+  const incomplete = $derived.by(() => {
+    if (!name.trim()) return 'Give your workflow a name.';
+    for (const [i, step] of stages.entries()) {
+      if (missingAgents(step, agents).length) return 'Choose an agent for step ' + (i + 1) + '.';
+      if (!step.name.trim() || !step.goal.trim())
+        return 'Add a name and instructions for step ' + (i + 1) + '.';
+    }
+    return '';
+  });
   function configurePaths(enabled: boolean) {
     for (const [i, step] of stages.entries()) {
       if (!enabled) {
@@ -111,8 +142,9 @@
     expanded = sibling.id;
   }
   async function save() {
-    if (busy || issue) return;
+    if (busy || issue || incomplete) return;
     busy = true;
+    const submitted = storage.entry;
     try {
       await send('/api/agents', 'POST', {
         action: 'save',
@@ -131,12 +163,16 @@
         folder: folder || null,
         softTokenAlert
       });
-      await done();
+      saved = true;
+      // A reopened editor may already have newer changes.
+      if (storage.entry === submitted) storage.clear();
     } catch {
-      problem = 'Check the name, goals, agents and review steps.';
+      problem = 'Check the name, goals, agents and review steps. Your draft is still here.';
+      return;
     } finally {
       busy = false;
     }
+    await done();
   }
   const workspaces = [
     ['new_worktree', 'New isolated worktree', 'Work in a fresh copy on a separate branch.'],
@@ -194,7 +230,11 @@
   }
 </script>
 
-<section aria-label="Workflow editor" class="mx-auto grid max-w-[54rem] gap-4 px-5 py-8 sm:px-8">
+<section
+  inert={busy}
+  aria-label="Workflow editor"
+  class="mx-auto grid max-w-[54rem] gap-4 px-5 py-8 sm:px-8"
+>
   <button
     class="inline-flex items-center gap-2 justify-self-start text-small text-content-secondary hover:text-accent-label"
     onclick={close}
@@ -229,17 +269,21 @@
           Draft
         </span>{/if}
     </div>
-    <Button
-      {busy}
-      disabled={!!issue ||
-        !name.trim() ||
-        stages.some((s) => missingAgents(s, agents).length) ||
-        !stages.every((s) => s.name.trim() && s.goal.trim())}
-      onclick={save}
-    >
-      Save workflow
-    </Button>
+    <Button {busy} disabled={!!issue || !!incomplete} onclick={save}>Save workflow</Button>
   </div>
+  <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-small text-content-secondary">
+    <span class="inline-flex min-w-0 items-center gap-1.5">
+      <Icon name="folder" size={16} /><span class="truncate">{destination}</span>
+    </span>
+    <span>Changes save as a draft on this Mac.</span>
+    {#if incomplete}<span role="status" class="text-accent-label">{incomplete}</span>{/if}
+  </div>
+  {#if draft.prompt}
+    <details class="text-small text-content-secondary">
+      <summary class="cursor-pointer">Your original description</summary>
+      <p class="copyable mt-2 whitespace-pre-wrap wrap-anywhere">{draft.prompt}</p>
+    </details>
+  {/if}
   <p class="text-content-secondary">
     {stages.length}
     {stages.length === 1 ? 'step' : 'steps'} · {pauses === 0
@@ -616,7 +660,10 @@
         ? 'Join paths'
         : 'Add step'}
     </Button>
-    <p class="text-small text-content-secondary">Saving won’t start a task.</p>
+    <p class="text-small text-content-secondary">
+      {#if platform.worktreeHandoffs}After saving, choose Run workflow to add a task.
+      {:else}Saving won’t start a task.{/if}
+    </p>
   </div>
   <details class="text-small text-content-secondary">
     <summary class="cursor-pointer">Token alert</summary>

@@ -192,3 +192,29 @@ test('long chat briefs stay fenced and masked while ordinary excerpts keep their
   const other = await (await openGate('panel')).seal(request);
   assert.doesNotMatch(other.prompt.text, /agent-style|guest-question/);
 });
+
+test('All folders links to personal workflows without making them runnable in other folders', async () => {
+  const { GET } = await import('../src/routes/api/agents/+server.ts');
+  await db.query(
+    "insert into workflows(id,name,slug,scope,folder_id,stages) values('garden','Garden','garden','folder','a',$1)",
+    [JSON.stringify(starters()[0].stages)]
+  );
+  async function load(query: string) {
+    const url = new URL('http://localhost/api/agents?library&' + query);
+    return (await GET({ url } as Parameters<typeof GET>[0])).json();
+  }
+  const all = await load('directory');
+  assert.deepEqual(all.folderWorkflows, [
+    { id: 'garden', name: 'Garden', folderId: 'a', steps: starters()[0].stages.length }
+  ]);
+  assert.equal(
+    all.workflows.some((w: { id: string }) => w.id === 'garden'),
+    false
+  );
+  assert.equal((await load('')).folderWorkflows, undefined);
+  assert.equal((await load('folder=b&directory')).folderWorkflows, undefined);
+  assert.equal(
+    (await load('folder=a')).workflows.some((w: { id: string }) => w.id === 'garden'),
+    true
+  );
+});

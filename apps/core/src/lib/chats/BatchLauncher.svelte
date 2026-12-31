@@ -490,7 +490,9 @@
         <div class="flex flex-wrap items-center gap-2">
           <Icon name="folder" size={17} class="text-content-secondary" />
           <strong>Project</strong>
-          {#if folders.list.length}
+          {#if flow?.folderId}
+            <span>{folders.list.find((f) => f.id === folder)?.name}</span>
+          {:else if folders.list.length}
             <Dropdown
               label="Project folder"
               disabled={!!drafts.length || !!loading || reading}

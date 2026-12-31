@@ -78,7 +78,7 @@ const browser = await (process.env.WORKBENCH_WEBKIT ? webkit : chromium).launch(
 });
 after(() => browser.close());
 
-async function dashboard(t: TestContext, route = '/chats/plant0') {
+async function dashboard(t: TestContext, route = '/chats/plant0', loads = 1) {
   const streams: string[] = [];
   const actions: unknown[] = [];
   const errors: string[] = [];
@@ -241,7 +241,7 @@ async function dashboard(t: TestContext, route = '/chats/plant0') {
       server.closeAllConnections();
     }
     assert.deepEqual(errors, []);
-    assert.deepEqual(streams, ['/api/events']);
+    assert.deepEqual(streams, Array(loads).fill('/api/events'));
   });
   page.on('pageerror', (e) => errors.push(e.message));
   page.setDefaultTimeout(5000);
@@ -480,4 +480,200 @@ test('a stalled Agents library times out and Reload recovers', async (t) => {
   assert.equal(await spinner.count(), 0);
   stall(false);
   await quick(alert.getByRole('button', { name: 'Reload' }), agents);
+});
+
+test('resume a Personal workflow, save it and return from project setup to approve the run', async (t) => {
+  const { page } = await dashboard(t, '/agents', 3);
+  await page.getByRole('heading', { name: 'Start with an agent' }).waitFor();
+  const personal = { id: 'personal', name: 'Personal', parent_id: null, position: 1 };
+  const folders: (typeof personal)[] = [];
+  const profile = { id: 'p', cli: 'codex', label: 'Default', models: [], inherited: {}, saved: {} };
+  const agent = {
+    id: 'builtin-pm',
+    name: 'Mira',
+    role: 'pm',
+    icon: 'portrait:pm',
+    target: { cli: 'codex', profileId: 'p', mode: 'plan' }
+  };
+  const stage = {
+    id: 'plan',
+    name: 'Pick herbs',
+    goal: 'Find herbs that grow together.',
+    agentId: agent.id,
+    role: agent.role,
+    gate: 'pause',
+    workspace: { mode: 'new_worktree' },
+    interaction: 'autonomous',
+    parallelism: 'single',
+    briefTemplate: ''
+  };
+  const template = { id: 'builtin-ship', name: 'Build from a spec', slug: 'ship', stages: [stage] };
+  const pending = new Map<string, string>();
+  let project = '';
+  let workflow: typeof template | undefined;
+  let refused = true;
+  const requested = Promise.withResolvers<void>();
+  const delayed = Promise.withResolvers<void>();
+  let firstDraft = true;
+  const launches: { workflowId: string; folder: string; project: string }[] = [];
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const send = (json: unknown) => route.fulfill({ json });
+    const body = request.postData() ? request.postDataJSON() : null;
+    switch (url.pathname) {
+      case '/api/chats/folders':
+        if (body) {
+          folders.push(personal);
+          return send({ folder: personal });
+        }
+        return send({ folders });
+      case '/api/chats/folders/personal':
+        if (request.method() === 'PUT') project = body.project;
+        return send(body?.startProject ? { ready: true } : { project });
+      case '/api/chat-models':
+        return send({ profiles: [profile], primary: 'p', choice: null });
+      case '/api/unfinished':
+        if (body) {
+          if (body.body) pending.set(body.slot, body.body);
+          else pending.delete(body.slot);
+        }
+        return send([...pending].map(([slot, body]) => ({ slot, body })));
+      case '/api/agents/draft':
+        if (firstDraft) {
+          firstDraft = false;
+          requested.resolve();
+          await delayed.promise;
+          return send({ name: 'Late draft', stages: [stage] });
+        }
+        return send({ name: 'Herb garden', stages: [stage] });
+      case '/api/agents': {
+        if (body?.action === 'save') {
+          if (refused) {
+            refused = false;
+            return route.fulfill({ status: 409 });
+          }
+          workflow = { ...body, id: 'herbs', folderId: body.folder };
+          return send({ id: 'herbs' });
+        }
+        if (body?.action === 'launch') {
+          launches.push(body);
+          return send({ batch: 'herbs' });
+        }
+        if (!url.searchParams.has('library')) break;
+        const scoped = url.searchParams.get('folder') === 'personal';
+        return send({
+          agents: [agent],
+          profiles: [profile],
+          maxWorkers: 3,
+          project: scoped ? project : undefined,
+          workflows: scoped && workflow ? [template, workflow] : [template],
+          folderWorkflows: !scoped && workflow ? [{ ...workflow, steps: 1 }] : []
+        });
+      }
+    }
+    return route.continue();
+  });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const tab = (name: string) =>
+    page.getByRole('navigation', { name: 'Agents' }).getByRole('link', { name });
+  const run = () =>
+    page.getByRole('article').filter({ hasText: 'Herb garden' }).getByText('Run workflow').click();
+  await page.goto(new URL('/agents?tab=workflows', page.url()).href);
+  await button('Run workflow').click();
+  await page.getByLabel('New folder name').fill('Personal');
+  await button('Create folder').click();
+  await button('Back to workflow').click();
+  await button('Set up project').waitFor();
+  await button('Cancel').click();
+  await page.getByLabel('Team folder').click();
+  await page.getByRole('option', { name: 'All folders' }).click();
+  await button('New workflow').click();
+  await page.getByLabel('Save in', { exact: true }).click();
+  await page.getByRole('option', { name: 'Personal' }).click();
+  const description = 'Plan a small herb garden';
+  await page.getByRole('dialog').locator('textarea').fill(description);
+  await page.keyboard.press('Escape');
+  await button('Resume draft').click();
+  assert.equal(await page.getByRole('dialog').locator('textarea').inputValue(), description);
+  await button('Draft workflow').click();
+  await requested.promise;
+  await button('Stop drafting').click();
+  delayed.resolve();
+  assert.equal(await page.getByRole('dialog').locator('textarea').inputValue(), description);
+  await button('Draft workflow').click();
+  const persisted = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/unfinished') &&
+      !!response.request().postData()?.includes('Choose herbs')
+  );
+  assert.equal(await page.getByLabel('Workflow name').inputValue(), 'Herb garden');
+  await page.getByLabel('Step name').fill('Choose herbs');
+  await tab('My agents').click();
+  await tab('Workflows').click();
+  await button('Resume draft').click();
+  assert.equal(await page.getByLabel('Step name').inputValue(), 'Choose herbs');
+  await button('Save workflow').click();
+  await page.getByRole('alert').filter({ hasText: 'Check the name' }).waitFor();
+  assert.equal(launches.length, 0);
+  await persisted;
+  await page.reload();
+  await button('Resume draft').click();
+  assert.equal(await page.getByLabel('Step name').inputValue(), 'Choose herbs');
+  await button('Save workflow').click();
+  await page.getByText('Your workflows', { exact: true }).waitFor();
+  assert.match(page.url(), /folder=personal/);
+  assert.equal(await button('Resume draft').count(), 0);
+  assert.equal(pending.size, 0);
+  await page.getByLabel('Team folder').click();
+  await page.getByRole('option', { name: 'All folders' }).click();
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Build from a spec' })
+    .getByText('Run workflow')
+    .click();
+  await button('Set up project').waitFor();
+  await button('Cancel').click();
+  await run();
+  await button('Set up project').click();
+  await page.getByPlaceholder('Use Uuli’s default', { exact: true }).fill('~/Garden');
+  await button('Save and return').click();
+  await page.getByRole('dialog').locator('textarea').fill('Plan the spring garden');
+  await button('Review and start').click();
+  await button('Approve & start').waitFor();
+  assert.equal(launches.length, 0);
+  await button('Approve & start').click();
+  await page.waitForURL(/tab=activity/);
+  await tab('Workflows').click();
+  await page.getByLabel('Team folder').click();
+  await page.getByRole('option', { name: 'All folders' }).click();
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Build from a spec' })
+    .getByText('Run workflow')
+    .click();
+  await button('Continue').click();
+  await page.getByRole('dialog', { name: 'Start a workflow' }).waitFor();
+  await button('Cancel').click();
+  // A global draft remains visible from the folder where it was started.
+  await button('New workflow').click();
+  await page.getByLabel('Save in', { exact: true }).click();
+  await page.getByRole('option', { name: 'All folders' }).click();
+  await page.getByRole('button', { name: /Choose the steps yourself/ }).click();
+  await page.getByLabel('Workflow name').fill('Weekly planning');
+  await button('Workflows').click();
+  await tab('My agents').click();
+  await tab('Workflows').click();
+  assert.match(page.url(), /folder=personal/);
+  await button('Resume draft').click();
+  assert.equal(await page.getByLabel('Workflow name').inputValue(), 'Weekly planning');
+  await button('Workflows').click();
+  await button('Discard').click();
+  await button('Discard draft').click();
+  await button('Resume draft').waitFor({ state: 'hidden' });
+  assert.equal(launches.length, 1);
+  assert.deepEqual(
+    launches.map(({ workflowId, folder, project }) => [workflowId, folder, project]),
+    [['herbs', 'personal', '~/Garden']]
+  );
 });

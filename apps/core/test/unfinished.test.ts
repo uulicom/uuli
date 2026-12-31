@@ -60,3 +60,26 @@ test('drafts and notes accept codes and reset together', async () => {
   await mem.resetGathered({ personal: true });
   assert.deepEqual(await drafts(), {});
 });
+
+test('unfinished workflows stay separate from saved workflows and clear individually', async () => {
+  const { readDraft } = await import('../src/lib/chats/workflow-drafts.ts');
+  const prompt = 'Draft a planting calendar';
+  const draft = {
+    folder: 'garden',
+    prompt,
+    steps: {
+      name: '',
+      stages: [{ id: 'start', name: 'Gather dates', goal: '', workspace: { mode: 'new_worktree' } }]
+    }
+  };
+  await save('workflow:first', JSON.stringify(draft));
+  await save('workflow:another', JSON.stringify({ folder: '', prompt }));
+  assert.deepEqual(readDraft((await drafts())['workflow:first']), draft);
+  assert.equal(readDraft('not json'), undefined);
+  assert.equal(readDraft('{"folder":"","prompt":"","steps":{"name":"","stages":[]}}'), undefined);
+  assert.equal((await mem.db.query('select 1 from workflows')).rows.length, 0);
+  await save('workflow:first', null);
+  assert.deepEqual(await drafts(), { 'workflow:another': JSON.stringify({ folder: '', prompt }) });
+  await mem.resetGathered({ personal: true });
+  assert.deepEqual(await drafts(), {});
+});
