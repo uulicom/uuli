@@ -165,6 +165,7 @@ export interface LiveTurn {
   webModel?: string;
   /** Default for relative paths only. Null if a saved location became unavailable. */
   project?: string | null;
+  chatOffers?: import('../../chats/progress.ts').ChatOffer[];
   pages?: PageVisit[];
   readonly token: string;
   readonly agent: AgentChoice;

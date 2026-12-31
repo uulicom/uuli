@@ -38,6 +38,23 @@ test('voice setup reports progress states without recordings or download details
   for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
 });
 
+test('chat branch diagnostics omit the opening message and title', async (t) => {
+  const db = openHistory(join(root, 'branch'));
+  t.after(() => db.close());
+  withHistory(db, () => {
+    record('chat.branch', { outcome: 'forked' });
+    // @ts-expect-error No message content belongs in diagnostics.
+    record('chat.branch', { outcome: 'offered', title: secret, prompt: secret });
+  });
+  assert.deepEqual(
+    db.read(0).map((r) => r.data),
+    [{ outcome: 'forked' }]
+  );
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /chat\.branch/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+});
+
 test('GitHub star results carry no account or command output', async (t) => {
   const db = openHistory(join(root, 'star'));
   t.after(() => db.close());

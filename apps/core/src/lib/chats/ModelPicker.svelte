@@ -274,6 +274,9 @@
     }
   }
   let revoking = $state(false);
+  export function chatProfiles() {
+    return { profiles: data?.profiles ?? [], active: active?.id, override: choice?.override };
+  }
   export function forgetPages() {
     if (!chat || !active?.pageAccess || revoking || saving) return;
     const target = active.id;

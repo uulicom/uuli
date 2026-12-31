@@ -103,6 +103,15 @@ export interface ChatProfile {
   inherited: ModelChoice;
   saved: ModelChoice;
 }
+export function standaloneChoice(profile: ChatProfile, override?: ModelChoice): ChatChoice {
+  return {
+    profile: profile.id,
+    override,
+    ...(supportsAuto(profile.cli) || (profile.cli === 'acp' && !profile.chatOnly)
+      ? { mode: 'plan' as const }
+      : {})
+  };
+}
 export interface ChatModels {
   offer?: {
     identity: string;

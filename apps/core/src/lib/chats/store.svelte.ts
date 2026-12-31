@@ -302,7 +302,10 @@ export function canStartChat() {
 export async function startChat(
   text: string,
   context?: string,
-  from?: 'home' | 'make' | { folder?: string; agentSlot?: string; inSlot?: boolean },
+  from?:
+    | 'home'
+    | 'make'
+    | { folder?: string; agentSlot?: string; inSlot?: boolean; title?: string; forkLine?: string },
   choice?: import('./models.ts').ChatChoice | null,
   projectId?: string
 ) {
@@ -333,10 +336,11 @@ export async function startChat(
   const moveDraft = files.length > 0;
   const made = await runSave(async () => {
     return await createChat(
-      '',
+      typeof from === 'object' ? (from.title ?? '') : '',
       context,
       choice,
-      typeof from === 'object' ? from.folder : undefined
+      typeof from === 'object' ? from.folder : undefined,
+      typeof from === 'object' ? from.forkLine : undefined
     );
   }, toast);
   if (!made) return null;
@@ -359,7 +363,8 @@ export async function startChat(
   const chat = { ...made.value, count: 0 };
   listRevision++;
   chats.list = [chat, ...chats.list.filter((row) => row.id !== chat.id)];
-  chats.lines[chat.id] = [];
+  if (typeof from === 'object' && from.forkLine) await openChat(chat.id);
+  else chats.lines[chat.id] = [];
   if (typeof from !== 'object' || !from.inSlot) await goto(`/chats/${chat.id}`);
   if (text.trim()) {
     const draft = typeof from === 'string' ? unfinished(from) : home;

@@ -254,12 +254,17 @@ export function chatListChanged() {
 export async function createChat(
   opts: {
     title?: string;
+    forkLine?: string;
     context?: string | null;
     folder?: string;
   },
   inheritChoice = true
 ): Promise<Chat> {
-  const chat = await insertChat(opts, inheritChoice);
+  const chat = await insertChat(opts, inheritChoice).catch((e) => {
+    if (opts.forkLine !== undefined) record('chat.branch', { outcome: 'failed' });
+    throw e;
+  });
+  if (opts.forkLine !== undefined) record('chat.branch', { outcome: 'forked' });
   chatListChanged();
   return chat;
 }
@@ -273,7 +278,7 @@ async function insertChat(
   const parent = opts.context?.startsWith('handoff:')
     ? opts.context.slice('handoff:'.length)
     : undefined;
-  if (opts.folder !== undefined || parent !== undefined) {
+  if (opts.folder !== undefined || parent !== undefined || opts.forkLine !== undefined) {
     // A folder deleted since the menu opened must not leave a loose chat behind.
     const folder = opts.folder;
     return db.transaction(async (tx) => {
@@ -284,7 +289,35 @@ async function insertChat(
         );
         if (!source.rows.length) error(409, 'The parent chat moved, was archived or was deleted.');
       }
-      if (folder === undefined) return loose(tx);
+      async function finish(chat: Chat) {
+        if (opts.forkLine === undefined) return chat;
+        if (typeof opts.forkLine !== 'string' || opts.context)
+          error(400, 'Choose a message to fork.');
+        const source = (
+          await tx.query<{ id: string; title_private: boolean | null }>(
+            `
+          select c.id,c.title_private from chats c join chat_messages m on m.chat_id=c.id
+          where m.id=$1 and c.archived_at is null and c.folder_id is not distinct from $2
+          and not m.failed and (m.trail->>'internalPrompt') is distinct from 'true' and m.trail->'handoff' is null
+          for share of c,m`,
+            [opts.forkLine, folder ?? null]
+          )
+        ).rows[0];
+        const { markedPrivate } = await import('./chat-privacy.ts');
+        if (!source || (await markedPrivate([source], tx)).size)
+          error(409, 'This message is no longer available to fork.');
+        // Copy only conversation text. Never replay pending work, tools or grants.
+        await tx.query(
+          `insert into chat_messages (id,chat_id,role,text,others_read,created_at)
+          select gen_random_uuid()::text,$1,m.role,m.text,true,m.created_at
+          from chat_messages m join chat_messages stop on stop.id=$2 and m.chat_id=stop.chat_id
+          where (m.created_at,m.id)<=(stop.created_at,stop.id) and m.role in ('you','uuli') and not m.failed
+          and (m.trail->>'internalPrompt') is distinct from 'true' and m.trail->'handoff' is null`,
+          [id, opts.forkLine]
+        );
+        return chat;
+      }
+      if (folder === undefined) return finish(await loose(tx));
       const result = await tx.query<Chat>(
         `insert into chats (id,title,context,folder_id)
      select $1,$2,$3,id from chat_folders where id=$4 returning *`,
@@ -295,7 +328,7 @@ async function insertChat(
       // Explicit choices and delegated chats provide their own profile and permissions.
       if (!inheritChoice) delete defaults.choice;
       await tx.query(APPLY_DEFAULTS, [[id], JSON.stringify(chatDefaults(defaults))]);
-      return result.rows[0];
+      return finish(result.rows[0]);
     });
   }
   return loose(db);
@@ -1606,6 +1639,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           // A folder a read tool could not open, offered under the answer (`live/read-asks.ts`).
           ...(a?.readAsks?.length ? { readAsks: a.readAsks } : {}),
           // The cards the AI's `draft` calls made, each checked for its reader (`live/draft-tool.ts`).
+          ...(a?.chatOffers?.length ? { chatOffers: a.chatOffers } : {}),
           ...(a?.pages?.length ? { pages: a.pages } : {}),
           ...(a?.drafts?.length ? { drafts: a.drafts } : {})
         };
@@ -1624,6 +1658,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           }
         }
         const report = trail.contextReport;
+        if (trail.chatOffers?.length) record('chat.branch', { outcome: 'offered' });
         if (report?.compacted) record('chat.context', { outcome: 'compacted' });
         if (report && !report.limited && report.included < report.earlier)
           record('chat.context', { outcome: 'shortened' });
@@ -1671,6 +1706,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               !a || a.failed === true,
               JSON.stringify(a?.held ?? null),
               trail.teamRun ||
+              trail.chatOffers?.length ||
               trail.images?.length ||
               trail.profileReply ||
               trail.invitation ||

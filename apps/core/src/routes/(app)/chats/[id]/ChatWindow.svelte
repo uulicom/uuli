@@ -133,7 +133,8 @@
   import { refreshWatch, watch } from '#lib/shell/watch.svelte.ts';
   import { followTail } from '#lib/chats/follow-tail.ts';
   import { unseenPosts, atChatTail } from '#lib/chats/activity.ts';
-  import { newestChatPath, noteCard, updateReads } from '#lib/chats/store.svelte.ts';
+  import ChatOfferCard from '#lib/chats/ChatOfferCard.svelte';
+  import { startChat, newestChatPath, noteCard, updateReads } from '#lib/chats/store.svelte.ts';
   import PermissionCard from '#lib/chats/PermissionCard.svelte';
   import { permissionsIn, postTurn } from '#lib/chats/permissions.ts';
   import LiveReadsAsk from '#lib/chats/LiveReadsAsk.svelte';
@@ -146,7 +147,7 @@
   import ReadAskCard from '#lib/chats/ReadAskCard.svelte';
   import { readAsksIn } from '#lib/chats/read-asks.ts';
   import PlanMeters from '#lib/chats/PlanMeters.svelte';
-  import type { PlanUsage } from '#lib/chats/models.ts';
+  import { standaloneChoice, type PlanUsage } from '#lib/chats/models.ts';
   import ContextMeter from '#lib/chats/ContextMeter.svelte';
   import WorkBar from '#lib/chats/WorkBar.svelte';
   import { workFor } from '#lib/chats/work.svelte.ts';
@@ -1615,6 +1616,23 @@
     }
   }
 
+  let forking = $state(false);
+  async function fork(line: string) {
+    const options = modelPicker?.chatProfiles();
+    const profile = options?.profiles.find((p) => p.id === options.active);
+    if (!profile || !chat || forking) return;
+    forking = true;
+    try {
+      await startChat(
+        '',
+        undefined,
+        { folder: chat.folder_id ?? undefined, title: 'Fork of ' + chat.title, forkLine: line },
+        standaloneChoice(profile, options?.override)
+      );
+    } finally {
+      forking = false;
+    }
+  }
   async function copy(lineId: string, t: string) {
     try {
       await navigator.clipboard.writeText(t);
@@ -2304,7 +2322,17 @@
       {/if}
     </button>
   {/if}
-  {#if actions.some((a) => a !== 'copy' && a !== 'wrong') || correct || handoff}
+  {@const canFork =
+    chat &&
+    !chat.private &&
+    !chat.archived_at &&
+    !l.failed &&
+    !l.post &&
+    !l.trail?.internalPrompt &&
+    !l.trail?.handoff &&
+    !l.id.startsWith('local-') &&
+    actions.includes('copy')}
+  {#if canFork || actions.some((a) => a !== 'copy' && a !== 'wrong') || correct || handoff}
     {@const label = mine
       ? 'More for your message'
       : l.post
@@ -2329,6 +2357,15 @@
           collisionPadding={10}
           class="z-50 w-52 max-h-[var(--bits-dropdown-menu-content-available-height)] overflow-y-auto rounded-12 border border-border-control bg-surface-card p-1 text-small text-content-primary shadow-2"
         >
+          {#if canFork}
+            <DropdownMenu.Item
+              class={MENU_ITEM}
+              disabled={forking || !modelPicker?.chatProfiles().active}
+              onSelect={() => void fork(l.id)}
+            >
+              <Icon name="plus" size={16} /> Fork chat from here
+            </DropdownMenu.Item>
+          {/if}
           {#if actions.includes('run')}
             <DropdownMenu.Item class={MENU_ITEM} onSelect={() => repeat(l)}>
               <Icon name="refresh" size={16} /> Run again
@@ -3902,6 +3939,16 @@
                     <ScamSteps chat={id} line={l.id} offer={scamOffer} />
                   {/if}
                   <!-- A folder this answer could not read, with one press to add it (2026-12-10). -->
+                  {#if chat && !chat.private && !chat.archived_at}
+                    {#each l.trail?.chatOffers ?? [] as offer, i (l.id + ':' + i)}
+                      <ChatOfferCard
+                        {offer}
+                        line={l.id + ':' + i}
+                        folder={chat.folder_id ?? undefined}
+                        options={modelPicker?.chatProfiles()}
+                      />
+                    {/each}
+                  {/if}
                   {#if readAsksIn(l.trail).length}
                     <ReadAskCard
                       latest={l === lastLine && cards.canContinue}

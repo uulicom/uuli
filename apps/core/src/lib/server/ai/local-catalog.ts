@@ -15,6 +15,7 @@ export type LocalReply = {
 
 // The compact view narrows the same authenticated tools and never grants permission.
 const handoffTools = new Set([
+  'start_chats',
   'spawn_worker',
   'message_worker',
   'check_workers',
