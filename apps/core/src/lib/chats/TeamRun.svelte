@@ -37,11 +37,14 @@
     teamDraftsKey,
     teamRows,
     teamFeed,
+    teamConversation,
+    type Entry,
     stepPosts,
     splitUpdate,
     teamMentions,
     type TeamRow
   } from './team-feed.ts';
+  import TeamWork from './TeamWork.svelte';
   import TeamDiff from './TeamDiff.svelte';
   import PlanHistory from './PlanHistory.svelte';
   import { pathLayers } from './workflow-paths.ts';
@@ -212,11 +215,20 @@
     moreMembers = false;
   }
   const filtered = $derived(stepPosts(entries, member?.id));
-  const liveRows = $derived(filtered.filter((e) => e.kind === 'step' && e.live));
-  let showLive = $state(false);
-  const visiblePosts = $derived(
-    liveRows.length > 2 && !showLive ? filtered.slice(0, -liveRows.length) : filtered
+  const conversation = $derived(teamConversation(filtered));
+  const visiblePosts = $derived(conversation.messages);
+  const liveRows = $derived(conversation.live);
+  const workingNames = $derived(
+    liveRows.map(
+      ({ step }) =>
+        byId.get(step.stage)?.stage.standIn?.name ??
+        (step.spec
+          ? AI_NAME[step.spec.provider]
+          : workerFace(agents, step.agent, step.specialist).name)
+    )
   );
+  let showLive = $state(false);
+  let drawer = $state<HTMLElement>();
   const done = $derived(stages.filter((r) => r.done).length);
   const running = $derived(stages.filter((r) => r.live).length);
   const lead = $derived(hidden ? undefined : ticket.parentAgent);
@@ -493,7 +505,8 @@
     expanded = false;
     follow = false;
     await tick();
-    const row = Array.from(feed?.querySelectorAll<HTMLElement>('[data-post]') ?? []).find(
+    const target = liveRows.some((e) => e.id === id) ? drawer : feed;
+    const row = Array.from(target?.querySelectorAll<HTMLElement>('[data-post]') ?? []).find(
       (el) => el.dataset.post === id
     );
     row?.focus({ preventScroll: true });
@@ -567,6 +580,362 @@
     }
   }
 </script>
+
+{#snippet message(entry: Entry)}
+  {#if entry.kind === 'post'}
+    {@const mine = entry.post.role === 'you'}
+    <article
+      class="post flex items-start gap-3 py-3 ps-2 rounded-10"
+      class:justify-end={mine}
+      data-post={entry.id}
+    >
+      {#if !mine}{@render avatar(36, entry.post.profileReply)}{/if}
+      <div class="min-w-0 {mine ? 'max-w-[90%]' : 'flex-1'}">
+        <div class="flex items-baseline gap-2" class:justify-end={mine}>
+          <h3 class="font-semibold text-body">
+            {mine ? 'You' : entry.post.profileReply ? 'Uuli' : who}
+          </h3>
+          {#if !mine}<span class="text-caption text-content-secondary"> Coordinator </span>{/if}
+          {@render stamp(entry.at)}
+        </div>
+        <div
+          class="mt-1 text-reading leading-relaxed copyable wrap-anywhere {mine
+            ? 'bg-accent-surface rounded-14 px-3.5 py-2.5'
+            : ''}"
+        >
+          {@render words(entry.id, entry.post.text)}
+        </div>
+        {#if mine && entry.post.delivery}
+          {@const delivery = entry.post.delivery}
+          <div
+            role="status"
+            class="mt-1.5 flex items-center justify-end gap-1.5 text-caption {delivery === 'unknown'
+              ? 'text-status-caution-label'
+              : 'text-content-secondary'}"
+          >
+            {#if delivery === 'queued'}<Icon name="clock" size={13} />Queued for {who}
+            {:else if delivery === 'sending'}<ActivitySpinner />Sending to {who}…
+            {:else if delivery === 'unknown'}<Icon name="alert" size={13} />Delivery unconfirmed.
+              Check the parent chat.
+            {:else if delivery === 'sent'}<Icon name="check" size={14} />Sent to {who} mid-turn
+            {:else}<ActivitySpinner />{who} is responding…
+            {/if}
+          </div>
+        {/if}
+        {#if entry.post.failed}
+          <p class="mt-1 text-small text-status-caution-label">
+            Couldn’t complete this request.
+            <a class="text-content-link hover:underline" href={chat(ticket.parent)}>
+              Open parent chat
+            </a>
+          </p>
+        {/if}
+      </div>
+    </article>
+  {:else if entry.kind === 'change'}
+    <div
+      data-post={entry.id}
+      class="flex items-start gap-3 my-4 px-3 py-2 text-small text-status-success-label rounded-10 bg-status-success-surface"
+    >
+      <Icon name="check" class="shrink-0 mt-0.5" size={16} />
+      <div class="min-w-0 flex-1">
+        <p>
+          <strong>{entry.change.who}</strong> updated the plan · {entry.change.summary}
+        </p>
+        {#if entry.change.reason}<p class="mt-1">{entry.change.reason}</p>{/if}
+      </div>
+      {@render stamp(entry.at)}
+    </div>
+  {:else if entry.kind === 'action'}
+    {@const worker = entry.step}
+    {@const row = worker && byId.get(worker.stage)}
+    {@const name = worker
+      ? worker.spec
+        ? AI_NAME[worker.spec.provider]
+        : workerFace(agents, worker.agent, worker.specialist).name
+      : who}
+    <div
+      class="post flex items-center gap-2 ps-2 py-1 text-caption text-content-secondary"
+      data-post={entry.id}
+    >
+      <span class="w-9 flex justify-center"><Icon name="activity" size={14} /></span>
+      <span class="font-medium">{name}{row ? ' (' + row.number + ')' : ''}</span>
+      <span>
+        {entry.text}{worker && worker.attempt > 1 ? ' · Pass ' + worker.attempt : ''}
+      </span>
+      {@render stamp(entry.at)}
+    </div>
+  {:else}
+    {@const step = entry.kind === 'note' ? undefined : entry.step}
+    {@const row = byId.get(entry.kind === 'note' ? entry.from : entry.step.stage)}
+    {@const to = entry.kind === 'note' && entry.to ? byId.get(entry.to) : undefined}
+    {@const agent =
+      row?.stage.standIn ??
+      (step ? workerFace(agents, step.agent, step.specialist) : (row?.agent ?? workerFace(agents)))}
+    {@const spec = row?.stage.standIn ? undefined : step ? step.spec : row?.spec}
+    {@const peer = step && peers.find((t) => t.task === step.taskId)}
+    {@const live =
+      stream && stream === step?.child && step.taskId === task ? chats.progress[stream] : undefined}
+    <!-- Only published updates and receipts belong in the message body. -->
+    {@const liveStep = live?.steps.at(-1)}
+    {@const status =
+      step?.child && pending.has(step.child) ? 'waiting_user' : (peer?.status ?? step?.status)}
+    {@const brief = row?.stage.item?.brief || row?.stage.goal || peer?.goal}
+    {@const text = entry.kind === 'step' ? step?.summary : entry.text}
+    {@const blocked =
+      status === 'waiting_user' || status === 'needs_user' || status === 'interrupted'}
+    {@const busyNow = status === 'running' || status === 'aligning'}
+    {@const unavailable =
+      !finished &&
+      status === 'failed' &&
+      step?.errorCode === 'provider_unavailable' &&
+      row?.step?.taskId === step.taskId}
+    {@const href = step ? attemptLink(step, steps) : row?.href}
+    {@const name = spec ? AI_NAME[spec.provider] : agent.name}
+    {@const activityText =
+      liveStep && liveStep.end === undefined
+        ? liveStep.text
+        : entry.kind === 'step' && entry.live
+          ? (conversation.actions.findLast(
+              (a) => a.step?.taskId === entry.step.taskId && a.step.attempt === entry.step.attempt
+            )?.text ??
+            row?.title ??
+            statusLabel(status ?? ''))
+          : statusLabel(status ?? '')}
+    {#snippet tools()}
+      {#if step}
+        <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-small text-content-secondary">
+          {#if busyNow && text}
+            <span
+              role="status"
+              class="inline-flex min-w-0 gap-1.5 items-center text-content-secondary wrap-anywhere"
+            >
+              <Icon name="activity" size={15} class="text-accent-label shrink-0" /><span
+                class="sr-only"
+              >
+                Live activity
+              </span>{activityText}
+            </span>
+          {:else if !busyNow && (!text || (status && status !== 'completed'))}
+            <span
+              class="inline-flex gap-1.5 items-center {blocked
+                ? 'text-status-caution-label'
+                : status === 'failed'
+                  ? 'text-status-danger-label'
+                  : ''}"
+            >
+              <Icon
+                name={blocked
+                  ? 'pause'
+                  : status === 'failed'
+                    ? 'alert'
+                    : status === 'completed'
+                      ? 'check'
+                      : 'clock'}
+                size={14}
+              />{status === 'failed' ? 'Step failed' : statusLabel(status ?? '')}
+            </span>
+          {/if}
+          {#if brief}
+            <button
+              class="inline-flex items-center gap-1.5 hover:text-content-link"
+              type="button"
+              aria-expanded={shown.includes(entry.id)}
+              onclick={() => toggle(entry.id)}
+            >
+              <Icon name="file" size={14} />Brief<Icon
+                name="chevron-down"
+                size={12}
+                class={shown.includes(entry.id) ? 'rotate-180' : ''}
+              />
+            </button>
+          {/if}
+          {#if step.child}
+            <a
+              class="inline-flex items-center gap-1.5 hover:text-content-link"
+              class:text-content-link={blocked}
+              data-member-chat
+              href={attemptLink(step, steps)}
+            >
+              <Icon name={step.files ? 'code' : 'chat'} size={14} />
+              {pending.has(step.child)
+                ? 'Review in chat'
+                : step.files
+                  ? fileCount(step.files)
+                  : 'Open chat'}
+              <Icon name="arrow-right" size={13} />
+            </a>
+          {/if}
+          {#if step.checks?.length}<WorkflowChecks checks={step.checks} agent={agent.name} />{/if}
+        </div>
+        {#if unavailable && row}
+          <div
+            role="group"
+            aria-label={'Retry step ' + row.number}
+            class="basis-full flex items-center flex-wrap gap-2 mt-3"
+          >
+            <a
+              class="inline-flex items-center justify-center gap-1.5 rounded-10 px-3 h-8 text-small font-medium {LOOK.secondary}"
+              href="/settings#primary"
+            >
+              <Icon name="settings" size={15} /> Check sign-in
+            </a>
+            {#if ticket.runstate === 'running'}
+              <Button
+                size="sm"
+                variant="quiet"
+                disabled={draft.sending}
+                onclick={() =>
+                  draftRetry(
+                    'Please retry step ' +
+                      row.number +
+                      ' with another connected AI profile. Keep the same assignment and permissions.'
+                  )}
+              >
+                <Icon name="chat" size={15} />Draft a retry with another AI
+              </Button>
+            {/if}
+          </div>
+        {/if}
+        {#if shown.includes(entry.id) && brief}
+          <div
+            class="basis-full border-s-2 border-accent-line ps-3 mt-2 text-small text-content-secondary"
+          >
+            <p class="copyable whitespace-pre-wrap">{brief}</p>
+            {#if step.child}<a
+                class="inline-block mt-2 text-content-link hover:underline"
+                data-member-chat
+                href={attemptLink(step, steps)}
+              >
+                Inspect handoff in chat
+              </a>{/if}
+          </div>
+        {/if}
+      {/if}
+    {/snippet}
+    {#if !text}
+      {@const identity = name + (row && !busyNow ? ' (' + row.number + ')' : '')}
+      <div
+        class="post flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 text-small text-content-secondary {busyNow
+          ? 'border-b border-border-subtle'
+          : 'my-2 px-3 rounded-10 bg-surface-inset'}"
+        tabindex="-1"
+        data-post={entry.id}
+        role="group"
+        aria-label={'Worker activity · ' + identity}
+      >
+        {#if busyNow}
+          {#if spec}<WorkerIdentity {spec} size={28} iconOnly />{:else}<AgentFace
+              {agent}
+              size={28}
+            />{/if}
+        {/if}
+        <div class="min-w-0 flex-1 basis-48 wrap-anywhere">
+          {#if href}
+            <a
+              class="font-medium hover:text-content-link hover:underline"
+              {href}
+              title={row?.title}
+            >
+              {identity}
+            </a>
+          {:else}
+            <span class="font-medium text-content-primary">{identity}</span>
+          {/if}
+          {#if step && library?.removed?.some((a) => a.id === step.agent)}
+            <span class="text-caption text-content-muted">Removed</span>
+          {/if}
+          {#if step && step.attempt > 1}
+            · Pass {step.attempt}{/if}
+          <span aria-hidden="true"> · </span>
+          {#if busyNow}<span class="copyable" role="status">
+              {activityText}
+            </span>{:else}{row?.title ?? step?.stage}{/if}
+        </div>
+        {#if busyNow && (brief || step?.child || step?.checks?.length)}
+          <details class="text-caption">
+            <summary class="cursor-pointer hover:text-content-link">Task details</summary>
+            {@render tools()}
+          </details>
+        {:else}
+          {@render tools()}
+        {/if}
+      </div>
+    {:else}
+      <article
+        class="post grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 py-3 px-2 -mx-2 rounded-10"
+        tabindex="-1"
+        data-post={entry.id}
+      >
+        {#snippet face()}
+          {#if spec}<WorkerIdentity {spec} size={postAvatarSize} iconOnly />{:else}<AgentFace
+              {agent}
+              size={postAvatarSize}
+            />{/if}
+        {/snippet}
+        {#if href}
+          <a
+            class="grid place-items-center rounded-full hover:ring-2 hover:ring-accent-line"
+            style:inline-size={postAvatarSize + 'px'}
+            style:block-size={postAvatarSize + 'px'}
+            data-member-chat
+            {href}
+            aria-label={'Open chat with ' + name + (row ? ' · ' + row.number : '')}
+            title={'Open chat · ' + name + (row ? ' (' + row.number + ')' : '')}
+          >
+            {@render face()}
+          </a>
+        {:else}
+          {@render face()}
+        {/if}
+        <div class="min-w-0">
+          <div class="flex items-baseline gap-x-2 gap-y-0.5 flex-wrap">
+            <h3 class="font-semibold text-body">
+              {#if href}
+                <a
+                  data-member-chat
+                  {href}
+                  class="hover:text-content-link hover:underline"
+                  title={'Open chat · ' + (row?.title ?? name)}
+                >
+                  {name}
+                </a>
+              {:else}{name}{/if}
+            </h3>
+            {#if step && library?.removed?.some((a) => a.id === step.agent)}
+              <span class="text-caption text-content-muted">Removed</span>
+            {/if}
+            {#if row}
+              <span
+                class="text-caption text-content-secondary truncate max-w-full"
+                title={row.number +
+                  ' · ' +
+                  row.title +
+                  (step && step.attempt > 1 ? ' · Pass ' + step.attempt : '')}
+              >
+                {row.role || row.title}
+              </span>
+            {/if}
+            {@render stamp(entry.at)}
+          </div>
+          <div class="mt-1 text-reading leading-relaxed copyable wrap-anywhere">
+            {@render words(entry.id, text, to)}
+          </div>
+          {#if entry.kind === 'step' && status === 'completed' && !step?.files && !step?.checks?.length && (brief || step?.child)}
+            <details class="mt-1 text-caption text-content-secondary">
+              <summary class="cursor-pointer hover:text-content-link w-fit">Task details</summary>
+              {@render tools()}
+            </details>
+          {:else if entry.kind === 'step'}
+            <div class="mt-1.5">
+              {@render tools()}
+            </div>
+          {/if}
+        </div>
+      </article>
+    {/if}
+  {/if}
+{/snippet}
 
 {#snippet stamp(time?: string)}
   {#if time}<time
@@ -1052,354 +1421,7 @@
             {/each}
           {/if}
           {#each visiblePosts as entry (entry.id)}
-            {#if entry.kind === 'post'}
-              {@const mine = entry.post.role === 'you'}
-              <article
-                class="post flex items-start gap-3 py-3 ps-2 rounded-10"
-                class:justify-end={mine}
-                data-post={entry.id}
-              >
-                {#if !mine}{@render avatar(36, entry.post.profileReply)}{/if}
-                <div class="min-w-0 {mine ? 'max-w-[90%]' : 'flex-1'}">
-                  <div class="flex items-baseline gap-2" class:justify-end={mine}>
-                    <h3 class="font-semibold text-body">
-                      {mine ? 'You' : entry.post.profileReply ? 'Uuli' : who}
-                    </h3>
-                    {#if !mine}<span class="text-caption text-content-secondary">
-                        Coordinator
-                      </span>{/if}
-                    {@render stamp(entry.at)}
-                  </div>
-                  <div
-                    class="mt-1 text-reading leading-relaxed copyable wrap-anywhere {mine
-                      ? 'bg-accent-surface rounded-14 px-3.5 py-2.5'
-                      : ''}"
-                  >
-                    {@render words(entry.id, entry.post.text)}
-                  </div>
-                  {#if mine && entry.post.delivery}
-                    {@const delivery = entry.post.delivery}
-                    <div
-                      role="status"
-                      class="mt-1.5 flex items-center justify-end gap-1.5 text-caption {delivery ===
-                      'unknown'
-                        ? 'text-status-caution-label'
-                        : 'text-content-secondary'}"
-                    >
-                      {#if delivery === 'queued'}<Icon name="clock" size={13} />Queued for {who}
-                      {:else if delivery === 'sending'}<ActivitySpinner />Sending to {who}…
-                      {:else if delivery === 'unknown'}<Icon name="alert" size={13} />Delivery
-                        unconfirmed. Check the parent chat.
-                      {:else if delivery === 'sent'}<Icon name="check" size={14} />Sent to {who} mid-turn
-                      {:else}<ActivitySpinner />{who} is responding…
-                      {/if}
-                    </div>
-                  {/if}
-                  {#if entry.post.failed}
-                    <p class="mt-1 text-small text-status-caution-label">
-                      Couldn’t complete this request.
-                      <a class="text-content-link hover:underline" href={chat(ticket.parent)}>
-                        Open parent chat
-                      </a>
-                    </p>
-                  {/if}
-                </div>
-              </article>
-            {:else if entry.kind === 'change'}
-              <div
-                data-post={entry.id}
-                class="flex items-start gap-3 my-4 px-2 py-2 text-small text-content-secondary rounded-10 bg-surface-inset"
-              >
-                <Icon name="flow" class="shrink-0 text-accent-label mt-0.5" size={16} />
-                <div class="min-w-0 flex-1">
-                  <p>
-                    <strong>{entry.change.who}</strong> updated the plan · {entry.change.summary}
-                  </p>
-                  {#if entry.change.reason}<p class="mt-1">{entry.change.reason}</p>{/if}
-                </div>
-                {@render stamp(entry.at)}
-              </div>
-            {:else if entry.kind === 'action'}
-              {@const worker = entry.step}
-              {@const row = worker && byId.get(worker.stage)}
-              {@const name = worker
-                ? worker.spec
-                  ? AI_NAME[worker.spec.provider]
-                  : workerFace(agents, worker.agent, worker.specialist).name
-                : who}
-              <div
-                class="post flex items-center gap-2 ps-2 py-1 text-caption text-content-secondary"
-                data-post={entry.id}
-              >
-                <span class="w-9 flex justify-center"><Icon name="activity" size={14} /></span>
-                <span class="font-medium">{name}{row ? ' (' + row.number + ')' : ''}</span>
-                <span>
-                  {entry.text}{worker && worker.attempt > 1 ? ' · Pass ' + worker.attempt : ''}
-                </span>
-                {@render stamp(entry.at)}
-              </div>
-            {:else}
-              {@const step = entry.kind === 'note' ? undefined : entry.step}
-              {@const row = byId.get(entry.kind === 'note' ? entry.from : entry.step.stage)}
-              {@const to = entry.kind === 'note' && entry.to ? byId.get(entry.to) : undefined}
-              {@const agent =
-                row?.stage.standIn ??
-                (step
-                  ? workerFace(agents, step.agent, step.specialist)
-                  : (row?.agent ?? workerFace(agents)))}
-              {@const spec = row?.stage.standIn ? undefined : step ? step.spec : row?.spec}
-              {@const peer = step && peers.find((t) => t.task === step.taskId)}
-              {@const live =
-                stream && stream === step?.child && step.taskId === task
-                  ? chats.progress[stream]
-                  : undefined}
-              <!-- Only published updates and receipts belong in the message body. -->
-              {@const liveStep = live?.steps.at(-1)}
-              {@const status =
-                step?.child && pending.has(step.child)
-                  ? 'waiting_user'
-                  : (peer?.status ?? step?.status)}
-              {@const brief = row?.stage.item?.brief || row?.stage.goal || peer?.goal}
-              {@const text = entry.kind === 'step' ? step?.summary : entry.text}
-              {@const blocked =
-                status === 'waiting_user' || status === 'needs_user' || status === 'interrupted'}
-              {@const busyNow = status === 'running' || status === 'aligning'}
-              {@const unavailable =
-                !finished &&
-                status === 'failed' &&
-                step?.errorCode === 'provider_unavailable' &&
-                row?.step?.taskId === step.taskId}
-              {@const href = step ? attemptLink(step, steps) : row?.href}
-              {@const name = spec ? AI_NAME[spec.provider] : agent.name}
-              {@const activityText =
-                liveStep && liveStep.end === undefined ? liveStep.text : statusLabel(status ?? '')}
-              {#snippet tools()}
-                {#if step}
-                  <div
-                    class="flex items-center flex-wrap gap-x-4 gap-y-1 text-small text-content-secondary"
-                  >
-                    {#if busyNow && text}
-                      <span
-                        role="status"
-                        class="inline-flex min-w-0 gap-1.5 items-center text-content-secondary wrap-anywhere"
-                      >
-                        <Icon name="activity" size={15} class="text-accent-label shrink-0" /><span
-                          class="sr-only"
-                        >
-                          Live activity
-                        </span>{activityText}
-                      </span>
-                    {:else if !busyNow && (!text || (status && status !== 'completed'))}
-                      <span
-                        class="inline-flex gap-1.5 items-center {blocked
-                          ? 'text-status-caution-label'
-                          : status === 'failed'
-                            ? 'text-status-danger-label'
-                            : ''}"
-                      >
-                        <Icon
-                          name={blocked
-                            ? 'pause'
-                            : status === 'failed'
-                              ? 'alert'
-                              : status === 'completed'
-                                ? 'check'
-                                : 'clock'}
-                          size={14}
-                        />{status === 'failed' ? 'Step failed' : statusLabel(status ?? '')}
-                      </span>
-                    {/if}
-                    {#if brief}
-                      <button
-                        class="inline-flex items-center gap-1.5 hover:text-content-link"
-                        type="button"
-                        aria-expanded={shown.includes(entry.id)}
-                        onclick={() => toggle(entry.id)}
-                      >
-                        <Icon name="file" size={14} />Brief<Icon
-                          name="chevron-down"
-                          size={12}
-                          class={shown.includes(entry.id) ? 'rotate-180' : ''}
-                        />
-                      </button>
-                    {/if}
-                    {#if step.child}
-                      <a
-                        class="inline-flex items-center gap-1.5 hover:text-content-link"
-                        class:text-content-link={blocked}
-                        data-member-chat
-                        href={attemptLink(step, steps)}
-                      >
-                        <Icon name={step.files ? 'code' : 'chat'} size={14} />
-                        {pending.has(step.child)
-                          ? 'Review in chat'
-                          : step.files
-                            ? fileCount(step.files)
-                            : 'Open chat'}
-                        <Icon name="arrow-right" size={13} />
-                      </a>
-                    {/if}
-                    {#if step.checks?.length}<WorkflowChecks
-                        checks={step.checks}
-                        agent={agent.name}
-                      />{/if}
-                  </div>
-                  {#if unavailable && row}
-                    <div
-                      role="group"
-                      aria-label={'Retry step ' + row.number}
-                      class="basis-full flex items-center flex-wrap gap-2 mt-3"
-                    >
-                      <a
-                        class="inline-flex items-center justify-center gap-1.5 rounded-10 px-3 h-8 text-small font-medium {LOOK.secondary}"
-                        href="/settings#primary"
-                      >
-                        <Icon name="settings" size={15} /> Check sign-in
-                      </a>
-                      {#if ticket.runstate === 'running'}
-                        <Button
-                          size="sm"
-                          variant="quiet"
-                          disabled={draft.sending}
-                          onclick={() =>
-                            draftRetry(
-                              'Please retry step ' +
-                                row.number +
-                                ' with another connected AI profile. Keep the same assignment and permissions.'
-                            )}
-                        >
-                          <Icon name="chat" size={15} />Draft a retry with another AI
-                        </Button>
-                      {/if}
-                    </div>
-                  {/if}
-                  {#if shown.includes(entry.id) && brief}
-                    <div
-                      class="basis-full border-s-2 border-accent-line ps-3 mt-2 text-small text-content-secondary"
-                    >
-                      <p class="copyable whitespace-pre-wrap">{brief}</p>
-                      {#if step.child}<a
-                          class="inline-block mt-2 text-content-link hover:underline"
-                          data-member-chat
-                          href={attemptLink(step, steps)}
-                        >
-                          Inspect handoff in chat
-                        </a>{/if}
-                    </div>
-                  {/if}
-                {/if}
-              {/snippet}
-              {#if !text}
-                {@const identity = name + (row ? ' (' + row.number + ')' : '')}
-                <div
-                  class="post flex flex-wrap items-center gap-x-3 gap-y-1.5 my-2 px-3 py-2 rounded-10 bg-surface-inset text-small text-content-secondary"
-                  tabindex="-1"
-                  data-post={entry.id}
-                  role="group"
-                  aria-label={'Worker activity · ' + identity}
-                >
-                  {#if busyNow}
-                    <span
-                      class="inline-flex items-center gap-1.5 text-caption font-medium text-accent-label"
-                    >
-                      <Icon name="activity" size={16} />Live
-                    </span>
-                  {/if}
-                  <div class="min-w-0 flex-1 basis-48 wrap-anywhere">
-                    {#if href}
-                      <a
-                        class="font-medium hover:text-content-link hover:underline"
-                        {href}
-                        title={row?.title}
-                      >
-                        {identity}
-                      </a>
-                    {:else}
-                      <span class="font-medium">{identity}</span>
-                    {/if}
-                    {#if step && library?.removed?.some((a) => a.id === step.agent)}
-                      <span class="text-caption text-content-muted">Removed</span>
-                    {/if}
-                    {#if step && step.attempt > 1}
-                      · Pass {step.attempt}{/if}
-                    <span aria-hidden="true"> · </span>
-                    {#if busyNow}<span class="copyable" role="status">
-                        {activityText}
-                      </span>{:else}{row?.title ?? step?.stage}{/if}
-                  </div>
-                  {@render tools()}
-                </div>
-              {:else}
-                <article
-                  class="post grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 py-3 px-2 -mx-2 rounded-10"
-                  tabindex="-1"
-                  data-post={entry.id}
-                >
-                  {#snippet face()}
-                    {#if spec}<WorkerIdentity
-                        {spec}
-                        size={postAvatarSize}
-                        iconOnly
-                      />{:else}<AgentFace {agent} size={postAvatarSize} />{/if}
-                  {/snippet}
-                  {#if href}
-                    <a
-                      class="grid place-items-center rounded-full hover:ring-2 hover:ring-accent-line"
-                      style:inline-size={postAvatarSize + 'px'}
-                      style:block-size={postAvatarSize + 'px'}
-                      data-member-chat
-                      {href}
-                      aria-label={'Open chat with ' + name + (row ? ' · ' + row.number : '')}
-                      title={'Open chat · ' + name + (row ? ' (' + row.number + ')' : '')}
-                    >
-                      {@render face()}
-                    </a>
-                  {:else}
-                    {@render face()}
-                  {/if}
-                  <div class="min-w-0">
-                    <div class="flex items-baseline gap-x-2 gap-y-0.5 flex-wrap">
-                      <h3 class="font-semibold text-body">
-                        {#if href}
-                          <a
-                            data-member-chat
-                            {href}
-                            class="hover:text-content-link hover:underline"
-                            title={'Open chat · ' + (row?.title ?? name)}
-                          >
-                            {name}
-                          </a>
-                        {:else}{name}{/if}
-                      </h3>
-                      {#if step && library?.removed?.some((a) => a.id === step.agent)}
-                        <span class="text-caption text-content-muted">Removed</span>
-                      {/if}
-                      {#if row}
-                        <span class="text-caption text-content-secondary">
-                          {row.number} · {row.title}{step && step.attempt > 1
-                            ? ' · Pass ' + step.attempt
-                            : ''}
-                        </span>
-                      {/if}
-                      {#if to}<span
-                          class="inline-flex items-center gap-1.5 text-caption text-content-secondary"
-                        >
-                          <Icon name="arrow-right" size={13} />{to.number} · {to.title}
-                        </span>{/if}
-                      {@render stamp(entry.at)}
-                    </div>
-                    <div class="mt-1 text-reading leading-relaxed copyable wrap-anywhere">
-                      {@render words(entry.id, text, to)}
-                    </div>
-                    {#if entry.kind === 'step'}
-                      <div class="mt-1.5">
-                        {@render tools()}
-                      </div>
-                    {/if}
-                  </div>
-                </article>
-              {/if}
-            {/if}
+            {@render message(entry)}
           {:else}
             {#if !recovery && !liveRows.length}<p
                 role="status"
@@ -1412,21 +1434,6 @@
                     : 'Waiting for the first update…'}
               </p>{/if}
           {/each}
-          {#if liveRows.length > 2}
-            <button
-              type="button"
-              class="flex w-full gap-2 items-center rounded-10 py-2.5 px-3 my-2 bg-surface-inset hover:bg-surface-card-hover text-small text-content-secondary"
-              aria-expanded={showLive}
-              onclick={() => (showLive = !showLive)}
-            >
-              <ActivitySpinner />
-              <span class="font-medium text-content-primary">{liveRows.length} steps running</span>
-              <span class="ms-auto text-accent-label">
-                {showLive ? 'Hide' : 'Show'} live activity
-              </span>
-              <Icon name="chevron-down" class={showLive ? 'rotate-180' : ''} size={14} />
-            </button>
-          {/if}
           {#if (coordinating || handoff || reviewing || liveParent) && !details.renewal}
             <div
               role="status"
@@ -1619,6 +1626,16 @@
           {/if}
         {/if}
       </div>
+      {#if !hidden && details && (liveRows.length || conversation.actions.length)}
+        <TeamWork names={workingNames} count={conversation.actions.length} bind:expanded={showLive}>
+          <div bind:this={drawer}>
+            {#each liveRows as entry (entry.id)}{@render message(entry)}{/each}
+          </div>
+          {#snippet history()}
+            {#each conversation.actions as entry (entry.id)}{@render message(entry)}{/each}
+          {/snippet}
+        </TeamWork>
+      {/if}
       {#if !follow && details && (!docked || mapping)}
         <div class="flex justify-center py-1">
           <button
@@ -1657,7 +1674,7 @@
               bind:this={composer}
               rows={docked ? 1 : 2}
               class="block w-full text-reading resize-none bg-transparent focus:outline-none max-h-40 [field-sizing:content] min-h-12"
-              placeholder="Message the team…"
+              placeholder="Message the team or @mention someone…"
               aria-label="Message the team"
               readonly={draft.sending}
               value={draft.text}

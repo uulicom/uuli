@@ -261,3 +261,16 @@ export function splitUpdate(text: string) {
   const cut = preview.lastIndexOf(' ');
   return { preview: (cut > 150 ? preview.slice(0, cut) : preview) + '…', more: true };
 }
+
+// Split after filtering so counts, messages and history refer to the same teammates.
+export function teamConversation(entries: Entry[]) {
+  const messages: Entry[] = [];
+  const live: Extract<Entry, { kind: 'step' }>[] = [];
+  const actions: Extract<Entry, { kind: 'action' }>[] = [];
+  for (const entry of entries) {
+    if (entry.kind === 'action') actions.push(entry);
+    else if (entry.kind === 'step' && entry.live) live.push(entry);
+    else messages.push(entry);
+  }
+  return { messages, live, actions };
+}
