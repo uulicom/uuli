@@ -408,6 +408,23 @@ describe('the chat debug trace', () => {
     assert.doesNotMatch(asked[1].input, /What to keep|sunroom marker/);
   });
 
+  test('Auto delegates routine decisions and asks for consequential choices', async () => {
+    const { idOf, chatChoiceKey } = await import('#lib/server/chat-models.ts');
+    const access = (await mem.getSetting<AccessChoice>('access'))!;
+    try {
+      await mem.setSetting('access', { ...access, liveReads: true, liveWrites: true });
+      const { id } = await createChat({});
+      await mem.setSetting(chatChoiceKey(id), { profile: idOf(access.agent!), mode: 'auto' });
+      assert.ok(await say(id, 'Check the orchard.'));
+      const prompt = systemOf(asked[0]);
+      assert.match(prompt, /Choose routine steps and retries/);
+      assert.match(prompt, /Continue independent work when blocked/);
+      assert.match(prompt, /Never bypass a refusal/);
+    } finally {
+      await mem.setSetting('access', access);
+    }
+  });
+
   test('Dev rebuilds its short instructions and live help after compaction', async () => {
     const { compactContext } = await import('../src/lib/server/chats.ts');
     const dev = process.env.VITE_UULI_DESKTOP_DEV;
