@@ -31,7 +31,7 @@ function startOf(row: GatedRow): EgressStart {
  */
 export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
   row: GatedRow,
-  send: () => Promise<R>,
+  send: (ledgerId: string) => Promise<R>,
   loginSignal?: AbortSignal
 ): Promise<{ ledgerId: string; out: R } | { ledgerId: null; why: 'no-ledger' }> {
   const start = performance.now();
@@ -82,7 +82,7 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
   };
   let out: R;
   try {
-    out = await send();
+    out = await send(id);
   } catch (e) {
     await finish({ ok: false, tokens: null });
     report('threw');

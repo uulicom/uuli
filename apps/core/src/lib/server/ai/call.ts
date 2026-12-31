@@ -101,6 +101,7 @@ import { noDashIn, noDashStream } from '../no-dash.ts';
 import { mark } from '../timing.ts';
 import { debugDir, logSort, sortKindOf, type SortKind } from './debug-log.ts';
 import { codexSchema, restoreOptionalFields } from './codex-schema.ts';
+import { trackUsage } from './live-usage.ts';
 import { recorded } from './ledger.ts';
 import {
   askQuestions,
@@ -282,6 +283,7 @@ export interface AiRequest extends CallOptions {
 
 /** A request as it is sent: its purpose and its words. */
 interface Asked extends CallOptions {
+  liveUsage?: ReturnType<typeof trackUsage>;
   workerTurn?: boolean;
   hasAttachments?: boolean;
   ask?: import('./questions.ts').QuestionHandler;
@@ -747,7 +749,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       (!live.native ||
         (live.native.reviewMode && !live.native.thread?.resume && live.native.current()))
     );
-  const attempt = async () => {
+  const attempt = async (usage?: ReturnType<typeof trackUsage>) => {
     const latest = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
     if (clock.retryClean && !cleanWorker())
       return { ok: false as const, why: 'timeout' as const, tokens: null };
@@ -985,6 +987,18 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     const sent = await send<T>(
       {
         ...asked,
+        liveUsage: usage,
+        ...(usage && {
+          onLine: (event: Record<string, unknown>) => {
+            usage.context(event);
+            if (asked.agent.cli === 'claude' && event.type === 'assistant') {
+              const message = event.message as { id?: unknown; usage?: unknown } | undefined;
+              if (typeof message?.id === 'string' && message.id && message.id.length <= 512)
+                usage.report(tokenCounts(message.usage, 'claude').tokens, message.id);
+            }
+            asked.onLine?.(event);
+          }
+        }),
         ...(watch
           ? {
               ms: STORY_CEILING_MS,
@@ -1037,7 +1051,13 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       finish(result);
     return result;
   };
-  const sendOnce = () => recorded({ ...start, gate }, attempt);
+  const sendOnce = () => {
+    let usage: ReturnType<typeof trackUsage> | undefined;
+    return recorded({ ...start, gate }, (id) => {
+      if (workerTurn) usage = trackUsage(id);
+      return attempt(usage);
+    }).finally(() => usage?.close());
+  };
   // The second process gets a fresh directory, permission check, timer and ledger entry.
   const r = await sendOnce()
     .then((first) => {
@@ -1603,6 +1623,8 @@ async function send<T>(
       const heard = clock.heard;
       const forwardEvent = (event: Record<string, unknown>) => {
         if (event.type === 'agy.stream' && event.reason === 'idle') idleDrop = true;
+        if (event.type === 'result')
+          req.liveUsage?.result(tokenCounts(event.usage, req.agent.cli).tokens);
         timer?.event(event);
         clock.metrics?.event(event);
         if (heard && (event.type === 'assistant' || event.type === 'user'))
@@ -1625,6 +1647,7 @@ async function send<T>(
         structured: schema !== null,
         model: req.model,
         progress: native?.progress,
+        onStepUsage: (id, usage) => req.liveUsage?.report(tokenCounts(usage, 'agy').tokens, id),
         onConversationId: (id) => native?.thread?.accept(id)
       });
       const candidate =
@@ -2221,7 +2244,10 @@ async function send<T>(
                 generatedImage = true;
                 req.onGeneratedImage?.(bytes);
               }),
-            observeUsage: clock.metrics?.observe,
+            observeUsage: (usage) => {
+              clock.metrics?.observe(usage);
+              req.liveUsage?.report(tokenCounts(usage, 'codex').tokens);
+            },
             native,
             ask: req.ask,
             bindInput: req.bindInput,

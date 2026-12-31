@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
-  import { formatDuration, formatCompactTokens } from '#lib/ui/format.ts';
+  import { formatDuration } from '#lib/ui/format.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import AgentFace from './AgentFace.svelte';
   import WorkerIdentity from './WorkerIdentity.svelte';
@@ -536,8 +536,11 @@
                       {row.number} · {row.title}
                     </span>
                     {#if row.usage}
-                      <span class="w-full truncate text-caption text-content-muted tabular-nums">
-                        {formatDuration(row.usage.ms)} · {formatCompactTokens(row.usage.tokens)} tokens
+                      <span
+                        title={[row.usage.title, row.usage.context].filter(Boolean).join(' · ')}
+                        class="w-full truncate text-caption text-content-muted tabular-nums"
+                      >
+                        {formatDuration(row.usage.ms)} · {row.usage.label}
                       </span>
                     {/if}
                   {:else}

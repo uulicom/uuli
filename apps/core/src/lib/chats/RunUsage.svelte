@@ -10,7 +10,7 @@
   import WorkflowChecks from './WorkflowChecks.svelte';
   import { workerFace, type Details, type Ticket } from './workflow-activity.ts';
   import type { TeamLibrary } from './team.ts';
-  import { runTotals } from './token-mix.ts';
+  import { runTotals, teamUsage } from './token-mix.ts';
 
   let {
     details,
@@ -20,6 +20,7 @@
   }: { details: Details; ticket: Ticket; library?: TeamLibrary; now: number } = $props();
   const roster = $derived([...(library?.agents ?? []), ...(library?.removed ?? [])]);
   const total = $derived(runTotals(details.steps));
+  const counts = $derived(teamUsage(details.steps, now, ticket.runstate === 'running'));
   const elapsed = $derived(
     (ticket.finished ? Date.parse(ticket.finished) : now) - Date.parse(ticket.started)
   );
@@ -41,12 +42,12 @@
         <div class="grow">
           <dt class="text-caption text-content-secondary">{label}</dt>
           <dd class="font-display text-title font-bold my-1">
-            {i === 0 ? compact(total.tokens) : i === 1 ? formatDuration(total.ms) : passes}
+            {i === 0 ? counts.compact : i === 1 ? formatDuration(counts.ms) : passes}
           </dd>
           <dd class="text-caption text-content-secondary">
-            {#if i === 0}{exactTokens(total.tokens)}
+            {#if i === 0}{counts.title}
             {:else if i === 1}
-              {#if Math.abs(elapsed - total.ms) >= 1000}{formatDuration(elapsed)} elapsed{:else}Across
+              {#if Math.abs(elapsed - counts.ms) >= 1000}{formatDuration(elapsed)} elapsed{:else}Across
                 all steps{/if}
             {:else if total.hit !== null}
               <span
@@ -63,6 +64,9 @@
       {/each}
     </dl>
     {#if total.tokens}
+      {#if counts.tokens !== total.tokens}
+        <p class="mt-3 text-content-secondary">Breakdown includes recorded tokens only.</p>
+      {/if}
       <div class="my-4 flex h-2 overflow-hidden rounded-full bg-surface-inset" aria-hidden="true">
         {#each total.parts as part}<span
             class={part.tone}
@@ -83,15 +87,15 @@
         {/each}
       </dl>
     {:else}
-      <p class="mt-3 text-content-secondary">No token counts reported yet.</p>
+      <p class="mt-3 text-content-secondary">No recorded token breakdown yet.</p>
     {/if}
-    {#if repeated}
+    {#if repeated && total.tokens}
       <div
         class="mt-4 flex flex-wrap gap-x-5 gap-y-2 border-t border-border-subtle pt-3 text-caption"
       >
         {#each [total.initial, total.rework] as group, i}
           <p class="grow">
-            <strong>{i ? 'Rework' : 'Initial'}</strong>
+            <strong>{i ? 'Recorded rework' : 'Recorded initial usage'}</strong>
             {@render tokens(group.tokens)} ({formatShare(group.tokens, total.tokens)}) · {formatDuration(
               group.ms
             )}
@@ -111,6 +115,7 @@
         )}
         {@const stage = details.stages.find((s) => s.id === step.stage)?.name}
         {@const stats = runTotals([step])}
+        {@const usage = teamUsage([step], now)}
         {@const resolutions = (step.findings ?? []).flatMap((f) =>
           f.resolution ? [{ id: f.id, summary: f.summary, ...f.resolution }] : []
         )}
@@ -128,10 +133,13 @@
             {#if step.task}<span class="rounded-6 bg-surface-inset px-2 py-0.5 text-caption">
                 {step.attempt > 1 ? 'Pass ' + step.attempt : 'Initial pass'}
               </span>{/if}
-            <div class="ms-auto flex items-baseline gap-2">
-              <strong class="text-body">{@render tokens(step.tokens)}</strong>
-              <span class="text-caption text-content-secondary">{formatDuration(step.ms)}</span>
-            </div>
+            {#if step.status !== 'queued'}
+              <div class="ms-auto flex flex-wrap items-baseline gap-2">
+                <strong class="text-body" title={usage.title}>{usage.label}</strong>
+                {#if usage.context}<span>{usage.context}</span>{/if}
+                <span class="text-caption text-content-secondary">{formatDuration(usage.ms)}</span>
+              </div>
+            {/if}
           </div>
           <div
             class="mt-3 mb-2 h-1.5 rounded-full bg-surface-inset overflow-hidden"

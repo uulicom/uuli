@@ -1,6 +1,6 @@
 import type { AgentDefinition } from '@uuli/contract';
 import { AI_NAME } from './progress.ts';
-import { runTotals } from './token-mix.ts';
+import { teamUsage } from './token-mix.ts';
 import { attemptLink } from './sidebar-runs.ts';
 import {
   statusLabel,
@@ -27,7 +27,8 @@ export function teamRows(
   details: Details,
   ticket: Ticket,
   pending: ReadonlySet<string>,
-  roster: AgentDefinition[]
+  roster: AgentDefinition[],
+  now = Date.now()
 ) {
   const attempts = details.steps.flatMap((s) => (s.task ? [{ ...s, taskId: s.task }] : []));
   const display = displaySteps(
@@ -86,7 +87,7 @@ export function teamRows(
       role: roster.find((person) => person.id === agent.id)?.role,
       name: spec ? AI_NAME[spec.provider] : agent.name,
       spec,
-      usage: history.length ? runTotals(history) : undefined,
+      usage: history.some((s) => s.status !== 'queued') ? teamUsage(history, now) : undefined,
       count,
       state,
       done,
