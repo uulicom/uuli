@@ -15,6 +15,7 @@ type Category =
   | 'dev-server-trusted'
   | 'dev-server-internet'
   | 'chat-mode'
+  | 'repository'
   | 'pull-request'
   | `pull-request:${import('../chats/pull-status.ts').PullStep}`
   | NonNullable<NonNullable<PermitAsk['local']>['preview']>
@@ -134,6 +135,7 @@ function categoryOf(view: PermitAsk): Category {
   if (local.commit) return 'commit';
   if (local.install) return 'install';
   if (local.setting) return `setting:${local.setting}`;
+  if (local.repository) return 'repository';
   if (local.pullRequest) return 'pull-request';
   if (local.nativeCli) return 'native-cli';
   if (local.nativeWork) return 'native-work';

@@ -1,6 +1,7 @@
 import { toolTokens } from '../tool-tokens.ts';
 import { compactSchema } from '../tool-schema.ts';
 import { sessionOf } from '../live/session.ts';
+import { remoteActions } from '../live/repo-remote.ts';
 import type { LiveTurn } from '../live/turn.ts';
 
 type Tool = { name: string; description?: string; inputSchema: Record<string, unknown> };
@@ -31,6 +32,8 @@ const codingDescriptions: Record<string, string> = {
   connection_tools:
     'List tools by account slug. Add keywords to inspect up to 12 matching schemas.',
   connection_call: 'Call one tool on a connected account by slug.',
+  pull_request:
+    'Read the selected GitHub origin with approval. Resolve a branch or open PR number first. Only fetch on request with the same selector and full expectedSha. Leaves files and refs unchanged.',
   list_folder: 'List a folder.',
   show_image: 'Show a local screenshot or mockup inline in this chat.',
   read_file: 'Read a project file.',
@@ -60,6 +63,18 @@ function codingTool(tool: Tool): Tool[] {
     return [tool];
   if (!Object.hasOwn(codingDescriptions, tool.name)) return [];
   const inputSchema = compactSchema(tool.inputSchema) as { properties: Record<string, object> };
+  if (tool.name === 'pull_request') {
+    const { action, number, branch, expectedSha, page } = inputSchema.properties;
+    const offered = (action as { enum?: string[] }).enum;
+    if (!remoteActions.every((name) => offered?.includes(name))) return [];
+    inputSchema.properties = {
+      action: { ...action, enum: remoteActions },
+      number,
+      branch,
+      expectedSha,
+      page
+    };
+  }
   if (tool.name === 'folder_settings') {
     const { action, cli, args, outputPage, changedPaths } = inputSchema.properties;
     inputSchema.properties = {
@@ -143,12 +158,16 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
       }))
     },
     async call(tool: string, args: unknown, signal: AbortSignal): Promise<LocalReply> {
-      const action =
-        tool === 'folder_settings' && coding ? (args as { action?: unknown })?.action : 'inspect';
+      const action = (args as { action?: unknown } | null)?.action;
+      const actions: readonly string[] | undefined =
+        tool === 'folder_settings'
+          ? codingActions
+          : tool === 'pull_request'
+            ? remoteActions
+            : undefined;
       if (
         allowed.has(tool) &&
-        typeof action === 'string' &&
-        codingActions.includes(action) &&
+        (!coding || !actions || (typeof action === 'string' && actions.includes(action))) &&
         !signal.aborted
       ) {
         const result = await rpc('tools/call', { name: tool, arguments: args }, signal).catch(

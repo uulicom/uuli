@@ -1375,6 +1375,20 @@ function liveWords(
         done: 'checked the local preview'
       };
     case 'pull_request':
+      if (input.action === 'fetch')
+        return {
+          kind,
+          verb: 'use',
+          text: 'Fetching a GitHub revision',
+          done: 'fetched a GitHub revision'
+        };
+      if (['branches', 'remote_status', 'open_pulls', 'resolve'].includes(String(input.action)))
+        return {
+          kind,
+          verb: 'use',
+          text: 'Checking the GitHub repository',
+          done: 'checked the GitHub repository'
+        };
       return {
         kind,
         verb: 'use',

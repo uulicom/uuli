@@ -693,6 +693,7 @@ function waitForAnswer(
               view.local?.nativeWork ||
               view.local?.nativeCommand ||
               view.local?.macCommand ||
+              view.local?.repository ||
               view.local?.pullRequest)
           )
             return resolve({ allow: false, why: NO_ANSWER });

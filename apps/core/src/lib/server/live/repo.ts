@@ -16,6 +16,7 @@ export type RepoWhat =
   | 'tags'
   | 'worktrees'
   | 'merged'
+  | 'resolve'
   | 'show'
   | 'diff'
   | 'blame';
@@ -131,6 +132,10 @@ export async function repoHistory(
     const r = await git(['rev-parse', '--verify', '--end-of-options', name + '^{commit}']);
     return r.ok && /^[a-f0-9]{40,64}$/.test(r.stdout.trim()) ? r.stdout.trim() : null;
   };
+  if (what === 'resolve') {
+    const sha = await resolveCommit(ref ?? 'HEAD');
+    return sha ? result(sha) : said('Unknown local revision. Remote-tracking refs may be stale.');
+  }
   const revision = ref ? await resolveCommit(ref) : 'HEAD';
   if (!revision) return said('Unknown local revision. Remote-tracking refs may need a fetch.');
   if (what === 'merged') {

@@ -238,6 +238,7 @@ export interface PermitAsk {
       suggestSession?: true;
       selected?: 'session' | 'prefix';
     };
+    repository?: true;
     macCommand?: true;
     commands?: true;
     downloads?: true;
