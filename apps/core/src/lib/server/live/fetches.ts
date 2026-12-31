@@ -543,7 +543,12 @@ export async function projectInstall(session: Session, command: string) {
 // Approval covers one root dependency install per Auto grant, never session downloads.
 // Older approvals and disabled install requests still need a separate decision.
 const requested = new WeakSet<AbortSignal>();
-export async function workerSetup(session: Session, command: string, signal: AbortSignal) {
+export async function workerSetup(
+  session: Session,
+  command: string,
+  signal: AbortSignal,
+  interactive = false
+) {
   const f = fetchOf(command);
   const grant = workerCommandSignal(session, command);
   if (
@@ -577,7 +582,10 @@ export async function workerSetup(session: Session, command: string, signal: Abo
     return { refused: 'The team step or access changed. No download ran.' };
   if (installsOn(access) && activeWorkerGrant(current)?.permissions.envelope?.allowDependencySetup)
     record('chat.packagePermission', { outcome: 'allowed' });
-  else if (!(await reviewDownload(session.chat, session, command, stop, undefined, grant)))
+  else if (
+    !interactive ||
+    !(await reviewDownload(session.chat, session, command, stop, undefined, grant))
+  )
     return {
       refused:
         'The team dependency install was not approved or the step ended. No download ran. Stop and report this to the parent. Do not retry.'

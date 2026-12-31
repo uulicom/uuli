@@ -6,7 +6,7 @@ import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Mode, RunEnvelope } from '../workflows/envelope.ts';
 import type { ChatSelection } from '../../permits/types.ts';
-import type { Session } from './session.ts';
+import { sessionOf, type Session } from './session.ts';
 import { matchesWorkerCommand } from './worker-commands.ts';
 
 // A launch decision is auditable in workflow_runs, but never a standing grant
@@ -22,6 +22,7 @@ export type WorkerPermissions = Pick<
     allowPackageInstalls?: boolean;
     allowDependencySetup?: true;
   };
+  parentSession?: { id: string; profile: string };
   generation: string;
   revision: number;
   parent: string;
@@ -140,6 +141,20 @@ export function envelopePermissions(
 }
 
 export function workerPermissionsCurrent(p: WorkerPermissions, chat: string) {
+  if (p.parentSession) {
+    const s = sessionOf(p.parent);
+    if (
+      !s?.worktree ||
+      s.id !== p.parentSession.id ||
+      s.worktree.source !== p.envelope?.project ||
+      s.preset?.mode !== 'auto' ||
+      s.preset.profile !== p.parentSession.profile ||
+      !s.preset.commands ||
+      !s.preset.edits ||
+      (p.envelope.allowDependencySetup && !s.preset.downloads)
+    )
+      return false;
+  }
   return (
     p.generation === grants.generation &&
     [p.parent, chat, ...p.folders].every((key) => (revoked.get(key) ?? 0) <= p.revision)

@@ -49,7 +49,7 @@ export async function shareableCheckout(
     where t.id=$1 and p.id=$2 and c.context='handoff:'||p.id
       and c.folder_id is not distinct from p.folder_id and p.folder_id is not distinct from r.folder_id
       and c.archived_at is null and p.archived_at is null
-      and t.status='completed' and r.status in ('completed','waiting_gate')
+      and t.status='completed' and not (t.workspace ? 'supersededBy') and r.status in ('completed','waiting_gate')
       and not exists (select 1 from workflow_tasks w where w.status='running'
         and w.id is distinct from $3::text and w.workspace->>'checkout'=t.workspace->>'checkout')`,
     [task, parent, resuming ?? null]
@@ -87,7 +87,7 @@ async function scope(parent: string, line: string) {
     `select seed.id as seed,r.id as run,t.id as task,t.child_chat_id as child,
       t.stage_attempt as attempt, t.workspace->'preview' as preview,
       t.workspace->>'checkout' as checkout,t.workspace->'snapshot' as snapshot,t.receipt,
-      r.status='completed' and t.status='completed' as completed,
+      r.status='completed' and t.status='completed' and not (t.workspace ? 'supersededBy') as completed,
       (t.workspace->>'integrated'='true' or stage->>'integrate'='true') as integration,
       coalesce(stage->'handoff'->>'preview'='true',false)
         and stage->'handoff'->'shared'->>'task' is not null as "previewSetup",

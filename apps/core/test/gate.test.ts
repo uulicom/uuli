@@ -49,6 +49,7 @@ test('handoff tools seal file passages and record only the gated result', async 
     'message_worker',
     'check_workers',
     'control_workers',
+    'request_access_review',
     'handoff_status',
     // Retained exit policies also apply to historical handoff records.
     'handoff_work',
@@ -153,7 +154,13 @@ test('local handoff endpoint scopes questions and reports to the active child', 
       }
       assert.ok(
         !tools.some((t) =>
-          ['spawn_worker', 'message_worker', 'check_workers', 'control_workers'].includes(t.name)
+          [
+            'spawn_worker',
+            'message_worker',
+            'check_workers',
+            'control_workers',
+            'request_access_review'
+          ].includes(t.name)
         )
       );
     }

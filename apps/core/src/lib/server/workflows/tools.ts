@@ -1,3 +1,4 @@
+import { accessGap, reviewTeamAccess } from './access-review.ts';
 import { toolOutcome } from '../live/tool-outcome.ts';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -59,6 +60,16 @@ import {
   signInFailure
 } from './runner.ts';
 import { enqueueNotice, clearQuestion, cancelWake, workerProgress } from './wakeups.ts';
+import { selectRevision } from './git-handoff.ts';
+import {
+  revision,
+  describeRevision,
+  staleInputs,
+  staleRevision,
+  reviewStep,
+  verifySelection
+} from './revisions.ts';
+export { staleInputs } from './revisions.ts';
 import { changeModes, applyLiveModes } from './modes.ts';
 
 const key = z.string().trim().min(1).max(160);
@@ -77,13 +88,13 @@ const reviewEarlierFiles = z
   .describe(
     'If the user wants this team to use an earlier attachment, offer recent files from the parent chat for review. Only user-selected files are shared.'
   );
-export const spawn = z.object({
+export const spawn = z.strictObject({
   runId,
   reviewEarlierFiles,
   projectName: key.optional(),
   who: z.union([
     key,
-    z.object({
+    z.strictObject({
       ...workerFields,
       provider: workerFields.provider
         .unwrap()
@@ -97,6 +108,11 @@ export const spawn = z.object({
   task: body,
   label: key.optional(),
   mode,
+  refreshWorkerId: key
+    .optional()
+    .describe(
+      'Supersede an idle assignment in this run. Give a new revision or fromWorkerId. Always creates a separate chat and checkout.'
+    ),
   replacesWorkerId: key
     .optional()
     .describe(
@@ -112,12 +128,20 @@ export const spawn = z.object({
   worktree: z
     .union([
       z.enum(['none', 'new']),
-      z.object({ fromWorkerId: key }),
-      z.object({ sharedWithWorkerId: key })
+      z.strictObject({ fromWorkerId: key }),
+      z.strictObject({ sharedWithWorkerId: key }),
+      z.strictObject({ revision })
     ])
     .optional()
 });
-export const message = z.object({ runId, workerId: key, message: body, mode, reviewEarlierFiles });
+export const message = z.strictObject({
+  runId,
+  workerId: key,
+  message: body,
+  mode,
+  reviewEarlierFiles
+});
+export const accessReview = z.strictObject({ runId: key, operationId: z.uuid() });
 export const check = z.object({
   runId,
   workerIds: ids,
@@ -175,20 +199,7 @@ function pendingQuestion(t: Task) {
     card?.questions?.[0]?.question ?? card?.local?.title ?? (card ? 'Waiting for approval.' : null)
   );
 }
-export function staleInputs(task: Task, peers: Task[]) {
-  return (
-    task.workspace.inputs
-      ?.filter((input) => {
-        const current = peers.find((t) => t.id === input.workerId);
-        return (
-          !current ||
-          current.stage_attempt !== input.attempt ||
-          current.workspace.snapshot?.commit !== input.commit
-        );
-      })
-      .map((i) => i.workerId) ?? []
-  );
-}
+
 function summary(t: Task, run: Run, peers: Task[]) {
   const stale = staleInputs(t, peers);
   const question = pendingQuestion(t);
@@ -196,6 +207,7 @@ function summary(t: Task, run: Run, peers: Task[]) {
   return {
     workerId: t.id,
     replacesWorkerId: step?.replacesWorkerId,
+    refreshWorkerId: step?.refreshWorkerId,
     ...workerProgress(t, !!question),
     label: step?.name,
     who: [
@@ -241,7 +253,13 @@ async function team(tx: Tx, parent: string, id?: string) {
   if (current && !(await visibleRun(tx, current))) throw deny();
   return current;
 }
-class AccessReviewRequired extends WorkflowError {}
+class AccessReviewRequired extends WorkflowError {
+  run: Run;
+  constructor(run: Run) {
+    super('permission_denied', 'Team access needs review.');
+    this.run = run;
+  }
+}
 function requireLive(run: Run, parent: string, where: Where) {
   const p = run.stages[0]?.permissions;
   const scope = run.stages[0]?.envelope;
@@ -256,12 +274,7 @@ function requireLive(run: Run, parent: string, where: Where) {
     (scope.project && scope.project.path !== where.project?.path)
   )
     throw deny();
-  if (!workerPermissionsCurrent(p, parent))
-    throw new AccessReviewRequired(
-      'permission_denied',
-      'Team access needs review.',
-      'Pause delegation. Tell the user to review team access in Team chat. Do not retry assignments or take over their work unless the user explicitly chooses that.'
-    );
+  if (!workerPermissionsCurrent(p, parent)) throw new AccessReviewRequired(run);
   return scope;
 }
 function workerStep(
@@ -445,6 +458,7 @@ function workerStep(
         : { mode: 'new_worktree', fromStageId: fromWorkerId },
       dependsOn,
       replacesWorkerId: input.replacesWorkerId,
+      refreshWorkerId: input.refreshWorkerId,
       fromWorkerId,
       sharedWithWorkerId,
       requestedMode,
@@ -456,7 +470,12 @@ function cardTask(step: Step) {
   const { id, target } = step.workers[0];
   return {
     title: step.name,
-    brief: step.briefTemplate,
+    brief: step.revision
+      ? 'Start in a new copy at ' +
+        describeRevision(step.revision.selection) +
+        '\n' +
+        step.briefTemplate
+      : step.briefTemplate,
     agentId: id,
     cli: target.cli,
     profileId: target.profileId,
@@ -504,7 +523,7 @@ async function makeBatch(
     version: (previous?.version ?? 0) + 1,
     posture,
     approvedProviders,
-    maxConcurrency: previous?.maxConcurrency ?? Math.min(16, await workerLimit()),
+    maxConcurrency: previous?.maxConcurrency ?? Math.max(1, Math.min(16, await workerLimit())),
     allowLocalPreviews: previous?.allowLocalPreviews ?? !!project
   };
   // Only an explicit Auto for all approval should upgrade existing workers.
@@ -647,6 +666,11 @@ async function add(tx: Tx, run: Run, steps: Step[], scope: RunEnvelope, p: Worke
       run.stages.length + 1,
       new Date(run.created_at ?? Date.now()).getTime()
     );
+    if (s.revision) {
+      if (!scope.project || (s.revision.parent && s.revision.parent !== run.parent_chat_id))
+        throw deny();
+      await verifySelection(scope.project.path, s.revision);
+    }
     s.permissions = p;
     s.project = scope.project?.path;
     if (!run.stages.length) s.envelope = scope;
@@ -762,7 +786,12 @@ export function reviewedTargets(
   return true;
 }
 
-export async function prepareTeam(line: string, proposal: Proposal, choice: ChatSelection) {
+export async function prepareTeam(
+  line: string,
+  proposal: Proposal,
+  choice: ChatSelection,
+  inherited?: { turn: LiveTurn; session: NonNullable<WorkerPermissions['parentSession']> }
+) {
   const { parent, where, additions, runId, batch, change, shared } = proposal;
   const { db } = await memory();
   if (!runId || !additions || !batch.envelope || !choice.envelope || !batch.providers) return;
@@ -816,6 +845,7 @@ export async function prepareTeam(line: string, proposal: Proposal, choice: Chat
   }
   const folders = where.folder ? (await resolvedFolder(db, where.folder)).path : [];
   const p = envelopePermissions(parent, folders, scope);
+  if (inherited) p.parentSession = inherited.session;
   return async () => {
     await stillValid();
     if (shared) {
@@ -830,6 +860,16 @@ export async function prepareTeam(line: string, proposal: Proposal, choice: Chat
       ).rows[0].child_chat_id;
     }
     const run = await db.transaction(async (tx) => {
+      if (
+        inherited &&
+        (inherited.turn.closed ||
+          inherited.turn.signal.aborted ||
+          !workerPermissionsCurrent(p, parent) ||
+          (await team(tx, parent)) ||
+          (await tx.query('select 1 from workflow_proposals where source=$1 limit 1', [line])).rows
+            .length)
+      )
+        throw deny();
       if (!batch.previousEnvelope)
         await createRun(tx, {
           id: runId,
@@ -947,6 +987,38 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
     scope ? ceiling(scope) : where.developer?.isolated ? 'auto' : where.base ? 'ask' : 'plan',
     run?.stages ?? []
   );
+  if (
+    input.refreshWorkerId &&
+    (!scope?.project ||
+      input.replacesWorkerId ||
+      step.sharedWithWorkerId ||
+      step.resultsOnly ||
+      !run?.stages.some((s) => s.id === input.refreshWorkerId && !s.mergeIds && !s.resultsOnly))
+  )
+    throw deny();
+  if (typeof input.worktree === 'object' && 'revision' in input.worktree) {
+    if (
+      turn.guest ||
+      !where.project ||
+      !where.base ||
+      (scope && !scope.project) ||
+      input.projectName
+    )
+      throw deny();
+    step.revision = await selectRevision(
+      where.project.path,
+      input.worktree.revision,
+      parent,
+      turn.signal
+    );
+  }
+  if (input.refreshWorkerId) {
+    if (!run || (!step.revision && !step.fromWorkerId)) throw deny();
+    const old = (await tasksFor(db, run.id)).find((t) => t.id === input.refreshWorkerId);
+    if (!old || old.workspace.supersededBy || !['completed', 'failed'].includes(old.status))
+      throw new WorkflowError('worker_busy');
+    step.refreshAttempt = old.stage_attempt;
+  }
   const id = run?.id ?? prior?.runId ?? randomUUID();
   if (!turn.guest) turn.onTeam?.(id);
   const offer = await offerReferences(turn, run, input.reviewEarlierFiles || !!prior?.references);
@@ -1028,6 +1100,52 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
     additions,
     references: offer?.references
   };
+  // Inherit only this parent's live isolated session. Other accounts and shared files need review.
+  if (
+    !run &&
+    !saved &&
+    !turn.guest &&
+    !turn.coordinating &&
+    turn.mode === 'auto' &&
+    !reviewProfile &&
+    !offer &&
+    !input.reviewEarlierFiles &&
+    !input.projectName &&
+    where.developer?.isolated &&
+    where.project &&
+    batch.envelope?.project &&
+    step.workers[0].target.profileId === where.choice.profile &&
+    step.workers[0].target.cli === where.target.agent.cli
+  ) {
+    const { effectiveSession } = await import('../live/mode.ts');
+    const session: import('../live/session.ts').Session | null = await effectiveSession(parent);
+    if (
+      session?.worktree &&
+      session.id === turn.write?.session?.id &&
+      session.worktree.source === where.project.path &&
+      session.preset?.mode === 'auto' &&
+      session.preset.profile === where.choice.profile &&
+      session.preset.commands &&
+      session.preset.edits
+    ) {
+      const envelope: RunEnvelope = { ...batch.envelope, posture: 'auto_worktree' };
+      if (session.preset.downloads) envelope.allowDependencySetup = true;
+      const launch = await prepareTeam(
+        line,
+        { ...proposal, where: JSON.parse(JSON.stringify(where)) },
+        { selected: [0], worktrees: true, commands: false, autoSave: false, envelope },
+        { turn, session: { id: session.id, profile: session.preset.profile } }
+      );
+      if (!launch) throw deny();
+      await launch();
+      return data({
+        ...toolOutcome('accepted', 'queued'),
+        workerId: step.id,
+        runId: id,
+        status: 'queued'
+      });
+    }
+  }
   if (saved) {
     if (!(await appendProposal(saved, proposal, turn.proposalOwner ?? turn.signal)))
       throw new WorkflowError('worker_busy');
@@ -1065,7 +1183,13 @@ export function mergeInputs(tasks: Task[]) {
   const branches = new Map<string, Task>();
   for (const task of tasks) {
     const branch = task.workspace.snapshot?.branch;
-    if (task.status !== 'completed' || !branch || branch.endsWith('/integrated')) continue;
+    if (
+      task.status !== 'completed' ||
+      task.workspace.supersededBy ||
+      !branch ||
+      branch.endsWith('/integrated')
+    )
+      continue;
     const prior = branches.get(branch);
     if (!prior || Number(prior.finished_at ?? 0) <= Number(task.finished_at ?? 0))
       branches.set(branch, task);
@@ -1082,6 +1206,8 @@ async function integrate(tx: Tx, run: Run, tasks: Task[], targets: Task[], name:
   const mergeIds = targets.map((t) => {
     if (
       t.status !== 'completed' ||
+      t.workspace.supersededBy ||
+      staleInputs(t, tasks).length ||
       !t.workspace.snapshot ||
       t.workspace.snapshot.branch.endsWith('/integrated')
     )
@@ -1144,6 +1270,15 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
     const where = await destination(parent, line, turn);
     if (!where || where.hidden || where.context?.startsWith('handoff:')) throw deny();
     const { db } = await memory();
+    if (tool === 'request_access_review') {
+      const { runId, operationId } = accessReview.parse(raw);
+      const result = await reviewTeamAccess(turn, runId, operationId);
+      if (!result) throw deny();
+      return {
+        ...said(JSON.stringify(result)),
+        refused: result.decision === 'approved' ? undefined : true
+      };
+    }
     if (tool === 'spawn_worker')
       return await serial(line, () => spawnOne(turn, spawn.parse(raw), where));
     const input =
@@ -1377,6 +1512,17 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
           !all.length
         )
           throw new WorkflowError('worker_busy', 'The team still has work or decisions pending.');
+        for (const task of all) {
+          if (task.status !== 'completed' || task.workspace.supersededBy) continue;
+          const stage = run.stages.find((s) => s.id === task.stage_id);
+          if (!stage) throw deny();
+          if ((reviewStep(stage) || stage.revision) && staleInputs(task, all).length)
+            throw staleRevision();
+          if (stage.revision) {
+            if (!scope.project) throw deny();
+            await verifySelection(scope.project.path, stage.revision);
+          }
+        }
         const latest = run.stages.findLast((s) => s.mergeIds);
         const integration = all.find((t) => t.id === latest?.id);
         if (integration?.status === 'completed' && staleInputs(integration, all).length)
@@ -1386,7 +1532,7 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
             'Check the worker revisions and merge the intended inputs again before sign-off.'
           );
         const done =
-          all.some((t) => t.status === 'completed') &&
+          all.some((t) => t.status === 'completed' && !t.workspace.supersededBy) &&
           (!latest || all.find((t) => t.id === latest.id)?.status === 'completed');
         await event(tx, id, 'team_finished', {
           summary: operation.summary,
@@ -1441,7 +1587,7 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
     const problem = failure(error, 'permission_denied');
     const outcome =
       error instanceof AccessReviewRequired
-        ? toolOutcome('blocked', 'access_review_required', ['wait_for_user'])
+        ? await accessGap(turn, error.run)
         : toolOutcome('blocked', problem.code);
     record('chat.workerError', { code: problem.code });
     return { ...said(JSON.stringify({ ...problem.toJSON(), ...outcome })), refused: true };

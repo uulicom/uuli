@@ -346,6 +346,9 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:spawn_worker': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
   'live:message_worker': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
   'live:control_workers': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
+  'live:request_access_review': {
+    unitOnly: 'test/gate.test.ts covers gating the workflow tool result.'
+  },
   'live:check_workers': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
   'live:handoff_work': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },
   'live:handoff_status': { unitOnly: 'test/gate.test.ts covers gating the workflow tool result.' },

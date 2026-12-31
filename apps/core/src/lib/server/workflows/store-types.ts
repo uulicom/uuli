@@ -21,6 +21,9 @@ export interface Step extends StageDefinition {
   previewChat?: string;
   requestedMode?: import('./envelope.ts').Mode;
   replacesWorkerId?: string;
+  refreshWorkerId?: string;
+  refreshAttempt?: number;
+  revision?: import('./revisions.ts').BoundRevision;
   fromWorkerId?: string;
   sharedWithWorkerId?: string;
   mergeIds?: string[];
@@ -77,6 +80,8 @@ export interface Task {
   workspace: StageDefinition['workspace'] & {
     claim?: string;
     snapshot?: GitSnapshot;
+    supersededBy?: string;
+    selection?: import('./revisions.ts').Revision;
     inputs?: { workerId: string; attempt: number; commit?: string }[];
     preview?: import('../live/preview-delivery.ts').DeliveredPreview;
     unstarted?: boolean;

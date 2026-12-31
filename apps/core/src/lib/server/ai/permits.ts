@@ -684,7 +684,8 @@ function waitForAnswer(
           if (
             !recorded &&
             yes &&
-            (view.local?.setting ||
+            (view.local?.orchestration ||
+              view.local?.setting ||
               view.local?.install ||
               view.local?.commands ||
               view.local?.credential ||

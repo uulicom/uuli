@@ -256,6 +256,7 @@ export function workerProgress(task: Task, waiting = task.status === 'waiting_us
       : undefined,
     previewVerified:
       task.status === 'completed' &&
+      !task.workspace.supersededBy &&
       !!task.workspace.preview &&
       task.workspace.preview.attempt === task.stage_attempt &&
       task.workspace.preview.commit === task.workspace.snapshot?.commit,
@@ -271,6 +272,8 @@ export function workerProgress(task: Task, waiting = task.status === 'waiting_us
         : undefined,
     contextLeftPct: task.workspace.contextLeftPct ?? null,
     consecutiveFailures: task.workspace.consecutiveFailures ?? 0,
+    selection: task.workspace.selection,
+    supersededBy: task.workspace.supersededBy,
     revision: task.workspace.snapshot && {
       base: task.workspace.snapshot.baseCommit,
       commit: task.workspace.snapshot.commit,

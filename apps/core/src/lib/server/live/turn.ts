@@ -158,6 +158,7 @@ export interface LiveTurn {
   proposalOwner?: AbortSignal;
   onTeam?: (run: string) => void;
   teamRun?: string;
+  teamAccessGaps?: Map<string, { runId: string; version: number; scopeVersion: number }>;
   teamAnswerId?: string;
   devTools?: import('./dev-tools.ts').DevTools;
   pagePermit?: import('../ai/permits.ts').PermitCall;
