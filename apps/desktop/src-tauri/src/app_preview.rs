@@ -5,9 +5,10 @@ use serde::Deserialize;
 use tauri::{Url, WebviewWindow};
 
 #[derive(Deserialize)]
-struct Target {
+pub(crate) struct Target {
+    pub proof: Option<String>,
     chat: String,
-    url: String,
+    pub url: String,
     expires: u64,
 }
 
@@ -31,7 +32,7 @@ pub fn origin(raw: &str) -> Option<String> {
     Some(root)
 }
 
-fn verify(ticket: &str, key: &str, now: u64, host: &Url) -> Result<String, ()> {
+fn verify(ticket: &str, key: &str, now: u64, host: &Url) -> Result<Target, ()> {
     if ticket.len() > 4096 {
         return Err(());
     }
@@ -47,10 +48,24 @@ fn verify(ticket: &str, key: &str, now: u64, host: &Url) -> Result<String, ()> {
     {
         return Err(());
     }
-    Ok(target.url)
+    if let Some(proof) = &target.proof {
+        if proof.len() > 256
+            || !proof
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err(());
+        }
+    }
+    Ok(target)
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn redeem(window: &WebviewWindow, ticket: String) -> Result<String, ()> {
+    Ok(redeem_target(window, ticket)?.url)
+}
+
+pub(crate) fn redeem_target(window: &WebviewWindow, ticket: String) -> Result<Target, ()> {
     verify(
         &ticket,
         server::key().ok_or(())?,
@@ -78,7 +93,7 @@ mod tests {
         };
         let url = "http://127.0.0.1:3000/app/";
         let valid = ticket(url);
-        assert_eq!(verify(&valid, "test", 2000, &host).unwrap(), url);
+        assert_eq!(verify(&valid, "test", 2000, &host).unwrap().url, url);
         assert!(verify(&valid, "wrong", 2000, &host).is_err());
         assert!(verify(&valid, "test", 4000, &host).is_err());
         assert!(verify(&valid, "test", 2000, &host.join("b").unwrap()).is_err());

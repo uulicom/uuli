@@ -13,6 +13,7 @@
 // With no shell (development, a scratch copy, the eval), the core makes its own key, keeps it in
 // `sign-in-key` (0600) in its data folder for the dev shell and the tools, and prints a sign-in link.
 // docs/decisions/2026-12-10_only-the-uuli-window-opens-uuli.md
+import { disposableLogin } from './preview-login.ts';
 import { readRelease } from './telemetry-release.ts';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -27,6 +28,7 @@ export const KEY_FILE = 'sign-in-key';
 const SHELL_KEY_MS = 10_000;
 
 interface SignIn {
+  preview?: ReturnType<typeof disposableLogin>;
   /** The key, or null while it is not known yet or when the shell never sent one. */
   key: string | null;
   /** `app`: the shell holds the key. `own`: this process made it and printed the link. */
@@ -65,7 +67,11 @@ export function startSignIn(opts: StartSignIn = {}): Promise<void> {
           if (!key) console.error('uuli: the app sent no key, so every request is refused');
         })
       : Promise.resolve().then(() => {
-          signIn.key = ownKey(opts.port ?? (Number(env.PORT || env.UULI_PORT) || 4600), env);
+          const port = opts.port ?? (Number(env.PORT || env.UULI_PORT) || 4600);
+          signIn.preview = disposableLogin(port, env);
+          if (env.UULI_PREVIEW_VERIFIER && !signIn.preview)
+            throw Error('Invalid disposable preview.');
+          signIn.key = signIn.preview ? randomBytes(32).toString('hex') : ownKey(port, env);
         });
   return signIn.ready;
 }
@@ -165,8 +171,8 @@ export function terminalEndGrant(chat: string, tab: string) {
 }
 
 // The signed URL is handed only to the native child, never to an offline artifact.
-export function appPreviewGrant(chat: string, url: string) {
-  const grant = signDesktopGrant('uuli-preview-v1\0', { chat, url }, 10_000);
+export function appPreviewGrant(chat: string, url: string, proof?: string) {
+  const grant = signDesktopGrant('uuli-preview-v1\0', { chat, url, proof }, 10_000);
   return grant && JSON.stringify(grant);
 }
 
@@ -209,6 +215,18 @@ export function lock(event: Locked): Response | null {
   if (OWN_TOKEN.has(path) || path.startsWith('/_app/immutable/')) return null;
   const key = held.uuliSignIn?.key ?? null;
   if (sameKey(event.cookies.get(cookieName(event.request)), key)) return null;
+  if (key && held.uuliSignIn?.preview?.(event.request)) {
+    if (event.request.method === 'HEAD') return new Response(null, { status: 204 });
+    return new Response(null, {
+      status: 303,
+      headers: {
+        location: event.url.pathname,
+        'set-cookie': `${cookieName(event.request)}=${key}; Path=/; HttpOnly; SameSite=Strict`,
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer'
+      }
+    });
+  }
   return refuse(event.request);
 }
 

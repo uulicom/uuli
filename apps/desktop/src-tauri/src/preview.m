@@ -36,6 +36,7 @@ static NSEvent *filterPreviewReplay(NSEvent *event) {
 @interface Artifact : NSView <WKNavigationDelegate,WKUIDelegate>
 @property(strong) ArtifactWebView *page;
 @property(copy) NSString *localRoot;
+@property(copy) NSString *previewProof;
 @property NSInteger desktopWidth;
 @property NSInteger viewportHeight;
 @property BOOL failed;
@@ -160,7 +161,12 @@ static NSEvent *filterPreviewReplay(NSEvent *event) {
                 if (!view || view.failed) return;
                 if (!list || error) { [view stop]; return; }
                 [view.page.configuration.userContentController addContentRuleList:list];
-                [view.page loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15]];
+                NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15];
+                if (view.previewProof) {
+                    [request setValue:view.previewProof forHTTPHeaderField:@"X-Uuli-Preview"];
+                    view.previewProof = nil;
+                }
+                [view.page loadRequest:request];
             }];
         return;
     }
@@ -270,7 +276,7 @@ static void checkViews(void) {
     }
 }
 
-int artifact_place_source(void *parent, const char *identifier, const char *source, const char *live, const double *box, const double *cutout) {
+int artifact_place_preview(void *parent, const char *identifier, const char *source, const char *live, const char *proof, const double *box, const double *cutout) {
     WKWebView *main = (__bridge WKWebView *)parent;
     NSString *key = @(identifier);
     Artifact *view = views[key];
@@ -292,6 +298,7 @@ int artifact_place_source(void *parent, const char *identifier, const char *sour
         view.lastResponse = NSProcessInfo.processInfo.systemUptime;
         if (live) {
             NSURL *url = [NSURL URLWithString:@(live)];
+            if (proof) view.previewProof = @(proof);
             view.localRoot = [NSString stringWithFormat:@"http://127.0.0.1:%@/", url.port];
             if (!url.port || ![@(live) hasPrefix:view.localRoot]) { [view stop]; return -1; }
         }
@@ -410,4 +417,8 @@ void artifact_exchange(const char *identifier, const char *script, void *context
     [view.page evaluateJavaScript:@(script) completionHandler:^(id value, NSError *error) {
         finish(context, !error && [value isKindOfClass:NSString.class] ? [value UTF8String] : NULL);
     }];
+}
+
+int artifact_place_source(void *parent, const char *identifier, const char *source, const char *live, const double *box, const double *cutout) {
+    return artifact_place_preview(parent, identifier, source, live, NULL, box, cutout);
 }

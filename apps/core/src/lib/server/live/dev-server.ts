@@ -1,3 +1,4 @@
+import { previewIssuer } from '../preview-login.ts';
 import { desktopPreviewOwned, desktopBoxAvailable } from './desktop-box.ts';
 import {
   type PreviewPortClaim,
@@ -83,6 +84,8 @@ type Spec = Pick<PreviewService, 'readinessPath' | 'acceptedStatuses' | 'launchU
   dynamic?: boolean;
 };
 type Server = Spec & {
+  issuer?: ReturnType<typeof previewIssuer>;
+  pendingProof?: import('./preview-delivery.ts').PreviewProof;
   published?: boolean;
   workerPreview: boolean;
   folder: string;
@@ -559,6 +562,28 @@ export function workerPreviewPort(id: string, port: number, token: string) {
     !!server?.workerPreview && server.session === id && server.token === token && active(server)
   );
 }
+export function confirmProtectedPage(chat: string, port: number, token: string, path: string) {
+  const s = servers.get(port);
+  const worker = workers.get(chat);
+  if (
+    !s ||
+    !worker ||
+    !s.issuer ||
+    !active(s) ||
+    s.chat !== chat ||
+    s.token !== token ||
+    s.pendingProof?.path !== path ||
+    worker.turnSession !== s.session ||
+    worker.controller?.signal.aborted
+  )
+    return;
+  worker.previewProof = s.pendingProof;
+  delete s.pendingProof;
+}
+export function previewLoginHeader(url: string, token: string) {
+  const s = servers.get(Number(new URL(url).port));
+  if (s && s.token === token && active(s) && s.ready) return s.issuer?.issue('GET', url);
+}
 export function previewInspectInfo(id: string, port: number) {
   const s = servers.get(port);
   if (s && active(s) && s.session === id)
@@ -590,13 +615,18 @@ export async function readyUrl(id: string, port: number) {
   const url = localPreviewUrl(s.port, s.readinessPath);
   const launch = localPreviewUrl(s.port, s.launchUrl);
   if (!url || !launch) return reset();
-  // No proxy, credentials, response body or redirects. Check ownership again after probing.
+  // No proxy, response body or redirects. Check ownership again after probing.
   const response =
-    process.platform !== 'darwin'
+    process.platform !== 'darwin' || s.issuer
       ? await new Promise<{ ok: boolean; stdout: string }>((resolve) => {
           const probe = httpRequest(
             url,
-            { method: 'HEAD', agent: false, signal: AbortSignal.timeout(2000) },
+            {
+              method: 'HEAD',
+              headers: s.issuer ? { 'x-uuli-preview': s.issuer.issue('HEAD', url)! } : undefined,
+              agent: false,
+              signal: AbortSignal.timeout(2000)
+            },
             (response) => {
               response.destroy();
               resolve({ ok: true, stdout: String(response.statusCode) });
@@ -633,7 +663,9 @@ export async function readyUrl(id: string, port: number) {
   ) {
     // An API can be serving requests even if it has no landing page at /.
     s.httpStatus = Number(response.stdout.trim());
-    s.ready = s.acceptedStatuses?.includes(s.httpStatus) ?? s.httpStatus < 300;
+    s.ready = s.issuer
+      ? s.httpStatus === 204
+      : (s.acceptedStatuses?.includes(s.httpStatus) ?? s.httpStatus < 300);
     if (s.ready) return launch;
   } else reset();
 }
@@ -862,6 +894,15 @@ export function supervise(
   const values = Object.values(settings?.variables ?? {});
   const s: Server = {
     ...spec,
+    issuer:
+      process.platform === 'darwin' &&
+      !settings?.trusted &&
+      !settings?.internet &&
+      !settings?.files?.length &&
+      !values.length &&
+      spec.command.trim() === 'npm run dev -w @uuli/core'
+        ? previewIssuer(spec.port)
+        : undefined,
     folder: session.folder,
     workerPreview: workerPreview(session),
     evidence: previewLog(values, true),
@@ -951,6 +992,7 @@ export function supervise(
     signal: controller.signal,
     preview: {
       ...settings,
+      verifier: s.issuer?.verifier,
       developer: !!(session.preset?.native && session.preset.native.developer),
       workerPreview: s.workerPreview,
       evidence: s.evidence,
@@ -1592,7 +1634,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     cancel,
     waiting: true
   };
-  const portClaim = !env && !restart && port ? claimPreviewPort(id, turn.signal, port) : undefined;
+  let portClaim = !env && !restart && port ? claimPreviewPort(id, turn.signal, port) : undefined;
   jobs.set(id, currentJob);
   const started: Server[] = [];
   let keep = false;
@@ -1612,6 +1654,28 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
     turn.closed ||
     turn.write?.macCommand?.signal.aborted;
   try {
+    if (
+      process.platform === 'darwin' &&
+      env &&
+      !target &&
+      services.length === 1 &&
+      !services[0].port &&
+      !env.launch.trusted &&
+      !services[0].internet &&
+      !services[0].files.length &&
+      !services[0].credentials.length &&
+      commands[0] === 'npm run dev -w @uuli/core'
+    ) {
+      const assigned = await reservePreviewPort(
+        id,
+        turn.signal,
+        (p) => servers.has(p) || [...jobs.values()].some((j) => j.ports.includes(p))
+      );
+      if (!assigned || !(portClaim = claimPreviewPort(id, turn.signal, assigned)))
+        return precondition('Preview port unavailable.');
+      services = [{ ...services[0], port: assigned }];
+      ports.push(assigned);
+    }
     if (recipe && !portClaim) {
       reason = 'The preview port reservation expired.';
       return precondition(reason);
@@ -2028,7 +2092,7 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
                 }
               : () => authorized(session, developer),
             environment
-              ? { ...settings[index], ...lease, grant }
+              ? { ...settings[index], ...lease, portClaim, grant }
               : portClaim || grant
                 ? { variables: {}, workerBindings: false, portClaim, grant }
                 : undefined
@@ -2160,7 +2224,10 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
             previewToken(id, primary.port) !== primary.token
           )
             return failure('The checkout or access changed. Verify the finished app again.');
-          owner.previewProof = { ...recipe, token: primary.token, tree };
+          const launch = servers.get(primary.port);
+          const proof = { ...recipe, token: primary.token, tree };
+          if (launch?.issuer) launch.pendingProof = proof;
+          else owner.previewProof = proof;
         }
       }
       if (name) notices.delete(noticeKey(id, name));
@@ -2173,6 +2240,9 @@ export async function manageServer(turn: LiveTurn, input: Input, retry?: Preview
           ? 'Server ready at ' + localPreviewUrl(primary.port, primary.launchUrl) + '. '
           : '') +
           describeAll(rows) +
+          (started.some((s) => s.pendingProof)
+            ? ' Inspect the requested path with dev_server inspect before reporting a verified preview.'
+            : '') +
           (started.some((s) => s.dynamic) ? '. Check status for additional ports.' : ''),
         'changed'
       );

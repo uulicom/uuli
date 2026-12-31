@@ -6,6 +6,7 @@ import { markedPrivate, type TitledChat } from '#lib/server/chat-privacy.ts';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { appPreviewGrant } from '#lib/server/sign-in.ts';
 import {
+  previewLoginHeader,
   previewRows,
   previewToken,
   readyUrl,
@@ -79,9 +80,16 @@ async function address(parent: string, { target, check }: z.infer<typeof body>) 
 export async function POST({ params, request }) {
   const data = body.safeParse(await request.json().catch(() => null));
   if (!data.success) error(400);
+  const target = data.data.target;
+  const token =
+    'line' in target
+      ? previewRows().find((r) => r.port === Number(URL.parse(target.url)?.port))?.token
+      : target.token;
   const url = await address(params.id, data.data);
   if (!url) error(409);
   if (!data.data.check && !(await logApproval(params.id, 'open-preview', 'allowed'))) error(409);
-  const ticket = data.data.check ? undefined : appPreviewGrant(params.id, url);
+  const ticket = data.data.check
+    ? undefined
+    : appPreviewGrant(params.id, url, token ? previewLoginHeader(url, token) : undefined);
   return json({ url, ticket }, { headers: { 'cache-control': 'private, no-store' } });
 }

@@ -89,6 +89,18 @@ test(
     const secret = 'fixture' + '-value';
     const boundary = (limit: number) => '/'.padEnd(limit - 10, 'x') + secret;
     const port = await fixture((req, res) => {
+      if (req.url === '/protected') {
+        if (req.headers.cookie === 'fixture=ok') return res.end('<title>Orchard</title>');
+        if (req.headers['x-uuli-preview'] !== 'fixture-proof') {
+          res.writeHead(401);
+          return res.end();
+        }
+        res.writeHead(303, {
+          location: '/protected',
+          'set-cookie': 'fixture=ok; Path=/; HttpOnly; SameSite=Strict'
+        });
+        return res.end();
+      }
       if (req.url === '/popup') popups++;
       if (req.url === '/local' || req.url === '/external') {
         res.writeHead(302, {
@@ -175,6 +187,7 @@ test(
         child.stdin!.end(
           JSON.stringify({
             url: 'http://127.0.0.1:' + port + path,
+            ...(path === '/protected' && { proof: 'fixture-proof' }),
             allowedPorts: [port],
             output,
             width: 390,
@@ -191,6 +204,10 @@ test(
       assert.equal(statSync(output).mode & 0o777, 0o600);
       return { report: JSON.parse(json), png: PNG.sync.read(readFileSync(output)) };
     }
+    const protectedPage = await capture('/protected');
+    assert.equal(protectedPage.report.title, 'Orchard');
+    assert.equal(protectedPage.report.status, 200);
+    assert.ok(!JSON.stringify(protectedPage.report).includes('fixture-proof'));
     const { report } = await capture(boundary(512));
     assert.equal(report.path, boundary(512));
     assert.equal(report.title, boundary(256));

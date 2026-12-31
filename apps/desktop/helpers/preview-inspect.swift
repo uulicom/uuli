@@ -3,6 +3,7 @@ import WebKit
 
 struct Request: Decodable {
   let url: URL
+  let proof: String?
   let allowedPorts: [Int]
   let output: String
   let width, height, waitMs: Int
@@ -197,7 +198,11 @@ final class Inspector: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMes
     page.uiDelegate = self
     page.navigationDelegate = self
     page.setAllMediaPlaybackSuspended(true)
-    page.load(URLRequest(url: request.url))
+    var initial = URLRequest(url: request.url)
+    if let proof = request.proof {
+      initial.setValue(proof, forHTTPHeaderField: "X-Uuli-Preview")
+    }
+    page.load(initial)
   }
   func webView(
     _ view: WKWebView, decidePolicyFor action: WKNavigationAction,

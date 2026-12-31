@@ -735,6 +735,7 @@ export async function runBoxed(opts: {
   signal?: AbortSignal;
   /** Managed previews renew only with their session. */
   preview?: {
+    verifier?: string;
     developer?: boolean;
     workerPreview?: boolean;
     portClaim?: PreviewPortClaim;
@@ -966,6 +967,10 @@ export async function runBoxed(opts: {
         env[key] = value;
       }
       if (preview.workerBindings) env.CLOUDFLARE_INCLUDE_PROCESS_ENV = 'true';
+      if (preview.verifier) {
+        env.UULI_PREVIEW_VERIFIER = preview.verifier;
+        env.UULI_HOME = join(tmp, 'preview-data');
+      }
       if (preview.port) env.PORT = String(preview.port);
       env.HOST = '127.0.0.1';
       env.BROWSER = 'none';

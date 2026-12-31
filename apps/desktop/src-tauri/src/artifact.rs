@@ -26,11 +26,12 @@ extern "C" {
     fn artifact_history(id: *const c_char, direction: i32) -> i32;
     fn artifact_frame(id: *const c_char, capture: i32) -> *mut c_char;
     fn artifact_frame_free(frame: *mut c_char);
-    fn artifact_place_source(
+    fn artifact_place_preview(
         parent: *mut c_void,
         id: *const c_char,
         html: *const c_char,
         live: *const c_char,
+        proof: *const c_char,
         bounds: *const f64,
         cutout: *const f64,
     ) -> i32;
@@ -70,17 +71,21 @@ pub async fn artifact(
     {
         return Err(());
     }
-    let live = match ticket {
+    let (live, proof) = match ticket {
         Some(ticket)
             if html.is_none()
                 && packet.is_none()
                 && !capture.unwrap_or(false)
                 && bounds.is_some() =>
         {
-            Some(CString::new(crate::app_preview::redeem(&window, ticket)?).map_err(|_| ())?)
+            let target = crate::app_preview::redeem_target(&window, ticket)?;
+            (
+                Some(CString::new(target.url).map_err(|_| ())?),
+                target.proof.map(CString::new).transpose().map_err(|_| ())?,
+            )
         }
         Some(_) => return Err(()),
-        None => None,
+        None => (None, None),
     };
     let key = CString::new(id).map_err(|_| ())?;
     let source = html.map(CString::new).transpose().map_err(|_| ())?;
@@ -107,11 +112,12 @@ pub async fn artifact(
             }
             // SAFETY: all pointers live for the duration of this main-thread call.
             let status = unsafe {
-                artifact_place_source(
+                artifact_place_preview(
                     host.inner().cast(),
                     key.as_ptr(),
                     source.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                     live.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+                    proof.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                     bounds.as_ref().map_or(std::ptr::null(), |b| b.as_ptr()),
                     cutout.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
                 )
