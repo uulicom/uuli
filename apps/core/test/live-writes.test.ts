@@ -4654,3 +4654,34 @@ test('show_image adds only checked local screenshots to this reply, up to eight'
     /iVBOR|data:image|preview\/card\.png/
   );
 });
+
+test('work_session closes only a clean isolated checkout and retains files', async (t) => {
+  const { createChat } = await import('#lib/server/chats.ts');
+  const { beginWork, worktreeMissing } = await import('#lib/server/live/worktree.ts');
+  if (worktreeMissing()) return t.skip('Needs native Git');
+  const { id } = await createChat({});
+  const { memory } = await import('@uuli/memory');
+  const mem = await memory();
+  const old = await mem.getSetting('access');
+  await mem.setSetting('access', ACCESS);
+  t.after(async () => {
+    stopSession(id);
+    await mem.setSetting('access', old ?? null);
+  });
+  const start = await beginWork(id, realRepo(), 'head', undefined, false);
+  assert.ok(start.ok, JSON.stringify(start));
+  const folder = sessionOf(id)!.folder;
+  const turn = turnFor('Close this session', id);
+  t.after(() => closeTurn(turn));
+  const run = (action: string) => call(turn.token, 'work_session', { action });
+  assert.match(await run('status'), /"canClose":true/);
+  const path = join(folder, 'unfinished.txt');
+  writeFileSync(path, 'Draft');
+  assert.match(await run('close'), /unsaved_changes/);
+  assert.ok(sessionOf(id));
+  const { unlinkSync } = await import('node:fs');
+  unlinkSync(path);
+  assert.match(await run('close'), /checkoutRetained/);
+  assert.equal(sessionOf(id), null);
+  assert.ok(existsSync(join(folder, 'README.md')));
+});

@@ -1058,6 +1058,16 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       (result.ok || (result.why !== 'permission_denied' && result.why !== 'canceled'))
     )
       finish(result);
+    if (result.ok && live?.closeAfterReply && !requestSignal?.aborted) {
+      const close = live.closeAfterReply;
+      delete live.closeAfterReply;
+      const receipt = await close().catch(() => undefined);
+      live.decision?.(
+        receipt?.actionOutcome === 'changed'
+          ? 'Work session closed. Your checkout was kept.'
+          : 'Work session could not be closed. Check its status.'
+      );
+    }
     return result;
   };
   const sendOnce = () => {

@@ -185,6 +185,7 @@ export const TOOL_MS = {
   convert_image: 70_000,
   combine_pdf: 60_000,
   offer_work_session: 5_000,
+  work_session: 15_000,
   list_checks: 5_000,
   // These commands end on exit or Stop. Approval waits end only when answered or cancelled.
   run_check: null,
@@ -1019,6 +1020,27 @@ function buildServer(
       }
     );
   const worker = turn.chat && workflowWorkers.get(turn.chat);
+  if (
+    !worker &&
+    turn.chat &&
+    turn.write?.session &&
+    turn.mode !== 'plan' &&
+    !turn.teamWorker &&
+    !turn.teamRun &&
+    !turn.projectPreview
+  )
+    server.registerTool(
+      'work_session' satisfies LiveTool,
+      {
+        description:
+          'Check this chat’s session or close a clean isolated session only on explicit request. Retains all files. Stop previews separately. For pending, end your reply without claiming closure. Uuli rechecks after the reply.',
+        inputSchema: { action: z.enum(['status', 'close']) }
+      },
+      ({ action }) =>
+        answer(turn, 'work_session', async (_, signal) =>
+          (await import('./session-action.ts')).sessionAction(turn, action, signal)
+        )
+    );
   if (worker && turn.chat) {
     const chat = turn.chat;
     const current = () =>

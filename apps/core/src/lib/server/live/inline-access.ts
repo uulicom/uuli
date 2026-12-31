@@ -39,6 +39,7 @@ const needed: Partial<Record<LiveTool, Switch>> = {
   convert_image: 'liveWrites',
   combine_pdf: 'liveWrites',
   offer_work_session: 'liveWrites',
+  work_session: 'liveWrites',
   folder_settings: 'liveWrites',
   install_tool: 'liveInstalls'
 };

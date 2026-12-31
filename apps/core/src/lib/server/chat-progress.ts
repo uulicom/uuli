@@ -1315,6 +1315,7 @@ function liveWords(
         text: 'Putting PDF pages together',
         done: 'made a PDF from pages'
       };
+    case 'work_session':
     case 'offer_work_session':
       return {
         kind,
