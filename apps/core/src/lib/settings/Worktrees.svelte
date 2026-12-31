@@ -7,7 +7,13 @@
   import Button from '#lib/ui/Button.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
-  type Tree = { name: string; chat?: string; session?: string | null };
+  type Tree = {
+    expires?: number;
+    shared?: boolean;
+    name: string;
+    chat?: string;
+    session?: string | null;
+  };
   type State = {
     ok: boolean;
     branch?: string;
@@ -22,6 +28,20 @@
   let review = $state<Removal>();
   let note = $state('');
   let busy = $state(false);
+  let days = $state(7);
+  async function saveDays(value: number) {
+    busy = true;
+    try {
+      await request('retention', undefined, { days: value });
+      days = value;
+      await load();
+    } catch {
+      toast('Couldn’t save retention. Try again.');
+      await load();
+    } finally {
+      busy = false;
+    }
+  }
   let version = 0;
   const request = <T,>(action: string, chat?: string, properties: Record<string, unknown> = {}) =>
     send<T>('/api/chats/bulk', 'POST', { action, ids: chat ? [chat] : [], ...properties });
@@ -32,8 +52,9 @@
     details = {};
     note = '';
     try {
-      const result = await request<{ rows: Tree[] }>('worktrees');
+      const result = await request<{ rows: Tree[]; days: number }>('worktrees');
       if (current !== version || !expanded) return;
+      days = result.days;
       rows = result.rows;
       const queue = rows.slice();
       async function worker() {
@@ -75,6 +96,14 @@
           draft.text =
             'Create a draft pull request for the committed changes in this worktree. Show me the branch and changes before publishing. Do not merge.';
         await goto('/chats/' + encodeURIComponent(chat));
+      } else if (!chat && action === 'review') {
+        const result = await request<Removal & { ok: boolean; message: string }>(
+          'review-kept',
+          undefined,
+          { name }
+        );
+        if (result.ok) review = result;
+        else toast(result.message);
       } else if (chat && action === 'review') {
         const { trees } = await request<{ trees: (Removal | { name: string; reason: string })[] }>(
           'review-trees',
@@ -84,9 +113,9 @@
         if (!selected || 'reason' in selected)
           toast(selected?.reason ?? 'Couldn’t verify this worktree.');
         else review = selected;
-      } else if (chat && action === 'trash' && review) {
+      } else if (action === 'trash' && review) {
         const result = await request<{ ok: boolean; message?: string; warning?: string }>(
-          'clean-tree',
+          chat ? 'clean-tree' : 'trash-kept',
           chat,
           { token: review.token, name, mode: 'trash' }
         );
@@ -133,6 +162,28 @@
           Refresh
         </Button>
       </div>
+      {#if rows}
+        <label class="flex gap-2 items-center text-small my-2">
+          Keep files after archive or deletion
+          <select
+            class="ms-auto bg-surface-card rounded-6 p-1"
+            disabled={busy}
+            value={days}
+            onchange={(e) => void saveDays(Number(e.currentTarget.value))}
+          >
+            {#each [1, 7, 14, 30, 90, 0] as period}
+              <option value={period}>
+                {period === 0 ? 'Indefinitely' : period === 1 ? '1 day' : period + ' days'}
+              </option>
+            {/each}
+          </select>
+        </label>
+        <p class="text-caption text-content-muted">
+          {#if days}Uuli checks daily and moves expired, clean, unused worktrees to {platform.words
+              .trash}, including ignored files. Changes and shared copies stay for review.{:else}Uuli
+            keeps worktrees until you clean them up.{/if}
+        </p>
+      {/if}
       {#if note || !rows || !rows.length}
         <p class="text-caption text-content-muted" role="status">
           {note || (rows ? 'No worktrees here yet.' : 'Reading folders…')}
@@ -157,6 +208,15 @@
                     {size(status.bytes)}
                   </span>{/if}
               </div>
+              {#if row.expires || row.shared}
+                <p class="text-caption text-content-secondary">
+                  {row.shared
+                    ? 'Shared copy. Select all linked chats to clean up.'
+                    : row.expires && row.expires <= Date.now()
+                      ? 'Retention expired. Review files.'
+                      : 'Eligible for cleanup ' + new Date(row.expires!).toLocaleDateString()}
+                </p>
+              {/if}
               {#if status?.branch}<code class="text-caption text-content-muted wrap-anywhere">
                   {row.name}
                 </code>{/if}
@@ -190,7 +250,7 @@
                     Create PR
                   </Button>
                 {/if}
-                {#if row.chat && status?.branch}<Button
+                {#if !row.shared && status?.ok}<Button
                     size="sm"
                     variant="quiet"
                     disabled={busy}

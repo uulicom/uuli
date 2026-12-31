@@ -30,9 +30,14 @@ async function request(body: object) {
   return (await POST({ request } as Parameters<typeof POST>[0])).json();
 }
 
-for (const permanent of [false, true]) {
+for (const [operation, permanent] of [
+  ['Delete', false],
+  ['Delete', true],
+  ['Archive', true]
+] as const) {
   test(
-    'deleting a parent stops both active workers and ' +
+    operation +
+      ' on a parent stops both active workers and ' +
       (permanent ? 'removes reviewed copies' : 'keeps all files'),
     async (t) => {
       if (worktreeMissing() || process.platform === 'win32')
@@ -111,8 +116,20 @@ for (const permanent of [false, true]) {
       assert.ok(workRequest(first, 'start', path));
       assert.ok(permitAsks().some((p) => p.chat === second));
       const selection = { ids: [parent], operation: 'Delete' };
+      const archive = await request({
+        ...selection,
+        operation: 'Archive',
+        action: 'review-trees'
+      });
+      assert.ok(archive.stop);
+      await assert.rejects(request({ ...selection, action: 'stop-review', stop: archive.stop }), {
+        status: 409
+      });
       // Run the dialog's choices against the real routes, with plain state under Node.
-      Object.defineProperty(globalThis, '$state', { configurable: true, value: (v: unknown) => v });
+      Object.defineProperty(globalThis, '$state', {
+        configurable: true,
+        value: (v: unknown) => v
+      });
       t.after(() => {
         Reflect.deleteProperty(globalThis, '$state');
       });
@@ -124,7 +141,7 @@ for (const permanent of [false, true]) {
           typeof POST
         >[0]);
       });
-      const confirmation = reviewTrees([parent], 'Delete');
+      const confirmation = reviewTrees([parent], operation);
       for (let i = 0; cleanup.busy && i < 500; i++) await new Promise((r) => setTimeout(r, 10));
       const review = cleanup.review;
       assert.ok(review);
@@ -168,7 +185,8 @@ for (const permanent of [false, true]) {
         await confirmCleanup();
         assert.equal(cleanup.error, '');
         assert.equal(await confirmation, true);
-        await remove();
+        if (operation === 'Archive') await request({ action: 'archive', ids: [parent] });
+        else await remove();
       }
       for (const session of sessions) assert.equal(existsSync(session.folder), !permanent);
     }

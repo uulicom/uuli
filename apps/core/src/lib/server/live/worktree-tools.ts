@@ -1,6 +1,7 @@
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import {
+  trashFiles,
   openProjectApp,
   openApp,
   openItem,
@@ -14,7 +15,21 @@ import { macCommandsAvailable } from './mac-command.ts';
 import { readHome, worktreeDesktop } from '../homes.ts';
 import { readdir, realpath, lstat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { chatCheckouts, worktreeDirty, linkedCheckout, type Worktree } from './worktree.ts';
+import { checkoutLocks, sessionOf, type Checkout } from './session.ts';
+import { commandsRunning } from './guard.ts';
+
+import {
+  reviewRemoval,
+  removeWorktree,
+  linked,
+  historicalTree,
+  keptKey,
+  type KeptTree,
+  chatCheckouts,
+  worktreeDirty,
+  linkedCheckout,
+  type Worktree
+} from './worktree.ts';
 import { gitFileName } from './worktree-paths.ts';
 import { addable } from './write-scope.ts';
 import { appBundle } from '../../chats/worktree-apps.ts';
@@ -62,21 +77,114 @@ async function managedRoot() {
   return { root, access };
 }
 
-export async function worktreeList() {
+export const retentionKey = 'worktree-retention-days';
+export const retentionOptions = [0, 1, 7, 14, 30, 90];
+export async function retentionDays() {
+  const days = await (await memory()).getSetting<number>(retentionKey);
+  return days == null ? 7 : retentionOptions.includes(days) ? days : 0;
+}
+
+async function inventory() {
   const state = await managedRoot();
   if (!state) return [];
   const db = (await memory()).db;
-  const { rows } = await db.query<{ id: string }>('select id from chats');
-  const linked = await chatCheckouts(rows.map((r) => r.id));
-  const byPath = new Map(linked.map((c) => [c.folder, c]));
+  const { rows } = await db.query<{ id: string; archived_at: string | null }>(
+    'select id,archived_at from chats'
+  );
+  const archived = new Map(rows.map((r) => [r.id, !!r.archived_at]));
+  const links = await chatCheckouts([...archived.keys()]);
+  const kept = await db.query<{ key: string; value: KeptTree }>(
+    "select key,value from settings where key like 'kept-worktree:%'"
+  );
+  const saved = new Map(kept.rows.map((r) => [r.key, r.value]));
+  const days = await retentionDays();
   const dirs = await readdir(state.root, { withFileTypes: true });
   return dirs
-    .filter((entry) => entry.isDirectory())
+    .filter((d) => d.isDirectory())
     .map(({ name }) => {
-      const match = byPath.get(join(state.root, name));
-      return { name, chat: match?.chat, session: match?.id };
-    })
+      const folder = join(state.root, name);
+      const owners = links.filter((c) => c.folder === folder);
+      const match = owners[0];
+      const copy = saved.get(keptKey(folder));
+      // Only enroll copies kept under this policy. Restoring the chat suspends cleanup.
+      const eligible =
+        copy &&
+        (match
+          ? owners.length === 1 &&
+            match.chat === copy.chat &&
+            archived.get(match.chat) &&
+            match.worktree?.identity?.folder === copy.tree.identity?.folder &&
+            match.worktree?.identity?.common === copy.tree.identity?.common
+          : !archived.has(copy.chat));
+      const expires = days && eligible && copy?.at ? copy.at + days * 86400000 : undefined;
+      return { name, folder, owners, copy, expires, chat: match?.chat, session: match?.id };
+    });
+}
+
+export async function worktreeList() {
+  return (await inventory())
+    .map(({ name, chat, session, expires, owners }) => ({
+      name,
+      chat,
+      session,
+      ...(expires ? { expires } : {}),
+      ...(owners.length > 1 ? { shared: true } : {})
+    }))
     .sort((a, b) => Number(!!b.session) - Number(!!a.session) || a.name.localeCompare(b.name));
+}
+
+function candidate(
+  row: Awaited<ReturnType<typeof inventory>>[number],
+  manual: boolean
+): Checkout | undefined {
+  if (row.owners.length) return row.owners.length === 1 ? row.owners[0] : undefined;
+  const saved = row.copy ?? (manual ? historicalTree(row.folder) : undefined);
+  if (saved?.tree.folder === row.folder && saved.tree.identity && linked(saved.tree))
+    return { chat: saved.chat, id: null, folder: row.folder, worktree: saved.tree };
+}
+
+export async function reviewKept(name: string, busy: (chat: string) => boolean, token?: string) {
+  const row = (await inventory()).find((r) => r.name === name);
+  const c = row && !row.owners.length && candidate(row, true);
+  if (
+    !c ||
+    busy(c.chat) ||
+    commandsRunning(c.folder) ||
+    checkoutLocks(c.folder, new Set([c.chat])).length
+  )
+    return { ok: false, message: 'Couldn’t verify an unused worktree in this profile.' };
+  if (token !== undefined) return removeWorktree(c, 'trash', token, () => busy(c.chat));
+  const review = await reviewRemoval(c);
+  return 'reason' in review
+    ? { ok: false, message: review.reason }
+    : { ok: true, name, dirty: review.dirty, token: review.token };
+}
+
+export async function pruneWorktrees(now = Date.now(), trash = trashFiles) {
+  if (!(await retentionDays())) return;
+  const { waiting } = await import('../chats.ts');
+  const { workers } = await import('../workflows/active.ts');
+  const { previewActive } = await import('./dev-server.ts');
+  for (const row of await inventory()) {
+    if (!row.expires || row.expires > now) continue;
+    const c = candidate(row, false);
+    if (!c?.worktree?.identity || !linked(c.worktree)) continue;
+    const busy = () =>
+      !!sessionOf(c.chat) ||
+      waiting(c.chat).thinking ||
+      workers.has(c.chat) ||
+      previewActive(c.chat) ||
+      !!commandsRunning(c.folder);
+    if (busy()) continue;
+    const review = await reviewRemoval(c);
+    if ('reason' in review || review.dirty || review.orphan) continue;
+    await removeWorktree(c, 'trash', review.token, busy, trash, [c], async () => {
+      const current = (await inventory()).find((r) => r.folder === row.folder);
+      return (
+        !!current && current.expires === row.expires && candidate(current, false)?.chat === c.chat
+      );
+    });
+  }
 }
 
 export async function worktreeDetails(name: string, chat?: string, open = false) {

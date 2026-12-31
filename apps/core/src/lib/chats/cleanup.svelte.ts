@@ -8,13 +8,18 @@ type Tree = {
   name: string;
   active: boolean;
   choice: Choice;
-} & ({ reason: string } | { token: string; deleteToken: string; dirty: boolean });
+} & (
+  | { reason: string; retry?: boolean; sharing?: string }
+  | { token: string; deleteToken: string; dirty: boolean }
+);
 
 type Review = {
   action: 'Archive' | 'Delete';
   ids: string[];
   folder?: string;
   stop?: string;
+  activity?: string[];
+  days?: number;
   trees: Tree[];
   count: number;
   workers: number;
@@ -48,8 +53,19 @@ export async function reviewTrees(
   cleanup.busy = true;
   cleanup.error = '';
   try {
-    const { trees, workers, count, stop }: Pick<Review, 'trees' | 'workers' | 'count' | 'stop'> =
-      await request({ action: 'review-trees', ids, folder, operation: action });
+    const {
+      trees,
+      workers,
+      count,
+      stop,
+      activity,
+      days
+    }: Pick<Review, 'trees' | 'workers' | 'count' | 'stop' | 'days' | 'activity'> = await request({
+      action: 'review-trees',
+      ids,
+      folder,
+      operation: action
+    });
     if (!trees.length && !workers) return true;
     return new Promise((resolve) => {
       cleanup.review = {
@@ -57,6 +73,8 @@ export async function reviewTrees(
         ids: [...ids],
         folder,
         stop,
+        activity,
+        days,
         count,
         workers,
         completed: 0,
@@ -83,6 +101,38 @@ export function cancelCleanup() {
   cleanup.review = null;
 }
 
+export async function refreshCleanup() {
+  const review = cleanup.review;
+  if (!review || cleanup.busy) return;
+  cleanup.busy = true;
+  try {
+    const fresh = await request({
+      action: 'review-trees',
+      ids: review.ids,
+      folder: review.folder,
+      operation: review.action
+    });
+    review.trees = fresh.trees.map((tree: Tree) => {
+      const old = review.trees.find((t) => t.name === tree.name);
+      return {
+        ...tree,
+        choice:
+          old && 'token' in old && 'token' in tree && old.token === tree.token ? old.choice : 'keep'
+      };
+    });
+    review.stop = fresh.stop;
+    review.activity = fresh.activity;
+    review.days = fresh.days;
+    review.count = fresh.count;
+    review.workers = fresh.workers;
+    cleanup.error = '';
+  } catch {
+    cleanup.error = 'Couldn’t refresh. Try again.';
+  } finally {
+    cleanup.busy = false;
+  }
+}
+
 export async function confirmCleanup() {
   const review = cleanup.review;
   if (!review || cleanup.busy) return;
@@ -96,10 +146,11 @@ export async function confirmCleanup() {
         ids,
         folder,
         stop,
-        operation: 'Delete'
+        operation: review.action
       });
       review.trees = fresh.trees.map((tree: Tree) => ({ ...tree, choice: 'keep' }));
       review.stop = undefined;
+      review.days = fresh.days;
       return;
     }
     for (const tree of [...review.trees]) {
@@ -114,7 +165,7 @@ export async function confirmCleanup() {
       });
       if (!result.ok) {
         tree.choice = 'keep';
-        cleanup.error = result.message + ' Keep it or cancel and review again.';
+        cleanup.error = result.message;
         return;
       }
       review.completed++;
@@ -125,7 +176,7 @@ export async function confirmCleanup() {
     cleanup.review = null;
   } catch {
     cleanup.error = review.stop
-      ? 'Couldn’t finish stopping work. Cancel and review the chats again.'
+      ? 'Work changed or couldn’t stop. Check again.'
       : 'Cleanup interrupted. Check the folders before trying again.';
   } finally {
     cleanup.busy = false;

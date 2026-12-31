@@ -639,3 +639,66 @@ for (const action of ['folder', 'parent']) {
     }
   );
 }
+
+test(
+  'retention rechecks expired copies and only trashes clean unused files',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { pruneWorktrees, reviewKept, retentionKey, retentionDays, worktreeList } =
+      await import('#lib/server/live/worktree-tools.ts');
+    const { archiveChats, unarchiveChats, deleteChats } =
+      await import('#lib/server/chat-folders.ts');
+    const { boxRunning } = await import('#lib/server/live/guard.ts');
+    const { reviewChatTrees } = await import('#lib/server/live/worktree.ts');
+    const { chat, project, mem } = await fixture('Retention');
+    const made = await beginWork(chat, project, 'local');
+    assert.ok(made.ok);
+    const { folder } = made.session;
+    const name = folder.split('/').at(-1)!;
+    const stopOther = boxRunning(project);
+    try {
+      assert.ok('token' in (await reviewChatTrees([chat], () => false))[0]);
+    } finally {
+      stopOther();
+    }
+    const moved: string[] = [];
+    const trash = async (paths: string[]) => {
+      assert.equal(paths[0], folder);
+      const dest = join(home, 'RetainedTrash');
+      renameSync(folder, dest);
+      moved.push(dest);
+      return [dest];
+    };
+    const later = Date.now() + 8 * 86400000;
+    assert.equal(await retentionDays(), 7);
+    await archiveChats([chat]);
+    await pruneWorktrees(later, trash);
+    assert.equal(moved.length, 0);
+    stopSession(chat);
+    await unarchiveChats([chat]);
+    await pruneWorktrees(later, trash);
+    assert.equal(moved.length, 0);
+    await deleteChats([chat]);
+    assert.ok((await reviewKept(name, () => false)).ok);
+    const expires = (await worktreeList()).find((row) => row.name === name)?.expires;
+    assert.ok(expires);
+    await pruneWorktrees(expires - 1, trash);
+    assert.equal(moved.length, 0);
+    await mem.setSetting(retentionKey, 0);
+    await pruneWorktrees(later, trash);
+    await mem.setSetting(retentionKey, 7);
+    const release = boxRunning(join(folder, 'sub'));
+    try {
+      await pruneWorktrees(later, trash);
+    } finally {
+      release();
+    }
+    assert.equal(moved.length, 0);
+    writeFileSync(join(folder, 'notes.txt'), 'draft');
+    await pruneWorktrees(later, trash);
+    assert.equal(moved.length, 0);
+    renameSync(join(folder, 'notes.txt'), join(home, 'notes.txt'));
+    await pruneWorktrees(expires, trash);
+    assert.equal(moved.length, 1);
+  }
+);

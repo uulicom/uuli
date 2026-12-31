@@ -39,17 +39,17 @@ export function restoreDevPage(url: URL, response: Response) {
 }
 
 /** Marks a boxed run as started; call the answer when it ends. */
-export function boxRunning(previewFolder?: string, developer = false): () => void {
+export function boxRunning(commandFolder?: string, developer = false): () => void {
   const key = Symbol();
-  if (previewFolder && developer) {
+  if (commandFolder && developer) {
     // Still hold the checkout for cleanup without blocking new signed-in tabs.
-    developerPreviews.set(key, previewFolder);
+    developerPreviews.set(key, commandFolder);
     return () => {
       developerPreviews.delete(key);
     };
   }
   guard.running++;
-  if (previewFolder) previews.set(key, previewFolder);
+  if (commandFolder) previews.set(key, commandFolder);
   let ended = false;
   return () => {
     if (ended) return;
@@ -62,7 +62,7 @@ export function boxRunning(previewFolder?: string, developer = false): () => voi
 /** Whether a command runs now, for tests. */
 export const commandsRunning = (folder?: string): number => {
   if (!folder) return guard.running;
-  // A preview in a different isolated checkout must not block unrelated cleanup.
+  // A scoped command in a different checkout must not block unrelated cleanup.
   return (
     guard.running +
     developerPreviews.size -

@@ -481,7 +481,7 @@ async function runIsolated(opts: Options): Promise<BoxResult> {
   if (!inside(folder, cwd) || opts.signal?.aborted)
     return failed('The work session is no longer available.');
   const root = await mkdtemp(join(tmpdir(), 'uuli-check-'));
-  const ended = boxRunning(preview ? folder : undefined, preview?.developer);
+  const ended = boxRunning(folder, preview?.developer);
   try {
     const checkout = opts.autoWorktree ? folder : undefined;
     if (checkout) await reviewCheckout(checkout, opts.signal);

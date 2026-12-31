@@ -222,6 +222,9 @@ if (process.env.UULI_NO_WATCH !== '1') {
 // was before a delete goes to the Trash instead (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
 if (!g.uuliPruneClock) {
   const pruneChanges = () => {
+    void import('#lib/server/live/worktree-tools.ts')
+      .then((m) => m.pruneWorktrees())
+      .catch(() => console.error('uuli: could not check retained worktrees'));
     void prune((paths) => trashFiles(paths));
     void import('#lib/server/live/checkpoints.ts').then(({ scheduleCheckpointPrune }) =>
       scheduleCheckpointPrune()
