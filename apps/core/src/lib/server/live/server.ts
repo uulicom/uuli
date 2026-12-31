@@ -2396,7 +2396,7 @@ function registerPreview(server: McpServer, turn: LiveTurn, guest: boolean) {
 }
 
 const remoteHelp =
-  'For the selected GitHub origin only, remote_status compares a branch (default if omitted) with local tracking and HEAD. branches and open_pulls list one page. resolve takes a branch or an open same-repository PR number. For an explicit download use fetch with that branch or number and its full expectedSha. It downloads objects only, without checkout or ref updates. Each action needs approval. Do not retry refusals. ' +
+  'For the selected GitHub origin only, remote_status compares a branch (default if omitted) with local tracking and HEAD. branches and open_pulls list one page. resolve takes a branch or an open same-repository PR number. For an explicit download use fetch with that branch or number and its full expectedSha. It downloads objects only, without checkout or ref updates. Stay within authorized access. Respect refusals. ' +
   FENCED;
 const remoteFields = {
   branch: z.string().min(1).max(200).optional(),
