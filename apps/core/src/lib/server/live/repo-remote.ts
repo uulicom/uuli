@@ -46,7 +46,7 @@ export function validRemoteQuery(q: RemoteQuery) {
 interface Transport {
   get: (path: string, projection: string) => Promise<unknown>;
   local: (ref: string) => Promise<string | null>;
-  fetch: (sha: string) => Promise<string>;
+  fetchCommit: (sha: string) => Promise<string>;
   current: () => Promise<boolean>;
 }
 
@@ -140,7 +140,7 @@ export async function remoteQuery(repo: string, q: RemoteQuery, io: Transport) {
   if (q.action === 'resolve') return { repo, ...head };
   if (head.sha !== q.expectedSha) return { moved: true };
   // A moving ref must never select a different object for the approved download.
-  if ((await io.fetch(head.sha)) !== head.sha) throw Error();
+  if ((await io.fetchCommit(head.sha)) !== head.sha) throw Error();
   const after = await resolve();
   await check();
   if (after.sha !== head.sha || after.branch !== head.branch) return { moved: true };

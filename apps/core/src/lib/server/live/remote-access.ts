@@ -198,7 +198,7 @@ export async function remoteAccess(
         ),
       local: (ref) =>
         inspectProjectGit(project, common, ['rev-parse', '--verify', '--end-of-options', ref]),
-      fetch: (sha) => request(repo + sha, () => github.fetchCommit(common, repo, sha))
+      fetchCommit: (sha) => request(repo + sha, () => github.fetchCommit(common, repo, sha))
     });
     if ('moved' in result)
       return { ...said('The remote head moved. Resolve it again before using it.'), failed: true };
