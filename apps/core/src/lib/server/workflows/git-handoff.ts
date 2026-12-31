@@ -21,6 +21,13 @@ import {
   type WorkerOperation
 } from '../live/worktree.ts';
 import { sessionOf, startSession, restrictWorkerSession, type Session } from '../live/session.ts';
+import {
+  bindRevision,
+  checkAssignment,
+  staleRevision,
+  type BoundRevision,
+  type Revision
+} from './revisions.ts';
 import { failure, WorkflowError } from './errors.ts';
 
 export type GitSnapshot = {
@@ -39,6 +46,8 @@ type Start = {
   workerId: string;
   project: { path: string; baseBranch: string };
   from?: GitSnapshot;
+  revision?: BoundRevision;
+  previous?: GitSnapshot;
   sharedChat?: string;
   integrated?: boolean;
   signal?: AbortSignal;
@@ -70,6 +79,18 @@ async function accessFor(source: string, signal?: AbortSignal) {
   if (!common || !addable(dirname(common), access).ok || titlesOnlyAt(dirname(common), access))
     throw new WorkflowError('permission_denied');
   return { access, source: project.path, common };
+}
+
+export async function selectRevision(
+  path: string,
+  selection: Revision,
+  parent: string,
+  signal?: AbortSignal
+) {
+  const { source, common } = await accessFor(path, signal);
+  const result = await bindRevision(source, common, selection, undefined, undefined, parent);
+  stop(signal);
+  return result;
 }
 
 async function resolveBase(source: string, common: string, base: string, from?: GitSnapshot) {
@@ -170,6 +191,8 @@ export async function provisionWorker({
   runId,
   workerId,
   project,
+  revision,
+  previous,
   from,
   sharedChat,
   integrated,
@@ -187,7 +210,8 @@ export async function provisionWorker({
     const branch = root + (integrated ? 'integrated' : prefix(workerId));
     if (
       (from && (!from.branch.startsWith(root) || sharedChat || integrated)) ||
-      (sharedChat && integrated)
+      (sharedChat && integrated) ||
+      (revision && (sharedChat || integrated || from || !revision.repository))
     )
       throw new WorkflowError('permission_denied');
     const mem = await memory();
@@ -196,6 +220,11 @@ export async function provisionWorker({
     if (sharedChat && (!owner || (saved && saved.folder !== owner.folder)))
       throw new WorkflowError('worker_not_found');
     const tree = saved ?? owner;
+    if (revision) {
+      if (!tree && previous) throw staleRevision();
+      await bindRevision(source, common, revision.selection, revision);
+    }
+    if (from && tree && tree.initial !== from.commit) throw staleRevision();
     let session = sessionOf(chat);
     if (tree) {
       if (
@@ -233,7 +262,8 @@ export async function provisionWorker({
       }
     } else {
       if (session) throw new WorkflowError('worker_busy');
-      const commit = await resolveBase(source, common, project.baseBranch, from);
+      const commit =
+        revision?.selection.sha ?? (await resolveBase(source, common, project.baseBranch, from));
       stop(signal);
       const made = await beginWork(
         chat,
@@ -253,7 +283,19 @@ export async function provisionWorker({
     stop(signal);
     if (!session.worktree || !restrictWorkerSession(chat, session.id))
       throw new WorkflowError('permission_denied');
-    return sessionOf(chat) as WorkerSession;
+    const active = sessionOf(chat) as WorkerSession;
+    if (revision) {
+      const current = verify(active, signal);
+      if (
+        current.source !== source ||
+        current.common !== common ||
+        current.branch !== branch ||
+        (previous && (previous.worktreePath !== current.folder || previous.branch !== branch))
+      )
+        throw staleRevision();
+      await checkAssignment(current, revision, previous?.commit ?? revision.selection.sha);
+    }
+    return active;
   } catch (error) {
     throw failure(error, 'worktree_create_failed');
   }

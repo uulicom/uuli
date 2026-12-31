@@ -3,6 +3,7 @@
 - `tools.ts` exposes the four parent tools and prepares launch reviews. `envelope.ts` checks scope. `library.ts` and `parallel.ts` prepare saved playbooks.
 - `references.ts` resolves approved request attachments and `team-context.ts` reads shared updates and results. See `docs/decisions/2026-12-28_parent-led-workflows.md`.
 - `runner.ts` dispatches and settles workers. `store-types.ts` projects assignments onto the existing run, task and event tables. `wakeups.ts` groups updates for the parent. See `docs/decisions/2026-12-28_parent-led-workflows.md`.
+- `revision-evidence.ts` keeps verified discovery results in memory. `revisions.ts` checks the selected local ref, commit, repository and worker checkout. `runner.ts` links a refresh to the previous assignment.
 - `git-handoff.ts` provisions, snapshots and integrates isolated checkouts via `../live/worktree.ts`.
 - `modes.ts` and `../live/worker-grants.ts` manage temporary access. See `docs/decisions/2026-12-22_changing-workflow-modes.md`.
 - `stand-in.ts` prepares temporary specialists. See `docs/decisions/2026-12-28_on-demand-teammates.md`.

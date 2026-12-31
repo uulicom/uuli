@@ -59,6 +59,16 @@ mock.module('#lib/server/live/github.ts', {
         return JSON.stringify({ full_name: repo, default_branch: 'main' });
       if (args[1].endsWith('/heads/main'))
         return JSON.stringify({ ref: 'refs/heads/main', type: 'commit', sha });
+      if (args[1].endsWith('/pulls/14'))
+        return JSON.stringify({
+          number: 14,
+          state: 'open',
+          base: repo,
+          target: 'main',
+          source: repo,
+          branch: 'fruit',
+          sha
+        });
       throw Error('private provider output');
     },
     fetchCommit: async (dir: string, name: string, commit: string) => {
@@ -99,7 +109,13 @@ const work = await import('#lib/server/live/worktree.ts');
 mock.module('#lib/server/live/worktree.ts', {
   exports: {
     ...work,
-    commonDir: (path: string) => (path === project ? common : work.commonDir(path))
+    commonDir: (path: string) => (path === project ? common : work.commonDir(path)),
+    inspectProjectGit: async (folder: string, dir: string, args: string[]) => {
+      assert.equal(folder, source);
+      assert.equal(dir, common);
+      assert.equal(args.at(-1), sha + '^{commit}');
+      return sha;
+    }
   }
 });
 const grants = await import('#lib/server/live/worker-grants.ts');
@@ -232,6 +248,35 @@ test('worker MCP exposes only the restricted catalog and cannot publish', async 
     (await compact.call('pull_request', { action: 'checkout', number: 12 }, signal)).isError
   );
   assert.equal(cards, before + 1);
+
+  // Use the evidence recorded by the live tool, without constructing a receipt in the test.
+  const { selectRevision } = await import('#lib/server/workflows/git-handoff.ts');
+  const branch = { kind: 'remote', branch: 'main', sha } as const;
+  const pin = await selectRevision(source, branch, 'parent');
+  assert.equal(pin.repo, repo);
+  assert.equal(pin.parent, 'parent');
+  assert.deepEqual(pin.selection, branch);
+  await assert.rejects(selectRevision(source, branch, 'child'), { code: 'permission_denied' });
+  origin = 'other/maps';
+  await assert.rejects(selectRevision(source, branch, 'parent'), { code: 'permission_denied' });
+  origin = repo;
+
+  await (await memory()).setSetting('access', { ...access, liveInstalls: true });
+  const pull = { kind: 'pull', number: 14, sha } as const;
+  const fetch = () =>
+    rpc('tools/call', {
+      name: 'pull_request',
+      arguments: { action: 'fetch', number: pull.number, expectedSha: sha }
+    });
+  await assert.rejects(selectRevision(source, pull, 'parent'), { code: 'permission_denied' });
+  const fetched = await fetch();
+  assert.ok(!fetched.isError, JSON.stringify(fetched));
+  assert.deepEqual(downloads, [sha]);
+  downloads.length = 0;
+  assert.deepEqual((await selectRevision(source, pull, 'parent')).selection, pull);
+  approval = () => false;
+  assert.ok((await fetch()).isError);
+  await assert.rejects(selectRevision(source, pull, 'parent'), { code: 'permission_denied' });
 });
 
 test('only the active worker on the approved project can request an exact download', async (t) => {
