@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 use tauri::AppHandle;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+#[cfg(target_os = "macos")]
+#[path = "mac_relaunch.rs"]
+mod mac_relaunch;
+
 static START: Once = Once::new();
 
 fn target() -> Option<&'static str> {
@@ -491,6 +495,18 @@ fn run(app: AppHandle, port: u16) {
                         phase = "failed";
                         continue;
                     };
+                    // Capture the original path before the installer replaces the bundle.
+                    #[cfg(target_os = "macos")]
+                    let Some(bundle) = std::env::current_exe()
+                        .ok()
+                        .and_then(|exe| mac_relaunch::bundle(&exe).map(Path::to_owned))
+                    else {
+                        server::note(&log, "update bundle path unavailable");
+                        failure = Some("Uuli couldn’t find the app to reopen after the update.");
+                        offer = None;
+                        phase = "failed";
+                        continue;
+                    };
                     // Check consent and idle state again after reading the large archive.
                     if crate::pty::reserve_restart()
                         && tell(port, "confirm", Some(&update.version), None)
@@ -511,6 +527,20 @@ fn run(app: AppHandle, port: u16) {
                                 crate::alert(&app,tauri_plugin_dialog::MessageDialogKind::Error,"Uuli couldn’t install the update. It will reopen so you can try again.");
                             }
                         }
+                        #[cfg(target_os = "macos")]
+                        {
+                            if mac_relaunch::schedule(&bundle).is_err() {
+                                server::note(&log, "update relaunch helper failed to start");
+                                crate::alert(
+                                    &app,
+                                    tauri_plugin_dialog::MessageDialogKind::Error,
+                                    "Please reopen Uuli once it closes.",
+                                );
+                            }
+                            crate::tray_lifecycle::force_quit(|| app.exit(0));
+                            return;
+                        }
+                        #[cfg(not(target_os = "macos"))]
                         app.restart();
                     }
                     crate::pty::cancel_restart();
