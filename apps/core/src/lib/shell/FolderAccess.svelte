@@ -1,23 +1,33 @@
 <script lang="ts">
+  import { getAbortSignal } from 'svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { get } from '#lib/api.ts';
   import { folders } from '#lib/chats/folders.svelte.ts';
   import type { folderAccess } from '#lib/server/folder-defaults.ts';
   import Icon from '#lib/ui/Icon.svelte';
   let { id, inline = true }: { id: string; inline?: boolean } = $props();
-  const access = $derived.by(() => {
+  type Access = Awaited<ReturnType<typeof folderAccess>>;
+  let result = $state.raw<{ id: string; data: Access | null }>();
+  const data = $derived(result?.id === id ? result.data : undefined);
+
+  // Keep the open card in place while the same folder refreshes.
+  $effect(() => {
     void folders.list;
     void folders.accessRevision;
-    return get<Awaited<ReturnType<typeof folderAccess>>>(
-      '/api/chats/folders/' + encodeURIComponent(id) + '?access'
-    );
+    const folder = id;
+    const signal = getAbortSignal();
+    get<Access>('/api/chats/folders/' + encodeURIComponent(folder) + '?access', signal)
+      .catch(() => null)
+      .then((data) => {
+        if (!signal.aborted) result = { id: folder, data };
+      });
   });
 </script>
 
 <div class="text-caption text-content-secondary grid gap-2 px-2.5 py-2">
-  {#await access}
+  {#if data === undefined}
     <span role="status">Checking access…</span>
-  {:then data}
+  {:else if data}
     {#if platform.can('live-commands')}
       <div class="flex items-center gap-2">
         <Icon name="terminal" size={15} />Developer Mode
@@ -67,9 +77,9 @@
         {/if}
       </div>
     {/each}
-  {:catch}
+  {:else}
     <span role="status">Couldn’t check access. Open folder settings to review.</span>
-  {/await}
+  {/if}
   {#if inline}<a
       class="text-accent-label font-medium hover:underline"
       href="/folders/{encodeURIComponent(id)}"
