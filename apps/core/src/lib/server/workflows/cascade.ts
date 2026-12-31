@@ -57,6 +57,26 @@ export async function cancelOwned(tx: Tx, ids: string[]) {
   return rows;
 }
 
+async function rememberCopies(tx: Tx, records: { key: string; value: Worktree | Worktree[] }[]) {
+  // Keep only the checkout identity needed to review files after chat deletion.
+  const remember = async (chat: string, tree: Worktree) => {
+    if (!tree?.identity) return;
+    const { source, common, folder, branch, identity } = tree;
+    await tx.query(
+      `insert into settings(key,value) values ($1,$2::jsonb)
+      on conflict(key) do update set value=excluded.value`,
+      [
+        'kept-worktree:' + folder,
+        JSON.stringify({ chat, at: Date.now(), tree: { source, common, folder, branch, identity } })
+      ]
+    );
+    for (const member of tree.companions ?? []) await remember(chat, member);
+  };
+  for (const { key, value } of records)
+    for (const tree of Array.isArray(value) ? value : [value])
+      await remember(key.slice(key.indexOf(':') + 1), tree);
+}
+
 export async function deleteFamily(
   tx: Tx,
   roots: string[],
@@ -87,6 +107,7 @@ export async function deleteFamily(
       }
     }
   }
+  await rememberCopies(tx, saved.rows);
   await cancelOwned(tx, ids);
   await tx.query(
     "update settings set value=value - $1::text[] where (key like 'file-saving:%' or key like 'web-pages:%') and value ?| $1::text[]",
@@ -111,6 +132,11 @@ export async function deleteFamily(
 
 export async function archiveFamily(tx: Tx, roots: string[]) {
   const { ids, handoffs } = await chatFamily(tx, roots, 'archive', true);
+  const saved = await tx.query<{ key: string; value: Worktree | Worktree[] }>(
+    'select key,value from settings where key=any($1::text[])',
+    [ids.flatMap((id) => [treeKey(id), previousTreesKey(id)])]
+  );
+  await rememberCopies(tx, saved.rows);
   const cancelled = await cancelOwned(tx, ids);
   for (const run of cancelled) await event(tx, run.id, 'cancelled', { reason: 'archived' });
   await tx.query('update chats set archived_at=now() where id=any($1::text[])', [ids]);

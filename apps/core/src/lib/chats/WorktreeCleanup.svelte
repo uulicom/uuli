@@ -6,6 +6,7 @@
     cleanup,
     cancelCleanup,
     confirmCleanup,
+    refreshCleanup,
     setAllChoice,
     type Choice
   } from './cleanup.svelte.ts';
@@ -23,6 +24,18 @@
     ['trash', 'Move to ' + platform.words.trash],
     ['permanent', 'Delete permanently']
   ] as const);
+  $effect(() => {
+    if (
+      review &&
+      !review.stop &&
+      !cleanup.busy &&
+      !cleanup.error &&
+      review.trees.some((t) => 'reason' in t && t.retry)
+    ) {
+      const timer = setTimeout(refreshCleanup, 2000);
+      return () => clearTimeout(timer);
+    }
+  });
 </script>
 
 {#snippet choices(value: Choice | undefined, pick: (choice: Choice) => void)}
@@ -51,7 +64,9 @@
     wide={review.trees.length > 0}
     contained={review.trees.length > 0}
     title={review.stop
-      ? 'Stop work before deleting?'
+      ? review.action === 'Archive'
+        ? 'Stop work before archiving?'
+        : 'Stop work before deleting?'
       : review.action + (review.count === 1 ? ' this chat?' : ' ' + review.count + ' chats?')}
     confirm={review.stop
       ? 'Stop work and review'
@@ -77,11 +92,15 @@
       </p>
     {/if}
     {#if review.stop}
+      {#if review.activity?.length}<p class="font-medium">{review.activity.join(' · ')}</p>{/if}
       <p>
-        This stops answers, team runs, sessions and previews in
-        {review.count === 1 ? 'this chat' : review.count + ' selected chats'}{#if review.workers}
-          and {review.workers} worker {review.workers === 1 ? 'chat' : 'chats'}{/if}. Nothing will
-        be deleted yet. Next, review
+        {cleanup.busy
+          ? 'Stopping work…'
+          : 'This stops answers, team runs, sessions and previews in'}
+        {#if !cleanup.busy}
+          {review.count === 1 ? 'this chat' : review.count + ' selected chats'}{#if review.workers}
+            and {review.workers} worker {review.workers === 1 ? 'chat' : 'chats'}{/if}. Nothing will
+          be deleted yet.{/if} Next, review
         {review.trees.length}
         {review.trees.length === 1 ? 'worktree' : 'worktrees'} and choose which files to keep.
       </p>
@@ -94,6 +113,14 @@
         {#if review.trees.length > available.length}
           Uuli will keep {review.trees.length - available.length} locked
           {review.trees.length - available.length === 1 ? 'worktree' : 'worktrees'}.
+          <button
+            type="button"
+            disabled={cleanup.busy}
+            class="text-accent-label underline"
+            onclick={refreshCleanup}
+          >
+            Check again
+          </button>
         {/if}
       </p>
       {#if available.length >= 2}
@@ -143,6 +170,8 @@
                 >
                   {tree.orphan ? 'Project missing' : 'Uncommitted changes'}
                 </span>
+              {:else}
+                <span class="ms-auto text-small text-content-secondary">Clean</span>
               {/if}
             </div>
             <p class="text-small text-content-muted font-mono wrap-anywhere">
@@ -159,7 +188,10 @@
               </p>
             {/if}
             {#if 'reason' in tree}
-              <p class="text-small">{tree.reason}</p>
+              <p class="text-small">
+                {#if tree.sharing}In use by {chats.list.find((c) => c.id === tree.sharing)?.title ||
+                    'another chat'}. End that session or include the chat in cleanup.{:else}{tree.reason}{/if}
+              </p>
             {:else}
               {#if tree.orphan}<p class="text-small">
                   The original repository is missing. These files may be your only copy.
@@ -185,7 +217,14 @@
                 : ''}
           </p>
         {:else}
-          <p>All worktree files will stay on this {platform.words.computer}.</p>
+          <p>Keep all files for now.</p>
+        {/if}
+        {#if review.days && trash + permanent < review.trees.length}
+          <p>
+            After {review.days}
+            {review.days === 1 ? 'day' : 'days'}, clean, unused copies go to {platform.words.trash},
+            including ignored files. Change this in Settings → Manage worktrees.
+          </p>
         {/if}
       </div>
     {/if}
@@ -193,6 +232,11 @@
         Already cleaned up {review.completed}
         {review.completed === 1 ? 'worktree' : 'worktrees'}. Cancel keeps the remaining folders.
       </p>{/if}
-    {#if cleanup.error}<p role="alert" class="text-status-danger-label">{cleanup.error}</p>{/if}
+    {#if cleanup.error}<p role="alert" class="text-status-danger-label">
+        {cleanup.error}
+        <button type="button" class="underline" disabled={cleanup.busy} onclick={refreshCleanup}>
+          Check again
+        </button>
+      </p>{/if}
   </Confirm>
 {/if}

@@ -177,7 +177,12 @@ export async function deleteFolder(
 }
 
 // A stop is separate from deletion. A new worker, turn or session needs another review.
-export async function familyStopToken(tx: Tx, ids: string[], lock = false) {
+export async function familyStopToken(
+  tx: Tx,
+  ids: string[],
+  operation: 'Archive' | 'Delete',
+  lock = false
+) {
   const { rows } = await tx.query<{ id: string; version: number }>(
     `select id,version from workflow_runs where parent_chat_id=any($1::text[])
       and status not in ('completed','failed','cancelled') order by id ${lock ? 'for update' : ''}`,
@@ -189,16 +194,35 @@ export async function familyStopToken(tx: Tx, ids: string[], lock = false) {
     .map((t) => [t.chat, t.line, t.queued]);
   const previews = ids.filter(previewActive);
   if (!rows.length && !turns.length && !previews.length) return;
-  return createHash('sha256')
-    .update(JSON.stringify([ids, rows, turns, previews, ids.map((id) => sessionOf(id)?.id)]))
+  const activity: string[] = [];
+  if (rows.length) activity.push(rows.length === 1 ? '1 team run' : rows.length + ' team runs');
+  if (turns.length) activity.push(turns.length === 1 ? '1 answer' : turns.length + ' answers');
+  if (previews.length)
+    activity.push(
+      previews.length === 1 ? '1 chat with previews' : previews.length + ' chats with previews'
+    );
+  const token = createHash('sha256')
+    .update(
+      JSON.stringify([operation, ids, rows, turns, previews, ids.map((id) => sessionOf(id)?.id)])
+    )
     .digest('hex');
+  return { token, activity };
 }
 
-export async function stopForTreeReview(roots: string[], token: string) {
+export async function stopForTreeReview(
+  roots: string[],
+  token: string,
+  operation: 'Archive' | 'Delete'
+) {
   const { db } = await memory();
   const family = await db.transaction(async (tx) => {
-    const family = await chatFamily(tx, roots, 'delete', true);
-    if (token !== (await familyStopToken(tx, family.ids, true)))
+    const family = await chatFamily(
+      tx,
+      roots,
+      operation === 'Archive' ? 'archive' : 'delete',
+      true
+    );
+    if (token !== (await familyStopToken(tx, family.ids, operation, true))?.token)
       error(409, 'The selected work changed. Review the chats again.');
     const sessions = family.ids.filter((id) => sessionOf(id));
     for (const run of await cancelOwned(tx, family.ids))

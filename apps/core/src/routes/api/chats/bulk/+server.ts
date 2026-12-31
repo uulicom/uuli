@@ -18,6 +18,7 @@ import { archiveChats, deleteChats, moveChats, unarchiveChats } from '#lib/serve
 export async function POST({ request }) {
   const body = (await request.json().catch(() => ({}))) as {
     action?: string;
+    days?: unknown;
     mode?: unknown;
     operation?: unknown;
     token?: unknown;
@@ -31,9 +32,34 @@ export async function POST({ request }) {
   };
   if (!Array.isArray(body.ids)) error(400, 'ids expected');
   switch (body.action) {
+    case 'retention': {
+      const { retentionOptions, retentionKey } = await import('#lib/server/live/worktree-tools.ts');
+      if (typeof body.days !== 'number' || !retentionOptions.includes(body.days)) error(400);
+      await (await memory()).setSetting(retentionKey, body.days);
+      return json({ ok: true });
+    }
+    case 'review-kept':
+    case 'trash-kept': {
+      if (
+        typeof body.name !== 'string' ||
+        body.ids.length ||
+        (body.action === 'trash-kept' && typeof body.token !== 'string')
+      )
+        error(400);
+      const { reviewKept } = await import('#lib/server/live/worktree-tools.ts');
+      return json(
+        await reviewKept(
+          body.name,
+          (id) => waiting(id).thinking || activeWorkers.has(id),
+          body.action === 'trash-kept' ? (body.token as string) : undefined
+        )
+      );
+    }
     case 'worktrees': {
-      const { worktreeList, worktreeDetails } = await import('#lib/server/live/worktree-tools.ts');
-      if (typeof body.name !== 'string') return json({ rows: await worktreeList() });
+      const { worktreeList, worktreeDetails, retentionDays } =
+        await import('#lib/server/live/worktree-tools.ts');
+      if (typeof body.name !== 'string')
+        return json({ rows: await worktreeList(), days: await retentionDays() });
       if (body.ids.length > 1 || (body.ids.length && typeof body.ids[0] !== 'string')) error(400);
       return json(await worktreeDetails(body.name, body.ids[0], body.open === true));
     }
@@ -45,7 +71,11 @@ export async function POST({ request }) {
       const db = (await memory()).db;
       const busy = (id: string) => waiting(id).thinking || activeWorkers.has(id);
       const stop = body.action === 'stop-review';
-      if (stop && (body.operation !== 'Delete' || typeof body.stop !== 'string'))
+      if (
+        stop &&
+        ((body.operation !== 'Delete' && body.operation !== 'Archive') ||
+          typeof body.stop !== 'string')
+      )
         error(400, 'Invalid stop review');
       // A direct review in Settings concerns one checkout only. Expand the
       // selection only for the corresponding chat action.
@@ -54,6 +84,7 @@ export async function POST({ request }) {
         (body.action === 'review-trees' &&
           (body.operation === 'Archive' || body.operation === 'Delete'))
       ) {
+        const operation = body.operation === 'Archive' ? 'Archive' : 'Delete';
         const roots =
           typeof body.folder === 'string'
             ? (
@@ -65,16 +96,17 @@ export async function POST({ request }) {
             : body.ids;
         const { ids, workers } =
           stop && typeof body.stop === 'string'
-            ? await stopForTreeReview(roots, body.stop)
+            ? await stopForTreeReview(roots, body.stop, operation)
             : await chatFamily(db, roots, body.operation === 'Archive' ? 'archive' : 'delete');
         const trees = await reviewChatTrees(ids, busy);
+        const running =
+          !stop && trees.length ? await familyStopToken(db, ids, operation) : undefined;
         return json({
-          stop:
-            !stop && trees.length && body.operation === 'Delete'
-              ? await familyStopToken(db, ids)
-              : undefined,
+          stop: running?.token,
+          activity: running?.activity,
           trees,
           workers,
+          days: await (await import('#lib/server/live/worktree-tools.ts')).retentionDays(),
           count: ids.length - workers
         });
       }

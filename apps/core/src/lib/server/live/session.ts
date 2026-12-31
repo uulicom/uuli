@@ -142,7 +142,10 @@ export function checkoutLocks(folder: string, chats: ReadonlySet<string>) {
 }
 
 export function sharedCheckout(s: Checkout, ignoreChats?: ReadonlySet<string>) {
-  return all().some(
+  return !!sharingSession(s, ignoreChats);
+}
+export function sharingSession(s: Checkout, ignoreChats?: ReadonlySet<string>) {
+  return all().find(
     (other) =>
       other.id !== s.id &&
       !(

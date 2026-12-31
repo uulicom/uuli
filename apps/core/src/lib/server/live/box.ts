@@ -852,7 +852,7 @@ export async function runBoxed(opts: {
     ...Object.fromEntries(places.reads.map((p, i) => [`READ_${i}`, p]))
   };
   let door: Door | null = null;
-  const ended = boxRunning(opts.preview ? folder : undefined, opts.preview?.developer);
+  const ended = boxRunning(writable ?? folder, opts.preview?.developer);
   try {
     if (net?.prepareCache) {
       try {

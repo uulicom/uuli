@@ -52,6 +52,7 @@ import { addable } from './write-scope.ts';
 import {
   reserveCheckout,
   sharedCheckout,
+  sharingSession,
   sessionOf,
   startSession,
   stopSessions,
@@ -1329,6 +1330,25 @@ function receipt(chat: string, folder: string) {
   return steps().some((s) => s.chat === chat && s.kind === 'worktree' && s.path === folder && s.ok);
 }
 
+export type KeptTree = { chat: string; at: number; tree: Worktree };
+export const keptKey = (folder: string) => 'kept-worktree:' + folder;
+
+// Before retention records existed, recover only registered copies with a
+// matching identity in this profile's creation journal.
+export function historicalTree(folder: string): KeptTree | undefined {
+  try {
+    const step = steps().findLast((s) => s.kind === 'worktree' && s.ok && s.path === folder);
+    if (!step?.checkout || !directory(folder)) return;
+    const reg = markerTarget(join(folder, '.git'));
+    if (!reg) return;
+    const common = dirname(dirname(reg));
+    const tree = { folder, common, source: dirname(common), ...step.checkout };
+    if (basename(common) === '.git' && linked(tree)) return { tree, chat: step.chat, at: 0 };
+  } catch {
+    return;
+  }
+}
+
 export async function mergedTrees(
   source: string,
   busy: (id: string) => boolean,
@@ -1412,16 +1432,23 @@ export async function reviewChatTrees(ids: string[], busy: (chat: string) => boo
   const rows = [];
   for (const group of await cleanupGroups(ids)) {
     const target = group[0];
-    const review =
-      group.some((c) => busy(c.chat) || starting.has(c.chat)) || commandsRunning(target.folder)
-        ? { reason: inUse }
+    const review = group.some((c) => busy(c.chat) || starting.has(c.chat))
+      ? { reason: 'Waiting for running work in this chat to finish. Checking again…', retry: true }
+      : commandsRunning(target.folder)
+        ? {
+            reason: 'A command or preview may still be using these files. Checking again…',
+            retry: true
+          }
         : await reviewRemoval(target, group);
     rows.push({
       chat: target.chat,
       chats: [...selected(group)],
       name: basename(target.folder),
       active: checkoutLocks(target.folder, selected(group)).length > 0,
-      ...review
+      ...review,
+      ...('reason' in review && review.reason === shared
+        ? { sharing: sharingSession(target, selected(group))?.chat }
+        : {})
     });
   }
   return rows;
@@ -1581,7 +1608,11 @@ export async function reviewRemoval(
       if (same(current)) continue;
       if (c.id !== null || current?.folder === tree.folder) return { reason: unsafe };
       const previous = await mem.getSetting<Worktree[]>(previousTreesKey(c.chat));
-      if (!previous?.some(same) && !receipt(c.chat, tree.folder)) return { reason: unsafe };
+      if (!previous?.some(same) && !receipt(c.chat, tree.folder)) {
+        const kept = await mem.getSetting<KeptTree>(keptKey(tree.folder));
+        if (kept?.chat !== c.chat || !same(kept.tree) || !kept.tree.identity || !linked(kept.tree))
+          return { reason: unsafe };
+      }
     }
     function reviewed(snapshot: unknown, dirty: boolean): Removal {
       const token = createHash('sha256')
@@ -1654,7 +1685,8 @@ export async function removeWorktree(
   token: unknown,
   answering: () => boolean,
   trash = trashFiles,
-  group: Checkout[] = [session]
+  group: Checkout[] = [session],
+  stillEligible?: () => Promise<boolean>
 ) {
   const chats = selected(group);
   const tree = session.worktree;
@@ -1676,6 +1708,11 @@ export async function removeWorktree(
     if ((permanent ? check.deleteToken : check.token) !== token)
       return failure('The worktree changed. Review it again before cleanup.');
     if (await workflowUsesCheckout(session.chat, tree)) return failure(workflow);
+    if (
+      stillEligible &&
+      (permanent || check.dirty || check.orphan || locks.length || !(await stillEligible()))
+    )
+      return failure(inUse);
     const reason = blocked(session, tree, chats, !!check.orphan);
     if (reason) return failure(reason);
     if (
@@ -1744,6 +1781,7 @@ export async function removeWorktree(
     if (chats.size === 1 && locks.length) stopSessions(chats);
     const mem = await memory();
     await mem.db.transaction(async (tx) => {
+      await tx.query('delete from settings where key=$1', [keptKey(tree.folder)]);
       await tx.query("delete from settings where key=any($1::text[]) and value->>'folder'=$2", [
         [...chats].map(treeKey),
         tree.folder
