@@ -180,7 +180,7 @@ function summary(t: Task, run: Run) {
   return {
     workerId: t.id,
     replacesWorkerId: step?.replacesWorkerId,
-    ...workerProgress(t),
+    ...workerProgress(t, !!question),
     label: step?.name,
     who: [
       step?.workers[0]?.standIn?.name ??
