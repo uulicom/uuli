@@ -12,9 +12,11 @@
     root,
     quote,
     explain,
-    disabled
+    disabled,
+    sending = false
   }: {
-    chat: string;
+    chat?: string;
+    sending?: boolean;
     root: HTMLElement;
     quote: (words: string) => void;
     explain: (prompt: string) => void;
@@ -109,7 +111,7 @@
     function focus(e: FocusEvent) {
       if (target && !inside(e) && target.trigger !== e.target) dismiss();
     }
-    const scroller = root.parentElement;
+    const scroller = chat ? root.parentElement : root;
     document.addEventListener('mousedown', preserve, true);
     document.addEventListener('pointerdown', start, true);
     document.addEventListener('pointerup', finish, true);
@@ -163,6 +165,12 @@
   }
   async function save() {
     if (!editing || busy || !words.trim() || words.length > DRAFT_CHARS) return;
+    if (!chat) {
+      if (sending) return;
+      quote(words);
+      editor.close();
+      return;
+    }
     busy = true;
     error = '';
     const id = chat;
@@ -216,7 +224,9 @@
       </div>
     {/if}
     <button onclick={() => use('copy')}><Icon name="copy" size={15} />Copy</button>
-    <button onclick={() => use('quote')}><Icon name="quote" size={15} />Quote</button>
+    <button disabled={sending} onclick={() => use('quote')}>
+      <Icon name="quote" size={15} />Quote
+    </button>
     <button
       {disabled}
       onclick={() => use('explain')}
@@ -241,7 +251,9 @@
 >
   <h2 class="font-semibold">Edit a copy</h2>
   <p class="text-small text-content-muted mt-1 mb-3">
-    The original stays unchanged. Saved copies become part of this chat’s context.
+    The original stays unchanged. {chat
+      ? 'Saved copies become part of this chat’s context.'
+      : 'Add the edited quote to your team draft before sending.'}
   </p>
   <textarea
     bind:this={field}
@@ -265,8 +277,11 @@
     <Button variant="secondary" disabled={!words.trim()} onclick={() => copy(words)}>
       {copied ? 'Copied' : 'Copy'}
     </Button>
-    <Button disabled={!words.trim() || words.length > DRAFT_CHARS || busy} onclick={save}>
-      {busy ? 'Saving…' : 'Save to chat'}
+    <Button
+      disabled={!words.trim() || words.length > DRAFT_CHARS || busy || sending}
+      onclick={save}
+    >
+      {busy ? 'Saving…' : chat ? 'Save to chat' : 'Add to chat'}
     </Button>
   </div>
 </dialog>

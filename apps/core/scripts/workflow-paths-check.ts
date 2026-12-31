@@ -1952,6 +1952,19 @@ try {
   const submit = team.getByRole('button', { name: 'Send', exact: true });
   assert.equal(await team.getByRole('combobox', { name: 'Message recipient' }).count(), 0);
   assert(await submit.isDisabled());
+  const toolbar = team.getByRole('group', { name: 'Text actions' });
+  const passage = note.locator('code');
+  await composer.fill('Draft');
+  await passage.scrollIntoViewIfNeeded();
+  await passage.selectText();
+  await toolbar.getByRole('button', { name: 'Quote' }).click();
+  assert.equal(await composer.inputValue(), 'Draft\n\n> engine.mjs\n\n');
+  await passage.selectText();
+  await toolbar.getByRole('button', { name: 'Edit' }).click();
+  await team.getByRole('textbox', { name: 'Edited text' }).fill('Edited');
+  await team.getByRole('button', { name: 'Add to chat' }).click();
+  assert.equal(await composer.inputValue(), 'Draft\n\n> engine.mjs\n\n> Edited\n\n');
+  assert.equal(messages.length, 0);
   await composer.fill('Could you double-check the keyboard shortcut?');
   assert.equal(
     await paths
