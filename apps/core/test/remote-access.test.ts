@@ -38,7 +38,7 @@ const session = {
 const grant = {
   signal: controller.signal,
   mode: 'auto',
-  permissions: { parent: 'parent', envelope: { project: source } }
+  permissions: { parent: 'parent', envelope: { project: source, posture: 'auto_worktree' } }
 };
 const worker = {
   task: { stage_id: 'build', stage_attempt: 1 },
@@ -306,6 +306,17 @@ test('only the active worker on the approved project can request an exact downlo
   assert.deepEqual(downloads, []);
   assert.equal((await fetch()).actionOutcome, 'changed');
   assert.deepEqual(downloads, [sha]);
+  child.mode = 'auto';
+  const beforeAuto = cards;
+  approval = () => false;
+  assert.equal(
+    (await remoteAccess(child, { action: 'resolve', branch: 'main' }, signal)).actionOutcome,
+    'read'
+  );
+  assert.equal((await fetch()).actionOutcome, 'changed');
+  assert.equal(cards, beforeAuto);
+  assert.deepEqual(downloads.splice(1), [sha]);
+  child.mode = 'ask';
   approval = () => {
     controller.abort();
     return true;

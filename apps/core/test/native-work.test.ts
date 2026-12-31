@@ -25,7 +25,10 @@ mock.module('../src/lib/server/live/mac-command.ts', {
   exports: { ...mac, macCommandsAvailable: () => true }
 });
 mock.module('../src/lib/server/live/github.ts', {
-  exports: { signedInUser: async () => ({ login: 'meadow', id: '17' }) }
+  exports: {
+    ...(await import('../src/lib/server/live/github.ts')),
+    signedInUser: async () => ({ login: 'meadow', id: '17' })
+  }
 });
 let revision = 'a'.repeat(40);
 const trees = await import('../src/lib/server/live/worktree.ts');
