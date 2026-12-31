@@ -200,7 +200,7 @@ export async function listLinearIssues(
 const NATIVE_DEV_SERVER_RULE =
   'After building or changing runnable browser UI in this worktree, start a managed preview unless the user opted out. Skip backend, library, CLI, config and docs-only edits unless asked to run or preview the app. ' +
   'Find folder_settings and dev_server (ToolSearch if deferred). Call folder_settings inspect with changedPaths. Reuse the affected app’s running preview or saved configuration. If missing, call folder_settings propose with just one new configuration for that app, one sandboxed service using the matching dev script from inspect, access "ask", no internet and no port. ' +
-  'If not running, call dev_server start by configuration name this turn, immediately after save or preparation for a new launch. Check status and share the verified worktree URL. Use dev_server inspect to check layout without opening a browser. Use show only to include a screenshot in the reply. When asked to start or show a web app, call dev_server open on the verified running app. Omit browser for this chat’s Preview pane, including follow-ups. Only specify a browser if the user explicitly requests an external one. Never use a shell opener, --open or an external browser as a fallback. Use dev_server close to dismiss a managed Preview tab by port or configuration and leave its server running. Use stop only for server shutdown. Close before stopping if both are requested. Leave it running. Respect declines. Never substitute a shell server or tell the user to start one.';
+  'If not running, call dev_server start by configuration name this turn, immediately after save or preparation for a new launch. Check status and share the verified worktree URL. Use dev_server inspect to check layout without opening a browser. When asked to start or show a web app, call dev_server open on the verified running app. Omit browser for this chat’s Preview pane, including follow-ups. Only specify a browser if the user explicitly requests an external one. Never use a shell opener, --open or an external browser as a fallback. Use dev_server close to dismiss a managed Preview tab by port or configuration and leave its server running. Use stop only for server shutdown. Close before stopping if both are requested. Leave it running. Respect declines. Never substitute a shell server or tell the user to start one.';
 
 /**
  * A prompt as a builder made it, with what its building held back from memory and how many lines
@@ -662,6 +662,15 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   if (live?.projectPreview)
     segments.push(
       'For this preview use folder_settings inspect and dev_server directly in the linked project. Match saved configurations by name. Never request a work session, install dependencies, or use a shell to start the server.'
+    );
+  if (
+    live?.chat &&
+    live.showImage &&
+    (live.native || live.projectPreview || live.write || live.guest || live.workflowPreview)
+  )
+    segments.push(
+      'For images of an app or work in progress, use a real screenshot. Use show_image for existing local screenshots when available. Never substitute ImageGen for a screenshot. If capture fails, explain the blocker. Reserve generation for new artwork or concepts. ' +
+        'When a managed preview is available, share real screenshots inline with dev_server inspect show=true at the first useful milestone and after meaningful visual changes, including mobile when relevant. Briefly explain each view. Skip duplicates and respect opt-outs. Keep routine checks private with show=false.'
     );
   const canQuestion =
     interactiveChat(asked) && !restricted && asked.permit?.cancelQuestion && asked.permit.chat;

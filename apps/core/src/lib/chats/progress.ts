@@ -119,6 +119,7 @@ export interface FollowUp {
 }
 
 export interface ProgressView {
+  images?: GeneratedImage[];
   contextReport?: import('./context.ts').ContextReport;
   followUps?: FollowUp[];
   started?: number;
@@ -189,6 +190,7 @@ export type HandoffCardMeta = {
 };
 
 export interface GeneratedImage {
+  position?: { at: number; seq: number };
   alt?: string;
   id: string;
   mime: 'image/png' | 'image/jpeg' | 'image/webp';

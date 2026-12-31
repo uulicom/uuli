@@ -5,7 +5,7 @@ import { deleteFamily } from './workflows/cascade.ts';
 import { revokeWorkerPermissions } from './live/worker-grants.ts';
 import { forgetDeveloperThreads } from './ai/developer-thread.ts';
 import { workflowUsage } from './ai/ledger.ts';
-import { deleteChatMedia, MAX_IMAGES, removeImages, saveGeneratedImage } from './chat-media.ts';
+import { deleteChatMedia, MAX_IMAGES, removeImages, stageImage } from './chat-media.ts';
 import { continuationPrompt } from './chat-continuation.ts';
 import { summarize } from './compact.ts';
 import { carried, contextLines } from '../chats/context.ts';
@@ -1363,8 +1363,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
   const l = live.get(id)!;
   try {
     while (!l.deleted && l.asking.length) {
+      const generated: NonNullable<ReturnType<typeof stageImage>>[] = [];
       const foundTurn = await resume(l.asking.at(-1)?.diagnosticScope, async () => {
-        const generated: { bytes: Buffer; alt?: string }[] = [];
         const answerId = randomUUID();
         const stop = new AbortController();
         l.stop = stop;
@@ -1483,7 +1483,10 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 onGeneratedImage: (bytes, alt) => {
                   if (stop.signal.aborted || l.deleted || generated.length >= MAX_IMAGES)
                     return false;
-                  generated.push({ bytes, alt });
+                  const staged = stageImage(id, bytes, stop.signal, alt);
+                  if (!staged) return false;
+                  generated.push(staged);
+                  progress.addImage(staged.image);
                   return true;
                 },
                 snapshots,
@@ -1608,16 +1611,14 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         }
         // Only persist once the turn survives steering. Never put bytes in a trail.
         if (generated.length && !stopped) {
-          for (const { bytes, alt } of generated) {
+          for (const staged of generated) {
             try {
-              const image = await saveGeneratedImage(id, bytes);
-              if (alt) image.alt = alt;
+              const image = await staged.save();
               (trail.images ??= []).push(image);
             } catch {
               (trail.asides ??= []).push({ text: 'An image could not be saved on this computer.' });
             }
           }
-          generated.length = 0;
           if (l.deleted) {
             await deleteChatMedia(id);
             return false;
@@ -1770,6 +1771,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             [w.line, id]
           );
         return true;
+      }).finally(() => {
+        for (const staged of generated) staged.release();
       });
       if (!foundTurn) break;
     }

@@ -332,6 +332,14 @@ export class AnswerProgress {
     this.changed = changed;
   }
 
+  private images: NonNullable<ProgressView['images']> = [];
+  addImage(image: NonNullable<ProgressView['images']>[number]) {
+    // The same reference goes into history when this attempt finishes.
+    image.position = this.stamp();
+    this.images.push(image);
+    this.notify();
+  }
+
   /** The steps and the answer so far, for the page. */
   view(): ProgressView {
     // A shaped answer shows its answer field as it comes; else every text the AI has written.
@@ -343,6 +351,7 @@ export class AnswerProgress {
           : turnText(turnSteps(this.events));
     const draft = this.developer ? raw : shownDraft(raw);
     return {
+      ...(this.images.length ? { images: [...this.images] } : {}),
       ...(this.contextReport ? { contextReport: this.contextReport } : {}),
       started: Math.round(performance.timeOrigin + this.started),
       ...(this.workApproval ? { workApproval: this.workApproval } : {}),
@@ -448,6 +457,7 @@ export class AnswerProgress {
   again(question: string, setup = false): void {
     this.safely(() => {
       this.blocked = false;
+      this.images = [];
       if (!setup) {
         this.leadRun = undefined;
         this.workerRole = undefined;

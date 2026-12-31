@@ -114,3 +114,28 @@ test('single, bulk and folder deletion remove only the affected media', async ()
   await deleteFolder(f!.id, { chats: 'delete' });
   await assert.rejects(stat(folder(third.id)), { code: 'ENOENT' });
 });
+
+test('live previews belong to one chat and expire on interruption or release', async () => {
+  const { stageImage } = await import('../src/lib/server/chat-media.ts');
+  const { id } = await createChat({});
+  const other = await createChat({});
+  const stop = new AbortController();
+  const staged = stageImage(id, png, stop.signal, 'Mobile')!;
+  const second = stageImage(id, png, stop.signal)!;
+  try {
+    const response = await get(id, staged.image.id);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+    assert.equal((await get(other.id, staged.image.id)).status, 404);
+    await assert.rejects(stat(folder(id)), { code: 'ENOENT' });
+    second.release();
+    assert.equal((await get(id, second.image.id)).status, 404);
+    stop.abort();
+    assert.equal((await get(id, staged.image.id)).status, 404);
+  } finally {
+    staged.release();
+    second.release();
+    await deleteChat(id);
+    await deleteChat(other.id);
+  }
+});

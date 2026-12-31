@@ -9,7 +9,7 @@ export const GET: RequestHandler = async ({ params, url }) => {
     'content-type': image.mime,
     'x-content-type-options': 'nosniff',
     'content-security-policy': "default-src 'none'",
-    'cache-control': upload ? 'private, no-store' : 'private, max-age=3600'
+    'cache-control': upload || 'live' in image ? 'private, no-store' : 'private, max-age=3600'
   });
   if (url.searchParams.get('download') === '1')
     headers.set(

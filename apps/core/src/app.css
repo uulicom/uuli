@@ -265,6 +265,21 @@
   --shadow-3: 0 4px 8px rgb(28 34 69 / 0.08), 0 12px 28px rgb(28 34 69 / 0.14);
 }
 
+@utility bg-image-horizon {
+  background:
+    radial-gradient(
+      ellipse at 5% 110%,
+      color-mix(in srgb, var(--color-horizon-sun) 54%, transparent),
+      transparent 53%
+    ),
+    radial-gradient(
+      ellipse at 95% 0%,
+      color-mix(in srgb, var(--color-horizon-sky) 72%, transparent),
+      transparent 65%
+    ),
+    linear-gradient(135deg, var(--color-surface-inset), var(--color-horizon-middle));
+}
+
 @utility shadow-1 {
   box-shadow: var(--shadow-1);
 }

@@ -417,3 +417,54 @@ test('watch links stay at launch across polling, replies and a reopened parent c
       ['prompt', 'response', 'watch-other', 'follow-up']
     );
 });
+
+test('screenshots stay between updates through more captures, handoff and reload', async () => {
+  const { withCards } = await import('../src/lib/chats/timeline.ts');
+  const { threadLines } = await import('../src/lib/chats/thread.ts');
+  const q: Line = {
+    id: 'q',
+    role: 'you',
+    text: 'Preview',
+    created_at: new Date(100).toISOString()
+  };
+  const updates = [1, 3, 5].map((seq) => ({
+    id: String(seq),
+    after: q.id,
+    seq,
+    at: 100,
+    sentAt: 200,
+    provider: 'codex' as const,
+    text: String(seq)
+  }));
+  const images = [2, 4].map((seq) => ({
+    id: String(seq),
+    mime: 'image/png' as const,
+    position: { at: 200, seq }
+  }));
+  const live = (lines: Line[], n: number) =>
+    withCards(
+      threadLines(lines, updates.slice(0, n + 1)),
+      [],
+      [],
+      [],
+      [],
+      [],
+      images.slice(0, n)
+    ).map((row) => row.id);
+  const expected = ['q', 'post-1', 'image-2', 'post-3', 'image-4', 'post-5'];
+  assert.deepEqual(live([q], 1), expected.slice(0, 4));
+  assert.deepEqual(live([q], 2), expected);
+  const trail = { steps: [], summary: '', ms: 200 };
+  q.trail = { ...trail, posts: updates };
+  const answer: Line = {
+    id: 'a',
+    role: 'uuli',
+    text: 'Done',
+    trail: { ...trail, images: [...images, { id: 'old', mime: 'image/png' }] }
+  };
+  assert.deepEqual(live([q, answer], 2), [...expected, 'a']);
+  assert.deepEqual(
+    withCards(threadLines([q, answer])).map((row) => row.id),
+    [...expected, 'a']
+  );
+});

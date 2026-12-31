@@ -4583,6 +4583,8 @@ test('show_image adds only checked local screenshots to this reply, up to eight'
   truncateSync(join(preview, 'big.png'), 20 * 1024 * 1024 + 1);
   symlinkSync('/etc/hosts', join(preview, 'escape.png'));
   const receipts: string[] = [];
+  const { watchAnswer } = await import('../src/lib/server/chats.ts');
+  let liveIds: string[] = [];
   const fake = fakeCli(async (run) => {
     for (const path of [
       'preview',
@@ -4595,18 +4597,49 @@ test('show_image adds only checked local screenshots to this reply, up to eight'
     ])
       receipts.push(await toolThrough(run, 'show_image', { path }));
     receipts.push(await toolThrough(run, 'show_image', { path: temp, alt: 'x'.repeat(501) }));
-    for (let i = 0; i < 9; i++)
-      receipts.push(
-        await toolThrough(run, 'show_image', {
-          path: i % 2 ? temp : 'preview/card.png',
-          alt: 'Card ' + i
-        })
-      );
+    // Subscribe before capture and hold the reply until both updates arrive.
+    const first = Promise.withResolvers<void>();
+    const last = Promise.withResolvers<void>();
+    const unsubscribe = watchAnswer(id, (view) => {
+      liveIds = view?.images?.map((image) => image.id) ?? [];
+      if (liveIds.length === 1) first.resolve();
+      if (liveIds.length === 8) last.resolve();
+    });
+    const timeout = setTimeout(() => {
+      first.resolve();
+      last.resolve();
+    }, 5000);
+    try {
+      for (let i = 0; i < 9; i++) {
+        receipts.push(
+          await toolThrough(run, 'show_image', {
+            path: i % 2 ? temp : 'preview/card.png',
+            alt: 'Card ' + i
+          })
+        );
+        if (i === 0) {
+          await first.promise;
+          assert.equal(liveIds.length, 1);
+        }
+      }
+      await last.promise;
+    } finally {
+      clearTimeout(timeout);
+      unsubscribe?.();
+    }
     return { text: 'Here are the previews.' };
   });
   useCliRunner(fake.runner);
   await say(id, 'Show me the local screenshots.');
   const reply = (await getChat(id))!.messages.at(-1)!;
+  assert.equal(liveIds.length, 8);
+  const positions = reply.trail?.images?.map((image) => image.position) ?? [];
+  assert.equal(positions.length, 8);
+  assert.ok(positions.every((p, i) => p && p.at > 0 && p.seq > (positions[i - 1]?.seq ?? 0)));
+  assert.deepEqual(
+    liveIds,
+    reply.trail?.images?.map((image) => image.id)
+  );
   assert.equal(receipts.length, 17);
   for (const msg of receipts.slice(0, 7)) assert.match(msg, /Use a PNG/);
   assert.doesNotMatch(receipts[7], /Image added/);
