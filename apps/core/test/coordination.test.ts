@@ -49,6 +49,11 @@ useCliRunner(
   fakeCli(async (run) => {
     if (run.input.includes('Human interruption') && !run.input.includes('Incoming request'))
       return { text: 'Acknowledged' };
+    if (run.input.includes('When to plant plums?'))
+      return {
+        code: 1,
+        stdout: JSON.stringify({ type: 'result', is_error: true, error: 'authentication_failed' })
+      };
     const config = JSON.parse(
       fs.readFileSync(
         run.chatInput?.config ?? run.args[run.args.indexOf('--mcp-config') + 1],
@@ -547,6 +552,19 @@ test('private and full-text restrictions invalidate discovery and pending approv
     closeTurn(turn);
   }
 });
+test('failed cross-chat sign-in points both cards to the receiving Claude profile', async () => {
+  const { id, peer, request, turn } = await setup();
+  const ticket = await request('plums');
+  closeTurn(turn);
+  await inbox(id, { ticket, decision: 'once' });
+  await waitFor(() => exchanges.rows.some((x) => x.id === ticket && x.state === 'failed'));
+  for (const chat of [id, peer]) {
+    const item = (await inbox(chat)).items.find((x) => x.id === ticket);
+    assert.equal(item?.signIn?.chat, peer);
+    assert.equal(item?.signIn?.cli, 'claude');
+    assert.ok(item?.signIn?.notice);
+  }
+});
 test('busy agent receives concurrent questions once and idle sender gets correlated replies', async () => {
   const { id, peer, request, turn } = await setup();
   await mem.db.query(
@@ -687,7 +705,7 @@ test('temporary block preserves grants and stale identity returns a tool refusal
   });
   closeTurn(turn);
 });
-const { Exchanges } = await import('#lib/server/chat-exchanges.ts');
+const { Exchanges, DeliverySignInRequired } = await import('#lib/server/chat-exchanges.ts');
 const one = { id: 'a', label: 'A', stamp: 'a' },
   two = { id: 'b', label: 'B', stamp: 'b' };
 test('journal restores consent, pending and queued rows, pauses interrupted work and retries only a failed return', async () => {
@@ -711,7 +729,7 @@ test('journal restores consent, pending and queued rows, pauses interrupted work
   const recovered = new Exchanges(
     async (_, back) => {
       legs.push(back);
-      if (legs.length === 2) throw Error();
+      if (legs.length === 2) throw new DeliverySignInRequired();
       return 'answer';
     },
     () => {}
@@ -723,7 +741,9 @@ test('journal restores consent, pending and queued rows, pauses interrupted work
     ['queued', 'failed', 'pending']
   );
   await waitFor(() => recovered.rows[0].state === 'failed' && !recovered.busy.size);
+  assert.equal(recovered.rows[0].signInChat, one.id);
   recovered.decide(one.id, recovered.rows[0], 'retry');
+  assert.equal(recovered.rows[0].signInChat, undefined);
   await waitFor(() => recovered.rows[0].state === 'done');
   assert.deepEqual(legs, [false, true, true]);
 });

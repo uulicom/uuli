@@ -4,6 +4,7 @@ import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 import { error } from '@sveltejs/kit';
 import {
+  DeliverySignInRequired,
   Exchanges,
   matches,
   related,
@@ -17,6 +18,7 @@ import { sameProfile, withChatTarget } from './chat-context.ts';
 import { agentBrief } from './workflows/agent-chat.ts';
 import { fullTextAllowed } from './mcp-grants.ts';
 import { openGate } from './gate/index.ts';
+import { providerHealth } from './ai/health.ts';
 import { callAi } from './ai/call.ts';
 import { record, trace } from './diagnostics.ts';
 import { said, type LiveRead } from './live/lines.ts';
@@ -249,6 +251,7 @@ async function deliver(x: Exchange, returning: boolean) {
                   additionalProperties: false
                 }
               });
+              if (!result.ok && result.why === 'sign-in') throw new DeliverySignInRequired();
               if (
                 !result.ok ||
                 typeof result.value?.answer !== 'string' ||
@@ -581,7 +584,17 @@ export async function inbox(
       continue;
     }
     if (!exchanges.rows.includes(x)) continue;
+    const failed =
+      x.state === 'failed' && x.signInChat ? (x.signInChat === a.identity.id ? a : b) : undefined;
+    const health = failed && providerHealth(failed.target.agent);
     items.push({
+      signIn: failed
+        ? {
+            chat: failed.identity.id,
+            cli: failed.target.agent.cli,
+            notice: health?.issue === 'sign-in' ? health.id : undefined
+          }
+        : undefined,
       id: x.id,
       at: x.at,
       source: x.from.id === chat,

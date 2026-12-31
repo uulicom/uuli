@@ -3305,7 +3305,9 @@
                   answering: 'Awaiting reply',
                   returning: 'Reply received',
                   done: 'Completed',
-                  failed: 'Delivery interrupted',
+                  failed: item.signIn
+                    ? AI_NAME[item.signIn.cli] + ' sign-in interrupted delivery'
+                    : 'Delivery interrupted',
                   stopped: 'Stopped',
                   denied: 'Declined'
                 }[item.state]}
@@ -3358,6 +3360,18 @@
                       >
                         {item.progress}
                       </p>{/if}
+                    {#if item.signIn}
+                      {#if item.signIn.notice}
+                        <ChatSignIn {...item.signIn} />
+                      {:else}
+                        <a
+                          class="text-content-link underline underline-offset-2"
+                          href="/settings#primary"
+                        >
+                          Check {AI_NAME[item.signIn.cli]} sign-in in Settings
+                        </a>
+                      {/if}
+                    {/if}
                     {#if pending || ['ready', 'queued', 'answering', 'returning', 'failed'].includes(item.state)}
                       <fieldset class="flex flex-wrap gap-2" disabled={snapshot?.busy}>
                         {#if pending}
