@@ -259,6 +259,16 @@ export function workerProgress(task: Task, waiting = task.status === 'waiting_us
       !!task.workspace.preview &&
       task.workspace.preview.attempt === task.stage_attempt &&
       task.workspace.preview.commit === task.workspace.snapshot?.commit,
+    recovery:
+      task.status === 'failed'
+        ? {
+            unstarted: !!task.workspace.unstarted,
+            hasCheckoutRecord: !!task.workspace.checkout,
+            recordedFiles: task.receipt?.changedFiles.length ?? 0,
+            recordedChecks: task.receipt?.checks.length ?? 0,
+            attempt: task.stage_attempt
+          }
+        : undefined,
     contextLeftPct: task.workspace.contextLeftPct ?? null,
     consecutiveFailures: task.workspace.consecutiveFailures ?? 0,
     rework: task.workspace.rework
