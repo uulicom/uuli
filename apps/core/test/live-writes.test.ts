@@ -2649,6 +2649,7 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
         }
       }, 10);
       try {
+        delete turn.write!.requestDownloads;
         const setup = await install('npm ci');
         assert.equal(asked, false);
         assert.ok(setup.commandSucceeded, setup.notes.join(' '));
