@@ -1911,6 +1911,46 @@ describe('a work session', () => {
     }
   });
 
+  test(
+    'isolated Auto commits only journaled files without a card',
+    { skip: process.platform !== 'darwin' },
+    async () => {
+      const { beginWork } = await import('#lib/server/live/worktree.ts');
+      const { setPreset } = await import('#lib/server/live/session.ts');
+      const { idOf } = await import('#lib/server/chat-models.ts');
+      const chat = 'auto-commit';
+      const work = await beginWork(chat, repo, 'head');
+      if (!work.ok) assert.fail(work.message);
+      const { folder, id } = work.session;
+      assert.ok(setPreset(chat, id, idOf(ACCESS.agent), 'auto'));
+      const turn = openTurn({
+        agent: ACCESS.agent,
+        access: ACCESS,
+        firstLine: 1,
+        now: new Date(),
+        chat,
+        question: 'Update the tide.',
+        mode: 'auto'
+      })!;
+      turn.write!.requestCommit = async (fields) => assert.fail(JSON.stringify(fields));
+      try {
+        writeFileSync(join(folder, 'personal.txt'), 'leave alone');
+        await call(turn.token, 'edit_file', {
+          path: join(folder, 'src/tide.js'),
+          old_text: 'h + 1',
+          new_text: 'h + 2'
+        });
+        const result = await call(turn.token, 'commit', { message: 'Raise the tide' });
+        assert.match(result, /Committed 1 file/);
+        assert.equal(git('-C', folder, 'show', '--name-only', '--format=', 'HEAD'), 'src/tide.js');
+      } finally {
+        closeTurn(turn);
+        stopSession(chat);
+        git('worktree', 'remove', '--force', folder);
+      }
+    }
+  );
+
   test('a commit waits for the user’s word, then commits only Uuli’s files, and Undo takes it back', async () => {
     startSession(CHAT, '~/Code/saltmarsh', ACCESS);
     writeFileSync(join(repo, 'notes-of-mine.txt'), 'mine\n');
