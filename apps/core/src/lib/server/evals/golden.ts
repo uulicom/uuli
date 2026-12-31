@@ -405,7 +405,8 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
       "app time is read only when the chat's AI asks for it by its dates in a turn; test/chat-list-tools.test.ts checks it is offered in every chat turn with its line in What left this Mac, and test/read-day-tool.property.test.ts checks what it reads and refuses"
   },
   'live:coordinate_chat': {
-    unitOnly: 'Open chat coordination uses two existing chats and a human decision.'
+    unitOnly:
+      'Open chat coordination requires two existing chats and a human decision. test/coordination.test.ts checks consent, revocation and the sharing record.'
   },
   'live:search_chats': {
     unitOnly:
