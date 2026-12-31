@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import { baseLabel, profileName } from '#lib/permits/run-access.ts';
 import { workerPermissionsCurrent } from '#lib/server/live/worker-grants.ts';
+import { liveUsage } from '#lib/server/ai/live-usage.ts';
 import { usageColumns } from '#lib/server/workflows/telemetry.ts';
 import { guidanceFor } from '#lib/server/workflows/receipt.ts';
 import {
@@ -320,6 +321,7 @@ export async function GET({ url }) {
       target: SpecialistTarget;
       specialist: string | null;
       legacySignIn: boolean;
+      openCalls: string[] | null;
     }>(
       `select first_turn.started as "firstStarted",first_turn.finished as "firstFinished", t.stage_id as stage,t.target,t.agent_id as agent,t.stage_attempt as attempt,t.status,
         case when t.status='failed' then t.receipt->'error'->>'code' end as "errorCode",
@@ -329,13 +331,20 @@ export async function GET({ url }) {
         case when t.agent_id='inline-integration' then 'Uuli' else (select a.name from agents a where a.id=t.agent_id) end as specialist,
         case when t.status not in ('queued','running') then left(t.receipt->>'summary',2000) end as summary,case when t.status not in ('queued','running') then jsonb_array_length(t.receipt->'changedFiles') end as files,
         case when t.status not in ('queued','running') then t.receipt->'findings' end as findings,case when t.status not in ('queued','running') then t.receipt->'checks' end as checks,
+        count(e.tokens) > 0 as "hasUsage",
+        array_agg(e.id) filter (where e.id is not null and e.ok is null) as "openCalls",
         ${usageColumns}
        from workflow_tasks t ${firstTurn} left join egress e on e.task_id=t.id and e.run_id=t.run_id
        where t.run_id=$1 group by t.id,first_turn.started,first_turn.finished order by t.created_at,t.stage_attempt,t.id`,
       [row.run_id]
     );
+    // Resolve the open rows before further reads. Never send ledger IDs to the browser.
+    const measuredSteps = steps.rows.map(({ openCalls, ...step }) => ({
+      ...step,
+      liveUsage: liveUsage(openCalls)
+    }));
     const orchestrator = await db.query(
-      `select 'Orchestrator' as stage,'Parent' as agent,1 as attempt,
+      `select 'Orchestrator' as stage,'Parent' as agent,1 as attempt,count(e.tokens) > 0 as "hasUsage",
         ${usageColumns} from egress e
       where run_id=$1 and task_id is null having count(*)>0`,
       [row.run_id]
@@ -423,7 +432,7 @@ export async function GET({ url }) {
         template: events.rows.find((e) => e.kind === 'path_template')?.payload,
         folder: source.folder_id,
         steps: [
-          ...steps.rows.map(({ target, legacySignIn, ...step }) => ({
+          ...measuredSteps.map(({ target, legacySignIn, ...step }) => ({
             ...step,
             // Read old attempts without modifying the receipt or exposing the chat.
             ...(legacySignIn && {

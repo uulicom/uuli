@@ -5,7 +5,7 @@
   import WorkerIdentity from './WorkerIdentity.svelte';
   import { AI_NAME } from './progress.ts';
   import Icon from '#lib/ui/Icon.svelte';
-  import { exactTokens, formatCompactTokens, formatDuration } from '#lib/ui/format.ts';
+  import { formatDuration } from '#lib/ui/format.ts';
   import { progressRows, type TeamRow } from './team-feed.ts';
   import { pathLayers, pathOptions } from './workflow-paths.ts';
   let {
@@ -102,10 +102,11 @@
                         <Icon name="clock" size={13} />{formatDuration(row.usage.ms)}
                       </span>
                       <span
-                        title={exactTokens(row.usage.tokens)}
-                        class="inline-flex items-center gap-1"
+                        title={row.usage.title}
+                        class="inline-flex flex-wrap items-center gap-1"
                       >
-                        <Icon name="usage" size={13} />{formatCompactTokens(row.usage.tokens)} tokens
+                        <Icon name="usage" size={13} />{row.usage.label}
+                        {#if row.usage.context}<span>{row.usage.context}</span>{/if}
                       </span>
                     {/if}
                     {#if row.step && row.step.attempt > 1}<span>Pass {row.step.attempt}</span>{/if}

@@ -3,7 +3,7 @@
   import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
   import Button, { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import { exactTokens, formatCompactTokens, formatDuration } from '#lib/ui/format.ts';
+  import { formatDuration } from '#lib/ui/format.ts';
   import AgentFace from './AgentFace.svelte';
   import WorkerIdentity from './WorkerIdentity.svelte';
   import WorkflowChecks from './WorkflowChecks.svelte';
@@ -145,10 +145,11 @@
         <button
           type="button"
           class="text-content-link hover:underline"
-          title={exactTokens(step.usage.tokens)}
+          title={step.usage.title}
           onclick={onUsage}
         >
-          {formatCompactTokens(step.usage.tokens)} tokens
+          {step.usage.label}
+          {#if step.usage.context}<span> · {step.usage.context}</span>{/if}
         </button>
       {/if}
       {#if step.step?.files}

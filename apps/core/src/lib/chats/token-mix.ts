@@ -1,5 +1,5 @@
 import type { Details } from './workflow-activity.ts';
-import { percent } from '../ui/format.ts';
+import { exactTokens, formatCompactTokens, percent } from '../ui/format.ts';
 
 type Counts = {
   tokens: number;
@@ -38,4 +38,42 @@ export function runTotals(steps: Details['steps']) {
     total.cacheWrite += step.cacheWriteTokens ?? 0;
   }
   return { ...total, ...tokenMix(total), initial, rework };
+}
+
+type Steps = Details['steps'];
+
+// Keep elapsed time and in-flight counts out of recorded totals and cache shares.
+export function teamUsage(steps: Steps, now: number, running = false, fallback = 0) {
+  let ms = 0;
+  let recorded = steps.length ? 0 : fallback;
+  let provisional = 0;
+  let window: NonNullable<Steps[number]['liveUsage']>['context'];
+  for (const step of steps) {
+    const active = !step.finished && (step.status === 'running' || step.status === 'aligning');
+    running ||= active;
+    recorded += step.tokens;
+    if (step.status === 'queued') continue;
+    const start = Date.parse(step.started ?? '');
+    const end = step.finished ? Date.parse(step.finished) : active ? now : NaN;
+    ms += Number.isFinite(end - start) ? Math.max(0, end - start) : step.ms;
+    if (active) {
+      provisional += step.liveUsage?.tokens ?? 0;
+      window = step.liveUsage?.context ?? window;
+    }
+  }
+  const tokens = recorded + provisional;
+  const unknown = !tokens && !steps.some((step) => step.hasUsage);
+  const missing = running ? 'Pending' : 'Not reported';
+  const prefix = provisional ? '~' : '';
+  const compact = unknown ? missing : prefix + formatCompactTokens(tokens);
+  const label = unknown ? compact : compact + (tokens === 1 ? ' token' : ' tokens');
+  const title = unknown
+    ? running
+      ? 'Token usage pending'
+      : 'Token usage was not reported'
+    : (provisional ? 'Provisional · ' : '') + exactTokens(tokens);
+  const context = window
+    ? formatCompactTokens(window.used) + ' / ' + formatCompactTokens(window.limit) + ' context'
+    : undefined;
+  return { ms, tokens, compact, label, title, context };
 }

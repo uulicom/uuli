@@ -55,7 +55,8 @@
   import { send, Refused } from '#lib/api.ts';
   import Button, { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import { formatCompactTokens, formatDuration, exactTokens } from '#lib/ui/format.ts';
+  import { teamUsage } from './token-mix.ts';
+  import { formatDuration } from '#lib/ui/format.ts';
   import { attemptLink } from './sidebar-runs.ts';
   import RunGuidance from './RunGuidance.svelte';
   import WaitInfo from './WaitInfo.svelte';
@@ -134,7 +135,9 @@
       (ticket.finished ? Date.parse(ticket.finished) : now) - Date.parse(ticket.started)
     )
   );
-  const tokens = $derived(Number(ticket.tokens));
+  const counts = $derived(
+    teamUsage(details?.steps ?? [], now, ticket.runstate === 'running', Number(ticket.tokens))
+  );
   const finished = $derived(['completed', 'cancelled', 'failed'].includes(ticket.runstate));
   const label = $derived(actionLabel(ticket, pending));
   const inChat = $derived(needsChat(ticket, pending));
@@ -177,7 +180,7 @@
   );
   const stages = $derived(
     details
-      ? teamRows(details, ticket, pending, agents).map((row) =>
+      ? teamRows(details, ticket, pending, agents, now).map((row) =>
           row.step && paused.has(row.step.taskId)
             ? { ...row, status: 'Paused', needs: false, tone: 'text-content-secondary' }
             : row
@@ -671,12 +674,12 @@
       aria-label="Time &amp; tokens"
       aria-pressed={usage}
       disabled={!details}
-      title={'Time & tokens · ' + duration + ' · ' + exactTokens(tokens)}
+      title={'Time & tokens · ' + duration + ' · ' + counts.title}
       onclick={() => (showUsage = !showUsage)}
     >
       <Icon name="clock" size={14} />{duration}
       <span aria-hidden="true">·</span>
-      <Icon name="usage" size={14} />{formatCompactTokens(tokens)}<span class="units">tokens</span>
+      <Icon name="usage" size={14} />{counts.label}
     </button>
   {/if}
 {/snippet}
@@ -717,11 +720,11 @@
           type="button"
           disabled={busy}
           class="pressable inline-flex items-center gap-1.5 rounded-full border border-border-subtle px-2.5 py-1 text-caption text-content-secondary hover:bg-surface-card-hover tabular-nums"
-          title={'Time & tokens · ' + exactTokens(tokens)}
-          aria-label={'Time and tokens, ' + duration + ', ' + exactTokens(tokens)}
+          title={'Time & tokens · ' + counts.title}
+          aria-label={'Time and tokens, ' + duration + ', ' + counts.title}
           onclick={(e) => open(ticket, e, 'usage')}
         >
-          <Icon name="usage" size={14} />{duration} · {formatCompactTokens(tokens)} tokens
+          <Icon name="usage" size={14} />{duration} · {counts.label}
         </button>
       {/if}
       {#if !hidden && ticket.managed}<StopRun run={ticket} />{/if}
@@ -1774,11 +1777,11 @@
               type="button"
               class="option text-start"
               onclick={(e) => open(ticket, e, 'usage')}
-              title={exactTokens(tokens)}
+              title={counts.title}
             >
               <Icon name="usage" size={16} /><span>
                 Time &amp; tokens<span class="block mt-0.5 text-caption tabular-nums">
-                  {duration} · {formatCompactTokens(tokens)} tokens
+                  {duration} · {counts.label}
                 </span>
               </span><Icon name="chevron-right" size={14} class="ms-auto" />
             </button>
@@ -1969,7 +1972,6 @@
     }
   }
   @container (max-width:24rem) {
-    .units,
     .latest-label {
       display: none;
     }
