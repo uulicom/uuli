@@ -39,7 +39,10 @@ const renewalHint =
 export async function accessGap(turn: LiveTurn, run: Run) {
   const { db } = await memory();
   const scopeVersion = run.stages[0].envelope!.version;
+  // A stale grant can mean a deliberate revocation or a process restart.
+  // Never let an unattended turn replace it.
   const eligible =
+    turn.mode !== 'auto' &&
     !turn.guest &&
     !turn.teamWorker &&
     !turn.closed &&
@@ -72,6 +75,7 @@ export async function reviewTeamAccess(turn: LiveTurn, runId: string, operationI
   const parent = turn.chat!;
   const line = turn.list!.line!;
   if (
+    turn.mode === 'auto' ||
     !gap ||
     gap.runId !== runId ||
     turn.teamWorker ||
