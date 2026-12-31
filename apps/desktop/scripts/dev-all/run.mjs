@@ -78,6 +78,7 @@ try {
     if (snapshot(root, []).id !== id) throw Error('The checkout changed after review.');
     perform = whenIdle;
   }
+  save(join(lock, 'owner.json'), { id, targets, startedAt: Date.now() });
   console.log('Dev', id, overlay ? '(Linux overlay ' + overlay + ')' : '');
   if (!args.focus) save(join(home, 'last.json'), { id });
   if (from !== undefined) {
