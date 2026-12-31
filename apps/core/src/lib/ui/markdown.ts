@@ -126,7 +126,7 @@ function bareLink(url: string): { href: string; rest: string } {
  * read as marks and nothing inside a link's address can open a tag. A Markdown link shows its
  * words with its address beside them; a bare address shows itself.
  */
-function inline(s: string): string {
+function renderInline(s: string): string {
   const held: string[] = [];
   const hold = (html: string) => `\u0000${held.push(html) - 1}\u0000`;
   let out = esc(s.replace(/\u0000/g, ''))
@@ -207,9 +207,34 @@ export function answerParts(md: string, highlight = true): Part[] {
   if (html) parts.push({ html });
   return parts;
 }
-function render(md: string, parts?: Part[], highlight = true): string {
+type LiveBlock = { html: string } | { header: string; rows: string[] };
+type LiveRender = { blocks: LiveBlock[]; inline: typeof renderInline; complete: boolean };
+
+// One cache per mounted prose section. Keep only lines and cells in the latest snapshot.
+export function streamingMarkdown() {
+  let previous = new Map<string, string>();
+  return (md: string, complete = false) => {
+    const blocks: LiveBlock[] = [];
+    const current = new Map<string, string>();
+    function inline(text: string) {
+      const html = previous.get(text) ?? current.get(text) ?? renderInline(text);
+      current.set(text, html);
+      return html;
+    }
+    render(md, undefined, false, { blocks, inline, complete });
+    previous = current;
+    return blocks;
+  };
+}
+
+function render(md: string, parts?: Part[], highlight = true, live?: LiveRender): string {
+  const inline = live?.inline ?? renderInline;
   const lines = md.replace(/\r/g, '').split('\n');
   const out: string[] = [];
+  // Only split at top level. Lists can span blank lines and contain paragraphs.
+  const emit = () => {
+    if (live && out.length) live.blocks.push({ html: out.splice(0).join('') });
+  };
   let para: string[] = [];
   // Open lists, innermost last: each with its kind and the indent it started at.
   const lists: { kind: 'ul' | 'ol'; indent: number }[] = [];
@@ -227,11 +252,13 @@ function render(md: string, parts?: Part[], highlight = true): string {
     if (para.length > 1 && para.every((l) => BOLD_LEAD.test(l)))
       for (const l of para) out.push(`<p>${inline(l)}</p>`);
     else if (para.length) out.push(`<p>${para.map(inline).join('<br>\n')}</p>`);
+    if (para.length) emit();
     para = [];
   };
   const closeLists = (to = 0) => {
     closeItemPara();
     while (lists.length > to) out.push(`</li></${lists.pop()!.kind}>`);
+    if (!to) emit();
   };
   const closeAll = () => {
     flushPara();
@@ -246,6 +273,7 @@ function render(md: string, parts?: Part[], highlight = true): string {
   };
 
   for (let i = 0; i < lines.length; i++) {
+    if (!lists.length && !para.length) emit();
     const line = lines[i].trimEnd();
     const wasBlank = afterBlank;
     afterBlank = false;
@@ -299,17 +327,40 @@ function render(md: string, parts?: Part[], highlight = true): string {
     if (opensTable(line, lines[i + 1])) {
       closeAll();
       const head = cells(line);
-      const rows: string[][] = [];
-      for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++)
-        rows.push(cells(lines[i]));
+      const header = head.map((c) => `<th>${inline(c)}</th>`).join('');
+      const rows: string[] = [];
+      for (i += 2; i < lines.length && lines[i].includes('|'); i++) {
+        const row = cells(lines[i]);
+        // Progress trims trailing newlines. A final pipe can also finish a full row.
+        if (
+          live &&
+          !live.complete &&
+          i === lines.length - 1 &&
+          (!lines[i].trimEnd().endsWith('|') || row.length !== head.length)
+        )
+          continue;
+        rows.push(head.map((_, k) => `<td>${inline(row[k] ?? '')}</td>`).join(''));
+      }
+      if (live) {
+        live.blocks.push({ header, rows });
+        // Without a leading pipe, the first cell looks like prose until its separator arrives.
+        if (!live.complete && i === lines.length - 1 && !line.trimStart().startsWith('|')) break;
+      } else {
+        out.push(
+          `<div class="markdown-table" tabindex="0" role="region" aria-label="Table"><table><thead><tr>${header}</tr></thead><tbody>${rows.map((r) => `<tr>${r}</tr>`).join('')}</tbody></table></div>`
+        );
+      }
       i--;
-      out.push(
-        `<div class="markdown-table" tabindex="0" role="region" aria-label="Table"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows
-          .map((r) => `<tr>${head.map((_, k) => `<td>${inline(r[k] ?? '')}</td>`).join('')}</tr>`)
-          .join('')}</tbody></table></div>`
-      );
       continue;
     }
+    // Hold a possible header while its rule is still arriving.
+    if (
+      live &&
+      !live.complete &&
+      line.includes('|') &&
+      (i === lines.length - 1 || (i === lines.length - 2 && /^[\s|:-]*$/.test(lines[i + 1])))
+    )
+      break;
     if (!line.trim()) {
       flushPara();
       closeItemPara();
