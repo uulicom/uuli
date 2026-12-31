@@ -20,6 +20,7 @@
   import ChatMenu from '#lib/chats/ChatMenu.svelte';
   import ChatFind from '#lib/chats/ChatFind.svelte';
   import ProviderMark from '#lib/chats/ProviderMark.svelte';
+  import Coordination from '#lib/chats/Coordination.svelte';
   import ChatTitle from '#lib/chats/ChatTitle.svelte';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import PromptNav from '#lib/chats/PromptNav.svelte';
@@ -3023,6 +3024,7 @@
       </div>
     {/key}
   </header>
+  {#key id}{#if id}<Coordination {id} />{/if}{/key}
   {#snippet pieceActions()}
     <div
       class="settle-in mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap gap-2"

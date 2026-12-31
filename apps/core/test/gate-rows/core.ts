@@ -289,6 +289,7 @@ export const BUILDERS = {
   'live:set_bucket_use': viaLive('live:set_bucket_use'),
   'live:read_day': viaLive('live:read_day'),
   'live:app_time': viaLive('live:app_time'),
+  'live:coordinate_chat': viaLive('live:coordinate_chat'),
   'live:search_chats': viaLive('live:search_chats'),
   'live:read_attachment': viaLive('live:read_attachment'),
   'live:read_chat': viaLive('live:read_chat'),

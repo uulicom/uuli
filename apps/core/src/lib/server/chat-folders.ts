@@ -140,6 +140,7 @@ export async function deleteFolder(
   opts: { chats?: 'keep' | 'delete' } = {}
 ): Promise<{ ok: boolean; deleted: number; released: number }> {
   const db = (await memory()).db;
+  const detached: string[] = [];
   const gone: string[] = [];
   const done = await db.transaction(async (tx) => {
     if (opts.chats === 'delete') {
@@ -154,10 +155,11 @@ export async function deleteFolder(
         ))
       );
     }
-    const kept = await tx.query<{ archived_at: string | null }>(
-      `update chats set folder_id = null where folder_id = $1 returning archived_at`,
+    const kept = await tx.query<{ id: string; archived_at: string | null }>(
+      `update chats set folder_id = null where folder_id = $1 returning id, archived_at`,
       [id]
     );
+    detached.push(...kept.rows.map((r) => r.id));
     const released = kept.rows.filter((c) => !c.archived_at).length;
     const f = await tx.query<{ id: string }>(
       `delete from chat_folders where id = $1 returning id`,
@@ -169,6 +171,7 @@ export async function deleteFolder(
     return { ok: f.rows.length > 0, deleted: gone.length, released };
   });
   if (done.ok) revokeMoved([], [id]);
+  await invalidateMoved(detached);
   await finishDeletedChats(gone);
   return done;
 }
@@ -224,6 +227,7 @@ export async function archiveChats(ids: unknown): Promise<number> {
   const { db } = await memory();
   const archived = await db.transaction((tx) => archiveFamily(tx, list));
   if (archived.ids.length) {
+    await (await import('./coordination.ts')).invalidateCoordination(archived.ids);
     // Invalidate grants issued by parent chats without discarding their own pending messages.
     (await import('./live/checkpoints.ts')).scheduleCheckpointPrune();
     const { closeChatPermits } = await import('./ai/permits.ts');
@@ -340,8 +344,11 @@ export async function moveChats(
     }
     return new Set([...moved, ...relocated]).size;
   });
-  if (count && (selected || relocated.length))
-    revokeMoved(selected ? [...list, ...relocated] : relocated);
+  if (count && (selected || relocated.length)) {
+    const moved = selected ? [...list, ...relocated] : relocated;
+    revokeMoved(moved);
+    await invalidateMoved(moved);
+  }
   record('chat.move', { outcome: count === null ? 'missing-folder' : 'moved' });
   // A folder move never grants permissions to an already open checkout.
   const next = selected?.choice;
@@ -367,6 +374,7 @@ export async function deleteChats(
   const gone = idsOf(folders);
   if (!list.length && !gone.length) return { chats: 0, folders: 0 };
   const db = (await memory()).db;
+  const detached: string[] = [];
   const deleted: string[] = [];
   const done = await db.transaction(async (tx) => {
     deleted.push(...(await deleteFamily(tx, list)));
@@ -375,7 +383,11 @@ export async function deleteChats(
         [...gone.map(folderKey), ...gone.map(githubKey)]
       ]);
     if (!gone.length) return { chats: deleted.length, folders: 0 };
-    await tx.query(`update chats set folder_id = null where folder_id = any($1::text[])`, [gone]);
+    const kept = await tx.query<{ id: string }>(
+      `update chats set folder_id = null where folder_id = any($1::text[]) returning id`,
+      [gone]
+    );
+    detached.push(...kept.rows.map((r) => r.id));
     const f = await tx.query<{ id: string }>(
       `delete from chat_folders where id = any($1::text[]) returning id`,
       [gone]
@@ -383,6 +395,12 @@ export async function deleteChats(
     return { chats: deleted.length, folders: f.rows.length };
   });
   if (done.folders) revokeMoved([], gone);
+  await invalidateMoved(detached);
   await finishDeletedChats(deleted);
   return done;
+}
+
+async function invalidateMoved(ids: string[]) {
+  if (!ids.length) return;
+  await (await import('./coordination.ts')).invalidateCoordination(ids);
 }

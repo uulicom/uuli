@@ -393,5 +393,10 @@ export async function POST({ request }) {
       [JSON.stringify(next)]
     );
   } else await mem.mergeSetting('access', next);
+  if (
+    picked &&
+    (access.agent && idOf(access.agent)) !== (picked.agent ? idOf(picked.agent) : undefined)
+  )
+    await (await import('#lib/server/coordination.ts')).invalidateAllCoordination();
   return json({ ok: true });
 }

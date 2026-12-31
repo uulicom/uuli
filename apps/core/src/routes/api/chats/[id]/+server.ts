@@ -421,6 +421,29 @@ export async function POST({ params, request }) {
   );
 }
 
+export async function PATCH({ params, request }) {
+  if (!request.headers.get('content-type')?.startsWith('application/json')) error(415);
+  const body = z
+    .union([
+      z.strictObject({ reads: z.boolean() }),
+      z.strictObject({
+        purpose: z
+          .string()
+          .trim()
+          .max(160)
+          .regex(/^[^\p{Cc}\p{Cf}]*$/u)
+      }),
+      z.strictObject({
+        ticket: z.uuid(),
+        decision: z.enum(['once', 'deny', 'ongoing', 'stop', 'revoke', 'retry'])
+      }),
+      z.strictObject({}).transform(() => undefined)
+    ])
+    .safeParse(await request.json());
+  if (!body.success) error(400);
+  const { inbox } = await import('#lib/server/coordination.ts');
+  return json(await inbox(params.id, body.data));
+}
 export async function DELETE({ params }) {
   await deleteChat(params.id);
   return json({ ok: true });

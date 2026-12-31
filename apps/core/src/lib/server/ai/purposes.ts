@@ -313,6 +313,7 @@ export const LIVE_TOOLS = {
   read_day: { label: 'Your chat read your day', does: 'read' },
   app_time: { label: 'Your chat read your app time', does: 'read' },
   // Earlier chats, found and read whole (docs/decisions/2026-12-09_a-chat-can-find-and-open-earlier-chats.md).
+  coordinate_chat: { label: 'Your chat checked coordination with another chat', does: 'read' },
   search_chats: { label: 'Your chat searched your earlier chats', does: 'read' },
   read_attachment: { label: 'Your chat reopened an attachment in this chat', does: 'read' },
   read_chat: { label: 'Your chat read one of your earlier chats', does: 'read' },

@@ -54,7 +54,13 @@ export function retireThread(chat: string) {
 export function plainHistory(turns: HeardTurn[], provider: AgentChoice['cli']) {
   let lines = '';
   for (const [i, t] of turns.entries()) {
-    if (t.lead || t.writes || t.steps?.length || (t.provider && t.provider !== provider))
+    if (
+      t.id?.startsWith('peer:') ||
+      t.lead ||
+      t.writes ||
+      t.steps?.length ||
+      (t.provider && t.provider !== provider)
+    )
       return null;
     lines +=
       (i ? '\n' : 'The conversation so far:\n') +

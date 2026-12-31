@@ -923,5 +923,18 @@ export async function POST({ request }) {
       if (failure?.code === '23505') error(409);
       throw failure;
     });
+  if (
+    old &&
+    (old.name !== name.trim() ||
+      old.instructions !== instructions ||
+      (old.summary ?? '') !== summary.trim() ||
+      (old.personality ?? '') !== personality.trim() ||
+      old.target.profileId !== target.profileId ||
+      old.target.cli !== target.cli ||
+      old.target.mode !== target.mode ||
+      (old.target.model ?? '') !== model ||
+      (old.target.effort ?? '') !== effort)
+  )
+    await (await import('#lib/server/coordination.ts')).invalidateAgentCoordination([id]);
   return json({ id });
 }

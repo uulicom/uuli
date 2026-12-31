@@ -21,6 +21,8 @@ export async function POST({ request, url }) {
     if ((await mem.getSetting<AccessChoice>('access'))?.privateMode) error(403, 'Private mode');
     if (!(await profilesForSettings()).some((row) => row.id === id)) error(404, 'Unknown profile.');
     await mem.setSetting('profile-text:' + id, fullText);
+    if (!fullText)
+      await (await import('#lib/server/coordination.ts')).invalidateProfileCoordination(id);
     return GET();
   }
   if (typeof id !== 'string' || !['read', 'changes', 'revoke'].includes(level))

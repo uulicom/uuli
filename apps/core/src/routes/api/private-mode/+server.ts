@@ -29,6 +29,7 @@ export async function POST({ request }: { request: Request }) {
       pillWarmText: false,
       pillSees: false
     });
+    await (await import('#lib/server/coordination.ts')).invalidateAllCoordination();
     await clearPreviews();
     stopSharing();
     return json({ ok: true });

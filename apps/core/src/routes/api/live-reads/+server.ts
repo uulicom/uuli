@@ -21,5 +21,6 @@ export async function POST({ request }) {
   const body = (await request.json()) as { on?: unknown };
   if (typeof body.on !== 'boolean') error(400, 'on: not true or false');
   await (await memory()).mergeSetting('access', { liveReads: body.on });
+  if (!body.on) await (await import('#lib/server/coordination.ts')).invalidateAllCoordination();
   return json({ ok: true });
 }

@@ -297,13 +297,15 @@ async function claimLaunch(
   return outcome;
 }
 
+type AttachProject = (tx: Tx) => Promise<{ changed: boolean; resetMode: boolean }>;
+
 // Replace the waiting card with a fresh approval code. The project choice never launches work.
 export async function prepareProject(
   id: string,
   code: string,
   parent: string,
   path: string,
-  attach: (tx: Tx) => Promise<void>
+  attach: AttachProject
 ) {
   const view = handoffCard(id, code);
   if (preparing.has(id) || !view?.chats?.needsProject) error(409, 'Reopen the pending handoff.');
@@ -324,7 +326,7 @@ async function prepare(
   resolve: (proposal: Proposal) => Promise<{
     path: string;
     base?: string;
-    attach: (tx: Tx) => Promise<boolean | void>;
+    attach: AttachProject;
   }>
 ) {
   if (!available('team-git'))
@@ -393,7 +395,7 @@ async function prepare(
     developer: undefined,
     base: { main: 'local origin/main', local: 'local main', head: 'the current commit' }[where.base]
   };
-  const switched = await db.transaction(async (tx) => {
+  const { changed, resetMode } = await db.transaction(async (tx) => {
     const claim = await tx.query(
       "update workflow_proposals set proposal=$2 where id=$1 and status='waiting' and proposal=$3::jsonb returning id",
       [id, JSON.stringify({ ...row.proposal, where, batch }), JSON.stringify(row.proposal)]
@@ -402,7 +404,8 @@ async function prepare(
     return attach(tx);
   });
   clearOffers(parent);
-  if (switched) {
+  if (changed) await (await import('../coordination.ts')).invalidateCoordination([parent]);
+  if (resetMode) {
     const { logApproval } = await import('../approval-history.ts');
     await logApproval(parent, 'chat-mode', 'revoked', 'chat');
   }

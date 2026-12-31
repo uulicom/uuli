@@ -209,7 +209,7 @@ export async function changeRoster(db: Db, input: unknown, targets: SpecialistTa
   const parsed = retirementRequest.safeParse(input);
   if (!parsed.success) error(400);
   const req = parsed.data;
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     await tx.exec('lock table agents, workflows in share row exclusive mode');
     if (req.action === 'delete') {
       const { agent, flows, impact } = await inspect(tx, req.agentId, req.folder, targets);
@@ -230,6 +230,9 @@ export async function changeRoster(db: Db, input: unknown, targets: SpecialistTa
     for (const row of rows) await restore(tx, row.id, row.retirement, !starters);
     return { restored: rows.length };
   });
+  if (req.action === 'delete')
+    await (await import('../coordination.ts')).invalidateAgentCoordination([req.agentId]);
+  return result;
 }
 
 // Leave time for Undo. Retain even archived conversations and unstarted run snapshots.

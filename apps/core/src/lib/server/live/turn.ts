@@ -121,6 +121,7 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  peerQueue?: (message?: string) => Promise<import('./lines.ts').LiveRead>;
   requestedPermissions?: Set<import('#lib/chats/permissions.ts').Permission>;
   /** A server-originated parent wakeup can only use the team coordination tools. */
   coordinating?: boolean;
@@ -146,6 +147,7 @@ export interface LiveTurn {
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
   // Joined specialists have a separate, closed tool catalog, even in Developer Mode.
   guest?: {
+    peerReads?: boolean;
     id: string;
     parentProfile: string;
     project?: string;

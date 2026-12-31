@@ -367,6 +367,7 @@ async function execute(
       where settings.value->>'privateMode' is distinct from 'true' or excluded.value->>'privateMode'='true'`,
       [JSON.stringify(access)]
     );
+    if (saved) await (await import('./coordination.ts')).coordinationAccessChanged(saved, access);
     const revealAgent = (await fullTextAllowed(access, choice.agent)) ? choice.agent : null;
     mark('setup.done', { agent: choice.agent?.cli ?? 'local', memory: memoryEngine() ?? null });
 
