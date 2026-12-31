@@ -7,7 +7,7 @@
 // The file: a small JSON header (format, version, the scrypt settings and salt, the AES-256-GCM
 // nonce and tag) and the encrypted body. Restore puts every row back that is not there already,
 // and re-embeds what it brings back on this Mac.
-import { dayOf } from '@uuli/contract';
+import { dayOf, type AccessChoice } from '@uuli/contract';
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -202,10 +202,14 @@ export async function restoreExport(
     if (!SETTINGS.includes(k)) continue;
     if (k === 'access') {
       // An older export cannot silently reconnect an AI after the user chose Private.
-      if ((await mem.getSetting<{ privateMode?: boolean }>('access'))?.privateMode) continue;
+      const previous = await mem.getSetting<AccessChoice>('access');
+      if (previous?.privateMode) continue;
       if ((v as { privateMode?: boolean })?.privateMode)
         await (await import('./remote/lifetime.ts')).pausePhones();
       await mem.mergeSetting('access', v as Record<string, unknown>);
+      await (
+        await import('./coordination.ts')
+      ).coordinationAccessChanged(previous, await mem.getSetting<AccessChoice>('access'));
     } else await mem.setSetting(k, v);
   }
   // Restored claims and rules get their vectors again, made on this Mac.

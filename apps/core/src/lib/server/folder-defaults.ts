@@ -698,6 +698,15 @@ export async function saveDefaults(
       revokeWorkerPermissions([id]);
     return { previous, migrated };
   });
+  const agents = new Set([
+    ...Object.keys(old?.agentNotes ?? {}),
+    ...Object.keys(defaults.agentNotes ?? {})
+  ]);
+  const changedNotes = [...agents].filter(
+    (key) => old?.agentNotes?.[key] !== defaults.agentNotes?.[key]
+  );
+  if (changedNotes.length)
+    await (await import('./coordination.ts')).invalidateAgentCoordination(changedNotes, id);
   (await import('./live/session-events.ts')).sessionChanged();
   if (
     old?.inheritDeveloper !== defaults.inheritDeveloper ||

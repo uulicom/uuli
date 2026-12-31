@@ -274,7 +274,7 @@ export async function linkSeededProject(chat: string, project: string, switchToA
     !addable(saved.path, access).ok
   )
     error(409);
-  const switched = await mem.db.transaction(async (tx) => {
+  const { resetMode } = await mem.db.transaction(async (tx) => {
     // Creating the project can take several seconds. Never replace another selection
     // that has since landed in this chat.
     await tx.query('select id from chats where id=$1 for update', [chat]);
@@ -283,7 +283,8 @@ export async function linkSeededProject(chat: string, project: string, switchToA
     return attach(tx, chat, saved, switchToAsk);
   });
   clearOffers(chat);
-  if (switched) await logApproval(chat, 'chat-mode', 'revoked', 'chat');
+  await (await import('./coordination.ts')).invalidateCoordination([chat]);
+  if (resetMode) await logApproval(chat, 'chat-mode', 'revoked', 'chat');
 }
 async function savePaths(paths: string[], access: AccessChoice | null, title?: string) {
   const db = (await memory()).db;
@@ -435,6 +436,12 @@ async function checkLink(tx: Tx, chat: string, p: Project | null) {
 
 async function attach(tx: Tx, chat: string, p: Project | null, switchToAsk = false) {
   await checkLink(tx, chat, p);
+  const previous =
+    (
+      await tx.query<{ value: string }>('select value from settings where key=$1 for update', [
+        projectKey(chat)
+      ])
+    ).rows[0]?.value ?? null;
   // Mode, model and login are chat preferences. A checkout approval belongs to one
   // workspace. Older review cards may still explicitly request a switch to Ask.
   const choiceKey = chatChoiceKey(chat);
@@ -464,7 +471,7 @@ async function attach(tx: Tx, chat: string, p: Project | null, switchToAsk = fal
       isolationKey(chat),
       JSON.stringify(p.code)
     ]);
-  return resetMode;
+  return { resetMode, changed: resetMode || previous !== (p?.path ?? null) };
 }
 export async function changeProject(body: z.infer<typeof projectChange>) {
   const mem = await memory();
@@ -505,14 +512,13 @@ export async function changeProject(body: z.infer<typeof projectChange>) {
   } else {
     if (body.action === 'prepare') {
       const { prepareProject } = await import('./workflows/proposals.ts');
-      let switched = false;
-      await prepareProject(body.proposal, body.code, body.chat, p!.path, async (tx) => {
-        switched = await attach(tx, body.chat, p, body.switchToAsk);
-      });
-      if (switched) await logApproval(body.chat, 'chat-mode', 'revoked', 'chat');
+      await prepareProject(body.proposal, body.code, body.chat, p!.path, (tx) =>
+        attach(tx, body.chat, p, body.switchToAsk)
+      );
     } else {
-      await mem.db.transaction((tx) => attach(tx, body.chat, p));
+      const { changed } = await mem.db.transaction((tx) => attach(tx, body.chat, p));
       clearOffers(body.chat);
+      if (changed) await (await import('./coordination.ts')).invalidateCoordination([body.chat]);
     }
   }
   return { id: body.id };

@@ -27,5 +27,7 @@ export async function POST({ request }) {
   }
   if (!Object.keys(fields).length) error(400, 'nothing to change');
   await (await memory()).mergeSetting('access', fields);
+  if (fields.aiReadsText === false)
+    await (await import('#lib/server/coordination.ts')).invalidateAllCoordination();
   return json({ ok: true });
 }

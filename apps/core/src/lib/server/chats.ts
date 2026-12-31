@@ -531,6 +531,17 @@ export async function stopChatWork(
 export async function finishDeletedChats(ids: readonly string[]) {
   if (!ids.length) return;
   const stopping = stopChatWork(ids);
+  const { exchanges } = await import('./coordination.ts');
+  for (const id of ids) await exchanges.forget(id);
+  await (
+    await memory()
+  ).db.query('delete from settings where key=any($1::text[])', [
+    ids.flatMap((id) => [
+      'chat-purpose:' + id,
+      'coordination-hidden:' + id,
+      'coordination-reads:' + id
+    ])
+  ]);
   chatListChanged();
   await Promise.all([
     stopping,
@@ -666,9 +677,22 @@ function tell(l: Live, view: ProgressView | null): void {
 const inserts = new Map<string, Promise<void>>();
 
 // Serialize guest questions with normal turns. A second click cannot reuse a stale approval.
-export async function withIdleChat<T>(id: string, work: () => Promise<T>) {
-  if (live.has(id) || inserts.has(id)) error(409);
+export function chatOccupied(id: string) {
+  return live.has(id) || inserts.has(id) || peerTurns.has(id);
+}
+const peerTurns = new Map<string, AbortController>();
+export async function withIdleChat<T>(id: string, work: () => Promise<T>, peer?: AbortController) {
+  if (chatOccupied(id)) error(409);
+  if (peer) {
+    peerTurns.set(id, peer);
+    try {
+      return await work();
+    } finally {
+      if (peerTurns.get(id) === peer) peerTurns.delete(id);
+    }
+  }
   const turn = Promise.withResolvers<void>();
+
   inserts.set(id, turn.promise);
   try {
     return await work();
@@ -714,6 +738,11 @@ export async function say(
   } = {}
 ): Promise<Said | null> {
   const sentAt = Date.now();
+  const peer = peerTurns.get(id);
+  if (peer) {
+    peer.abort();
+    peerTurns.delete(id);
+  }
   const previous = inserts.get(id);
   const turn = Promise.withResolvers<void>();
   inserts.set(id, turn.promise);

@@ -275,7 +275,7 @@ test('Codex only forwards the selected GitHub configuration into its shell', asy
   );
 });
 
-test('Developer Mode follows the approved folder across profiles, verifies revisions and revokes access', async () => {
+test('Developer Mode follows the approved folder across profiles, verifies revisions and revokes access', async (t) => {
   const home = realpathSync(process.env.UULI_SCAN_HOME!);
   const agent = { cli: 'claude' as const, profileDir: join(home, '.claude') };
   mkdirSync(agent.profileDir, { recursive: true });
@@ -382,7 +382,19 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
       })
     } as Parameters<typeof models.POST>[0]);
   await assert.rejects(() => apply({ ...priorOffer, identity: 'stale' }));
-  await apply(priorOffer);
+  await t.test('useFolder invalidates outstanding peer requests', async () => {
+    const { exchanges } = await import('#lib/server/coordination.ts');
+    const pendingReview = exchanges.request(
+      { id: oldChat, label: 'source', stamp: 's' },
+      { id: first.chat, label: 'target', stamp: 't' },
+      'review',
+      'question',
+      'folder'
+    )!;
+    await apply(priorOffer);
+    assert.ok(pendingReview.controller.signal.aborted);
+    assert.ok(!exchanges.rows.includes(pendingReview));
+  });
   assert.deepEqual(await mem.getSetting(key), { profile, mode: 'auto', autoProject: project });
   assert.equal(await folderOffer(oldChat, profile), undefined);
   await mem.setSetting(key, { profile, mode: 'plan' });

@@ -309,7 +309,7 @@ async function setModel(chat: string, p: PickModel | null, active: () => boolean
     if (session?.preset) setPreset(chat, session.id, '');
   }
   await markChatRetained(chat);
-  await mem.setSetting(chatChoiceKey(chat), next);
+  await (await import('../chat-model-change.ts')).storeChatChoice(chat, old, next);
   if (!same && old?.mode) await logApproval(chat, 'chat-mode', 'revoked', 'chat');
   record('chat.modelChoice', { scope: 'chat', outcome: next ? 'saved' : 'reset' });
   chatUpdated(true);

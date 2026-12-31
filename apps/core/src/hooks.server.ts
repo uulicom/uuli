@@ -167,6 +167,7 @@ try {
   if (!g.uuliPruneClock) {
     const { restoreQuestions } = await import('#lib/server/ai/recovery.ts');
     await restoreQuestions();
+    await (await import('#lib/server/coordination.ts')).resumeExchanges();
     // Allow restored windows to announce their current chat before the first sweep.
     if (process.env.UULI_NO_WATCH !== '1') {
       setInterval(() => {

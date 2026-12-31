@@ -11,6 +11,21 @@ import { sessionOf, setPreset, switchDeveloperProfile } from '#lib/server/live/s
 import { logApproval } from '#lib/server/approval-history.ts';
 import { markChatRetained, waiting } from '#lib/server/chats.ts';
 
+export async function storeChatChoice(
+  chat: string,
+  old: ChatChoice | null,
+  next: ChatChoice | null
+) {
+  await (await memory()).setSetting(chatChoiceKey(chat), next);
+  if (
+    old?.profile !== next?.profile ||
+    old?.mode !== next?.mode ||
+    old?.override?.model !== next?.override?.model ||
+    old?.override?.effort !== next?.override?.effort
+  )
+    await (await import('./coordination.ts')).invalidateCoordination([chat]);
+}
+
 // The routes and paired devices share the checks and approval history for a chat.
 // Phone callers construct only a chat, the current provider with a new mode and the reviewed scope.
 export async function saveChatChoice({
@@ -33,7 +48,18 @@ export async function saveChatChoice({
     const mem = await memory();
     if (defaults === true && chat === undefined) {
       const { profile, override } = await checkedChoice(choice, true);
-      await mem.setSetting(defaultsKey(profile), override);
+      const key = defaultsKey(profile);
+      const old = await mem.getSetting<NonNullable<ChatChoice['override']>>(key);
+      await mem.setSetting(key, override);
+      if ((old?.model ?? '') !== override?.model || (old?.effort ?? '') !== override?.effort) {
+        // Only chats inheriting this profile's defaults change with it.
+        const { rows } = await mem.db.query<{ id: string }>(
+          `select c.id from chats c left join settings s on s.key='chat-model:'||c.id
+           where coalesce(s.value->>'profile',$1)=$1 and s.value->>'override' is null`,
+          [profile]
+        );
+        await (await import('./coordination.ts')).invalidateCoordination(rows.map((r) => r.id));
+      }
       record('chat.modelChoice', {
         scope,
         outcome: override?.model || override?.effort ? 'saved' : 'reset'
@@ -102,6 +128,7 @@ export async function saveChatChoice({
             connectors: next.connectors
           })
         ]);
+        await (await import('./coordination.ts')).invalidateCoordination([chat]);
         await logApproval(chat, 'chat-mode', 'allowed', 'chat');
         return { ok: true, choice: selected };
       }
@@ -147,7 +174,7 @@ export async function saveChatChoice({
         if (s?.preset) setPreset(chat, s.id, '');
       }
       if (!folder) await markChatRetained(chat);
-      await mem.setSetting(chatChoiceKey(chat), target);
+      await storeChatChoice(chat, old, target);
       if (change && (old?.mode || target?.mode)) {
         await logApproval(chat, 'chat-mode', faster(target?.mode) ? 'allowed' : 'revoked', 'chat');
         if (target && faster(target.mode) && reviewed?.session)

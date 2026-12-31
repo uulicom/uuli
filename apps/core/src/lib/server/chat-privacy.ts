@@ -94,6 +94,7 @@ export async function markPrivate(id: string, on: boolean | null): Promise<boole
   const r = await (
     await memory()
   ).db.query(`update chats set title_private = $2 where id = $1 returning id`, [id, on]);
+  if (r.rows.length) await (await import('./coordination.ts')).invalidateCoordination([id]);
   if (r.rows.length && on === false) {
     const { restoreWorkflowInputs } = await import('./workflows/input.ts');
     await restoreWorkflowInputs((await memory()).db);
