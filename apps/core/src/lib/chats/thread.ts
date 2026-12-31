@@ -366,11 +366,14 @@ const reading = new Map<string, symbol>();
 
 // Keep the draft callback for a file send until its answer is saved. The shared history
 // refresh settles these without a held connection or a separate poll per message.
-const fileReplies = new Map<string, Map<string, (ok: boolean) => void>>();
+const fileReplies = new Map<
+  string,
+  Map<string, { done: (ok: boolean) => void; files: Attachment[] }>
+>();
 function settleFiles(id: string, lines: Line[]) {
   const pending = fileReplies.get(id);
   if (!pending) return;
-  for (const [line, done] of pending) {
+  for (const [line, { done }] of pending) {
     const i = lines.findIndex((l) => l.id === line);
     const reply = i < 0 ? undefined : lines.slice(i + 1).find((l) => l.role === 'uuli');
     done(!!reply && !reply.failed);
@@ -586,7 +589,7 @@ export async function sendLine(
     const filesDone = files.length ? Promise.withResolvers<boolean>() : undefined;
     if (filesDone) {
       if (!fileReplies.has(id)) fileReplies.set(id, new Map());
-      fileReplies.get(id)!.set(accepted, filesDone.resolve);
+      fileReplies.get(id)!.set(accepted, { done: filesDone.resolve, files });
     }
     // Acceptance is not completion. The stream and activity watcher pick up the final
     // answer even when the user switches chats or this first look fails.
@@ -669,6 +672,33 @@ export async function answerReadFolder(
       delete state.progress?.[id];
     }
   }
+}
+
+export async function undoQueued(
+  state: Thread,
+  id: string,
+  line: Line,
+  draft: Pick<
+    ReturnType<typeof import('./project-discovery.ts').sessionComposer>,
+    'text' | 'files' | 'attach'
+  >
+) {
+  const pending = fileReplies.get(id)?.get(line.id);
+  const { ok } = await send<{ ok: boolean }>(chatPath(id), 'POST', { undoQueued: line.id });
+  if (ok) {
+    pending?.done(true);
+    fileReplies.get(id)?.delete(line.id);
+    state.lines[id] = (state.lines[id] ?? []).filter((item) => item.id !== line.id);
+  }
+  void refresh(state, id);
+  if (!ok) return null;
+  if (pending && !draft.text && !draft.files.length) {
+    draft.attach(line.text, pending.files);
+    return { reattach: false };
+  }
+  const prompt = repeatPrompt(line);
+  draft.text = [draft.text, prompt.text].filter(Boolean).join('\n\n');
+  return { reattach: prompt.attach };
 }
 
 /**

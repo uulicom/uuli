@@ -169,6 +169,7 @@ export const events = {
     outcome: z.enum(['fresh', 'stale', 'undo', 'shortened', 'compacted'])
   }),
   'chat.stopped': z.strictObject({ ms: count }),
+  'chat.undoQueued': z.strictObject({ outcome: z.enum(['removed', 'unavailable', 'failed']) }),
   'chat.submitted': z.strictObject({}),
   'chat.answered': z.strictObject({ ms: z.int().nonnegative() }),
   'run.step': z.strictObject({

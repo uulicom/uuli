@@ -25,6 +25,7 @@ import {
   restoreReaction,
   say,
   sendNow,
+  undoQueued,
   stopAnswer,
   takeBackReaction,
   tryAgain,
@@ -203,6 +204,7 @@ export async function POST({ params, request }) {
     saveLine?: { line?: unknown; update?: unknown; kind?: unknown; undo?: unknown; edit?: unknown };
     compact?: { answer?: unknown; focus?: unknown };
     sendNow?: boolean;
+    undoQueued?: string;
     stopLine?: string;
     saveExcerpt?: { line: string; text: string };
     editDraft?: { line: string; n: number; previous: string; text: string };
@@ -368,6 +370,8 @@ export async function POST({ params, request }) {
     return json({ ok: true });
   }
   if (typeof body.stopLine === 'string') return json({ ok: stopAnswer(params.id, body.stopLine) });
+  if (typeof body.undoQueued === 'string')
+    return json({ ok: await undoQueued(params.id, body.undoQueued) });
   if (body.sendNow) return json({ ok: sendNow(params.id) });
   if (typeof body.takeBack === 'string')
     return json(await takeBackReaction(params.id, body.takeBack));

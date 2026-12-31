@@ -118,6 +118,7 @@
     refresh,
     answeringGuests,
     repeatPrompt,
+    undoQueued,
     type DoneButton,
     type LineAction
   } from '#lib/chats/thread.ts';
@@ -348,6 +349,27 @@
   const queued = $derived(
     all.filter((l) => waiting(l) && !l.trail?.handoff && !l.trail?.internalPrompt)
   );
+  let undoing = $state(false);
+  async function restoreQueued(line: Line) {
+    if (undoing) return;
+    const chat = id;
+    undoing = true;
+    try {
+      const result = await undoQueued(chats, chat, line, composer);
+      if (!result) {
+        toast('Couldn’t undo this message. Check the queue before trying again.');
+        return;
+      }
+      if (result.reattach) toast('Reattach the files before sending this message again.');
+      await tick();
+      if (chat === id) box?.focus();
+    } catch {
+      toast('Couldn’t confirm Undo. Check the queue before sending again.');
+      void refresh(chats, chat);
+    } finally {
+      undoing = false;
+    }
+  }
   async function stopAnswer(stopLine: string) {
     const result = await runSave(
       () => postChat<{ ok: boolean }>('/api/chats/' + encodeURIComponent(id), 'POST', { stopLine }),
@@ -4104,6 +4126,16 @@
                       Send now
                     </button>
                   {/if}
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    class="text-accent-label pressable rounded-4 hover:underline"
+                    title="Move this queued message back to the message box"
+                    disabled={undoing || l.id.startsWith('local-')}
+                    onclick={() => void restoreQueued(l)}
+                  >
+                    Undo
+                  </button>
                 {/if}
               </p>
               <div class="-me-2 flex flex-wrap items-center justify-end gap-0.5">
