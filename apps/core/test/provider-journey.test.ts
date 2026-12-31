@@ -68,7 +68,7 @@ journey('1. stale tracking to an exact assignment in the requesting chat', disco
       return { ref: 'refs/heads/main', type: 'commit', sha };
     },
     local: async () => old,
-    fetch: async (id: string) => {
+    fetchCommit: async (id: string) => {
       transfers.push(id);
       objects.add(id);
       return id;
