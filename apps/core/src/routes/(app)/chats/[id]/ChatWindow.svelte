@@ -573,7 +573,8 @@
       chatAsks,
       thinking ? progress?.decisions : undefined,
       thinking ? progress?.followUps : undefined,
-      historyReady ? delegatedRuns : undefined
+      historyReady ? delegatedRuns : undefined,
+      historyReady ? progress?.images : undefined
     )
   );
   const awaitingApproval = $derived(
@@ -3285,7 +3286,9 @@
             <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
              error goes to the server's log. -->
             <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
-              {#if 'decision' in l}
+              {#if 'image' in l}
+                <GeneratedImages chat={id} images={[l.image]} />
+              {:else if 'decision' in l}
                 <div
                   class="permission-receipt empty:hidden [&+.permission-receipt]:-mt-3.5"
                   aria-live="polite"
@@ -3534,8 +3537,11 @@
                         {/each}
                       {/if}
                     {/if}
-                    {#if l.trail?.images?.length}
-                      <GeneratedImages chat={id} images={l.trail.images} />
+                    {#if l.trail?.images?.some((image) => !image.position)}
+                      <GeneratedImages
+                        chat={id}
+                        images={l.trail.images.filter((image) => !image.position)}
+                      />
                     {/if}
                     {#if !l.failed && /csv/i.test(l.text) && !l.sets?.some( (set) => set.items.some((i) => /\.csv$/i.test(i.shown) && ['waiting', 'applied'].includes(i.state)) )}
                       <SaveCsv chat={id} line={l.id} text={l.text} />

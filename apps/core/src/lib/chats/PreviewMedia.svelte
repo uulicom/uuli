@@ -172,7 +172,7 @@
     bind:clientHeight={height}
     role="group"
     aria-label="Image viewer"
-    class="flex min-h-0 flex-1 overflow-auto overscroll-contain bg-surface-inset"
+    class="flex min-h-0 flex-1 overflow-auto overscroll-contain bg-image-horizon"
     class:cursor-grab={canPan && !pan}
     class:cursor-grabbing={!!pan}
     onpointerdown={startPan}
@@ -181,7 +181,7 @@
     ondblclick={() => resize(zoom ? 0 : 100, true)}
   >
     <img
-      class="m-auto block max-w-none shrink-0 self-start"
+      class="m-auto block max-w-none shrink-0 self-start bg-surface-inset shadow-3"
       draggable="false"
       alt={name}
       src={url}

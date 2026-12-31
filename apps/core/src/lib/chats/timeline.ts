@@ -1,4 +1,4 @@
-import type { DecisionEntry, DecisionReceipt, FollowUp } from './progress.ts';
+import type { DecisionEntry, DecisionReceipt, FollowUp, GeneratedImage } from './progress.ts';
 import { commandOnly } from './change-head.ts';
 import type { PermitAsk } from '../permits/types.ts';
 import { sentTime, type ThreadLine } from './thread.ts';
@@ -8,6 +8,7 @@ import type { WorkSet } from './work.svelte.ts';
 type Card = { id: string; key?: never; at: number; seq?: number } & (
   | { change: WorkSet; trail?: ThreadLine['trail'] }
   | { permit: PermitAsk }
+  | { image: GeneratedImage }
   | { decision: DecisionReceipt }
   | { action: string }
   | { workflow: SidebarRun }
@@ -47,7 +48,8 @@ export function withCards(
   asks: PermitAsk[] = [],
   liveDecisions: DecisionEntry[] = [],
   liveFollowUps: FollowUp[] = [],
-  runs: readonly SidebarRun[] = []
+  runs: readonly SidebarRun[] = [],
+  liveImages: readonly GeneratedImage[] = []
 ) {
   const result: (ThreadLine | Card)[] = [];
   const seen = new Set<string>();
@@ -95,6 +97,12 @@ export function withCards(
       if (f.at === undefined || seen.has(id)) continue;
       seen.add(id);
       cards.push({ id, at: f.at, seq: f.seq, delivery: f.delivery });
+    }
+    for (const image of (active ? liveImages : trail?.images) ?? []) {
+      const id = 'image-' + image.id;
+      if (!image.position || seen.has(id)) continue;
+      seen.add(id);
+      cards.push({ id, ...image.position, image });
     }
     const boundaries = [
       ...cards.map((c) => c.at),

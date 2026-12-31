@@ -90,16 +90,38 @@ async function directory(chat: string, create: boolean) {
   return folder;
 }
 
+// Keep only the current attempt in memory. Its URL survives the handoff to history.
+const pending = new Map<
+  string,
+  { chat: string; bytes: Buffer; image: GeneratedImage; signal: AbortSignal }
+>();
+
+export function stageImage(chat: string, bytes: Buffer, signal: AbortSignal, alt?: string) {
+  const info = identify(bytes);
+  if (!UUID.test(chat) || !info || signal.aborted) return;
+  const image = { id: randomUUID(), ...info, ...(alt ? { alt } : {}) };
+  pending.set(image.id, { chat, bytes, image, signal });
+  return {
+    image,
+    save: () => persistImage(chat, bytes, image),
+    release: () => pending.delete(image.id)
+  };
+}
+
 export async function saveGeneratedImage(chat: string, bytes: Buffer): Promise<GeneratedImage> {
   const info = identify(bytes);
   if (!UUID.test(chat) || !info) throw Error('Invalid chat image');
+  return persistImage(chat, bytes, { id: randomUUID(), ...info });
+}
+
+async function persistImage(chat: string, bytes: Buffer, info: GeneratedImage) {
   const folder = await directory(chat, true);
-  const id = randomUUID();
+  const { id } = info;
   const temp = join(folder, id + '.tmp');
   try {
     await writeFile(temp, bytes, { mode: 0o600, flag: 'wx' });
     await rename(temp, join(folder, id + '.' + extensions[info.mime]));
-    return { id, ...info };
+    return info;
   } catch (error) {
     await rm(temp, { force: true }).catch(() => {});
     throw error;
@@ -172,6 +194,11 @@ export async function readChatUpload(chat: string, id: string) {
 
 export async function readChatImage(chat: string, id: string) {
   if (!UUID.test(chat) || !UUID.test(id)) return;
+  const live = pending.get(id);
+  if (live?.chat === chat && !live.signal.aborted) {
+    const { mime } = live.image;
+    return { bytes: Buffer.from(live.bytes), mime, ext: extensions[mime], live: true };
+  }
   const { db } = await memory();
   const { rows } = await db.query<{ images: GeneratedImage[] }>(
     "select trail->'images' as images from chat_messages where chat_id=$1 and role='uuli' and (trail->'images') @> $2::jsonb limit 1",
