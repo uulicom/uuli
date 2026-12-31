@@ -39,7 +39,9 @@ mock.module('../src/lib/server/gate/match.ts', {
 });
 const platform = await import('@uuli/platform');
 let running = false;
+let exitServer: (() => void) | undefined;
 let cold = false;
+let unauthorized = false;
 let failStart = false;
 platform.useSecretStore(platform.memorySecrets());
 const calls: string[] = [];
@@ -68,7 +70,7 @@ mock.module('@uuli/platform', {
       if (cmd === '/usr/sbin/lsof')
         return { ok: true, stdout: running ? 'p123\ng123\nn127.0.0.1:4321\n' : '' };
       if (cmd === '/usr/bin/curl') {
-        const status = cold ? '500' : '200';
+        const status = unauthorized ? '401' : cold ? '500' : '200';
         cold = false;
         return { ok: true, stdout: status };
       }
@@ -113,14 +115,16 @@ mock.module('../src/lib/server/live/box.ts', {
       if (preview.internet) onlinePorts.add(preview.port);
       if (multiple) activePorts.set(preview.port, preview.variables);
       preview.onGroup(multiple ? preview.port : 123);
-      return new Promise((resolve) =>
-        signal.addEventListener('abort', () => {
+      return new Promise((resolve) => {
+        const finish = (code: number) => {
           onlinePorts.delete(preview.port);
           activePorts.delete(preview.port);
           running = false;
-          resolve({ started: true, code: 0 });
-        })
-      );
+          resolve({ started: true, code });
+        };
+        exitServer = () => finish(1);
+        signal.addEventListener('abort', () => finish(0));
+      });
     }
   }
 });
@@ -346,6 +350,14 @@ for (const cli of ['codex', 'claude'] as const)
         );
         await decline(requestBrowser(turn, 4321, 'Microsoft Edge'), 'open-preview');
         assert.equal(calls.length, 3);
+        assert.ok(exitServer);
+        exitServer();
+        await new Promise((resolve) => setImmediate(resolve));
+        for (const port of [4321, undefined]) {
+          const result = await manageServer(turn, { action: 'status', port });
+          assert.match(result.notes[0], /server process exited/);
+          assert.doesNotMatch(result.notes[0], /SyntaxError|npm run|Ready at/);
+        }
       } finally {
         await stopPreview(session.id);
         revision = 'b'.repeat(40);
@@ -617,12 +629,24 @@ test('a reviewed Auto step leases one preview, reuses it across edits and cannot
     assert.equal(calls.length, 1);
     assert.equal(decisions.length, 1);
     assert.match(decisions[0], /temporary/);
+    unauthorized = true;
+    try {
+      const changed = await manageServer(turn, { action: 'status' });
+      assert.match(changed.notes[0], /HTTP 401/);
+      assert.ok(!previewRows().some((row) => row.port === port && row.ready));
+    } finally {
+      unauthorized = false;
+    }
     // A retry in the very same chat and session cannot tear down its predecessor.
     workers.set(chat, { ...worker });
     assert.match((await manageServer(turn, { action: 'stop', port })).notes[0], /this step/);
     assert.equal(running, true);
     workers.set(chat, worker);
     await manageServer(turn, { action: 'stop', port });
+    assert.doesNotMatch(
+      (await manageServer(turn, { action: 'status' })).notes[0],
+      /Last preview|ready/
+    );
     for (const p of [port, 4191, 4192, 4193]) {
       assert.match(
         (await manageServer(turn, { action: 'start', port: p, command: cmd })).notes[0],
@@ -637,13 +661,19 @@ test('a reviewed Auto step leases one preview, reuses it across edits and cannot
     const failed = await manageServer(turn, automatic);
     assert.match(failed.notes[0], /dependency is missing/);
     assert.match(failed.notes[0], /One Auto correction/);
+    const status = async () => (await manageServer(turn, { action: 'status' })).notes.join(' ');
+    assert.match(await status(), /server process exited/);
+    assert.doesNotMatch(await status(), /dependency is missing|SyntaxError/);
     const unsupported = await manageServer(turn, { ...automatic, command: 'npm run something' });
     assert.match(unsupported.notes[0], /outside the approved preview.*One Auto correction/);
     failStart = false;
     assert.equal((await manageServer(turn, automatic)).actionOutcome, 'changed');
     assert.equal(permitAsks().length, 0);
     assert.equal(running, true);
-    release();
+    assert.doesNotMatch(await status(), /Last preview/);
+    const { revokeWorkerPermissions } = await import('../src/lib/server/live/worker-grants.ts');
+    revokeWorkerPermissions([chat]);
+    assert.match(await status(), /Preview access ended/);
     assert.equal(running, false);
     assert.ok(!previewRows().some((r) => r.session === session.id));
   } finally {
@@ -653,6 +683,41 @@ test('a reviewed Auto step leases one preview, reuses it across edits and cannot
     workers.delete(chat);
     await stopPreview(session.id);
     multiple = false;
+  }
+});
+
+test('parent delivery reports an authentication failure without saving a live preview', async () => {
+  const { turn, chat } = await setup('codex', '');
+  const { resultSession } = await import('../src/lib/server/live/preview-session.ts');
+  const { previewRows } = await import('../src/lib/server/live/dev-server.ts');
+  const lease = resultSession(chat, session.worktree!, async () => true);
+  turn.write!.session = lease;
+  turn.mode = 'approve';
+  multiple = unauthorized = true;
+  try {
+    const pending = manageServer(turn, {
+      action: 'start',
+      command: 'npm run dev',
+      deliverPath: '/studio'
+    });
+    for (let n = 0; n < 120 && !permitAsks().length; n++)
+      await new Promise((r) => setTimeout(r, 10));
+    const card = permitAsks()[0];
+    assert.ok(card);
+    const port = Number(new URL(card.fields.find((f) => f.name === 'Address')!.value).port);
+    assert.ok(answerPermit(card.id, card.code, true));
+    const result = await pending;
+    assert.notEqual(result.actionOutcome, 'changed');
+    assert.match(result.notes.join(' '), /HTTP 401.*authentication/);
+    assert.ok(!previewRows().some((row) => row.session === lease.id));
+    for (const selected of [port, undefined]) {
+      const status = await manageServer(turn, { action: 'status', port: selected });
+      assert.match(status.notes[0], /HTTP 401/);
+      assert.doesNotMatch(status.notes[0], /studio|npm run|SyntaxError/);
+    }
+  } finally {
+    multiple = unauthorized = false;
+    await stopPreview(lease.id);
   }
 });
 

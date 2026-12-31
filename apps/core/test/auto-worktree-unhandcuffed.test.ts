@@ -22,7 +22,8 @@ const { writeFile, runCommand } = await import('#lib/server/live/writes.ts');
 const { workers } = await import('#lib/server/workflows/active.ts');
 const { stopRun } = await import('#lib/server/workflows/runner.ts');
 const { enqueueNotice, wakesIdle } = await import('#lib/server/workflows/wakeups.ts');
-const { manageServer, previewRows, stopPreview } = await import('#lib/server/live/dev-server.ts');
+const { manageServer, previewRows, stopPreview, previewActive } =
+  await import('#lib/server/live/dev-server.ts');
 const { workerPreviewSession } = await import('#lib/server/live/preview-session.ts');
 const { askQuestions, openPermitCall, permitAsks } = await import('#lib/server/ai/permits.ts');
 const { saveFiles } = await import('#lib/server/chat-files.ts');
@@ -548,7 +549,7 @@ test(
     git('init', '-q', '-b', 'main');
     writeFileSync(
       join(repo, 'site/server.cjs'),
-      "const port=Number(process.argv[2]);if(String(port)!==process.env.PORT) process.exit(1);require('node:http').createServer((req,res)=>{res.statusCode=req.url==='/studio'?200:404;res.end('checked app')}).listen(port,'127.0.0.1')"
+      "const port=Number(process.argv[2]);if(String(port)!==process.env.PORT) process.exit(1);require('node:http').createServer((req,res)=>{res.statusCode=req.url==='/studio'?200:401;res.end('checked app')}).listen(port,'127.0.0.1')"
     );
     writeFileSync(join(repo, 'index.html'), '<!doctype html>');
     writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { dev: 'exit 1' } }));
@@ -637,6 +638,17 @@ test(
       }
     };
     const command = 'cd site && node server.cjs {port}';
+    const rejected = await manageServer(verification, {
+      action: 'start',
+      command,
+      deliverPath: '/private'
+    });
+    assert.match(rejected.notes.join(' '), /HTTP 401.*authentication/);
+    assert.equal(worker.previewProof, undefined);
+    const status = async () =>
+      (await manageServer(verification, { action: 'status' })).notes.join(' ');
+    assert.match(await status(), /HTTP 401/);
+    assert.doesNotMatch(await status(), /private|server.cjs/);
     const verified = await manageServer(verification, {
       action: 'start',
       command,
@@ -673,7 +685,15 @@ test(
     }
     await postResult(a, line);
     assert.ok((await card())?.preview);
-    await stopPreview(made.session.id);
+    assert.doesNotMatch(await status(), /Last preview/);
+    release();
+    assert.ok(!activeWorkerGrant(made.session));
+    assert.equal(previewActive(chat), false);
+    const { finishWorkerSession } = await import('#lib/server/live/session.ts');
+    finishWorkerSession(chat, made.session.id);
+    assert.equal((await card())?.starting, false);
+    assert.equal((await card())?.control, undefined);
+    assert.equal(permitAsks().length, 0);
     assert.equal((await card())?.needsSetup, false);
     assert.equal((await card())?.preview, undefined);
     assert.ok(!JSON.stringify(await card()).includes(command));

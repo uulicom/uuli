@@ -751,7 +751,7 @@ async function execute(worker: Worker) {
     unlisten?.();
     if (child && workers.get(child) === worker) {
       workers.delete(child);
-      // An approved live preview still needs its session to serve the result.
+      // Only a still-active preview needs this session. Auto results relaunch from the parent.
       if (
         worker.turnSession &&
         ['completed', 'failed', 'cancelled'].includes(task.status) &&
