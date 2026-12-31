@@ -523,7 +523,7 @@ async function makeBatch(
     version: (previous?.version ?? 0) + 1,
     posture,
     approvedProviders,
-    maxConcurrency: previous?.maxConcurrency ?? Math.min(16, await workerLimit()),
+    maxConcurrency: previous?.maxConcurrency ?? Math.max(1, Math.min(16, await workerLimit())),
     allowLocalPreviews: previous?.allowLocalPreviews ?? !!project
   };
   // Only an explicit Auto for all approval should upgrade existing workers.
@@ -786,7 +786,12 @@ export function reviewedTargets(
   return true;
 }
 
-export async function prepareTeam(line: string, proposal: Proposal, choice: ChatSelection) {
+export async function prepareTeam(
+  line: string,
+  proposal: Proposal,
+  choice: ChatSelection,
+  inherited?: { turn: LiveTurn; session: NonNullable<WorkerPermissions['parentSession']> }
+) {
   const { parent, where, additions, runId, batch, change, shared } = proposal;
   const { db } = await memory();
   if (!runId || !additions || !batch.envelope || !choice.envelope || !batch.providers) return;
@@ -840,6 +845,7 @@ export async function prepareTeam(line: string, proposal: Proposal, choice: Chat
   }
   const folders = where.folder ? (await resolvedFolder(db, where.folder)).path : [];
   const p = envelopePermissions(parent, folders, scope);
+  if (inherited) p.parentSession = inherited.session;
   return async () => {
     await stillValid();
     if (shared) {
@@ -854,6 +860,16 @@ export async function prepareTeam(line: string, proposal: Proposal, choice: Chat
       ).rows[0].child_chat_id;
     }
     const run = await db.transaction(async (tx) => {
+      if (
+        inherited &&
+        (inherited.turn.closed ||
+          inherited.turn.signal.aborted ||
+          !workerPermissionsCurrent(p, parent) ||
+          (await team(tx, parent)) ||
+          (await tx.query('select 1 from workflow_proposals where source=$1 limit 1', [line])).rows
+            .length)
+      )
+        throw deny();
       if (!batch.previousEnvelope)
         await createRun(tx, {
           id: runId,
@@ -1084,6 +1100,52 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
     additions,
     references: offer?.references
   };
+  // Inherit only this parent's live isolated session. Other accounts and shared files need review.
+  if (
+    !run &&
+    !saved &&
+    !turn.guest &&
+    !turn.coordinating &&
+    turn.mode === 'auto' &&
+    !reviewProfile &&
+    !offer &&
+    !input.reviewEarlierFiles &&
+    !input.projectName &&
+    where.developer?.isolated &&
+    where.project &&
+    batch.envelope?.project &&
+    step.workers[0].target.profileId === where.choice.profile &&
+    step.workers[0].target.cli === where.target.agent.cli
+  ) {
+    const { effectiveSession } = await import('../live/mode.ts');
+    const session: import('../live/session.ts').Session | null = await effectiveSession(parent);
+    if (
+      session?.worktree &&
+      session.id === turn.write?.session?.id &&
+      session.worktree.source === where.project.path &&
+      session.preset?.mode === 'auto' &&
+      session.preset.profile === where.choice.profile &&
+      session.preset.commands &&
+      session.preset.edits
+    ) {
+      const envelope: RunEnvelope = { ...batch.envelope, posture: 'auto_worktree' };
+      if (session.preset.downloads) envelope.allowDependencySetup = true;
+      const launch = await prepareTeam(
+        line,
+        { ...proposal, where: JSON.parse(JSON.stringify(where)) },
+        { selected: [0], worktrees: true, commands: false, autoSave: false, envelope },
+        { turn, session: { id: session.id, profile: session.preset.profile } }
+      );
+      if (!launch) throw deny();
+      await launch();
+      return data({
+        ...toolOutcome('accepted', 'queued'),
+        workerId: step.id,
+        runId: id,
+        status: 'queued'
+      });
+    }
+  }
   if (saved) {
     if (!(await appendProposal(saved, proposal, turn.proposalOwner ?? turn.signal)))
       throw new WorkflowError('worker_busy');
