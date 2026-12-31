@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+export class DeliverySignInRequired extends Error {}
+
 export interface Endpoint {
   id: string;
   label: string;
@@ -28,6 +30,7 @@ export interface Exchange {
   wake?: boolean;
   claimed?: boolean;
   progress?: string;
+  signInChat?: string;
   reply?: string;
   update?: string;
   grant?: string;
@@ -164,6 +167,7 @@ export class Exchanges {
         this.grants.add(x.grant);
       } else if (action !== 'once') return false;
     }
+    x.signInChat = undefined;
     x.progress = undefined;
     x.claimed = false;
     x.wake = !x.message;
@@ -263,10 +267,13 @@ export class Exchanges {
           }
           this.changed(x);
         })
-        .catch(() => {
+        .catch((error) => {
           if (!x.controller.signal.aborted && (!waking || x.wake)) {
             x.claimed = false;
-            x.progress = 'Delivery stopped. Check the last result before retrying.';
+            x.signInChat = error instanceof DeliverySignInRequired ? dest : undefined;
+            x.progress = x.signInChat
+              ? 'Check your sign-in, then retry the failed step from the sending chat.'
+              : 'Delivery stopped. Check the last result before retrying.';
             x.state = 'failed';
             this.changed(x);
           }
