@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from '#lib/ui/Icon.svelte';
-  import { renderMarkdown } from '#lib/ui/markdown.ts';
+  import StreamingProse from './StreamingProse.svelte';
   import { streamingParts } from './streaming.ts';
 
   let { text }: { text: string } = $props();
@@ -8,9 +8,9 @@
 </script>
 
 <div data-streaming-answer data-find-text class="min-w-0 text-reading break-words">
-  {#each parts as part}
+  {#each parts as part, index}
     {#if 'prose' in part}
-      <div class="markdown" aria-hidden="true">{@html renderMarkdown(part.prose)}</div>
+      <StreamingProse text={part.prose} complete={index < parts.length - 1} />
     {:else}
       <div role="status" class="card my-3 flex min-w-0 items-center gap-3 p-3 text-body">
         <span
