@@ -85,6 +85,15 @@ test('a parent requesting permission gets no extra reminder or replayed workers'
     ),
     false
   );
+  const tools = await import('#lib/server/workflows/tools.ts');
+  const blocked = await tools.orchestration(await parentTurn(t, a.parent), 'check_workers', {
+    runId: a.id
+  });
+  assert.ok(blocked.refused);
+  const result = JSON.parse(blocked.notes[0]);
+  assert.equal(result.reasonCode, 'access_review_required');
+  assert.equal(result.code, 'permission_denied');
+  assert.equal(blocked.waiting, undefined);
   const claims = await Promise.all([renew(a.id, before.version), renew(a.id, before.version)]);
   assert.equal(claims.filter(Boolean).length, 1);
   const after = await a.current();

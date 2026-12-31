@@ -1,3 +1,4 @@
+import { toolOutcome } from '../live/tool-outcome.ts';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -20,7 +21,7 @@ import {
   type WorkerPermissions
 } from '../live/worker-grants.ts';
 import type { LiveTurn } from '../live/turn.ts';
-import { said, waitingFor, type LiveRead } from '../live/lines.ts';
+import { said, type LiveRead } from '../live/lines.ts';
 import {
   allows,
   assignmentMode,
@@ -202,6 +203,7 @@ function summary(t: Task, run: Run) {
         readMore: 'Call check_workers with resultFor ' + t.id + '.'
       }),
     pendingQuestion: question,
+    parentAction: t.receipt?.parentAction,
     error: t.receipt?.error ?? null,
     conflictingFiles: t.workspace.conflicts
   };
@@ -223,6 +225,7 @@ async function team(tx: Tx, parent: string, id?: string) {
   if (current && !(await visibleRun(tx, current))) throw deny();
   return current;
 }
+class AccessReviewRequired extends WorkflowError {}
 function requireLive(run: Run, parent: string, where: Where) {
   const p = run.stages[0]?.permissions;
   const scope = run.stages[0]?.envelope;
@@ -238,7 +241,7 @@ function requireLive(run: Run, parent: string, where: Where) {
   )
     throw deny();
   if (!workerPermissionsCurrent(p, parent))
-    throw new WorkflowError(
+    throw new AccessReviewRequired(
       'permission_denied',
       'Team access needs review.',
       'Pause delegation. Tell the user to review team access in Team chat. Do not retry assignments or take over their work unless the user explicitly chooses that.'
@@ -948,7 +951,12 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
         await publish(tx, lockedRun);
       });
       void drain();
-      return data({ workerId: step.id, runId: id, status: 'queued' });
+      return data({
+        ...toolOutcome('accepted', 'queued'),
+        workerId: step.id,
+        runId: id,
+        status: 'queued'
+      });
     } catch (e) {
       if (!(e instanceof WorkflowError) || e.code !== 'envelope_exceeded') throw e;
     }
@@ -1017,7 +1025,12 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
   }
   if (turn.guest) turn.canStartChats = false;
   return {
-    ...data({ workerId: step.id, runId: id, status: 'awaiting_approval' }),
+    ...data({
+      ...toolOutcome('waiting', 'needs_approval', ['wait_for_user']),
+      workerId: step.id,
+      runId: id,
+      status: 'awaiting_approval'
+    }),
     ...{ waiting: true as const, notes: [waiting] }
   };
 }
@@ -1296,7 +1309,15 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
             turn.proposalOwner ?? turn.signal
           );
       });
-      return waitingFor(waiting);
+      return {
+        waiting: true,
+        ...data({
+          ...toolOutcome('waiting', 'needs_approval', ['wait_for_user']),
+          status: 'awaiting_approval',
+          runId: id
+        }),
+        notes: [waiting]
+      };
     }
     const result = await db.transaction(async (tx) => {
       const run = await locked(tx, id);
@@ -1388,8 +1409,17 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
             : 'updated'
     });
   } catch (error) {
+    if (error instanceof z.ZodError)
+      return {
+        ...said(JSON.stringify(toolOutcome('blocked', 'invalid_input', ['correct_input']))),
+        refused: true
+      };
     const problem = failure(error, 'permission_denied');
+    const outcome =
+      error instanceof AccessReviewRequired
+        ? toolOutcome('blocked', 'access_review_required', ['wait_for_user'])
+        : toolOutcome('blocked', problem.code);
     record('chat.workerError', { code: problem.code });
-    return { ...said(JSON.stringify(problem)), refused: true };
+    return { ...said(JSON.stringify({ ...problem.toJSON(), ...outcome })), refused: true };
   }
 }

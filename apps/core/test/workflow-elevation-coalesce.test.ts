@@ -62,6 +62,12 @@ test(
       replies.every((r) => r.waiting),
       JSON.stringify(replies)
     );
+    for (const reply of replies) {
+      const result = JSON.parse(reply.lines[0].passage!.passage);
+      assert.equal(result.reasonCode, 'needs_approval');
+      assert.equal(result.runId, a.id);
+      assert.deepEqual(result.supportedNextActions, ['wait_for_user']);
+    }
     const follow = {
       runId: a.id,
       workerId: a.rows[0].id,
