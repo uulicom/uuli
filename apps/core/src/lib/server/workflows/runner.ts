@@ -1110,7 +1110,8 @@ export async function steer(tx: Tx, run: Run, task: Task, message: string, answe
 export async function canRenewRunning(
   tx: Tx,
   id: string,
-  peers?: Pick<Task, 'status' | 'child_chat_id'>[]
+  peers?: Pick<Task, 'status' | 'child_chat_id'>[],
+  includePaused = false
 ) {
   const tasks =
     peers ??
@@ -1124,14 +1125,15 @@ export async function canRenewRunning(
   const chats = activeChats();
   return tasks.every(
     (t) =>
-      ['completed', 'failed', 'cancelled'].includes(t.status) &&
+      (['completed', 'failed', 'cancelled'].includes(t.status) ||
+        (includePaused && ['waiting_user', 'interrupted', 'paused_quota'].includes(t.status))) &&
       (!t.child_chat_id || !Object.hasOwn(chats, t.child_chat_id))
   );
 }
 
 // An expired grant needs a fresh, version-bound review. Restore the same
 // access only after checking the parent and destination again.
-async function renew(tx: Tx, run: Run) {
+export async function renewTeamAccess(tx: Tx, run: Run) {
   const scope = run.stages[0].envelope!;
   const access = (
     await tx.query<{ value: AccessChoice }>("select value from settings where key='access'")
@@ -1202,7 +1204,7 @@ export async function resume(
       (renewAccess !== true ||
         reply ||
         peers.some((t) => t.status === 'running') ||
-        !(await renew(tx, run)))
+        !(await renewTeamAccess(tx, run)))
     )
       return false;
     if (run.status === 'running' && !selected) {

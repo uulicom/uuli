@@ -1,3 +1,4 @@
+import { accessGap, reviewTeamAccess } from './access-review.ts';
 import { toolOutcome } from '../live/tool-outcome.ts';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -140,6 +141,7 @@ export const message = z.strictObject({
   mode,
   reviewEarlierFiles
 });
+export const accessReview = z.strictObject({ runId: key, operationId: z.uuid() });
 export const check = z.object({
   runId,
   workerIds: ids,
@@ -251,7 +253,13 @@ async function team(tx: Tx, parent: string, id?: string) {
   if (current && !(await visibleRun(tx, current))) throw deny();
   return current;
 }
-class AccessReviewRequired extends WorkflowError {}
+class AccessReviewRequired extends WorkflowError {
+  run: Run;
+  constructor(run: Run) {
+    super('permission_denied', 'Team access needs review.');
+    this.run = run;
+  }
+}
 function requireLive(run: Run, parent: string, where: Where) {
   const p = run.stages[0]?.permissions;
   const scope = run.stages[0]?.envelope;
@@ -266,12 +274,7 @@ function requireLive(run: Run, parent: string, where: Where) {
     (scope.project && scope.project.path !== where.project?.path)
   )
     throw deny();
-  if (!workerPermissionsCurrent(p, parent))
-    throw new AccessReviewRequired(
-      'permission_denied',
-      'Team access needs review.',
-      'Pause delegation. Tell the user to review team access in Team chat. Do not retry assignments or take over their work unless the user explicitly chooses that.'
-    );
+  if (!workerPermissionsCurrent(p, parent)) throw new AccessReviewRequired(run);
   return scope;
 }
 function workerStep(
@@ -1205,6 +1208,15 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
     const where = await destination(parent, line, turn);
     if (!where || where.hidden || where.context?.startsWith('handoff:')) throw deny();
     const { db } = await memory();
+    if (tool === 'request_access_review') {
+      const { runId, operationId } = accessReview.parse(raw);
+      const result = await reviewTeamAccess(turn, runId, operationId);
+      if (!result) throw deny();
+      return {
+        ...said(JSON.stringify(result)),
+        refused: result.decision === 'approved' ? undefined : true
+      };
+    }
     if (tool === 'spawn_worker')
       return await serial(line, () => spawnOne(turn, spawn.parse(raw), where));
     const input =
@@ -1513,7 +1525,7 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
     const problem = failure(error, 'permission_denied');
     const outcome =
       error instanceof AccessReviewRequired
-        ? toolOutcome('blocked', 'access_review_required', ['wait_for_user'])
+        ? await accessGap(turn, error.run)
         : toolOutcome('blocked', problem.code);
     record('chat.workerError', { code: problem.code });
     return { ...said(JSON.stringify({ ...problem.toJSON(), ...outcome })), refused: true };

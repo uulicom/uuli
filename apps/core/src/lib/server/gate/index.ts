@@ -194,6 +194,7 @@ export const EXITS = {
   'live:spawn_worker': ASKED,
   'live:message_worker': ASKED,
   'live:control_workers': ASKED,
+  'live:request_access_review': ASKED,
   'live:check_workers': ASKED,
   'live:handoff_work': ASKED,
   'live:handoff_status': ASKED,
