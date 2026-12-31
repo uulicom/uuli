@@ -25,6 +25,7 @@ export function reviewsAvailable() {
 }
 
 export type Job = PullStatus & {
+  request?: { line: string; session: string };
   reviewedBase?: string;
   account: string;
   profile: string;
@@ -116,6 +117,9 @@ async function change(chat: string, job: Job, state: Job['state'], extra: Partia
   ]);
   if (rows.length) record('chat.pull', { outcome: state });
   return rows.length === 1;
+}
+export async function forgetRequest(chat: string, job: Job) {
+  await change(chat, job, job.state, { request: undefined });
 }
 // A board click covers only a previously checked pull and that exact revision.
 export async function approveReviewedPull(

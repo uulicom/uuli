@@ -311,6 +311,7 @@ async function review(allow: boolean, change?: () => void) {
 async function managedReview(ref: string) {
   const f = await fixture(ref);
   delete f.turn.write!.directPush;
+  f.turn.questionSource = { line: 'orchard-request' };
   f.turn.write!.typed = 'Open a PR';
   const open = () => publish({ ...f.turn }, 'Map labels', 'create');
   const initial = await open();
@@ -509,4 +510,24 @@ test('native commits on an ordinary branch need review of the current Git range'
     'open',
     'push ' + sha + ' fix/orchard'
   ]);
+});
+
+test('an Auto continuation keeps the original PR, scope and deadline only for the same request', async () => {
+  const f = await managedReview(branch);
+  const job = (await load(f.chat))!;
+  f.turn.write!.typed = '';
+  f.commit(f.first, 'c'.repeat(40));
+  assert.equal((await f.open()).actionOutcome, 'changed');
+  assert.equal((await load(f.chat))?.until, job.until);
+  assert.deepEqual(leases, [absent, f.first]);
+  f.turn.questionSource = { line: 'another-request' };
+  f.commit(sha, 'd'.repeat(40));
+  const pending = f.open();
+  for (let i = 0; i < 100 && !permitAsks().length; i++) await new Promise((r) => setTimeout(r, 10));
+  const card = permitAsks()[0];
+  assert.ok(card?.local?.pullRequest);
+  answerPermit(card.id, card.code, false);
+  assert.ok((await pending).notes.join(' ').includes('declined'));
+  assert.equal((await load(f.chat))?.request, undefined);
+  assert.equal(leases.length, 2);
 });
