@@ -702,6 +702,33 @@ function filePath(turn: LiveTurn) {
 }
 
 function registerHandoff(server: McpServer, turn: LiveTurn) {
+  server.registerTool(
+    'start_chats',
+    {
+      description:
+        'Offer one independent new chat for the user to continue. Call once per topic. No workers or reporting back. Use agy for Antigravity. Omit provider to keep the current AI. The user reviews and sends the opening prompt.',
+      inputSchema: {
+        title: z.string().trim().min(1).max(96),
+        prompt: z.string().trim().min(1).max(8000),
+        provider: z.enum(['claude', 'codex', 'agy', 'grok', 'acp', 'lmstudio', 'ollama']).optional()
+      }
+    },
+    (offer) =>
+      answer(turn, 'start_chats', async (gate) => {
+        if (!gate.fullText || turn.handoffProposal || (turn.chatOffers?.length ?? 0) >= 10)
+          return {
+            ...said('Cannot offer a separate chat here. Do not delegate it.'),
+            refused: true
+          };
+        const offers = (turn.chatOffers ??= []);
+        if (!offers.some((o) => o.prompt === offer.prompt && o.provider === offer.provider))
+          offers.push(offer);
+        return actionResult(
+          'Opening message prepared for review. Do not start workers. Finish after preparing any other requested chats.',
+          'read'
+        );
+      })
+  );
   const register = (
     name:
       | 'spawn_worker'
@@ -713,12 +740,16 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
     schema: z.ZodObject
   ) => {
     server.registerTool(name, { description, inputSchema: schema }, (args) =>
-      answer(turn, name, () => orchestration(turn, name, args))
+      answer(turn, name, async () =>
+        name === 'spawn_worker' && turn.chatOffers?.length
+          ? { ...said('Separate chats are already pending review.'), refused: true }
+          : orchestration(turn, name, args)
+      )
     );
   };
   register(
     'spawn_worker',
-    'Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. For any replacement, set replacesWorkerId to the failed or stopped assignment ID so queued reviews follow its replacement. Keep agentId to retain a saved role across providers. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result (reset the same assignment only when looping or below 20% context), sharedWithWorkerId for an idle checkout. Use worktree {revision: {kind: "branch", ref: full local ref, sha: full commit}} or {revision: {kind: "commit", sha}}. For a verified GitHub resolve or fetch result use revision {kind: "pull", number, sha} or {kind: "remote", branch, sha}. The object must be local. Set refreshWorkerId with revision or fromWorkerId to supersede an idle worker in a fresh copy and preserve its edits. Nothing fetches or updates automatically. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
+    'Only for team delegation. Use start_chats for standalone chats. Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. For any replacement, set replacesWorkerId to the failed or stopped assignment ID so queued reviews follow its replacement. Keep agentId to retain a saved role across providers. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result (reset the same assignment only when looping or below 20% context), sharedWithWorkerId for an idle checkout. Use worktree {revision: {kind: "branch", ref: full local ref, sha: full commit}} or {revision: {kind: "commit", sha}}. For a verified GitHub resolve or fetch result use revision {kind: "pull", number, sha} or {kind: "remote", branch, sha}. The object must be local. Set refreshWorkerId with revision or fromWorkerId to supersede an idle worker in a fresh copy and preserve its edits. Nothing fetches or updates automatically. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
     spawn
   );
   register(

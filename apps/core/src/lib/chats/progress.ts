@@ -7,6 +7,7 @@ import type { PermitAsk } from '../permits/types.ts';
 import type { Permission } from './permissions.ts';
 import type { ReadAsk } from './read-asks.ts';
 
+export type ChatOffer = { title: string; prompt: string; provider?: AgentCli };
 export const AI_NAME = {
   claude: 'Claude',
   codex: 'Codex',
@@ -255,6 +256,7 @@ export interface Trail {
   signIn?: { cli: AgentCli; id?: string };
   claudeStop?: import('./claude-recovery.ts').ClaudeStop;
   diagnostic?: { reference: string; request: string };
+  chatOffers?: ChatOffer[];
   pages?: PageVisit[];
   steps: Step[];
   ms: number;

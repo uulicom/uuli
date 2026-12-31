@@ -172,3 +172,68 @@ async function orchard(t: TestContext, missed: boolean) {
   assert.equal((await current()).rows[0].status, 'completed', JSON.stringify(results));
   assert.equal(permitAsks().length, 0);
 }
+
+test('two standalone Antigravity chats stay editable offers and a fork copies only earlier text', async (t) => {
+  const mem = await memory();
+  const models = await import('@uuli/models');
+  models.useEmbedder(ownAxes());
+  models.useReactor(async () => null);
+  t.after(() => {
+    useCliRunner(null);
+    models.useEmbedder(null);
+    models.useReactor(null);
+  });
+  await mem.setSetting('access', {
+    agent: { cli: 'claude', profileDir },
+    liveReads: true,
+    aiReadsText: true,
+    folders: [],
+    sources: {}
+  });
+  const { id } = await createChat({ title: 'Orchard' });
+  const offers = ['Pears', 'Apples'].map((title) => ({
+    title,
+    provider: 'agy',
+    prompt: 'Plan the harvest for ' + title
+  }));
+  const notes: string[] = [];
+  useCliRunner(
+    fakeCli(async (run) => {
+      for (const offer of offers) notes.push(await toolThrough(run, 'start_chats', offer));
+      return { text: 'Review the messages.' };
+    }).runner
+  );
+  await say(id, 'Start separate chats with Antigravity for pears and apples.');
+  const history = (await getChat(id))!.messages;
+  assert.deepEqual(history.at(-1)?.trail?.chatOffers, offers, JSON.stringify(notes));
+  assert.equal(permitAsks().length, 0);
+  const fork = await createChat({ forkLine: history[0].id });
+  const copied = (await getChat(fork.id))!.messages;
+  assert.deepEqual(
+    copied.map((l) => l.text),
+    [history[0].text]
+  );
+  assert.notEqual(copied[0].id, history[0].id);
+  assert.equal(
+    (await mem.db.query('select others_read from chat_messages where id=$1', [copied[0].id]))
+      .rows[0].others_read,
+    true
+  );
+  assert.equal(fork.context, null);
+  await mem.db.query(
+    `insert into chat_messages(id,chat_id,role,text,trail,created_at)
+    values ('internal',$1,'you','Background update','{"internalPrompt":true}',now()-interval '1 day')`,
+    [id]
+  );
+  const throughAnswer = await createChat({ forkLine: history.at(-1)!.id });
+  const lines = (await getChat(throughAnswer.id))!.messages;
+  assert.deepEqual(
+    lines.map((l) => l.text),
+    history.map((l) => l.text)
+  );
+  assert.ok(lines.every((l) => !l.trail));
+  await assert.rejects(createChat({ forkLine: 'internal' }));
+  await assert.rejects(createChat({ forkLine: 'missing' }));
+  await mem.db.query('update chats set title_private=true where id=$1', [id]);
+  await assert.rejects(createChat({ forkLine: history[0].id }));
+});

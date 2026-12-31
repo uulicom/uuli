@@ -9,6 +9,7 @@ const pending = {
   occurredAtMs: count
 };
 export const featureEvents = {
+  'chat.branch': z.strictObject({ outcome: z.enum(['offered', 'forked', 'failed']) }),
   'github.star': z.strictObject({
     outcome: z.enum(['unavailable', 'failed', 'confirmed', 'preference-failed'])
   }),
