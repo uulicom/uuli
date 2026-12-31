@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { teamRows, progressRows, teamFeed, stepPosts } from '#lib/chats/team-feed.ts';
+import {
+  teamRows,
+  progressRows,
+  teamFeed,
+  teamConversation,
+  stepPosts
+} from '#lib/chats/team-feed.ts';
 import { teamMap } from '#lib/chats/team-map.ts';
 import { workerSteps, type SidebarRun } from '#lib/chats/sidebar-runs.ts';
 import { displaySteps, pathLayers, stepNumber } from '#lib/chats/workflow-paths.ts';
@@ -197,4 +203,42 @@ test('a step filter includes incoming and outgoing handoffs without mixing in un
     ['task-b', 'event-0', 'event-1']
   );
   assert.equal(stepPosts(feed), feed);
+});
+
+test('a single active worker and its actions stay out of chat while requests remain visible', () => {
+  const feed = teamFeed(
+    {
+      teamHistory: [
+        { id: 'read', task: '0', action: true, text: 'Reading', at: '2026-01-01T00:00:00Z' },
+        { id: 'note', task: '0', text: 'Found the cause', at: '2026-01-01T00:01:00Z' }
+      ],
+      events: [
+        { kind: 'team_message', payload: { from: 'a', to: 'b', text: 'Can you check this?' } }
+      ]
+    },
+    ['running', 'waiting_user', 'failed', 'completed'].map((status, i) => ({
+      stage: i ? 'b' : 'a',
+      taskId: String(i),
+      agent: 'worker',
+      attempt: 1,
+      ms: 10,
+      tokens: 3,
+      status,
+      summary: i === 3 ? 'Checked the changes' : undefined
+    }))
+  );
+  const { messages, live, actions } = teamConversation(feed);
+  assert.deepEqual(
+    messages.map((m) => m.id),
+    ['task-1', 'task-2', 'task-3', 'event-0', 'history-note']
+  );
+  assert.deepEqual(
+    live.map((m) => m.id),
+    ['task-0']
+  );
+  assert.deepEqual(
+    actions.map((m) => m.id),
+    ['history-read']
+  );
+  assert.equal(teamConversation(stepPosts(feed, 'b')).actions.length, 0);
 });
