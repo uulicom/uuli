@@ -259,6 +259,7 @@ export function workerNotice(run: Run, task: Task) {
       r.summary.length > 1500 && {
         readMore: 'Call check_workers with resultFor ' + task.id + '.'
       }),
+    parentAction: r?.parentAction,
     error: r?.error,
     question: r?.guidance
   });

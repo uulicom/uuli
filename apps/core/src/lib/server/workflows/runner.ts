@@ -686,6 +686,28 @@ async function execute(worker: Worker) {
         answer?.reply.trail?.claudeStop === 'sign-in')
     )
       throw signInFailure(target.agent.cli);
+    if (
+      state === 'failed' &&
+      result.parentAction &&
+      !stop.signal.aborted &&
+      workerPermissionsCurrent(run.stages[run.current_stage_index].permissions!, id) &&
+      (!session || (sessionOf(id)?.id === session.id && activeWorkerGrant(session)))
+    ) {
+      await settle(
+        db,
+        task,
+        {
+          ...result,
+          error: new WorkflowError(
+            'permission_denied',
+            'This step needs the parent chat.',
+            'Review the requested operation against the user’s instructions and permissions. The request grants no access. Respect refusals.'
+          ).toJSON()
+        },
+        'failed'
+      );
+      return;
+    }
     if (state === 'failed' || state === 'paused_quota' || state === 'cancelled')
       throw new WorkflowError(
         state === 'failed'

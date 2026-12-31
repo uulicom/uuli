@@ -403,6 +403,30 @@ test('a finished worker can return to its checkout after success or failure unti
   assert.equal(preserved.stage_attempt, 3);
 });
 
+test('a worker can return a parent action without starting a command or asking the user', async (t) => {
+  const a = await team(t, ['queued']);
+  const summary = 'Check the signing environment.';
+  useCliRunner(
+    fakeCli(async (run) => {
+      if (workflowUsage.getStore()?.taskId)
+        await toolThrough(run, 'report_handoff', {
+          outcome: 'failed',
+          parentAction: 'request_mac_command',
+          summary
+        });
+      return { text: summary };
+    }).runner
+  );
+  await drain();
+  await until(() => workerCapacity().active === 0);
+  cancelWake(a.id);
+  const [task] = await a.tasks();
+  assert.equal(task.status, 'failed');
+  assert.equal(task.receipt?.parentAction, 'request_mac_command');
+  assert.equal(task.receipt?.summary, summary);
+  assert.equal(task.receipt?.guidance, undefined);
+});
+
 test('a silent provider failure is actionable and a structured review survives a lost final message', async (t) => {
   const a = await team(t, ['queued', 'queued']);
   const [one, two] = a.rows;

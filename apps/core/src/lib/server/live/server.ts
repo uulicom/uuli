@@ -1,3 +1,4 @@
+import { toolOutcome } from './tool-outcome.ts';
 import { spawn, message, check, control, orchestration } from '../workflows/tools.ts';
 import { workerMode } from './worker-grants.ts';
 import { desktopBoxAvailable } from './desktop-box.ts';
@@ -331,7 +332,12 @@ async function answer(
   )
     return {
       ...text(
-        'Finish the worker receipt. Publishing and commands outside the worktree require a separate user action.'
+        JSON.stringify({
+          ...toolOutcome('blocked', 'parent_action_required', ['report_handoff']),
+          tool,
+          message:
+            'Finish the worker receipt. Publishing and commands outside the worktree require a separate user action.'
+        })
       ),
       isError: true
     };
@@ -452,7 +458,9 @@ async function answer(
       ? got.attachmentPng
       : undefined;
   const draft =
-    turn.handoffProposal && !turn.guest && (tool === 'spawn_worker' || tool === 'message_worker');
+    turn.handoffProposal &&
+    !turn.guest &&
+    (tool === 'spawn_worker' || tool === 'message_worker' || tool === 'control_workers');
   const receipt = got.waiting
     ? draft
       ? HANDOFF_RECEIPT
@@ -1082,6 +1090,12 @@ function buildServer(
             .optional()
             .describe('For a requested split, supply one self-contained assignment per item.'),
           outcome: z.enum(['completed', 'findings', 'blocked', 'failed']),
+          parentAction: z
+            .enum(['request_mac_command', 'pull_request', 'commit'])
+            .optional()
+            .describe(
+              'With failed only, flag an operation for the parent to consider. Explain in summary. No commands run or permissions change. Never repeat a refusal.'
+            ),
           options,
           guidance: z
             .string()
@@ -1137,6 +1151,11 @@ function buildServer(
             return said(
               'Use a distinct ID for each finding. Include every finding before signing off.'
             );
+          if (report.parentAction) {
+            if (report.outcome !== 'failed' || report.guidance || report.options)
+              return said('Use failed without a user question for a parent action.');
+            return actionResult('Request recorded for the parent. No action taken.', 'changed');
+          }
           if (report.outcome === 'blocked' || report.outcome === 'failed') worker.report = payload;
           if ((report.outcome === 'blocked' || report.outcome === 'failed') && !report.guidance)
             return said(

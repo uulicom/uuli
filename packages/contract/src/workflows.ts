@@ -138,6 +138,7 @@ export interface UsageSummary {
 }
 
 export interface HandoffReceipt {
+  parentAction?: 'request_mac_command' | 'pull_request' | 'commit';
   items?: { title: string; brief: string }[];
   guidance?: string;
   options?: { label: string; description?: string; recommended?: boolean }[];

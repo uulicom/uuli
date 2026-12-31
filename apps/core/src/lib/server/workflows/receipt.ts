@@ -94,6 +94,7 @@ export function receipt(
   return {
     outcome: report?.outcome ?? 'completed',
     summary: report?.summary || summary,
+    ...(report?.parentAction && { parentAction: report.parentAction }),
     ...(report?.items && { items: report.items }),
     ...(report?.guidance && { guidance: report.guidance }),
     // A completed report can still pause on an observed check or a blocking finding.
