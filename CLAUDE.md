@@ -75,7 +75,7 @@ This file carries the hard rules, the layout, the commands and the context files
 12. **Every folder an agent works in has a CLAUDE.md, and each CLAUDE.md names the ones directly below it**, one line each: the path and what lives there. A pass-through folder needs none; its parent points past it. `AGENTS.md` points here.
 13. **Decisions live only in `docs/decisions/`, one ruling per file** (`docs/decisions/CLAUDE.md`). A CLAUDE.md, a comment or a plan may point to a decision file; it never holds the ruling or its why. No file lists the decisions.
 
-14. **Human publication only.** Only a human maintainer may publish a release. Agents and workflows may prepare and verify drafts only. Never publish, mark a release latest, or create a release tag, even when asked to merge or ship.
+14. **Human publication only.** Only a human maintainer may publish a release. Agents and workflows may prepare and verify drafts only. Never publish, mark a release latest, or create a release tag. Agents may merge pull requests into main when authorized by the user, this does not publish a release.
 
 15. **Keep diagnostics free of personal content.** Give new features diagnostic events for significant outcomes and failures through `apps/core/src/lib/server/diagnostics.ts`. Add a closed schema and tests with invented sensitive inputs that check both stored and exported events. See `docs/decisions/2026-12-15_diagnostics-follow-actions-without-their-words.md`.
 
