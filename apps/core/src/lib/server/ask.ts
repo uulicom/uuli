@@ -1457,6 +1457,10 @@ async function answerTurn(
       input.chat,
       input.line
     );
+    if (packet?.finalReview)
+      (g.assignment ??= []).push(
+        'Use check_workers to review the current team results against the user’s request. You own the final decision. If satisfied, call control_workers finish_run with a summary before replying. Otherwise coordinate remaining work or surface the specific blocker. Never infer success from idle workers.'
+      );
     if (packet)
       (g.cards ??= []).push(
         ...packet.entries.map((theirs) => ({

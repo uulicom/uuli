@@ -1,6 +1,6 @@
 import { WorkflowError } from './errors.ts';
 import { randomUUID } from 'node:crypto';
-import { memory } from '@uuli/memory';
+import { memory, type Tx } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 import { say, waiting } from '../chats.ts';
 import { visibleRun } from './autonomy.ts';
@@ -15,7 +15,8 @@ type Notice = {
   timer?: NodeJS.Timeout;
   busy?: boolean;
 };
-type Packet = { parent: string; run: string; entries: string[] };
+type Packet = { parent: string; run: string; entries: string[]; finalReview?: boolean };
+const reviewKey = 'parent-final-review';
 // Keep pending timers and accepted packets across SSR module reloads.
 // A queue made explicitly for a test still gets its own notices.
 const wakeKey = Symbol.for('uuli.workerWakeups');
@@ -66,6 +67,7 @@ export function createWakeQueue(
       controller: new AbortController()
     };
     notices.set(run, notice);
+    if (id !== reviewKey) notice.items.delete(reviewKey);
     notice.items.set(id, body);
     clearTimeout(notice.timer);
     notice.timer = setTimeout(() => {
@@ -80,11 +82,20 @@ export function createWakeQueue(
     const pending = new Map(notice.items);
     let sent = false;
     try {
-      await send({ parent, run, entries: [...pending.values()] }, notice.controller.signal, () => {
-        sent = true;
-        for (const [id, value] of pending)
-          if (notice.items.get(id) === value) notice.items.delete(id);
-      });
+      await send(
+        {
+          parent,
+          run,
+          entries: [...pending.values()],
+          ...(pending.has(reviewKey) && { finalReview: true })
+        },
+        notice.controller.signal,
+        () => {
+          sent = true;
+          for (const [id, value] of pending)
+            if (notice.items.get(id) === value) notice.items.delete(id);
+        }
+      );
     } catch {
       // An archived parent or revoked scope must never retry a send.
       cancelWake(run);
@@ -113,6 +124,24 @@ export function createWakeQueue(
     wakesIdle: () => notices.size === 0
   };
 }
+// A quiet team needs a decision from its parent. Only finish_run can sign off.
+export async function needsFinalReview(tx: Tx, run: string, parent: string, retry: boolean) {
+  const current = await locked(tx, run);
+  if (!current || current.status !== 'running' || current.parent_chat_id !== parent) return false;
+  const { rows } = await tx.query(
+    `select 1 where exists(select 1 from workflow_tasks where run_id=$1)
+     and not exists(select 1 from workflow_tasks where run_id=$1
+       and status not in ('completed','failed','cancelled'))
+     and not exists(select 1 from workflow_proposals where proposal->>'runId'=$1
+       and status in ('draft','waiting','launching'))`,
+    [run]
+  );
+  if (!rows.length) return false;
+  if (!retry) return true;
+  await transition(tx, current, 'interrupted');
+  return false;
+}
+
 export const {
   enqueueNotice,
   clearQuestion,
@@ -146,6 +175,13 @@ export const {
       cancelWake(run);
       return;
     }
+    if (
+      packet.finalReview &&
+      !(await mem.db.transaction((tx) => needsFinalReview(tx, run, parent, false)))
+    ) {
+      accepted();
+      return;
+    }
     let sent: string | undefined;
     try {
       const result = await say(parent, 'Review team updates and coordinate the next action.', {
@@ -161,6 +197,20 @@ export const {
       if (result === null || result?.reply.failed || result?.reply.trail?.stopped)
         throw new WorkflowError('provider_failed');
       accepted();
+      const trail = result.reply.trail;
+      if (
+        signal.aborted ||
+        notices.get(run)?.items.size !== 0 ||
+        trail?.permissions?.length ||
+        trail?.readAsks?.length ||
+        trail?.invitation
+      )
+        return;
+      const remind = await mem.db.transaction((tx) =>
+        needsFinalReview(tx, run, parent, !!packet.finalReview)
+      );
+      if (remind && !signal.aborted && notices.get(run)?.items.size === 0)
+        enqueueNotice(parent, run, reviewKey, 'All assignments have settled.');
     } catch {
       if (signal.aborted) return;
       // Resume rebuilds the coordination packet from the durable receipts.

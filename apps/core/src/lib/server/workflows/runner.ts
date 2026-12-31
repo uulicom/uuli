@@ -919,13 +919,21 @@ export async function retryWorker(
       const run = await locked(tx, card.runId);
       if (
         !run ||
-        !['running', 'needs_user', 'paused_quota'].includes(run.status) ||
+        !['running', 'needs_user', 'paused_quota', 'interrupted'].includes(run.status) ||
         !(await visibleRun(tx, run)) ||
         workers.has(child)
       )
         return false;
       const index = run.stages.findIndex((stage) => stage.id === card.stageId);
-      const task = (await tasksFor(tx, run.id)).find((t) => t.id === card.taskId);
+      const peers = await tasksFor(tx, run.id);
+      // Retry a failed worker when only the parent paused. Interrupted
+      // assignments still need the normal Resume checks.
+      if (
+        run.status === 'interrupted' &&
+        peers.some((t) => !['completed', 'failed', 'cancelled'].includes(t.status))
+      )
+        return false;
+      const task = peers.find((t) => t.id === card.taskId);
       if (
         index < 0 ||
         !task ||

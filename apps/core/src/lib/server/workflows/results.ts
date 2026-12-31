@@ -161,6 +161,14 @@ function inCopy(path: string, tree: Worktree, access: AccessChoice) {
   );
 }
 
+function verified(item: Item) {
+  try {
+    return lstatSync(item.path).size <= ANY_MAX_BYTES && hashNow(item.path) === item.last;
+  } catch {
+    return false;
+  }
+}
+
 function saved(item: Item, access: AccessChoice, tree?: Worktree) {
   return (
     !!item.last &&
@@ -261,12 +269,23 @@ export async function workflowResults(parent: string, line: string, verify = fal
     const { task, child, run, receipt } = row;
     const tree = await checkoutOf(row, access);
     const files: Output[] = [];
+    const changes = tree ? changedFiles(row, tree, access) : [];
+    const website = appFiles(changes);
     // Use the host's own saved items. A filename or URL mentioned in an
     // agent's answer, an older attempt or a sibling chat isn't an output.
     for (const set of sets) {
       if (!belongs(set, row) || (row.checkout && !tree)) continue;
       for (const item of set.items) {
-        if (seen.has(item.path) || !saved(item, access, tree)) continue;
+        // Ordinary checkout edits belong in the diff. Keep authored outputs
+        // and standalone web documents available in the parent.
+        if (
+          tree &&
+          !item.doc?.generated &&
+          !item.doc?.authored &&
+          !(/\.html?$/i.test(item.path) && !website)
+        )
+          continue;
+        if (seen.has(item.path) || !saved(item, access, tree) || !verified(item)) continue;
         seen.add(item.path);
         files.push({
           id: item.id,
@@ -281,7 +300,6 @@ export async function workflowResults(parent: string, line: string, verify = fal
     let copy;
     if (tree && !copies.has(tree.folder)) {
       copies.set(tree.folder, task);
-      const changes = changedFiles(row, tree, access);
       const app = appCopy(row, rows, changes);
       const { currentPreview } = await import('../live/result-preview.ts');
       const direct = await currentPreview(parent, line, task, tree.folder, verify);
@@ -386,12 +404,7 @@ export async function resultItem(parent: string, line: string, set: ChangeSet, i
   if (!current || !row || !item) return;
   const tree = await checkoutOf(row, current.access);
   if ((row.checkout && !tree) || !saved(item, current.access, tree)) return;
-  try {
-    if (lstatSync(item.path).size > ANY_MAX_BYTES || hashNow(item.path) !== item.last) return;
-  } catch {
-    return;
-  }
-  return item;
+  return verified(item) ? item : undefined;
 }
 
 export const resultVersion = (item: Item) => hashOf(JSON.stringify([item.id, item.last]));

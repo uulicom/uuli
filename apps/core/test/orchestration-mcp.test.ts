@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { useThrowawayHome } from './home.ts';
 import { ownAxes } from './fake-embed.ts';
@@ -22,7 +22,10 @@ const { permitAsks } = await import('#lib/server/ai/permits.ts');
 const { answerHandoff, restoreHandoffs } = await import('#lib/server/workflows/proposals.ts');
 const { queueIdle } = await import('#lib/server/workflows/runner.ts');
 const { cancelWake } = await import('#lib/server/workflows/wakeups.ts');
-test('one approval for parallel MCP calls, fenced results wake the parent and finish one team', async (t) => {
+test('one approval for parallel MCP calls, fenced results wake the parent and finish one team', (t) =>
+  orchard(t, false));
+test('a missed sign-off prompts the same parent once before it finishes', (t) => orchard(t, true));
+async function orchard(t: TestContext, missed: boolean) {
   const { db } = await memory();
   const models = await import('@uuli/models');
   models.useEmbedder(ownAxes());
@@ -74,7 +77,9 @@ test('one approval for parallel MCP calls, fenced results wake the parent and fi
       }
       if (supplied.includes('Review team updates and coordinate')) {
         wakes++;
-        prompt = supplied;
+        prompt ||= supplied;
+        if (missed && wakes === 1) return { text: 'I will check both counts.' };
+        if (missed) assert.match(supplied, /You own the final decision/);
         results.push(await toolThrough(run, 'check_workers', {}));
         const misdirected = await toolThrough(run, 'control_workers', {
           action: 'post_update',
@@ -137,7 +142,7 @@ test('one approval for parallel MCP calls, fenced results wake the parent and fi
     rows.every((r) => r.status === 'completed'),
     JSON.stringify(rows)
   );
-  assert.equal(wakes, 1, JSON.stringify(results));
+  assert.equal(wakes, missed ? 2 : 1, JSON.stringify(results));
   assert.deepEqual(
     (
       await db.query(
@@ -149,22 +154,25 @@ test('one approval for parallel MCP calls, fenced results wake the parent and fi
   );
   assert.equal(
     launches,
-    4,
-    'one initial parent, two workers and one parent wake with no summary call'
+    4 + Number(missed),
+    'one wake plus at most one reminder, without another summary call'
   );
   const { postedSummaries } = await import('#lib/server/workflows/posted.ts');
   const { workflowResults } = await import('#lib/server/workflows/results.ts');
   const messages = (await getChat(id))!.messages.filter((m) => m.role === 'uuli');
-  assert.equal(messages.length, 2, 'one launch review and one closing answer');
-  const reply = messages[1];
+  assert.equal(messages.length, 2 + Number(missed));
+  const reply = messages.at(-1)!;
   assert.equal(reply.text, 'Both fruit counts are ready.');
   assert.equal(reply.trail?.teamRun, team.id);
   assert.equal(reply.trail?.runs?.[0]?.id, team.id);
-  assert.deepEqual(await postedSummaries(db), [{ id: reply.id, parent: id }]);
+  assert.deepEqual(
+    (await postedSummaries(db)).filter((r) => r.parent === id),
+    [{ id: reply.id, parent: id }]
+  );
   assert.equal((await workflowResults(id, reply.id)).length, 2);
   assert.deepEqual(await workflowResults(id, messages[0].id), []);
   assert.match(prompt, /Fruit tally/);
   assert.match(results[2], /Fruit tally/);
   assert.equal((await current()).rows[0].status, 'completed', JSON.stringify(results));
   assert.equal(permitAsks().length, 0);
-});
+}
