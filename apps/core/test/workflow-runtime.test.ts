@@ -325,6 +325,11 @@ test('a queued reviewer forks the replacement’s commit instead of the failed w
   assert.equal(rows[1].status, 'completed', JSON.stringify(rows.map((t) => t.receipt)));
   assert.ok(reviewed);
   assert.equal(reviewed, rows.find((t) => t.id === workerId)!.workspace.snapshot!.commit);
+  const { staleInputs } = await import('#lib/server/workflows/tools.ts');
+  assert.equal(rows[1].workspace.inputs?.find((i) => i.workerId === workerId)?.commit, reviewed);
+  assert.deepEqual(staleInputs(rows[1], rows), []);
+  rows.find((t) => t.id === workerId)!.stage_attempt++;
+  assert.deepEqual(staleInputs(rows[1], rows), [workerId]);
 });
 
 test('a finished worker can return to its checkout after success or failure until explicitly stopped', async (t) => {

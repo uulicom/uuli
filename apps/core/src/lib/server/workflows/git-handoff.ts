@@ -24,6 +24,8 @@ import { sessionOf, startSession, restrictWorkerSession, type Session } from '..
 import { failure, WorkflowError } from './errors.ts';
 
 export type GitSnapshot = {
+  baseCommit?: string;
+  dirty?: boolean;
   branch: string;
   worktreePath: string;
   commit: string;
@@ -362,7 +364,16 @@ async function result(
       diffStats.removed += Number(removed);
     } else throw new WorkflowError('worktree_create_failed');
   }
-  return { branch: tree.branch, worktreePath: tree.folder, commit, diffStats };
+  const dirty = !!(await execute(session, { action: 'status' }, signal));
+  if ((await previewHead(tree)) !== commit) throw new WorkflowError('worker_busy');
+  return {
+    baseCommit: tree.initial,
+    dirty,
+    branch: tree.branch,
+    worktreePath: tree.folder,
+    commit,
+    diffStats
+  };
 }
 
 async function exclusive<T>(
@@ -494,7 +505,13 @@ export function mergeBranches(session: Session, inputs: GitSnapshot[], signal?: 
     for (const input of inputs) {
       if (!input.branch.startsWith(root) || input.branch === tree.branch)
         throw new WorkflowError('permission_denied');
-      await resolveBase(tree.source, tree.common, 'HEAD', input);
+      const head = await resolveBase(tree.source, tree.common, 'refs/heads/' + input.branch);
+      if (head !== input.commit)
+        throw new WorkflowError(
+          'worker_busy',
+          'A selected branch changed after its snapshot.',
+          'Check the latest worker results before selecting merge inputs.'
+        );
     }
     for (const { commit } of inputs) {
       try {

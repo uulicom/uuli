@@ -458,6 +458,13 @@ async function execute(worker: Worker) {
     workers.set(id, worker);
     await mem.setSetting(connectorKey(id), false);
     const peers = await tasksFor(db, run.id);
+    task.workspace.inputs = peers
+      .filter((t) => stage.dependsOn?.includes(t.stage_id))
+      .map((t) => ({
+        workerId: t.id,
+        attempt: t.stage_attempt,
+        commit: t.workspace.snapshot?.commit
+      }));
     const source = peers.find((t) => t.id === (stage.fromWorkerId ?? stage.sharedWithWorkerId));
     if (
       stage.fromWorkerId &&
