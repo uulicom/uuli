@@ -95,7 +95,12 @@
         {#if missing.has(image.id)}
           {@render unavailable()}
         {:else}
-          <div class:stage={!attached} class:bg-image-horizon={!attached} class:split>
+          <div
+            class:stage={!attached}
+            class:bg-image-horizon={!attached}
+            class:split
+            style:--detail={split ? (positions.get(image.id) ?? 0) + '%' : undefined}
+          >
             {#if split}
               <div class="overview" style:aspect-ratio={image.width + ' / ' + image.height}>
                 <img
@@ -115,13 +120,13 @@
                   title="Drag to inspect"
                   oninput={(event) => positions.set(image.id, event.currentTarget.valueAsNumber)}
                 />
+                <span class="frame" aria-hidden="true"></span>
               </div>
             {/if}
             <button
               type="button"
               class="block cursor-zoom-in focus-visible:outline-offset-[-3px]"
               class:print={!attached}
-              style:--detail={split ? (positions.get(image.id) ?? 0) + '%' : undefined}
               class:portrait={!attached && portrait}
               style:--limit={image.width && image.height
                 ? ((portrait ? 36 : 32) * image.width) / image.height + 'rem'
@@ -244,17 +249,29 @@
     inline-size: 100%;
     block-size: 100%;
     margin: 0;
-    background: transparent;
+    opacity: 0;
     cursor: ns-resize;
-    outline-offset: -3px;
   }
   /* The detail is twice as wide, so its frame covers half the height. */
   input::-webkit-slider-thumb {
     appearance: none;
     inline-size: 50%;
     block-size: 100%;
+  }
+  /* WebKit can collapse a vertical slider thumb to a thin line. Draw the frame separately. */
+  .frame {
+    pointer-events: none;
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 0;
+    block-size: 50%;
+    transform: translateY(var(--detail));
     border: 2px solid var(--color-accent-label);
     border-radius: 10px;
     box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--color-ink-900) 52%, transparent);
+  }
+  input:focus-visible + .frame {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: -5px;
   }
 </style>
