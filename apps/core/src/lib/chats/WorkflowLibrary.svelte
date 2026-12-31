@@ -46,7 +46,9 @@
   const drafts = $derived(
     unfinishedWorkflows().flatMap(({ slot, body }) => {
       const draft = readDraft(body);
-      return draft && (!folder || draft.folder === folder) ? [{ slot, draft }] : [];
+      return draft && (!folder || !draft.folder || draft.folder === folder)
+        ? [{ slot, draft }]
+        : [];
     })
   );
   const personal = $derived(library.workflows.filter((w) => !w.id.startsWith('builtin-')));
@@ -201,11 +203,18 @@
       done={async () => {
         toast('Workflow saved in ' + destination(draft.folder) + '.');
         if (!mounted) return;
-        if (folder !== draft.folder) await goto(agentsLink(draft.folder, 'workflows'));
-        else {
-          await refresh();
-          if (mounted) leave();
+        // The save succeeded. Leave the editor even if loading the destination fails.
+        editing = false;
+        if (folder !== draft.folder) {
+          try {
+            await goto(agentsLink(draft.folder, 'workflows'));
+            return;
+          } catch {
+            if (!mounted) return;
+          }
         }
+        leave();
+        await refresh();
       }}
     />
   {:else}

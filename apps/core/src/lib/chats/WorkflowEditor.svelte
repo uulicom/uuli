@@ -168,8 +168,9 @@
       if (storage.entry === submitted) storage.clear();
     } catch {
       problem = 'Check the name, goals, agents and review steps. Your draft is still here.';
-      busy = false;
       return;
+    } finally {
+      busy = false;
     }
     await done();
   }

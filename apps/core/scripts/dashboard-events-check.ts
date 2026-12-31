@@ -655,6 +655,22 @@ test('resume a Personal workflow, save it and return from project setup to appro
   await button('Continue').click();
   await page.getByRole('dialog', { name: 'Start a workflow' }).waitFor();
   await button('Cancel').click();
+  // A global draft remains visible from the folder where it was started.
+  await button('New workflow').click();
+  await page.getByLabel('Save in', { exact: true }).click();
+  await page.getByRole('option', { name: 'All folders' }).click();
+  await page.getByRole('button', { name: /Choose the steps yourself/ }).click();
+  await page.getByLabel('Workflow name').fill('Weekly planning');
+  await button('Workflows').click();
+  await tab('My agents').click();
+  await tab('Workflows').click();
+  assert.match(page.url(), /folder=personal/);
+  await button('Resume draft').click();
+  assert.equal(await page.getByLabel('Workflow name').inputValue(), 'Weekly planning');
+  await button('Workflows').click();
+  await button('Discard').click();
+  await button('Discard draft').click();
+  await button('Resume draft').waitFor({ state: 'hidden' });
   assert.equal(launches.length, 1);
   assert.deepEqual(
     launches.map(({ workflowId, folder, project }) => [workflowId, folder, project]),
