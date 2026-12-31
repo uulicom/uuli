@@ -55,6 +55,41 @@ export async function whenIdle(action, wait = sleep) {
   }
 }
 
+export function verification(id, active, last, report) {
+  const desktops = receipts(id, active, last, report);
+  const count = desktops.filter((r) => r.ok).length;
+  return {
+    outcome: count === names.length ? 'verified' : count ? 'partial' : 'unverified',
+    id,
+    desktops
+  };
+}
+
+function verify(expected) {
+  if (expected !== undefined && !build.test(expected)) throw Error('Expected a Dev build ID.');
+  const locked = () => existsSync(join(home, 'updating'));
+  const busy = () => {
+    let owner = null;
+    try {
+      const { id, targets, startedAt } = read('updating/owner');
+      if (build.test(id) && Array.isArray(targets) && Number.isSafeInteger(startedAt))
+        owner = { id, targets: names.filter((name) => targets.includes(name)), startedAt };
+    } catch {
+      // A launcher may still be preparing its snapshot or releasing its lock.
+    }
+    return { outcome: 'busy', owner };
+  };
+  if (locked()) return busy();
+  const last = read('last');
+  const id = expected ?? last.id;
+  if (!build.test(id)) throw Error('Expected a Dev build ID.');
+  const active = read('active');
+  const result = verification(id, active, last, read('report'));
+  if (locked()) return busy();
+  if (read('last').id !== last.id || read('active').id !== active.id) return { outcome: 'changed' };
+  return result;
+}
+
 function status(expected) {
   const last = read('last');
   const id = expected ?? last.id;
@@ -74,13 +109,23 @@ function status(expected) {
   }
 }
 
-function plan() {
+function plan(json) {
   if (existsSync(join(home, 'updating'))) throw Error('Another Dev update is in progress.');
   const active = read('active');
   requireBaseline(active.id, active, read('last'), read('report'));
   const proposed = snapshot(root, []);
   if (!proposed.assets.linux || proposed.overlay)
     throw Error('Use a checkout with integrated Linux support.');
+  if (json)
+    return console.log(
+      JSON.stringify({
+        outcome: active.id === proposed.id ? 'unchanged' : 'planned',
+        from: active.id,
+        id: proposed.id,
+        changes: changes(active.files, proposed.assets.common.manifest.files),
+        includesUntracked: false
+      })
+    );
   console.log('From', active.id, active.source);
   console.log('Proposed', proposed.id, root);
   const diff = changes(active.files, proposed.assets.common.manifest.files);
@@ -90,7 +135,7 @@ function plan() {
     console.log('After review, run node scripts/dev-update.mjs queue', active.id, proposed.id);
 }
 
-async function queue(from, id) {
+async function queue(from, id, json) {
   if (!build.test(from) || !build.test(id) || id === from)
     throw Error('Use the two different IDs from plan.');
   const child = fork(
@@ -109,6 +154,7 @@ async function queue(from, id) {
       done();
     });
   });
+  if (json) return console.log(JSON.stringify({ outcome: 'queued', from, id }));
   console.log(
     'Queued',
     id,
@@ -118,14 +164,30 @@ async function queue(from, id) {
 }
 
 if (import.meta.main) {
+  const [action, ...args] = process.argv.slice(2);
+  const json = args.at(-1) === '--json';
+  if (json) args.pop();
+  let stage = 'input';
   try {
-    const [action, ...args] = process.argv.slice(2);
-    if (action === 'status' && args.length <= 1) status(args[0]);
-    else if (action === 'plan' && !args.length) plan();
-    else if (action === 'queue' && args.length === 2) await queue(...args);
-    else throw Error('Choose plan, queue <current-id> <proposed-id> or status [build-id].');
+    if ((action === 'verify' || (action === 'status' && json)) && args.length <= 1) {
+      stage = 'verification';
+      const result = verify(args[0]);
+      console.log(JSON.stringify(result));
+      if (result.outcome !== 'verified') process.exitCode = 1;
+    } else if (action === 'status' && args.length <= 1) status(args[0]);
+    else if (action === 'plan' && !args.length) {
+      stage = 'plan';
+      plan(json);
+    } else if (action === 'queue' && args.length === 2) {
+      stage = 'queue';
+      await queue(args[0], args[1], json);
+    } else
+      throw Error(
+        'Choose plan, queue <current-id> <proposed-id>, verify [build-id] or status [build-id].'
+      );
   } catch (error) {
-    console.error(error.message);
+    if (json || action === 'verify') console.log(JSON.stringify({ outcome: 'failed', stage }));
+    else console.error(error.message);
     process.exitCode = 1;
   }
 }

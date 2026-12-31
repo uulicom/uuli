@@ -67,3 +67,42 @@ test('only the desktop that was busy repeats, with a bounded wait', async () => 
   );
   assert.deepEqual(waits, []);
 });
+
+test('the agent can distinguish a partial handoff from a busy launcher', async (t) => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'dev-receipts-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const state = join(dir, '.uuli-dev-all');
+  mkdirSync(state);
+  const save = (key, value) => writeFileSync(join(state, key + '.json'), JSON.stringify(value));
+  const invoke = (expected = id) => {
+    const result = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, 'dev-update.mjs'), 'verify', expected],
+      { env: { ...process.env, HOME: dir, USERPROFILE: dir }, encoding: 'utf8' }
+    );
+    const data = JSON.parse(result.stdout);
+    assert.equal(result.status, data.outcome === 'verified' ? 0 : 1);
+    return data;
+  };
+  save('active', active);
+  save('last', active);
+  save('report', { ...report, report: report.report.slice(1) });
+  const partial = invoke();
+  assert.equal(partial.outcome, 'partial');
+  assert.deepEqual(
+    partial.desktops.filter((r) => !r.ok),
+    [{ name: 'Windows', ok: false }]
+  );
+  save('report', report);
+  assert.equal(invoke().outcome, 'verified');
+  assert.equal(invoke(next).outcome, 'unverified');
+  mkdirSync(join(state, 'updating'));
+  assert.deepEqual(invoke(), { outcome: 'busy', owner: null });
+  const owner = { id: next, targets: ['Windows'], startedAt: 42 };
+  save('updating/owner', { ...owner, extra: 'private' });
+  assert.deepEqual(invoke(), { outcome: 'busy', owner });
+});
