@@ -70,7 +70,6 @@ export async function archiveChats(ids: string[]) {
   await again();
   if (!r) return toast(FAILED);
   toast(`Archived ${chatsWord(r.chats)}.`, async () => {
-    patch(ids, { archived_at: null });
     await bulk({ action: 'unarchive', ids });
     await again();
   });
@@ -79,7 +78,6 @@ export async function archiveChats(ids: string[]) {
 /** Brings chats back from the Archive, each to where it was. */
 export async function unarchiveChats(ids: string[]) {
   if (!ids.length) return;
-  patch(ids, { archived_at: null });
   const r = await bulk({ action: 'unarchive', ids });
   await again();
   toast(r ? `Brought back ${chatsWord(r.chats)}.` : FAILED);

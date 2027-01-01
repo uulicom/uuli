@@ -5,15 +5,16 @@
   import Icon from '#lib/ui/Icon.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Button from '#lib/ui/Button.svelte';
-  import { onDestroy, tick } from 'svelte';
+  import { onMount, onDestroy, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
 
-  let {
-    selected,
-    select,
-    choose
-  }: { selected: boolean; select: () => void; choose: (id: string) => void } = $props();
+  type Tile = { selected: boolean; select: () => void; choose: (id: string) => void };
+  type Picker = { destination: string; pickFolder: (id: string | undefined) => void };
+  const props: Tile | Picker = $props();
   let mode = $state<'chat' | 'folder' | 'new'>();
+  onMount(() => {
+    if ('pickFolder' in props) void open('folder');
+  });
   let name = $state('');
   let parent = $state('');
   let retryFolder = $state<string>();
@@ -80,6 +81,7 @@
   }
   async function open(next: typeof mode) {
     if (busy) return;
+    if (!next && 'pickFolder' in props) return props.pickFolder(undefined);
     if (next === 'new') {
       scroll = results?.scrollTop ?? 0;
       name = hits.length ? '' : query.trim().slice(0, 60);
@@ -97,19 +99,23 @@
   }
   async function pick(id: string) {
     if (busy) return;
-    if (mode === 'chat') return choose(id);
+    if (mode === 'chat') return 'choose' in props && props.choose(id);
     busy = true;
     try {
       if (mode === 'new' && !id) {
         const title = name.replace(/\s+/g, ' ').trim();
-        if (!title || !canStartChat()) return;
+        if (!title || ('choose' in props && !canStartChat())) return;
         const folder = await createFolder(title, parent || null);
         if (!folder) return;
         id = folder.id;
       }
+      if ('pickFolder' in props) {
+        if (!disposed) props.pickFolder(id);
+        return;
+      }
       const chat = await startChat('', undefined, { folder: id || undefined, inSlot: true });
       if (disposed) return;
-      if (chat) choose(chat);
+      if (chat) props.choose(chat);
       // Retrying a failed chat must not create another folder.
       else if (mode === 'new') retryFolder = id;
     } finally {
@@ -170,7 +176,11 @@
           disabled={!name.trim()}
           {busy}
         >
-          {retryFolder ? 'Retry chat' : 'Create folder and chat'}
+          {retryFolder
+            ? 'Retry chat'
+            : 'pickFolder' in props
+              ? 'Create folder'
+              : 'Create folder and chat'}
         </Button>
       </div>
     </form>
@@ -186,7 +196,7 @@
           <Icon name="arrow-right" class="rotate-180 rtl:rotate-0" />
         </button>
         <h3 class="flex-1 text-body font-semibold text-content-primary">
-          {mode === 'folder' ? 'New chat' : 'Choose chat'}
+          {'pickFolder' in props ? 'Restore to' : mode === 'folder' ? 'New chat' : 'Choose chat'}
         </h3>
         {#if mode === 'folder' && branches.size && !filter}
           <Button
@@ -251,6 +261,7 @@
           {/if}
           <button
             data-pick
+            aria-pressed={'destination' in props ? props.destination === row.id : undefined}
             class="pressable flex min-h-8.5 min-w-0 flex-1 items-center gap-2 rounded-8 pe-2.5 py-1.5 text-start hover:text-content-primary focus-visible:-outline-offset-2 {branch
               ? ''
               : nested && branches.size
@@ -266,6 +277,9 @@
             <span class={mode === 'chat' ? 'truncate' : 'min-w-0 wrap-anywhere'}>
               {row.label}
             </span>
+            {#if 'destination' in props && props.destination === row.id}
+              <Icon name="check" size={16} class="ms-auto text-accent-label" />
+            {/if}
             {#if row.folder}<span
                 title={row.folder}
                 class="ms-auto max-w-[38%] truncate text-caption text-content-muted"
@@ -276,13 +290,13 @@
         </div>
       {:else}<p class="p-4 text-center">No matches</p>{/each}
     </div>
-  {:else}
+  {:else if 'choose' in props}
     <button
       type="button"
       class="flex flex-col items-center after:absolute after:inset-0"
-      aria-pressed={selected}
+      aria-pressed={props.selected}
       aria-label="Open a chat from the sidebar here"
-      onclick={select}
+      onclick={props.select}
     >
       <span
         class="mb-3 grid size-10 place-items-center rounded-12 border border-border-subtle bg-surface-card text-content-muted"
@@ -290,7 +304,7 @@
         <Icon name="chat-plus" size={21} />
       </span>
       <strong class="mb-3 font-medium text-content-primary">
-        {selected ? 'Pick a chat from the sidebar' : 'Drop a chat here'}
+        {props.selected ? 'Pick a chat from the sidebar' : 'Drop a chat here'}
       </strong>
     </button>
     <div class="relative flex flex-wrap items-center justify-center gap-2">

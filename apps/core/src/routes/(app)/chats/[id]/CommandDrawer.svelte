@@ -339,20 +339,19 @@
     )
       close(false);
   }
-  function motion(node: HTMLElement) {
+  function drawerMotion(_node: HTMLElement) {
     if ((fullPane && page === 'edit') || matchMedia('(prefers-reduced-motion: reduce)').matches)
       return { duration: 0 };
     return {
-      duration: 260,
-      easing: (t: number) => 1 + 1.45 * (t - 1) ** 3 + 0.45 * (t - 1) ** 2,
-      css: (t: number) =>
-        'opacity:' +
-        Math.min(1, t * 2) +
-        ';transform:translateY(' +
-        (1 - t) * Math.min(96, node.offsetHeight) +
-        'px) scale(' +
-        (0.98 + 0.02 * t) +
-        ')'
+      duration: 280,
+      easing: (t: number) => 1 - (1 - t) ** 3,
+      css: (t: number) => {
+        // Clip the top-layer popover at the composer edge, 8px below its resting position.
+        const shift = `calc(${(1 - t) * 100}% + ${(1 - t) * 8}px)`;
+        return (
+          `transform: translateY(${shift});` + `clip-path: inset(-48px -48px calc(${shift} - 8px))`
+        );
+      }
     };
   }
 </script>
@@ -375,11 +374,11 @@
     popover="manual"
     role="region"
     aria-label="Chat commands"
-    transition:motion
+    transition:drawerMotion
     class="drawer text-small text-content-primary bg-surface-card border border-border-control rounded-14 shadow-2"
   >
     {#key page}
-      <div in:motion|local class="flex flex-col gap-2 p-3">
+      <div class="flex flex-col gap-2 p-3">
         {#if failed}<p role="alert">
             Could not load your commands. Close and reopen to retry.
           </p>{/if}
@@ -537,7 +536,6 @@
     max-inline-size: 100%;
     overflow: auto;
     overscroll-behavior: contain;
-    transform-origin: center bottom;
   }
   .entry {
     display: flex;
