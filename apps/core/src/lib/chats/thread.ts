@@ -350,11 +350,13 @@ export function createChat(
   context?: string,
   choice?: import('./models.ts').ChatChoice | null,
   folder?: string,
-  forkLine?: string
+  forkLine?: string,
+  offer?: import('./progress.ts').ChatOfferRef
 ): Promise<ChatRow> {
   return send<{ chat: ChatRow }>('/api/chats', 'POST', {
     title,
     forkLine,
+    offer,
     context,
     ...(choice ? { choice } : {}),
     ...(folder !== undefined ? { folder } : {})

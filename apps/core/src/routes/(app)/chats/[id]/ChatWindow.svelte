@@ -3903,6 +3903,7 @@
                   {#if chat && !chat.private && !chat.archived_at && l.trail?.chatOffers?.length}
                     {#key l.id}
                       <ChatOffers
+                        chat={id}
                         offers={l.trail.chatOffers}
                         line={l.id}
                         folder={chat.folder_id ?? undefined}

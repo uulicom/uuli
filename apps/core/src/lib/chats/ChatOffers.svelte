@@ -9,7 +9,9 @@
   import Dropdown from '../ui/Dropdown.svelte';
   import Button from '../ui/Button.svelte';
   import { AI_NAME, type ChatOffer } from './progress.ts';
-  import { startChat } from './store.svelte.ts';
+  import { send } from '#lib/api.ts';
+  import { toast } from '#lib/ui/toast.svelte.ts';
+  import { readAgain, startChat } from './store.svelte.ts';
   import {
     standaloneChoice,
     supportsAuto,
@@ -20,11 +22,13 @@
   } from './models.ts';
 
   let {
+    chat,
     offers,
     folder,
     options,
     line
   }: {
+    chat: string;
     offers: ChatOffer[];
     folder?: string;
     options?: { profiles: ChatProfile[]; active?: string; override?: ModelChoice };
@@ -40,11 +44,14 @@
         return {
           ...offer,
           key,
+          index: i,
           checked: true,
           review: undefined as { profile: string; mode: ChatMode } | undefined,
           profileId: '',
           model: undefined as string | undefined,
-          result: typeof window === 'undefined' ? '' : (sessionStorage.getItem(key) ?? ''),
+          result:
+            offer.result ??
+            (typeof window === 'undefined' ? '' : (sessionStorage.getItem(key) ?? '')),
           failed: false
         };
       })
@@ -66,7 +73,8 @@
     if (row.model !== undefined) return { model: row.model, effort: '' };
     return profile.id === current?.id ? options?.override : undefined;
   }
-  const pending = $derived(rows.filter((row) => !row.result));
+  const resultFor = (row: Row) => offers[row.index]?.result || row.result;
+  const pending = $derived(rows.filter((row) => !resultFor(row)));
   const selected = $derived(pending.filter((row) => row.checked));
   function modeFor(row: Row, profile: ChatProfile) {
     return row.review?.profile === profile.id ? row.review.mode : 'plan';
@@ -81,9 +89,21 @@
     !selected.length ||
       selected.some((row) => !profileFor(row) || !row.title.trim() || !row.prompt.trim())
   );
-  function finish(row: Row, value: string) {
-    row.result = value;
-    sessionStorage.setItem(row.key, value);
+  async function dismiss() {
+    if (busy) return;
+    busy = true;
+    const batch = pending.slice();
+    try {
+      await send('/api/chats/' + encodeURIComponent(chat), 'POST', {
+        dismissOffers: { line, indices: batch.map((row) => row.index) }
+      });
+      for (const row of batch) row.result = 'dismissed';
+    } catch {
+      toast('Couldn’t dismiss these offers. Try again.');
+    } finally {
+      busy = false;
+      void readAgain(chat);
+    }
   }
   async function start() {
     if (busy || blocked) return;
@@ -99,14 +119,20 @@
         const id = await startChat(
           row.prompt.trim(),
           undefined,
-          { folder, title: row.title.trim(), inSlot: true },
+          {
+            folder,
+            title: row.title.trim(),
+            inSlot: true,
+            offer: { chat, line, index: row.index }
+          },
           choice
         );
-        if (id) finish(row, id);
+        if (id) row.result = id;
         else row.failed = true;
       }
     } finally {
       busy = false;
+      void readAgain(chat);
     }
   }
 </script>
@@ -251,20 +277,16 @@
       <Button variant="primary" size="sm" disabled={blocked} {busy} onclick={start}>
         {offers.length === 1 ? 'Start chat' : 'Start selected chats'}
       </Button>
-      <Button
-        variant="quiet"
-        size="sm"
-        disabled={busy}
-        onclick={() => pending.forEach((row) => finish(row, 'dismissed'))}
-      >
+      <Button variant="quiet" size="sm" disabled={busy} onclick={dismiss}>
         {offers.length === 1 ? 'Dismiss' : 'Dismiss all'}
       </Button>
     </div>
   </ActionCard>
 {/if}
 {#each rows as row (row.key)}
-  {#if row.result && row.result !== 'dismissed'}
-    <a class="block text-small underline" href={'/chats/' + encodeURIComponent(row.result)}>
+  {@const result = resultFor(row)}
+  {#if result && result !== 'dismissed'}
+    <a class="block text-small underline" href={'/chats/' + encodeURIComponent(result)}>
       Open {row.title}
     </a>
   {/if}
