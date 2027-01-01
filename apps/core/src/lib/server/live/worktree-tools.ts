@@ -91,7 +91,9 @@ async function inventory() {
   const { rows } = await db.query<{ id: string; archived_at: string | null }>(
     'select id,archived_at from chats'
   );
-  const archived = new Map(rows.map((r) => [r.id, !!r.archived_at]));
+  const archived = new Map(
+    rows.map((r) => [r.id, r.archived_at ? new Date(r.archived_at).getTime() : null])
+  );
   const links = await chatCheckouts([...archived.keys()]);
   const kept = await db.query<{ key: string; value: KeptTree }>(
     "select key,value from settings where key like 'kept-worktree:%'"
@@ -108,15 +110,19 @@ async function inventory() {
       const copy = saved.get(keptKey(folder));
       // Only enroll copies kept under this policy. Restoring the chat suspends cleanup.
       const eligible =
-        copy &&
-        (match
-          ? owners.length === 1 &&
-            match.chat === copy.chat &&
-            archived.get(match.chat) &&
-            match.worktree?.identity?.folder === copy.tree.identity?.folder &&
-            match.worktree?.identity?.common === copy.tree.identity?.common
-          : !archived.has(copy.chat));
-      const expires = days && eligible && copy?.at ? copy.at + days * 86400000 : undefined;
+        copy?.at &&
+        copy.tree.identity &&
+        (owners.some((c) => c.chat === copy.chat) || !archived.has(copy.chat)) &&
+        owners.every(
+          (c) =>
+            archived.get(c.chat) &&
+            c.worktree?.identity?.folder === copy.tree.identity?.folder &&
+            c.worktree?.identity?.common === copy.tree.identity?.common
+        );
+      const expires =
+        days && eligible
+          ? Math.max(copy.at, ...owners.map((c) => archived.get(c.chat)!)) + days * 86400000
+          : undefined;
       return { name, folder, owners, copy, expires, chat: match?.chat, session: match?.id };
     });
 }
@@ -137,7 +143,7 @@ function candidate(
   row: Awaited<ReturnType<typeof inventory>>[number],
   manual: boolean
 ): Checkout | undefined {
-  if (row.owners.length) return row.owners.length === 1 ? row.owners[0] : undefined;
+  if (row.owners.length) return row.owners[0];
   const saved = row.copy ?? (manual ? historicalTree(row.folder) : undefined);
   if (saved?.tree.folder === row.folder && saved.tree.identity && linked(saved.tree))
     return { chat: saved.chat, id: null, folder: row.folder, worktree: saved.tree };
@@ -169,19 +175,23 @@ export async function pruneWorktrees(now = Date.now(), trash = trashFiles) {
     if (!row.expires || row.expires > now) continue;
     const c = candidate(row, false);
     if (!c?.worktree?.identity || !linked(c.worktree)) continue;
+    const group = row.owners.length ? row.owners : [c];
     const busy = () =>
-      !!sessionOf(c.chat) ||
-      waiting(c.chat).thinking ||
-      workers.has(c.chat) ||
-      previewActive(c.chat) ||
-      !!commandsRunning(c.folder);
+      group.some(
+        ({ chat }) =>
+          !!sessionOf(chat) || waiting(chat).thinking || workers.has(chat) || previewActive(chat)
+      ) || !!commandsRunning(c.folder);
     if (busy()) continue;
-    const review = await reviewRemoval(c);
+    const review = await reviewRemoval(c, group);
     if ('reason' in review || review.dirty || review.orphan) continue;
-    await removeWorktree(c, 'trash', review.token, busy, trash, [c], async () => {
+    await removeWorktree(c, 'trash', review.token, busy, trash, group, async () => {
       const current = (await inventory()).find((r) => r.folder === row.folder);
       return (
-        !!current && current.expires === row.expires && candidate(current, false)?.chat === c.chat
+        !!current &&
+        current.expires === row.expires &&
+        current.copy?.chat === row.copy?.chat &&
+        current.owners.length === row.owners.length &&
+        current.owners.every((owner) => row.owners.some((previous) => previous.chat === owner.chat))
       );
     });
   }
