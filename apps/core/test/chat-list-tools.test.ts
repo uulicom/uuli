@@ -197,7 +197,8 @@ describe('a chat has its list tools in every turn', () => {
 });
 
 describe('a change acts by id, keeps the exact time, and has Undo', () => {
-  test('a new due keeps the minutes and never who agreed', async () => {
+  test('a new due keeps the minutes and never who agreed', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-01T12:00:00') });
     const turn = turnFor('The quince is Sunday 13 Dec at 11.30 now, Ines said so.');
     const got = await call(turn.token, 'change_item', {
       id: 'k-quince',
