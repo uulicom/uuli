@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { teamRequest } from '#lib/server/workflows/observe.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
@@ -7,7 +10,12 @@ import { withChatTarget } from '#lib/server/chat-context.ts';
 import { agentProfile } from '#lib/server/chat-models.ts';
 import { openGate } from '#lib/server/gate/index.ts';
 import { hasToken } from '#lib/server/gate/stand-ins.ts';
-import { avatarIcon, identityRequest, identityPrompt } from '#lib/server/workflows/identity.ts';
+import {
+  avatarIcon,
+  normalizeAvatar,
+  identityRequest,
+  identityPrompt
+} from '#lib/server/workflows/identity.ts';
 
 const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
@@ -39,17 +47,33 @@ export async function POST({ request }) {
       const common = { system, prompt, agent, tools: false, signal: request.signal };
       if (input.action === 'portrait') {
         let png: Buffer | undefined;
-        const answer = await callAi({
-          ...common,
-          ms: 180000,
-          onPortrait: (bytes) => {
-            png = bytes;
+        const reference =
+          input.reference === undefined ? undefined : normalizeAvatar(input.reference);
+        if (input.reference !== undefined && !reference) error(400);
+        const dir = reference ? await mkdtemp(join(tmpdir(), 'uuli-portrait-')) : undefined;
+        try {
+          const pictures = [];
+          if (reference && dir) {
+            const path = join(dir, 'reference.png');
+            const bytes = Buffer.from(reference.png, 'base64');
+            await writeFile(path, bytes, { mode: 0o600 });
+            pictures.push(gate.picture({ path, bytes: bytes.length }));
           }
-        });
-        if (!answer.ok || !png) error(502);
-        return new Response(new Uint8Array(png), {
-          headers: { ...headers, 'content-type': 'image/png' }
-        });
+          const answer = await callAi({
+            pictures,
+            ...common,
+            ms: 180000,
+            onPortrait: (bytes) => {
+              png = bytes;
+            }
+          });
+          if (!answer.ok || !png) error(502);
+          return new Response(new Uint8Array(png), {
+            headers: { ...headers, 'content-type': 'image/png' }
+          });
+        } finally {
+          if (dir) await rm(dir, { recursive: true, force: true });
+        }
       }
       const answer = await callAi({ ...common, ms: 60000 });
       if (!answer.ok) error(502);
