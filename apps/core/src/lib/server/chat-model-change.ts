@@ -1,9 +1,16 @@
 import { error } from '@sveltejs/kit';
 import { record } from '#lib/server/diagnostics.ts';
+import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { setRunMode } from '#lib/server/workflows/modes.ts';
 import { workers } from '#lib/server/workflows/active.ts';
-import { catalog, chatChoiceKey, checkedChoice, defaultsKey } from '#lib/server/chat-models.ts';
+import {
+  catalog,
+  idOf,
+  chatChoiceKey,
+  checkedChoice,
+  defaultsKey
+} from '#lib/server/chat-models.ts';
 import { APPLY_DEFAULTS } from '#lib/server/folder-defaults.ts';
 import { faster, type ModeScope, type ChatChoice } from '#lib/chats/models.ts';
 import { folderOffer, developerChoice, modeScope, logPreset } from '#lib/server/live/mode.ts';
@@ -16,12 +23,14 @@ export async function storeChatChoice(
   old: ChatChoice | null,
   next: ChatChoice | null
 ) {
-  await (await memory()).setSetting(chatChoiceKey(chat), next);
+  const mem = await memory();
+  const agent =
+    !!old !== !!next ? (await mem.getSetting<AccessChoice>('access'))?.agent : undefined;
+  const primary = agent && idOf(agent);
+  await mem.setSetting(chatChoiceKey(chat), next);
   if (
-    old?.profile !== next?.profile ||
-    old?.mode !== next?.mode ||
-    old?.override?.model !== next?.override?.model ||
-    old?.override?.effort !== next?.override?.effort
+    (old?.profile ?? primary) !== (next?.profile ?? primary) ||
+    (old?.mode === 'plan') !== (next?.mode === 'plan')
   )
     await (await import('./coordination.ts')).invalidateCoordination([chat]);
 }
@@ -48,18 +57,7 @@ export async function saveChatChoice({
     const mem = await memory();
     if (defaults === true && chat === undefined) {
       const { profile, override } = await checkedChoice(choice, true);
-      const key = defaultsKey(profile);
-      const old = await mem.getSetting<NonNullable<ChatChoice['override']>>(key);
-      await mem.setSetting(key, override);
-      if ((old?.model ?? '') !== override?.model || (old?.effort ?? '') !== override?.effort) {
-        // Only chats inheriting this profile's defaults change with it.
-        const { rows } = await mem.db.query<{ id: string }>(
-          `select c.id from chats c left join settings s on s.key='chat-model:'||c.id
-           where coalesce(s.value->>'profile',$1)=$1 and s.value->>'override' is null`,
-          [profile]
-        );
-        await (await import('./coordination.ts')).invalidateCoordination(rows.map((r) => r.id));
-      }
+      await mem.setSetting(defaultsKey(profile), override);
       record('chat.modelChoice', {
         scope,
         outcome: override?.model || override?.effort ? 'saved' : 'reset'

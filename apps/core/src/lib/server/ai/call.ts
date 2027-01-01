@@ -1829,7 +1829,7 @@ async function send<T>(
       clock.result = totals.hasResult
         ? { duration_api_ms: totals.durationMs, num_turns: totals.numTurns, usage: totals.usage }
         : undefined;
-      const answer = exited(out, req) ?? agyAnswer<T>(meta, schema !== null);
+      const answer = exited(out, req) ?? agyAnswer<T>(meta, schema !== null, !!t?.peerQueue);
       const issue =
         !answer.ok && !out.timedOut ? providerIssue(out, jsonEvents(out.stdout), null) : undefined;
       let sent: Answer<T> = answer;
