@@ -3,7 +3,6 @@
 // read that gave its answer. The work session and the repos offered for one come from
 // `/api/chats/<id>/work`. Tiles for the same chat share one session.
 // docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
-import type { EndReview, Removal } from '../end-review.ts';
 import { chats } from './store.svelte.ts';
 import { mergeEndingSnapshot, mergeWorkView } from './end-session.ts';
 import type { EndReview, Removal } from '../end-review.ts';
