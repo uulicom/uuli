@@ -148,6 +148,7 @@ export interface LiveTurn {
   onHandoff?: (terminal: boolean) => void;
   pauseIdle?: () => () => void;
   decision?: (text: string) => void;
+  trackImage?: (run: string, key: string, success: boolean) => void;
   imageSlots?: number;
   showImage?: (
     bytes: Buffer,
