@@ -1,3 +1,4 @@
+import { withPassages, type ChatPassage } from './chats/passages.ts';
 import { withoutMarkers, type Attachment } from './chats/attachments.ts';
 import { get, Refused } from '#lib/api.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
@@ -6,6 +7,7 @@ type Entry = {
   body: string;
   original: string | null;
   files?: Attachment[];
+  passages?: ChatPassage[];
 };
 const entries = $state<Record<string, Entry | null>>({});
 const submitting = new Map<string, Entry>();
@@ -52,7 +54,7 @@ function save(slot: string) {
         : entry?.body;
       const body = JSON.stringify({
         slot,
-        body: saved || null,
+        body: withPassages(saved ?? '', entry?.passages) || null,
         hasAttachments: !!entry?.files?.length,
         original: entry?.original
       });
@@ -102,7 +104,15 @@ export function unfinished(slot: string) {
         setTimeout(() => save(slot), 300)
       );
   }
+  function compose(body: string, files = entries[slot]?.files, passages = entries[slot]?.passages) {
+    update(
+      body || files?.length || passages?.length ? { body, original: null, files, passages } : null
+    );
+  }
   return {
+    setPassages(items: ChatPassage[]) {
+      compose(entries[slot]?.body ?? '', entries[slot]?.files, items);
+    },
     get entry() {
       return entries[slot];
     },
@@ -110,14 +120,13 @@ export function unfinished(slot: string) {
       return entries[slot]?.body ?? '';
     },
     set text(body: string) {
-      const files = entries[slot]?.files;
-      update(body || files?.length ? { body, original: null, files } : null);
+      compose(body);
     },
     get files() {
       return entries[slot]?.files ?? [];
     },
     attach(body: string, files: Attachment[]) {
-      update(body || files.length ? { body, original: null, files } : null);
+      compose(body, files);
     },
     edit(body: string, original: string) {
       const base = entries[slot]?.original ?? original;

@@ -22,7 +22,8 @@
 <script lang="ts">
   import { AI_NAME } from './progress.ts';
   import TextActions from './TextActions.svelte';
-  import { addQuote } from './passages.ts';
+  import PassagePills from './PassagePills.svelte';
+  import { withPassages } from './passages.ts';
   import { renderMarkdown } from '#lib/ui/markdown.ts';
   import Segmented from '#lib/ui/Segmented.svelte';
   import ToolbarMenu from './ToolbarMenu.svelte';
@@ -530,7 +531,9 @@
   });
   const maxText = 16_000;
   const canSend = $derived(!!details && !problem && !stalePair && !reconnecting && !draft.sending);
-  const ready = $derived(canSend && draft.text.length <= maxText && !!draft.text.trim());
+  let pills = $state<PassagePills>();
+  const draftMessage = $derived(withPassages(draft.text, draft.passages));
+  const ready = $derived(canSend && draftMessage.length <= maxText && !!draftMessage.trim());
   async function draftRetry(message: string) {
     if (draft.sending || !composer) return;
     if (!draft.text.includes(message)) {
@@ -546,10 +549,12 @@
   }
   async function postMessage(explanation?: string) {
     if (!canSend) return;
-    const text = (explanation ?? draft.text).trim();
+    const text = (explanation ?? draftMessage).trim();
     if (!text) return;
     if (text.length > maxText) {
-      draft.failure = 'Select a shorter passage to explain.';
+      draft.failure = explanation
+        ? 'Select a shorter passage to explain.'
+        : 'Shorten your message or remove a passage.';
       return;
     }
     draft.failure = '';
@@ -567,7 +572,10 @@
       draft.accepted = accepted;
       filter = '';
       draft.attempt = undefined;
-      if (!explanation) draft.text = '';
+      if (!explanation) {
+        draft.text = '';
+        draft.passages = [];
+      }
       follow = true;
     } catch (error) {
       draft.failure =
@@ -1653,16 +1661,16 @@
         <TextActions
           root={feed}
           quote={(words) => {
-            draft.text = addQuote(draft.text, words);
+            draft.passages = [...(draft.passages ?? []), { text: words, comment: '' }];
+            void pills?.open(draft.passages.length - 1);
             draft.failure = '';
-            void focusDraft();
           }}
           explain={postMessage}
           disabled={!canSend}
           sending={draft.sending}
         />
       {/if}
-      {#if !hidden && (details || draft.text)}
+      {#if !hidden && (details || draftMessage)}
         <div class="inset reply pt-3 pb-5">
           <form
             class="rounded-14 border border-border-control p-3 shadow-1 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-surface"
@@ -1672,6 +1680,13 @@
               void postMessage();
             }}
           >
+            <PassagePills
+              bind:this={pills}
+              items={draft.passages ?? []}
+              change={(items) => (draft.passages = items)}
+              done={() => composer?.focus()}
+              disabled={draft.sending}
+            />
             <textarea
               bind:this={composer}
               rows={docked ? 1 : 2}
@@ -1723,7 +1738,7 @@
                 {/if}
               </Button>
             </div>
-            {#if draft.text.length > maxText}
+            {#if draftMessage.length > maxText}
               <p role="alert" class="mt-2 text-small text-status-caution-label">
                 Shorten your message to 16,000 characters.
               </p>

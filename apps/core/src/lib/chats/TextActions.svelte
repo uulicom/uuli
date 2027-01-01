@@ -227,7 +227,7 @@
     {/if}
     <button onclick={() => use('copy')}><Icon name="copy" size={15} />Copy</button>
     <button disabled={sending} onclick={() => use('quote')}>
-      <Icon name="quote" size={15} />Quote
+      <Icon name="quote" size={15} />Add to chat
     </button>
     <button
       {disabled}
