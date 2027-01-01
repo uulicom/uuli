@@ -4561,6 +4561,7 @@ dependencies = [
  "objc2-service-management",
  "open",
  "portable-pty",
+ "reqwest",
  "rustix",
  "security-framework",
  "semver",

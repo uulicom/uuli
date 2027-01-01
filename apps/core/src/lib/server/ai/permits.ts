@@ -1,4 +1,4 @@
-import { awaitingPreview, previewRequest } from './preview-wait.ts';
+import { approvalRequest, awaitingApproval } from './approval-wait.ts';
 import { toolSignal } from './debug-log.ts';
 import { workers } from '../workflows/active.ts';
 import { pauseForDecision } from '../decision-time.ts';
@@ -87,6 +87,7 @@ interface Pending {
   connection?: ConnectionPermission;
   saveLocal?: SavePermission;
   saving?: boolean;
+  approvalSignal?: AbortSignal;
 
   view: PermitAsk;
   call: PermitCall;
@@ -659,10 +660,20 @@ function waitForAnswer(
   credential?: (selection: unknown) => boolean
 ) {
   if (call.profileLabel) view.profileLabel = call.profileLabel;
-  const preview = view.local?.preview ? previewRequest.getStore() : undefined;
-  if (preview) {
-    awaitingPreview.add(preview);
-    signal = signal ? AbortSignal.any([signal, preview]) : preview;
+  const request = approvalRequest.getStore();
+  const preview = view.local?.preview;
+  let approvalSignal: AbortSignal | undefined;
+  if (
+    (request?.tool === 'dev_server' &&
+      (preview === 'dev-server' ||
+        preview === 'open-preview' ||
+        preview === 'close-preview' ||
+        preview === 'inspect-preview')) ||
+    (request?.tool === 'pull_request' && (view.local?.pullRequest || preview === 'update-pr'))
+  ) {
+    approvalSignal = request.signal;
+    awaitingApproval.set(approvalSignal, request.tool);
+    signal = signal ? AbortSignal.any([signal, approvalSignal]) : approvalSignal;
   }
   signal = toolSignal(signal);
   const { id } = view;
@@ -680,7 +691,7 @@ function waitForAnswer(
       ) => {
         if (done) return;
         done = true;
-        if (preview) awaitingPreview.delete(preview);
+        if (approvalSignal) awaitingApproval.delete(approvalSignal);
         // A provider can close while its tool is still asking. The live card
         // expires, but the workflow must not interpret that as permission.
         if (worker && why === NO_ANSWER && signal?.reason !== QUESTION_WITHDRAWN)
@@ -720,6 +731,7 @@ function waitForAnswer(
         name,
         targets,
         settle,
+        approvalSignal,
         connection,
         saveLocal,
         reply,
@@ -862,6 +874,7 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
   const current = () => state.pending.get(id) === p && !p.call.closed;
   if (!current()) return false;
   p.saving = true;
+  if (p.approvalSignal) awaitingApproval.delete(p.approvalSignal);
   try {
     if (p.saveLocal) {
       if (!(await p.saveLocal(current, chatOnly)) || !current()) {

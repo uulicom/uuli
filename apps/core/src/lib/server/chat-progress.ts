@@ -1150,6 +1150,20 @@ function liveWords(
         done: 'checked folder settings',
         verb: 'use'
       };
+    case 'archive_chat':
+      return {
+        kind,
+        text: 'Requesting chat archiving',
+        done: 'requested chat archiving',
+        verb: 'use'
+      };
+    case 'delete_chat':
+      return {
+        kind,
+        text: 'Requesting chat deletion',
+        done: 'requested chat deletion',
+        verb: 'use'
+      };
     case 'start_chats':
       return { kind, text: 'Preparing chats', done: 'requested separate chats', verb: 'use' };
     case 'open_application':

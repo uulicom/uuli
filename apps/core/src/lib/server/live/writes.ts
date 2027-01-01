@@ -4,7 +4,7 @@ import { WorkflowError } from '../workflows/errors.ts';
 import { checkoutSettings } from '../folder-defaults.ts';
 import { validSvg, svgError } from './svg.ts';
 import type { PreviewPurpose } from '../../chats/checkout.ts';
-import { prepareMacCommand, type CredentialCommand } from './mac-command.ts';
+import { prepareBlockedCheck, prepareMacCommand, type CredentialCommand } from './mac-command.ts';
 import { awaitReview, applySet, codeFor } from './changes.ts';
 import { pauseForDecision } from '../decision-time.ts';
 // A chat's write tools: change and create text files, make documents (PDF, Word, RTF, ODT, a web
@@ -1484,6 +1484,7 @@ async function boxed(
     ms: number | null;
     /** A package download the user allowed (`fetches.ts`). */
     net?: Net;
+    retry?: Exclude<Awaited<ReturnType<typeof prepareBlockedCheck>>, string | undefined>;
     setup?: AbortSignal;
     install?: AbortSignal;
     macReason?: string;
@@ -1502,7 +1503,8 @@ async function boxed(
           : c.argv[2];
   if (!(await ensureCommands(turn, w, command))) return said(COMMANDS_OFF);
   const approved =
-    c.macReason !== undefined
+    c.retry ??
+    (c.macReason !== undefined
       ? await prepareMacCommand(turn, {
           command: c.label,
           cwd: c.cwd,
@@ -1510,7 +1512,7 @@ async function boxed(
           credential: c.credential,
           reason: c.macReason
         })
-      : null;
+      : null);
   if (typeof approved === 'string') return { ...said(approved), refused: true };
   const missing = !approved && boxMissing();
   if (missing) return said(missing);
@@ -1592,7 +1594,7 @@ async function boxed(
         cwd: c.cwd,
         ms: writable ? Math.min(c.ms ?? 600000, 3600000) : c.ms,
         autoWorktree: writable,
-        workerCommon: writable ? session.worktree?.common : undefined,
+        worktreeCommon: writable || !workerMode(session) ? session.worktree?.common : undefined,
         delegated: !!delegated,
         workerSetup: !!c.setup,
         signal: AbortSignal.any([
@@ -1602,7 +1604,8 @@ async function boxed(
         ]),
         ...(c.net ? { net: c.net } : {})
       });
-  const changed = snap ? ((await changedSince(snap.id)) ?? []) : [];
+  const comparison = snap ? await changedSince(snap.id) : null;
+  const changed = comparison ?? [];
   if (step) recordDone(step.id, r.started, { changed });
   if (snap && !changed.length) {
     // Nothing to put back: the copy goes.
@@ -1637,6 +1640,30 @@ async function boxed(
     steps: changed.length && step ? [step.id] : []
   };
   addItem(set, item);
+  if (
+    os === 'darwin' &&
+    command &&
+    !approved &&
+    !c.net &&
+    !c.setup &&
+    !c.install &&
+    r.code !== null &&
+    r.code !== 0 &&
+    !r.timedOut &&
+    r.permissionFailure &&
+    comparison?.length === 0
+  ) {
+    const retry = await withPausedIdle(turn, () =>
+      prepareBlockedCheck(turn, command, c.cwd, c.ms, delegated)
+    );
+    if (typeof retry === 'function') return boxed(turn, w, session, { ...c, retry });
+    if (retry)
+      return {
+        ...said('The sandboxed check failed. ' + retry),
+        refused: true,
+        commandSucceeded: false
+      };
+  }
   if (turn.chat && c.kind === 'check') {
     const { workers } = await import('../workflows/active.ts');
     const worker = workers.get(turn.chat);

@@ -6,6 +6,7 @@ type Tree = {
   chats: string[];
   orphan?: boolean;
   name: string;
+  parent?: string;
   active: boolean;
   choice: Choice;
 } & (
@@ -133,6 +134,59 @@ export async function refreshCleanup() {
   }
 }
 
+const interrupted = 'Cleanup interrupted. Check the folders before trying again.';
+
+function conflicts(a: Tree, b: Tree) {
+  return (
+    a.name === b.name ||
+    a.parent === b.name ||
+    b.parent === a.name ||
+    a.chats.some((id) => b.chats.includes(id))
+  );
+}
+
+async function cleanChosen(review: Review) {
+  const active = new Map<Tree, Promise<void>>();
+  let failure: string | undefined;
+
+  async function clean(tree: Extract<Tree, { token: string }>, mode: 'trash' | 'permanent') {
+    try {
+      const result = await request({
+        action: 'clean-tree',
+        ids: tree.chats,
+        name: tree.name,
+        mode,
+        token: mode === 'trash' ? tree.token : tree.deleteToken
+      });
+      if (!result.ok) {
+        tree.choice = 'keep';
+        failure ??= result.message || interrupted;
+        return;
+      }
+      review.completed++;
+      review.trees = review.trees.filter((t) => t !== tree);
+      if (result.warning) toast(result.warning);
+    } catch {
+      failure ??= interrupted;
+    }
+  }
+
+  // Never pass a waiting row. On failure, drain both requests before allowing a retry.
+  for (const tree of [...review.trees]) {
+    if (tree.choice === 'keep' || 'reason' in tree) continue;
+    while (active.size >= 2 || [...active.keys()].some((other) => conflicts(tree, other))) {
+      await Promise.race(active.values());
+    }
+    if (failure) break;
+    active.set(
+      tree,
+      clean(tree, tree.choice).finally(() => active.delete(tree))
+    );
+  }
+  await Promise.all(active.values());
+  return failure;
+}
+
 export async function confirmCleanup() {
   const review = cleanup.review;
   if (!review || cleanup.busy) return;
@@ -153,31 +207,15 @@ export async function confirmCleanup() {
       review.days = fresh.days;
       return;
     }
-    for (const tree of [...review.trees]) {
-      const mode = tree.choice;
-      if (mode === 'keep' || 'reason' in tree) continue;
-      const result = await request({
-        action: 'clean-tree',
-        ids: tree.chats,
-        name: tree.name,
-        mode,
-        token: mode === 'trash' ? tree.token : tree.deleteToken
-      });
-      if (!result.ok) {
-        tree.choice = 'keep';
-        cleanup.error = result.message;
-        return;
-      }
-      review.completed++;
-      review.trees = review.trees.filter((t) => t !== tree);
-      if (result.warning) toast(result.warning);
+    const failure = await cleanChosen(review);
+    if (failure) {
+      cleanup.error = failure;
+      return;
     }
     review.resolve(true);
     cleanup.review = null;
   } catch {
-    cleanup.error = review.stop
-      ? 'Work changed or couldn’t stop. Check again.'
-      : 'Cleanup interrupted. Check the folders before trying again.';
+    cleanup.error = review.stop ? 'Work changed or couldn’t stop. Check again.' : interrupted;
   } finally {
     cleanup.busy = false;
   }

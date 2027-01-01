@@ -1409,6 +1409,8 @@
               Loading team updates…
             </p>{/if}
         {:else}
+          {@const showCoordinator =
+            (coordinating || handoff || reviewing || liveParent) && !details.renewal}
           {#if ticket.runstate === 'waiting_gate'}
             {#each details.stages.filter((s) => s.item && s.dependsOn?.includes(details?.stages[ticket.idx]?.id ?? '')) as assignment}
               <div class="mt-2 rounded-10 border border-border-subtle p-3 text-small">
@@ -1422,7 +1424,11 @@
           {#each visiblePosts as entry (entry.id)}
             {@render message(entry)}
           {:else}
-            {#if !recovery && !liveRows.length}<p
+            {#if liveRows.length && ticket.runstate === 'running' && !showCoordinator && !details.renewal}
+              <p role="status" class="text-small text-content-secondary">
+                {conversation.actions.length ? 'Waiting for the first update…' : 'Getting started…'}
+              </p>
+            {:else if !recovery && !liveRows.length}<p
                 role="status"
                 class="text-small text-content-secondary"
               >
@@ -1433,7 +1439,7 @@
                     : 'Waiting for the first update…'}
               </p>{/if}
           {/each}
-          {#if (coordinating || handoff || reviewing || liveParent) && !details.renewal}
+          {#if showCoordinator}
             <div
               role="status"
               class="flex items-center gap-2.5 flex-wrap py-2.5 px-3 my-2 rounded-10 text-small bg-surface-inset text-content-secondary"
