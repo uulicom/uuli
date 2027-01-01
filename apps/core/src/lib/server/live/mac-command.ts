@@ -17,6 +17,10 @@ import { openGate } from '../gate/index.ts';
 import { openMatcher } from '../gate/match.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
 import { connectedOutput, OUT_CHARS, tailOf, type BoxResult } from './box.ts';
+import { workers } from '../workflows/active.ts';
+import { pauseForDecision } from '../decision-time.ts';
+import { activeWorkerGrant, autoWorktree, workerMode } from './worker-grants.ts';
+import { SCRIPT_NAMES } from './checks.ts';
 import { boxRunning } from './guard.ts';
 
 import { recheckSession, sessionDeadline } from './session.ts';
@@ -55,7 +59,9 @@ export function usesGitHubLogin(cli: CredentialCommand) {
     /(?:^|\/)gh$/.test(cli.executable) && ['GH_TOKEN', 'GITHUB_TOKEN'].includes(cli.variable ?? '')
   );
 }
+const workerReview = Symbol();
 type Request = {
+  [workerReview]?: Review;
   credential?: CredentialCommand;
   command: string;
   cwd: string;
@@ -167,10 +173,93 @@ export function macCommandEnv(): NodeJS.ProcessEnv {
   };
 }
 
+// Output is untrusted. It can trigger a question, never authorize a command.
+export function reviewableCheck(command: string) {
+  return (
+    SCRIPT_NAMES.some((name) => command === 'npm run ' + name) ||
+    /^(?:npm test|make (?:test|check)|cargo (?:check|test|build) --offline|go (?:test|vet) \.\/\.\.\.|python3 -m pytest -q)$/.test(
+      command
+    ) ||
+    /^node (?:--experimental-test-module-mocks )?--test(?: [a-zA-Z0-9_.][a-zA-Z0-9_./-]*)*$/.test(
+      command
+    )
+  );
+}
+
+type Review = { parent: string; signal: AbortSignal; current: () => boolean };
+const attempts = new WeakMap<object, Set<string>>();
+
+export async function prepareBlockedCheck(
+  turn: LiveTurn,
+  command: string,
+  cwd: string,
+  ms: number | null,
+  delegated?: AbortSignal
+) {
+  const work = turn.write;
+  const session = work?.session;
+  if (
+    !session ||
+    !macCommandsAvailable() ||
+    !reviewableCheck(command) ||
+    turn.guest ||
+    turn.signal.aborted ||
+    turn.closed
+  )
+    return;
+  const worker = workers.get(work.chat);
+  let review: Review | undefined;
+  if (worker || turn.teamWorker || delegated || workerMode(session)) {
+    const grant = activeWorkerGrant(session);
+    if (
+      !worker ||
+      worker !== turn.teamWorker ||
+      !grant ||
+      grant.signal !== delegated ||
+      !autoWorktree(session) ||
+      worker.run.parent_chat_id !== grant.permissions.parent ||
+      !worker.controller
+    )
+      return;
+    review = {
+      parent: grant.permissions.parent,
+      signal: AbortSignal.any([turn.signal, grant.signal, worker.controller.signal]),
+      current: () =>
+        workers.get(work.chat) === worker &&
+        worker === turn.teamWorker &&
+        worker.run.parent_chat_id === grant.permissions.parent &&
+        activeWorkerGrant(session)?.signal === delegated &&
+        !!autoWorktree(session)
+    };
+  } else if (turn.mode !== 'auto' || !work.macCommand || turn.native) return;
+
+  const owner = worker ?? turn;
+  const seen = attempts.get(owner) ?? new Set<string>();
+  const key = JSON.stringify([command, cwd]);
+  if (seen.has(key)) return 'Already requested this check. Do not retry.';
+  seen.add(key);
+  attempts.set(owner, seen);
+  const resume = pauseForDecision(work.chat);
+  try {
+    return await prepareMacCommand(turn, {
+      [workerReview]: review,
+      command,
+      cwd,
+      ms: Math.min(ms ?? 600000, 3600000),
+      reason:
+        (worker ? 'A team worker' : 'The agent') +
+        ' saw a permission error. Rerun this check once? Project code can use your Mac account, files and network. Earlier effects may repeat. Only approve trusted code.'
+    });
+  } finally {
+    resume();
+  }
+}
+
 // Only this closure can run the reviewed text. No part of the command comes back from the UI.
 export async function prepareMacCommand(turn: LiveTurn, request: Request) {
+  const review = request[workerReview];
   const work = turn.write;
-  const approval = work?.macCommand;
+  const approval = review ?? work?.macCommand;
   const session = work?.session;
   if (!approval || !session || turn.chat !== work.chat || !macCommandsAvailable()) return stopped;
   if (!reviewable(request))
@@ -184,7 +273,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
       !turn.closed &&
       !signal.aborted &&
       s?.id === session.id &&
-      s.commandsFine &&
+      (review ? review.current() : s.commandsFine) &&
       s.folder === session.folder &&
       identity &&
       directory(cwd, session.folder) === identity
@@ -290,19 +379,19 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
     const { logApproval } = await import('../approval-history.ts');
     if (!(await logApproval(work.chat, `cli:${trusted.kind}`, 'allowed', 'always', turn.agent)))
       return stopped;
-    approval.decision(
+    work.macCommand?.decision(
       'Auto used Always allow for ' + trusted.kind + ' · ' + trusted.destination + '.'
     );
   } else {
     const yes = await askMacCommand(
-      work.chat,
+      review?.parent ?? work.chat,
       AI_NAME[turn.agent.cli],
       { ...request, credential: cli },
       signal,
       grant?.row.label,
       grant?.row.variables
     );
-    approval.decision(
+    work.macCommand?.decision(
       yes
         ? 'You allowed one command outside the sandbox.'
         : yes === null
@@ -341,7 +430,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
       async () => {
         const env = macCommandEnv();
         const profile = turn.agent.profileDir;
-        if (profile && (turn.agent.cli === 'codex' || turn.agent.cli === 'claude')) {
+        if (!review && profile && (turn.agent.cli === 'codex' || turn.agent.cli === 'claude')) {
           if (!ownProfileDir(profile)) return { ok: false, tokens: null };
           env[turn.agent.cli === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'] = profile;
         }
@@ -366,7 +455,11 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
             return { ok: false, tokens: null };
           const { githubLogin, openGithubLogin } = await import('./github-profile.ts');
           const login = (
-            cli ? /\/(gh|git)$/.test(cli.executable) && !cli.variable : /\b(gh|git)\b/.test(command)
+            review
+              ? false
+              : cli
+                ? /\/(gh|git)$/.test(cli.executable) && !cli.variable
+                : /\b(gh|git)\b/.test(command)
           )
             ? await githubLogin(work.chat)
             : '';

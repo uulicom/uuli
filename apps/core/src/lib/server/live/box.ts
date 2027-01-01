@@ -624,8 +624,15 @@ export function boxMissing(): string | null {
   return null;
 }
 
+export function permissionFailure(output: string) {
+  return /\b(?:EPERM|EACCES|operation not permitted|permission denied|sandbox_apply)\b/i.test(
+    output
+  );
+}
+
 /** How a boxed run ended. */
 export interface BoxResult {
+  permissionFailure?: true;
   cliStatus?: string;
   previewIssue?: string;
   started: boolean;
@@ -1043,6 +1050,10 @@ export async function runBoxed(opts: {
       ms: Math.round(performance.now() - t0),
       ...(preview && r.code !== 0
         ? { previewIssue: previewAdvice(evidence?.issue() ?? 'unknown', internet) }
+        : {}),
+      // Preserve only a flag when early errors would fall off the displayed tail.
+      ...(!preview && !opts.connected && !net && r.code !== 0 && permissionFailure(r.out)
+        ? { permissionFailure: true as const }
         : {}),
       // Only the runner sees raw connected output, including stderr and failed runs.
       ...(opts.connected ? { cliStatus: commandStatus(r) } : {}),
