@@ -55,7 +55,14 @@ export function directUpdate(text: string, number: number, single: boolean) {
 
 // A poll may refresh counts while the card is open without changing the approved scope.
 function watchScope(job: Job | null) {
-  return job && { ...job, failedCount: undefined, threadCount: undefined };
+  return (
+    job && {
+      ...job,
+      failedCount: undefined,
+      threadCount: undefined,
+      retryAt: job.afterFailure ? undefined : job.retryAt
+    }
+  );
 }
 
 const busy = new Set<string>();
@@ -242,7 +249,14 @@ export async function publish(
     // A fix may already have landed on the branch after checks failed.
     // Keep the saved watch intact until the newly reviewed update succeeds.
     let revision = saved?.sha;
-    if (native && gitHub && saved?.state === 'failed' && !saved.mergeSha && sha !== saved.sha) {
+    if (
+      native &&
+      gitHub &&
+      saved &&
+      (saved.state === 'failed' || saved.afterFailure) &&
+      !saved.mergeSha &&
+      sha !== saved.sha
+    ) {
       const view = await githubCall(
         chat,
         Buffer.byteLength(repo),

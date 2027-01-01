@@ -33,6 +33,7 @@ export type Job = PullStatus & {
   auto: boolean;
   reviewedOnGuest?: true;
   mergedAt?: number;
+  afterFailure?: boolean;
   retryAt?: number;
   errors?: number;
 };
@@ -190,6 +191,8 @@ export async function approveReviewedPull(
       state: 'confirming' as const,
       until: Date.now() + 120000
     };
+    delete approved.afterFailure;
+    delete approved.retryAt;
     const adapter = forge(job.repo);
     const green = await githubCall(
       chat,
@@ -228,7 +231,12 @@ export async function stopWatch(chat: string, number: number, sha: string, expec
       return rows.length === 1;
     }
     if (!watching(expected as Job['state'])) return false;
-    if (!(await change(chat, job, job.mergeSha ? 'ciStopped' : 'stopped'))) return false;
+    if (
+      !(await change(chat, job, job.mergeSha ? 'ciStopped' : 'stopped', {
+        afterFailure: undefined
+      }))
+    )
+      return false;
     await logApproval(chat, 'pull-request', 'revoked');
     return true;
   });
@@ -284,6 +292,61 @@ async function monitor(chat: string, job: Job) {
       errors,
       retryAt: now + 60000 * errors
     });
+  }
+}
+// A failed watch can learn the outcome, but can never resume its old merge grant.
+// Keep the published SHA for the next reviewed update, even when GitHub advances.
+async function refreshFailed(chat: string, job: Job) {
+  const now = Date.now();
+  if (job.until <= now && job.state === 'waiting')
+    return withWatchLock(chat, () => change(chat, job, 'stopped', { afterFailure: undefined }));
+  if (job.until <= now || job.mergeSha || (job.retryAt ?? 0) > now || kindOf(job.repo) !== 'github')
+    return;
+  const retryAt = now + 300_000;
+  try {
+    if (!(await allowed(chat, job)))
+      return withWatchLock(chat, () =>
+        change(chat, job, 'paused', { merge: false, afterFailure: undefined })
+      );
+    const adapter = forge(job.repo);
+    const view = await githubCall(
+      chat,
+      0,
+      async () => {
+        if ((await adapter.authStatus()) !== job.account) return;
+        return adapter.getChecks(job);
+      },
+      job.repo
+    );
+    if (
+      !view ||
+      !matchesReview({ ...job, sha: view.headRefOid }, view) ||
+      !/^[a-f0-9]{40}$/.test(view.headRefOid)
+    ) {
+      return withWatchLock(chat, () =>
+        change(chat, job, 'paused', { merge: false, afterFailure: undefined })
+      );
+    }
+    const advanced = view.headRefOid !== job.sha;
+    const state = nextState({ ...job, merge: false, sha: view.headRefOid }, view);
+    if (state === 'merge' || state === 'confirming' || state === 'changed') return;
+    const terminal = state === 'merged' || state === 'closed';
+    const result = terminal ? state : advanced ? 'changed' : state;
+    const oid = view.mergeCommit?.oid;
+    return withWatchLock(chat, async () => {
+      if (!(await allowed(chat, job))) return;
+      return change(chat, job, result, {
+        merge: false,
+        afterFailure: terminal ? undefined : true,
+        retryAt: terminal ? undefined : retryAt,
+        failedCount: terminal || advanced ? undefined : failedChecks(view),
+        threadCount: terminal || advanced ? undefined : job.threadCount,
+        mergeSha: state === 'merged' && oid && /^[a-f0-9]{40}$/.test(oid) ? oid : undefined
+      });
+    });
+  } catch {
+    // A transient host error is not evidence that the PR changed.
+    return withWatchLock(chat, () => change(chat, job, job.state, { retryAt }));
   }
 }
 async function poll(chat: string, job: Job) {
@@ -345,6 +408,7 @@ async function poll(chat: string, job: Job) {
             return;
           }
         }
+        if (next === 'failed' && adapter.kind === 'github') details.merge = false;
         return change(chat, job, next, details);
       });
     }
@@ -361,11 +425,19 @@ export async function pollPulls() {
     const rows = await (
       await memory()
     ).db.query<{ key: string; value: Job }>(
-      "select key,value from settings where key like 'github-watch:%' and value->>'state' in ('waiting','confirming','monitoring','awaitingDraft')"
+      `select key,value from settings where key like 'github-watch:%' and (
+        value->>'state' in ('waiting','confirming','monitoring','awaitingDraft')
+        or (value->'until' > to_jsonb($1::bigint) and (value->>'state'='failed'
+          or (value->>'afterFailure'='true' and value->>'state' in ('changed','green','review'))))
+      ) order by (value->>'state'='failed' or value ? 'afterFailure')`,
+      [Date.now()]
     );
     for (const row of rows.rows) {
       const chat = row.key.slice(prefix.length);
-      if (!locks.has(chat)) await poll(chat, row.value);
+      if (locks.has(chat)) continue;
+      if (row.value.state === 'failed' || row.value.afterFailure)
+        await refreshFailed(chat, row.value);
+      else await poll(chat, row.value);
     }
   } finally {
     busy = false;

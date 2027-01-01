@@ -6,6 +6,7 @@ import type { Job } from '../src/lib/server/live/pull-watch.ts';
 useThrowawayHome('pulls');
 const { directRequest, githubRepo, nextState, pushResult, completeDraft } =
   await import('../src/lib/server/live/pull-policy.ts');
+const { pullFailure } = await import('../src/lib/chats/pull-status.ts');
 const sha = 'a'.repeat(40);
 const job: Job = {
   repo: 'orchard/maps',
@@ -404,4 +405,89 @@ test('GitHub membership must be active for this organization and this authentica
   ]) {
     assert.equal(activeMembership(data, 'orchard', '42'), false);
   }
+});
+
+test('failed checks refresh read-only across chats without adopting a new head', async () => {
+  const agent = { cli: 'codex' as const };
+  await (
+    await memory()
+  ).setSetting('access', { agent, liveReads: true, liveWrites: true, aiReadsText: true });
+  const { id } = await createChat({});
+  const other = (await createChat({})).id;
+  const failed: Job = {
+    ...job,
+    profile: idOf(agent),
+    until: Date.now() + 60000,
+    state: 'failed',
+    failedCount: 2,
+    threadCount: 3
+  };
+  const count = merges;
+  user = job.account;
+  current = { ...view, headRefOid: 'b'.repeat(40) };
+  await save(id, failed);
+  await save(other, failed);
+  await pollPulls();
+  const changed = (await load(id))!;
+  assert.equal(changed.state, 'changed');
+  assert.equal(changed.sha, sha);
+  assert.equal(changed.merge, false);
+  assert.equal(changed.failedCount, undefined);
+  assert.ok(await stopWatch(other, job.number, sha, 'changed'));
+  current = { ...current, state: 'MERGED', mergeCommit: { oid: merged } };
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'changed');
+  await save(id, { ...changed, retryAt: 0 });
+  await pollPulls();
+  const result = await load(id);
+  assert.equal(result?.state, 'merged');
+  assert.equal(result?.mergeSha, merged);
+  assert.equal(result?.threadCount, undefined);
+  assert.equal(await load(other), null);
+  assert.equal(merges, count);
+  current = view;
+});
+
+test('a green rerun never revives a failed merge and a late refresh cannot restore a dismissed PR', async () => {
+  const { id } = await createChat({});
+  const failed: Job = {
+    ...job,
+    profile: idOf({ cli: 'codex' }),
+    until: Date.now() + 60000,
+    state: 'failed'
+  };
+  const count = merges;
+  current = { ...view, statusCheckRollup: [{ conclusion: 'FAILURE' }] };
+  await save(id, { ...failed, state: 'waiting' });
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'failed');
+  assert.equal((await load(id))?.merge, false);
+  current = view;
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'green');
+  assert.equal((await load(id))?.merge, false);
+  await save(id, failed);
+  beforeView = async () => {
+    beforeView = undefined;
+    assert.ok(await stopWatch(id, job.number, sha, 'failed'));
+  };
+  await pollPulls();
+  assert.equal(await load(id), null);
+  current = { ...view, state: 'MERGED', baseRefName: 'other' };
+  await save(id, failed);
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'paused');
+  current = view;
+  await save(id, { ...failed, until: 0 });
+  await pollPulls();
+  assert.deepEqual(await load(id), { ...failed, until: 0 });
+  assert.equal(merges, count);
+});
+
+test('the chat reports failures and removes obsolete counts when the review moves on', () => {
+  assert.equal(pullFailure({ ...job, state: 'failed', failedCount: 2 }), '2 checks failed');
+  assert.equal(pullFailure({ ...job, state: 'review', failedCount: 1 }), '1 check failed');
+  assert.equal(pullFailure({ ...job, state: 'ciFailed' }), 'CI failed after merge');
+  for (const state of ['merged', 'changed', 'waiting', 'green', 'closed'] as const)
+    assert.equal(pullFailure({ ...job, state, failedCount: 2 }), undefined);
 });
