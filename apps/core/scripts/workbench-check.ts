@@ -43,7 +43,8 @@ const files: Record<string, string> = {
     export const beforeNavigate=()=>{}
     export const goto=async path=>{
       document.body.dataset.destination=path
-      if(path==='/chats/worker'||path==='/chats/chat'){
+      if(path==='/chats/worker'||path==='/chats/chat'||path==='/chats/herbs'){
+        document.body.dataset.focusChat=path.split('/')[2]
         page.shallow=null
         page.params={id:path.split('/')[2]}
         page.url=new URL(path,location.href)
@@ -265,6 +266,9 @@ try {
           madeChats.push(chat);
           return json({ chat });
         }
+        // Coordination polls the same path as the transcript with PATCH.
+        if (req.method() === 'PATCH' && /^\/api\/chats\/[^/]+$/.test(key))
+          return route.fulfill({ status: 404, json: {} });
         const made = madeChats.find((chat) => key === '/api/chats/' + chat.id);
         if (made) return json({ chat: made, messages: [] });
         if (key === '/api/chats')
@@ -464,7 +468,14 @@ try {
               removed: 1,
               unstaged: true
             })),
-            turns: [{ turnId: 'abc', added: files.length, removed: files.length }],
+            turns: [
+              {
+                turnId: 'abc',
+                filesChanged: files.length,
+                added: files.length,
+                removed: files.length
+              }
+            ],
             total: files.length,
             added: files.length,
             removed: files.length
@@ -564,7 +575,7 @@ try {
             .getByRole('heading', { name: detail ? 'Garden' : 'Projects', exact: true })
             .waitFor();
           const sidebar = page.getByRole('group', { name: 'Chats', exact: true });
-          await sidebar.getByRole('button', { name: 'Runs', exact: true }).waitFor();
+          await sidebar.getByRole('button', { name: 'Focus', exact: true }).waitFor();
           const folder = sidebar.getByRole('button', { name: /^Plants\b/ });
           await folder.waitFor();
           if ((await folder.getAttribute('aria-expanded')) === 'false') await folder.click();
@@ -617,6 +628,79 @@ try {
           await search.press('Escape');
           await choose.waitFor();
           const list = page.locator('#sidebar');
+          // Focus must leave the selected chat, its draft and all six positions intact.
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            (await import(entry)).permits.asks = ['herbs', 'chat'].map((chat) => ({
+              id: 'review-' + chat,
+              code: 'fixture',
+              chat,
+              where: 'A chat',
+              server: 'Uuli',
+              tool: 'local',
+              fields: [],
+              once: true,
+              created: Date.now()
+            }));
+          });
+          await list.getByRole('button', { name: /^Focus/ }).click();
+          const plantsGroup = list.getByRole('heading', { name: 'Plants', exact: true });
+          await plantsGroup.waitFor();
+          assert.equal(await plantsGroup.locator('..').getByRole('link').count(), 2);
+          const savedGrid = await page.evaluate(() => localStorage.getItem('uuli.multi-chat.v1'));
+          await list.locator('a[href="/chats/herbs"]:visible').first().click();
+          await page.waitForFunction(() => document.body.dataset.focusChat === 'herbs');
+          assert.equal(await slots.count(), 0);
+          await page.getByRole('button', { name: 'Allow once', exact: true }).waitFor();
+          await page.waitForFunction(async () => {
+            const entry = '/entry.js';
+            return (await import(entry)).permits.shownIn === 'herbs';
+          });
+          await page
+            .locator('a[href="/chats/herbs"]')
+            .filter({ hasText: 'Open chat' })
+            .first()
+            .waitFor({ state: 'hidden' });
+          await page.getByRole('button', { name: 'Terminal', exact: true }).waitFor();
+          assert.equal(await page.getByRole('button', { name: /View · / }).count(), 0);
+          await capture('focus-expanded');
+          // The fixture has no SvelteKit router for ordinary single-chat links.
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            const { switchChat } = await import(entry);
+            window.addEventListener(
+              'click',
+              (event) => {
+                if (
+                  !event.defaultPrevented &&
+                  event.target instanceof Element &&
+                  event.target.closest('a[href="/chats/chat"]')
+                ) {
+                  event.preventDefault();
+                  switchChat('chat');
+                }
+              },
+              { once: true }
+            );
+          });
+          await list.locator('a[href="/chats/chat"]:visible').first().click();
+          await page.getByRole('button', { name: 'Multi Chat', exact: true }).waitFor();
+          await list.locator('a[aria-current=page][href="/chats/chat"]').first().waitFor();
+          assert.equal(await slots.count(), 0);
+          assert.equal(
+            await page.evaluate(() => localStorage.getItem('uuli.multi-chat.v1')),
+            savedGrid
+          );
+          assert.equal(await button('Restore grid').count(), 0);
+          await button('Multi Chat').click();
+          assert.equal(await slots.count(), 6);
+          assert.equal(await input.inputValue(), 'Check the basil');
+          await capture('focus-restored');
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            (await import(entry)).permits.asks = [];
+          });
+          await list.getByRole('button', { name: 'Chats', exact: true }).click();
           const plants = list.getByRole('button', { name: /^Plants\b/ });
           if ((await plants.getAttribute('aria-expanded')) === 'false') await plants.click();
           const drawerTarget = slots.nth(4);
@@ -1495,7 +1579,10 @@ try {
           await button('Close workbench').click();
           await app.waitFor({ state: 'hidden' });
           await button('Chat options').click();
-          await button('Servers').click();
+          await page
+            .getByRole('dialog', { name: 'Chat options' })
+            .getByRole('button', { name: 'Servers', exact: true })
+            .click();
           await button('Open Garden on port 3201').click();
           await app.getByRole('img', { name: 'Live' }).waitFor();
           assert.equal(await external.getAttribute('href'), 'http://127.0.0.1:3201/');
@@ -2017,6 +2104,43 @@ try {
             .getByRole('button', { name: 'Team', exact: true })
             .click();
           await middle.getByRole('radio', { name: 'Map', exact: true }).click();
+          // A focused chat can show both inspectors while its grid copy stays on Map.
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            (await import(entry)).permits.asks = [
+              {
+                id: 'review-team',
+                code: 'fixture',
+                chat: 'chat',
+                where: 'A chat',
+                server: 'Uuli',
+                tool: 'local',
+                fields: [],
+                once: true,
+                created: Date.now()
+              }
+            ];
+          });
+          const focusList = page.locator('#sidebar');
+          await focusList.getByRole('button', { name: /^Focus/ }).click();
+          await focusList.locator('a[href="/chats/chat"]:visible').first().click();
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            (await import(entry)).permits.asks = [];
+          });
+          await teams.waitFor();
+          if ((await teams.getAttribute('aria-expanded')) !== 'true') await teams.click();
+          await panel.waitFor();
+          if (!(await changes.isVisible())) await split.click();
+          await changes.waitFor();
+          await parentBox.waitFor();
+          await panel.waitFor();
+          await changes.getByText(/Checking changes/).waitFor({ state: 'hidden' });
+          await capture('focus-team-changes');
+          await button('Multi Chat').click();
+          await middle.getByRole('radio', { name: 'Map', checked: true }).waitFor();
+          await capture('focus-grid-map');
+          await focusList.getByRole('button', { name: 'Chats', exact: true }).click();
           await button('Exit Multi Chat').click();
           await button('Multi Chat').waitFor();
           await switchChat('herbs');
@@ -2093,36 +2217,38 @@ try {
             })
           );
           await page.route('**/api/chats/chat', (r) =>
-            r.fulfill({
-              json: {
-                chat: worker,
-                messages: [
-                  {
-                    id: 'q',
-                    role: 'you',
-                    text: '',
-                    trail: {
-                      handoff: {
-                        direction: 'incoming',
-                        runId: 'design',
-                        taskId: 'cards',
-                        stageId: 'plan',
-                        stageName: 'Design reminder cards',
-                        attempt: 1,
-                        toAgent: art,
-                        goal: 'Choose a layout that works in bright sunlight.'
-                      }
-                    }
-                  },
-                  {
-                    id: 'a',
-                    role: 'uuli',
-                    text: 'I recommend a high-contrast card for every plant.'
-                  },
-                  { id: 'follow-up', role: 'you', text: 'Show me a sample card.' }
-                ]
-              }
-            })
+            r.request().method() === 'PATCH'
+              ? r.fallback()
+              : r.fulfill({
+                  json: {
+                    chat: worker,
+                    messages: [
+                      {
+                        id: 'q',
+                        role: 'you',
+                        text: '',
+                        trail: {
+                          handoff: {
+                            direction: 'incoming',
+                            runId: 'design',
+                            taskId: 'cards',
+                            stageId: 'plan',
+                            stageName: 'Design reminder cards',
+                            attempt: 1,
+                            toAgent: art,
+                            goal: 'Choose a layout that works in bright sunlight.'
+                          }
+                        }
+                      },
+                      {
+                        id: 'a',
+                        role: 'uuli',
+                        text: 'I recommend a high-contrast card for every plant.'
+                      },
+                      { id: 'follow-up', role: 'you', text: 'Show me a sample card.' }
+                    ]
+                  }
+                })
           );
           await load();
           const heading = page.locator('.chat-header h1');
