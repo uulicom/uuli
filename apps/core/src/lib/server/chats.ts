@@ -559,9 +559,16 @@ export async function stopChatWork(
     clearOffers(id);
   }
   revokeWorkerPermissions([...ids]);
-  const stopped = stopSessions(new Set(ids));
   await Promise.all([
     import('./workflows/wakeups.ts').then(({ cancelParentWakes }) => cancelParentWakes(ids)),
+    stopChatSessions(ids)
+  ]);
+}
+
+// Archiving can run while the chat is returning its saved reply. Leave the answer queue alone.
+export async function stopChatSessions(ids: readonly string[]) {
+  const stopped = stopSessions(new Set(ids));
+  await Promise.all([
     import('./live/preview-session.ts').then(({ stopProjectPreviews }) => stopProjectPreviews(ids)),
     ...stopped.map((session) => stopPreview(session))
   ]);

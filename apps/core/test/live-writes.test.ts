@@ -4856,6 +4856,16 @@ test('chat actions require one approval and wait for the saved reply', async (t)
     ['delete_chat', true, true]
   ] as const) {
     const { id } = await createChat({});
+    const { reservePreviewPort, portReserved } = await import('#lib/server/live/preview-ports.ts');
+    let port: number | undefined;
+    if (tool === 'archive_chat') {
+      const started = startSession(id, realRepo(), ACCESS);
+      assert.ok(started.ok);
+      const turn = new AbortController();
+      t.after(() => turn.abort());
+      port = await reservePreviewPort(started.session.id, turn.signal, () => false);
+      assert.ok(port);
+    }
     const receipts: string[] = [];
     let next: ReturnType<typeof say> | undefined;
     const fake = fakeCli(async (run) => {
@@ -4878,7 +4888,12 @@ test('chat actions require one approval and wait for the saved reply', async (t)
     assert.ok(card?.local, JSON.stringify(receipts));
     assert.match(card.local.title, tool === 'delete_chat' ? /Delete/ : /Archive/);
     assert.ok(answerPermit(card.id, card.code, approve));
-    await result;
+    const answer = await result;
+    if (tool === 'archive_chat') {
+      assert.equal(answer?.reply.text, 'I checked your request.');
+      assert.equal(sessionOf(id), null);
+      assert.ok(port && !portReserved(port));
+    }
     if (followUp) assert.ok(await next);
     assert.match(receipts[0], approve ? /Pending/ : /Do not retry/);
     assert.match(receipts[1], /Do not retry/);
