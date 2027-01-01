@@ -20,7 +20,10 @@ const branch = 'uuli/orchard-123';
 const calls: string[] = [];
 let remote = parent;
 let login = '7';
-let beforePush: (() => void) | undefined;
+let beforePush: (() => void | Promise<void>) | undefined;
+let losePushReply = false;
+let unavailableTip = false;
+let afterRead: (() => Promise<void>) | undefined;
 const absent = '0'.repeat(40);
 let managed = absent;
 let reviewed: Partial<PullView> = {};
@@ -60,17 +63,28 @@ mock.module('../src/lib/server/live/github.ts', {
     signedInUser: async () => ({ id: login, login: 'mapmaker' }),
     updateTarget: async () => ({ branch: 'fix/paths', sha: remote }),
     destination: async () => 'main',
-    viewPull: async () => ({
-      number: 42,
-      state: 'OPEN',
-      isCrossRepository: false,
-      headRefName: session.worktree?.branch,
-      headRefOid: managed,
-      baseRefName: 'main',
-      statusCheckRollup: [],
-      ...reviewed
-    }),
+    viewPull: async () => {
+      const view = {
+        number: 42,
+        state: 'OPEN',
+        isCrossRepository: false,
+        headRefName: session.worktree?.branch,
+        headRefOid: managed,
+        baseRefName: 'main',
+        statusCheckRollup: [],
+        ...reviewed
+      };
+      await afterRead?.();
+      return view;
+    },
     forgeOutput: async (_tool: string, args: string[]) => {
+      if (args[1] === 'repos/orchard/maps/git/ref/heads/' + encodeURIComponent(branch)) {
+        if (unavailableTip) throw Error('Unavailable');
+        return JSON.stringify({
+          ref: 'refs/heads/' + branch,
+          object: { type: 'commit', sha: managed }
+        });
+      }
       if (args[0] === 'api' && args[1].endsWith('/check-runs?per_page=100'))
         return JSON.stringify([{ id: 3, head_sha: sha, conclusion: 'failure' }]);
       if (args[0] === 'run' && args.includes('--log-failed')) return 'Map test failed';
@@ -78,7 +92,7 @@ mock.module('../src/lib/server/live/github.ts', {
     },
     compareBase: async (_repo: string, _base: string, base: string) => base === parent,
     push: async (_common: string, _repo: string, head: string, ref: string, expected?: string) => {
-      beforePush?.();
+      await beforePush?.();
       if (expected && ref === 'fix/paths') {
         if (expected !== remote) throw new Error('changed');
         remote = head;
@@ -88,6 +102,7 @@ mock.module('../src/lib/server/live/github.ts', {
         managed = head;
       }
       calls.push('push ' + head + ' ' + ref);
+      if (losePushReply) throw Error('Lost response');
     },
     openPull: async () => {
       calls.push('open');
@@ -97,7 +112,7 @@ mock.module('../src/lib/server/live/github.ts', {
 });
 const { createChat } = await import('../src/lib/server/chats.ts');
 const { publish, directUpdate } = await import('../src/lib/server/live/pull-request.ts');
-const { load, stopWatch } = await import('../src/lib/server/live/pull-watch.ts');
+const { load, stopWatch, save, pollPulls } = await import('../src/lib/server/live/pull-watch.ts');
 test('publish only the journaled commit, require review on ambiguity, reject stale heads and avoid duplicate PRs', async () => {
   const mem = await memory();
   const agent = { cli: 'codex' as const };
@@ -197,7 +212,10 @@ test('publish only the journaled commit, require review on ambiguity, reject sta
   }
   calls.length = 0;
   turn.write!.typed = 'Open a PR and merge when green';
-  assert.match((await call()).notes.join(' '), /PR #42/);
+  assert.match(
+    (await publish({ ...turn }, 'Update map labels', 'merge')).notes.join(' '),
+    /PR #42/
+  );
   // Rescoping the same reviewed revision does not republish or open a duplicate.
   assert.deepEqual(calls, []);
   assert.deepEqual(leases, [absent]);
@@ -237,6 +255,8 @@ test('direct push intent only authorizes this PR and never arbitrary commands', 
 async function fixture(ref = branch) {
   calls.length = 0;
   leases.length = 0;
+  losePushReply = false;
+  unavailableTip = false;
   managed = absent;
   reviewed = {};
   remote = parent;
@@ -364,11 +384,280 @@ test('a changed or deleted managed review cannot be treated as a fresh branch', 
   assert.ok(!steps().find((s) => s.id === fix)?.published);
 });
 
+async function waitingReview() {
+  const f = await fixture();
+  delete f.turn.write!.directPush;
+  f.turn.questionSource = { line: 'orchard-request' };
+  f.turn.write!.typed = 'Open a PR and merge when green';
+  const publishAgain = () => publish(f.turn, 'Map labels', 'merge');
+  assert.equal((await publishAgain()).actionOutcome, 'changed');
+  const job = (await load(f.chat))!;
+  assert.ok(job.auto && job.merge && job.request);
+  calls.length = 0;
+  return { ...f, job, publishAgain };
+}
+
+async function publicationCard() {
+  for (let i = 0; i < 100 && !permitAsks().length; i++) await new Promise((r) => setTimeout(r, 10));
+  const card = permitAsks()[0];
+  assert.ok(card?.local?.pullRequest);
+  return card;
+}
+
+async function replacementCard() {
+  const card = await publicationCard();
+  assert.equal(card?.local?.pullRequest?.suggested, 'checks');
+  assert.ok(card.fields.some((f) => f.value.includes('replaces the watch on PR #42')));
+  assert.ok(card.fields.some((f) => f.value.includes('Earlier merge permission ends')));
+  return card;
+}
+
+test('a new revision replaces only the waiting watch and requires a fresh merge choice even in Auto', async () => {
+  const { job, chat, commit, publishAgain } = await waitingReview();
+  assert.match((await publishAgain()).notes[0], /Already watching/);
+  await save(chat, { ...job, reviewedBase: parent, failedCount: 1, threadCount: 3, errors: 2 });
+  commit(job.sha, 'c'.repeat(40));
+  commit(sha, 'd'.repeat(40));
+  const pending = publishAgain();
+  const card = await replacementCard();
+  await pollPulls();
+  assert.equal((await load(chat))?.failedCount, 0);
+  assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'checks'));
+  assert.equal((await pending).actionOutcome, 'changed');
+  assert.deepEqual(calls, ['push ' + sha + ' ' + branch]);
+  assert.deepEqual(leases, [absent, job.sha]);
+  const fresh = (await load(chat))!;
+  assert.deepEqual(fresh, {
+    repo: job.repo,
+    number: job.number,
+    branch,
+    base: job.base,
+    account: job.account,
+    profile: job.profile,
+    step: 'checks',
+    sha,
+    merge: false,
+    auto: false,
+    state: 'waiting',
+    until: fresh.until
+  });
+  assert.equal(await stopWatch(chat, 42, job.sha, 'waiting'), false);
+  commit(sha, 'e'.repeat(40));
+  const next = publishAgain();
+  const approve = await replacementCard();
+  assert.ok(answerPermit(approve.id, approve.code, true, undefined, undefined, 'ci'));
+  assert.equal((await next).actionOutcome, 'changed');
+  const authorized = (await load(chat))!;
+  assert.equal(authorized.sha, sha);
+  assert.ok(authorized.merge && !authorized.auto && authorized.step === 'ci');
+  assert.ok(await stopWatch(chat, 42, sha, 'waiting'));
+});
+
+test('a manual publication uses up the Auto request even when the user chooses no watch', async () => {
+  const { turn, chat, commit } = await fixture();
+  delete turn.write!.directPush;
+  turn.write!.typed = 'Open a PR and merge when green';
+  const first = publish(turn, 'Map labels', 'checks');
+  const card = await publicationCard();
+  assert.equal(card?.local?.pullRequest?.suggested, 'checks');
+  assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'create'));
+  assert.equal((await first).actionOutcome, 'changed');
+  const original = await load(chat);
+  assert.equal(original?.state, 'created');
+  calls.length = 0;
+  commit(sha, 'c'.repeat(40));
+  const second = publish(turn, 'Map labels', 'merge');
+  const next = await publicationCard();
+  assert.ok(answerPermit(next.id, next.code, false));
+  assert.match((await second).notes[0], /declined/);
+  assert.deepEqual(await load(chat), original);
+  assert.deepEqual(calls, []);
+});
+
+test('stopping the watch does not let the same Auto turn authorize another merge', async () => {
+  const { job, chat, commit, publishAgain } = await waitingReview();
+  assert.ok(await stopWatch(chat, job.number, job.sha, 'waiting'));
+  commit(job.sha, 'c'.repeat(40));
+  const pending = publishAgain();
+  const card = await publicationCard();
+  assert.ok(answerPermit(card.id, card.code, false));
+  assert.match((await pending).notes[0], /declined/);
+  assert.deepEqual(calls, []);
+});
+
+test('a native update reviews the range from the watched commit and can stop at publication', async () => {
+  const { job, chat, turn, publishAgain } = await waitingReview();
+  turn.native = { folder: session.folder, current: () => true } as NonNullable<LiveTurn['native']>;
+  sha = 'd'.repeat(40);
+  const pending = publishAgain();
+  const card = await replacementCard();
+  assert.ok(card.fields.some((field) => field.name === 'Base' && field.value === job.sha));
+  assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'create'));
+  assert.equal((await pending).actionOutcome, 'changed');
+  assert.deepEqual(leases, [absent, job.sha]);
+  const fresh = (await load(chat))!;
+  assert.equal(fresh.state, 'created');
+  assert.equal(fresh.sha, sha);
+  assert.equal(fresh.merge, false);
+});
+
+test('a replacement cannot take over another branch, checkout, merge, CI or unrelated history', async () => {
+  const { job, chat, update, commit, publishAgain } = await waitingReview();
+  commit(job.sha, 'c'.repeat(40));
+  assert.match((await update()).notes[0], /Already watching/);
+  for (const change of [
+    { branch: 'feat/other' },
+    { mergeSha: parent },
+    { state: 'confirming' },
+    { state: 'uncertain' },
+    { state: 'monitoring' },
+    { state: 'awaitingDraft' },
+    { repo: 'orchard/other' },
+    { profile: 'other' }
+  ] as const) {
+    const other = { ...job, ...change };
+    await save(chat, other);
+    assert.match(
+      (await publishAgain()).notes[0],
+      /Already watching|Verify the previous merge|changed/
+    );
+    assert.deepEqual(await load(chat), other);
+  }
+  await save(chat, job);
+  commit(parent, 'd'.repeat(40));
+  assert.match((await publishAgain()).notes[0], /changed/);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await load(chat), job);
+  assert.ok(await stopWatch(chat, 42, job.sha, 'waiting'));
+});
+
+test('decline, remote drift and a rejected push preserve the watch. Stop works while deciding', async () => {
+  const { job, chat, commit, publishAgain } = await waitingReview();
+  const fix = commit(job.sha, 'c'.repeat(40));
+  for (const scenario of ['decline', 'head', 'base', 'closed', 'account', 'rejected', 'stop']) {
+    const pending = publishAgain();
+    const card = await replacementCard();
+    if (scenario === 'head') reviewed = { headRefOid: parent };
+    if (scenario === 'base') reviewed = { baseRefName: 'other' };
+    if (scenario === 'closed') reviewed = { state: 'CLOSED' };
+    if (scenario === 'account') login = 'other';
+    if (scenario === 'rejected')
+      beforePush = () => {
+        throw Error('Rejected');
+      };
+    if (scenario === 'stop') assert.ok(await stopWatch(chat, job.number, job.sha, 'waiting'));
+    assert.ok(
+      scenario === 'decline'
+        ? answerPermit(card.id, card.code, false)
+        : answerPermit(card.id, card.code, true, undefined, undefined, 'checks')
+    );
+    assert.equal((await pending).actionOutcome, undefined, scenario);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(await load(chat), scenario === 'stop' ? { ...job, state: 'stopped' } : job);
+    assert.ok(!steps().find((s) => s.id === fix)?.published);
+    reviewed = {};
+    login = '7';
+    managed = job.sha;
+    beforePush = undefined;
+  }
+  assert.deepEqual(leases, [absent]);
+});
+
+test('an ambiguous push is reconciled once and only the verified new revision can be watched', async () => {
+  for (const scenario of ['accepted', 'lease lost', 'unavailable', 'retargeted']) {
+    const { job, chat, commit, publishAgain } = await waitingReview();
+    const fix = commit(job.sha, 'c'.repeat(40));
+    losePushReply = true;
+    beforePush = () => {
+      if (scenario === 'lease lost') managed = parent;
+      if (scenario === 'unavailable') unavailableTip = true;
+      if (scenario === 'retargeted') reviewed = { baseRefName: 'other' };
+    };
+    const pending = publishAgain();
+    const card = await replacementCard();
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'checks'));
+    const result = await pending;
+    const current = (await load(chat))!;
+    assert.deepEqual(leases, [absent, job.sha]);
+    assert.deepEqual(calls, scenario === 'lease lost' ? [] : ['push ' + sha + ' ' + branch]);
+    assert.equal(current.merge, false);
+    assert.equal(current.request, undefined);
+    assert.equal(
+      !!steps().find((s) => s.id === fix)?.published,
+      scenario === 'accepted' || scenario === 'retargeted'
+    );
+    if (scenario === 'accepted') {
+      assert.equal(result.actionOutcome, 'changed');
+      assert.equal(current.sha, sha);
+      assert.equal(current.state, 'waiting');
+      assert.ok(await stopWatch(chat, job.number, sha, 'waiting'));
+    } else {
+      assert.equal(result.actionOutcome, undefined);
+      assert.equal(current.state, 'changed');
+      assert.equal(current.sha, job.sha);
+    }
+  }
+});
+
+test('a late green poll cannot claim a replaced watch for merge', async () => {
+  const { job, chat, commit, turn } = await waitingReview();
+  commit(job.sha, 'c'.repeat(40));
+  reviewed = { mergeStateStatus: 'CLEAN', statusCheckRollup: [{ conclusion: 'SUCCESS' }] };
+  const read = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  afterRead = async () => {
+    afterRead = undefined;
+    read.resolve();
+    await resume.promise;
+  };
+  const poll = pollPulls();
+  try {
+    await read.promise;
+    const pending = publish({ ...turn }, 'Updated map', 'merge');
+    const card = await replacementCard();
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'checks'));
+    assert.equal((await pending).actionOutcome, 'changed');
+  } finally {
+    resume.resolve();
+    await poll;
+  }
+  assert.equal((await load(chat))?.sha, sha);
+  assert.equal((await load(chat))?.state, 'waiting');
+  await pollPulls();
+  assert.equal((await load(chat))?.state, 'green');
+  assert.deepEqual(calls, ['push ' + sha + ' ' + branch]);
+});
+
+test('a confirmed push followed by a verification failure retires the old merge grant', async () => {
+  for (const scenario of ['remote', 'session', 'account', 'concurrent change']) {
+    const { job, chat, commit, publishAgain } = await waitingReview();
+    const fix = commit(job.sha, 'c'.repeat(40));
+    beforePush = async () => {
+      if (scenario === 'remote') reviewed = { headRefOid: job.sha };
+      if (scenario === 'session') session = { ...session, id: 'ended' };
+      if (scenario === 'account') login = 'other';
+      if (scenario === 'concurrent change') await save(chat, { ...job, state: 'stopped' });
+    };
+    const pending = publishAgain();
+    const card = await replacementCard();
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'merge'));
+    assert.match((await pending).notes[0], /Branch pushed/);
+    assert.ok(steps().find((s) => s.id === fix)?.published);
+    assert.deepEqual(calls, ['push ' + sha + ' ' + branch]);
+    const old = (await load(chat))!;
+    if (scenario === 'concurrent change') assert.deepEqual(old, { ...job, state: 'stopped' });
+    else {
+      assert.equal(old.state, 'changed');
+      assert.equal(old.merge, false);
+      assert.equal(old.request, undefined);
+    }
+  }
+});
+
 test('a requested review can still expose failing checks for that exact revision', async () => {
   const { chat } = await managedReview(branch);
   const { reviewFeedback, selectedFeedback } =
     await import('../src/lib/server/live/review-feedback.ts');
-  const { pollPulls, save } = await import('../src/lib/server/live/pull-watch.ts');
   const job = (await load(chat))!;
   reviewed = {
     reviewDecision: 'CHANGES_REQUESTED',

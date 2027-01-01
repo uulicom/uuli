@@ -1,4 +1,4 @@
-import { detect, kindOf, projectURL } from '../../chats/forge.ts';
+import { detect, kindOf, projectURL, reviewURL } from '../../chats/forge.ts';
 import { githubEnv, validLogin } from './github-profile.ts';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -301,7 +301,7 @@ export async function openPull(
   return Number(pr.number);
 }
 export async function viewPull(job: PullStatus): Promise<PullView> {
-  return JSON.parse(
+  const view = JSON.parse(
     await output('gh', [
       'pr',
       'view',
@@ -309,9 +309,13 @@ export async function viewPull(job: PullStatus): Promise<PullView> {
       '-R',
       job.repo,
       '--json',
-      'number,headRefName,headRefOid,baseRefName,mergeCommit,state,isCrossRepository,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup'
+      'url,number,headRefName,headRefOid,baseRefName,mergeCommit,state,isCrossRepository,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup'
     ])
   );
+  // GitHub can redirect an old repository name to a different destination.
+  if (view.url?.toLowerCase() !== reviewURL(job.repo, job.number).toLowerCase())
+    throw new Error('Pull request destination changed');
+  return view;
 }
 export async function mergePull(job: PullStatus) {
   const r = await api(
