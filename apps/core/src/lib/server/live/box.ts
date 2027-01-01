@@ -726,7 +726,7 @@ export function fetchEnv(port: number, scripts = false): NodeJS.ProcessEnv {
  * `signal` fires. Never throws.
  */
 export async function runBoxed(opts: {
-  workerCommon?: string;
+  worktreeCommon?: string;
   autoWorktree?: boolean;
   delegated?: boolean;
   workerSetup?: boolean;
@@ -813,16 +813,18 @@ export async function runBoxed(opts: {
   const tmp = real(mkdtempSync(join(base, 'run-')));
   mkdirSync(join(tmp, 'npm'), { recursive: true });
   const scratch = isScratchCopy() || !!process.env.UULI_SCAN_HOME;
-  // Only offline commands may read the registered repository. Never trust
-  // a checkout marker alone to grant access to an arbitrary external path.
-  const workerGit = opts.autoWorktree && opts.delegated && !opts.preview && !net;
-  const git = isolated
-    ? undefined
-    : opts.autoWorktree
-      ? workerGit && opts.workerCommon && gitFolderOf(folder) === opts.workerCommon
-        ? opts.workerCommon
-        : undefined
-      : gitFolderOf(folder);
+  // Check the registered path before trusting a linked checkout's Git marker.
+  // Auto workers can read the shared database only during offline commands.
+  const offline = !isolated && !opts.connected && !opts.preview && !net;
+  const common = isolated ? null : gitFolderOf(folder);
+  const registered = opts.worktreeCommon && common === opts.worktreeCommon;
+  const git = opts.autoWorktree
+    ? offline && opts.delegated && registered
+      ? common
+      : undefined
+    : opts.worktreeCommon && !registered
+      ? undefined
+      : common;
   const path = process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin';
   const places = pathPlaces(path, login);
   if (opts.autoWorktree) {
@@ -904,7 +906,7 @@ export async function runBoxed(opts: {
     mkdirSync(home, { mode: 0o700 });
     // The /usr/bin/git shim tries to run xcodebuild inside the sandbox.
     let commandBins = path;
-    if (workerGit) {
+    if (offline && registered) {
       const { macGitPath } = await import('./worktree.ts');
       const executable = await macGitPath();
       if (executable) {

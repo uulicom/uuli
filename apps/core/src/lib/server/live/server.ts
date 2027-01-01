@@ -2801,7 +2801,13 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     return;
   }
   const workerBox = teammate && workerMode(turn.write.session) === 'auto';
-  if (workerBox && os === 'darwin' && autoWorktree(turn.write.session)) {
+  const standalone =
+    !teammate &&
+    !workerMode(turn.write.session) &&
+    turn.write.session.worktree &&
+    turn.mode !== 'plan' &&
+    turn.native?.reviewMode !== 'plan';
+  if (os === 'darwin' && (standalone || (workerBox && autoWorktree(turn.write.session)))) {
     const inspections = {
       status: 'git status --short --branch --untracked-files=all',
       diff: 'git diff --no-ext-diff --no-textconv HEAD --',
@@ -2811,9 +2817,12 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     server.registerTool(
       'inspect_git' satisfies LiveTool,
       {
-        title: 'Inspect the team checkout',
+        title: 'Inspect the checkout',
         description:
-          'Read status including new files, tracked changes since HEAD, recent commits, or the full HEAD ID. Uuli checkpoints eligible edits when you finish. Leave staging, commits and integration to Uuli.',
+          'Read status including new files, tracked changes since HEAD, recent commits, or the full HEAD ID.' +
+          (workerBox
+            ? ' Uuli checkpoints eligible edits when you finish. Leave staging, commits and integration to Uuli.'
+            : ' Uses work session command permissions. For GitHub use pull_request when available.'),
         inputSchema: { action: z.enum(['status', 'diff', 'log', 'head']) }
       },
       ({ action }) =>

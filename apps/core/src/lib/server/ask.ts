@@ -939,6 +939,7 @@ async function compose(
       : undefined;
   const noteRule = (await learningOn()) ? NOTED_RULE : chat ? CHAT_NOTES_OFF : NOTES_OFF;
   const progressHelp =
+    (chat && sessionOf(chat)?.worktree && mode !== 'plan' ? ' ' + GITHUB_WORK_RULE : '') +
     (restarted
       ? ' The user interrupted the previous attempt to add a message. Prioritize their latest instructions. Check the current state of any requested work before repeating it. Do not restart broad research when a requested correction is ready.'
       : '') +
@@ -2193,7 +2194,12 @@ async function answerTurn(
               ...(g.assignment ?? []),
               native.githubUnavailable
                 ? 'Selected GitHub login unavailable. Continue local work without GitHub.'
-                : 'Keep the selected GitHub login. Do not change GH_CONFIG_DIR.',
+                : 'Keep the selected GitHub login. Do not change GH_CONFIG_DIR.' +
+                  (!worker && !native.reviewMode
+                    ? ' ' +
+                      GITHUB_WORK_RULE +
+                      ' For authorized GitHub operations outside the available tools, use the selected CLI with native network approval when needed. Respect refusals.'
+                    : ''),
               native.reviewMode === 'plan'
                 ? turn?.workflowPreview
                   ? 'Use read-only inspection. For assigned visual checks you may request a managed preview through dev_server. Never edit, run shell commands or request elevation.'
@@ -2665,6 +2671,9 @@ async function answerTurn(
     ...trace
   };
 }
+
+const GITHUB_WORK_RULE =
+  'Use inspect_git when offered for local Git. For GitHub use pull_request when available. Workers leave publication to the parent. A sandbox network error does not establish a login failure. Never request Connected tools to unlock Git or gh. Verify the remote head before retrying an uncertain push. Require explicit authorization for publication and merge.';
 
 export function developerCodingRule(cli: AgentChoice['cli'], mode?: 'plan' | 'ask') {
   return mode === 'ask' && (cli === 'grok' || cli === 'agy')
