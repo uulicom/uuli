@@ -3,6 +3,7 @@
 import { AI_NAME } from '../chats/progress.ts';
 import type { ProviderMarkId } from '../chats/provider-marks.ts';
 import { formatShare } from '../ui/format.ts';
+import type { Efficiency } from './efficiency.ts';
 
 export const PERIODS = ['24h', '7d', '30d'] as const;
 export type Period = (typeof PERIODS)[number];
@@ -50,6 +51,8 @@ export interface WorkflowGroup {
   outputReports?: number;
   cacheReadReports?: number;
   cacheWriteReports?: number;
+  /** Left out by an older report. */
+  efficiency?: Efficiency;
 }
 
 export interface UsageView {

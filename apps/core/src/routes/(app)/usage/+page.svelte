@@ -35,6 +35,7 @@
     type UsageReport
   } from '#lib/usage/report.ts';
   import TokensView from '#lib/usage/TokensView.svelte';
+  import WorkloadEfficiency from '#lib/usage/WorkloadEfficiency.svelte';
 
   // A link names its tab (/usage?tab=limits). Without one, open the tab chosen here last.
   let chosen = $state<Tab>(savedTab());
@@ -163,6 +164,7 @@
   {:else if tab === 'tokens' && report}
     <TokensView {report} bind:provider bind:lens />
     {#if report.workflowUsage['By Workflow'].length && provider === ALL}
+      <WorkloadEfficiency usage={report.workflowUsage} />
       <WorkflowUsage usage={report.workflowUsage} />
     {/if}
     <p class="text-caption text-content-muted">

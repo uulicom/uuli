@@ -1,5 +1,6 @@
 import { starterFaces, starterNames } from '../workflows/builtins.ts';
 import { AI_NAME as providers } from '../../chats/progress.ts';
+import { measure } from '../../usage/efficiency.ts';
 import { addDays, dayOf, HOUR_MS, startOfDay } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { AiPurpose } from './purposes.ts';
@@ -295,6 +296,7 @@ export function byWorkflow(rows: UsageRow[]) {
           key,
           face: lines[0].face,
           ...counted,
+          efficiency: measure(lines),
           rework,
           runs,
           tasks,

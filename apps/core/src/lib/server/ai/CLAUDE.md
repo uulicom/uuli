@@ -50,7 +50,7 @@ The only way a request leaves the Mac for an AI or ElevenLabs, each recorded fir
   - `call.ts` `keepExchange` also keeps the CLI's own `costUsd` and `usage` in each exchange file.
 - `turn-text.ts`: `turnSteps` reads a turn's text and tool results from the printed events (Claude's deltas when it streamed them, else its whole messages; Codex's items), `turnText` gives a text answer: every text the AI wrote in the turn, in order; `answerSoFar` reads a chat's `answer` field from its structured answer's JSON so far, cut anywhere (`docs/decisions/2026-12-09_a-chat-answer-is-a-declared-shape.md`); `hasBody` says whether a text has any letter or digit. `chat-progress.ts` shows a chat's answer field as it streams, so what showed is what is kept.
 - `tools-used.ts` reads tool names and counts from the app's events, never arguments or results. Null means Uuli could not tell.
-- `usage.ts` reads the local ledger for Token usage. `call-log.ts` normalizes final provider counts before `ledger.ts` records them. A missing count stays unknown.
+- `usage.ts` reads the local ledger for Token usage. `call-log.ts` normalizes final provider counts before `ledger.ts` records them. A missing count stays unknown. `lib/usage/efficiency.ts` measures rework, cached input and tokens per task for each workflow group, with the requests each ratio covers.
   - Cache reads and writes are already inside input. A field with no reports is unknown, not zero.
   - `previous` covers the same stretch one period earlier. Show a change only when `comparison.complete` is true.
   - Workflow groups carry the same counts and report counts as the totals. Subtract both to get what ran outside a workflow.
