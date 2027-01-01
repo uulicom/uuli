@@ -16,6 +16,7 @@ import { displaySteps, stepNumber } from './workflow-paths.ts';
 export const teamViewKey = Symbol('team-view');
 export const teamDraftsKey = Symbol('team-drafts');
 export type TeamDraft = {
+  passages?: import('./passages.ts').ChatPassage[];
   text: string;
   sending: boolean;
   failure: string;

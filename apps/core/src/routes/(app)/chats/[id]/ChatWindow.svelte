@@ -18,7 +18,8 @@
   import StreamingAnswer from '#lib/chats/StreamingAnswer.svelte';
   import AnswerText from '#lib/chats/AnswerText.svelte';
   import TextActions from '#lib/chats/TextActions.svelte';
-  import { addQuote, type Target } from '#lib/chats/passages.ts';
+  import PassagePills from '#lib/chats/PassagePills.svelte';
+  import { withPassages, type Target } from '#lib/chats/passages.ts';
   import ChatMenu from '#lib/chats/ChatMenu.svelte';
   import ChatFind from '#lib/chats/ChatFind.svelte';
   import ProviderMark from '#lib/chats/ProviderMark.svelte';
@@ -690,9 +691,11 @@
   }
   const composer = $derived(sessionComposer(unfinished('chat:' + id)));
   const text = $derived(composer.text);
+  const passages = $derived(composer.entry?.passages ?? []);
+  const message = $derived(withPassages(text, passages));
   setContext<CreationComposer>(creationComposer, (chat, kind, file) => {
     if (chat !== id) return;
-    if (text.trim() || composer.files.length) {
+    if (message.trim() || composer.files.length) {
       toast('Finish your message first. Your draft is still here.');
     } else {
       composer.text =
@@ -1184,7 +1187,7 @@
     if (chat?.archived_at) return;
     const reference = q === undefined ? composer.reference?.line : undefined;
     let files = q === undefined ? composer.files : [];
-    let t = withMarkers(q ?? text, files);
+    let t = withMarkers(q ?? message, files);
     if (!t || !id || savingModel || sampling || checkingLogin) return;
     if (platform.sample) {
       toast('The garden sample keeps this as a draft until you close it.');
@@ -1279,7 +1282,7 @@
           savingModel ||
           originalClip !== clipForSend ||
           (q === undefined &&
-            (t !== withMarkers(text, composer.files) || guest || addressed.length))
+            (t !== withMarkers(message, composer.files) || guest || addressed.length))
         )
           return;
       } finally {
@@ -1296,7 +1299,7 @@
           clip !== clipForSend ||
           composer !== draft ||
           id !== clip.chat ||
-          t !== withMarkers(text, composer.files) ||
+          t !== withMarkers(message, composer.files) ||
           savingModel
         ) {
           toast('The question or video changed. Check it and send again.');
@@ -1370,15 +1373,10 @@
     box.setSelectionRange(text.length, text.length);
     box.scrollTop = box.scrollHeight;
   }
-  async function quoteText(value: string) {
-    const current = id;
-    composer.text = addQuote(text, value);
-    await tick();
-    if (!box || current !== id) return;
-    box.focus();
-    box.setSelectionRange(text.length, text.length);
-    box.scrollTop = box.scrollHeight;
-    prepareReply();
+  function quoteText(value: string, comment = '') {
+    composer.setPassages([...passages, { text: value, comment }]);
+    box?.focus();
+    clearWarning();
   }
 
   function typing(e: KeyboardEvent) {
@@ -1498,7 +1496,7 @@
       submit(prompt.text);
       return;
     }
-    if (text.trim() || composer.files.length) {
+    if (message.trim() || composer.files.length) {
       toast('Finish your draft first, then reattach the files to run this prompt again.');
       return;
     }
@@ -3456,7 +3454,11 @@
                     <span aria-hidden="true">·</span>
                     {#if Number.isFinite(sentTime(l))}{@render timestamp(l)}{:else}{took(l.post.at)} in{/if}
                   </header>
-                  <div data-find-text class="markdown text-reading copyable break-words">
+                  <div
+                    data-answer-line={l.post.answer ?? ''}
+                    data-find-text
+                    class="markdown text-reading copyable break-words"
+                  >
                     {@html renderMarkdown(l.text)}
                   </div>
                   <div class="-ms-2 flex flex-wrap items-center gap-0.5">
@@ -4403,6 +4405,13 @@
                   </span>{/if}
               </div>
             {/if}
+            {#key id}
+              <PassagePills
+                items={passages}
+                change={composer.setPassages}
+                done={() => box?.focus()}
+              />
+            {/key}
             {#if composer.reference}
               <div
                 class="flex min-w-0 flex-wrap items-start gap-1.5 rounded-10 bg-accent-surface px-2.5 py-1 text-small text-accent-label"
@@ -4435,6 +4444,7 @@
                   conversation={discussion.library}
                   reviewable={reviewable &&
                     !composer.files.length &&
+                    !passages.length &&
                     !composer.entry?.original &&
                     !invitation}
                   change={(value) => {
@@ -4576,7 +4586,7 @@
                     sampling ||
                     savingModel ||
                     (!!missingChoice && !guest && !addressed.length) ||
-                    (!text.trim() && !composer.files.length)}
+                    (!message.trim() && !composer.files.length)}
                   aria-label={sendLabel}
                   title={thinking ? queueHint : sendLabel + ' · Enter'}
                 >
