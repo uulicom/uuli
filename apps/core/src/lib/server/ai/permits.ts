@@ -599,6 +599,8 @@ export async function askQuestions(
 ): Promise<string[][] | null> {
   if (!call.chat || !call.once || !call.cancelQuestion || call.closed || signal.aborted)
     return null;
+  const { holdVisualApproval } = await import('../image-review.ts');
+  if (await holdVisualApproval(call.chat, JSON.stringify(questions))) return null;
   const view: PermitAsk = {
     id: randomBytes(12).toString('base64url'),
     code: randomBytes(18).toString('base64url'),

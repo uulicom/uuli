@@ -141,12 +141,17 @@ export async function workerEvidence(
         [chat]
       )
     ).rows;
-  if (view === 'delivery')
+  if (view === 'delivery') {
+    const { reviewStatus } = await import('../image-review.ts');
+    const status = await reviewStatus(run.parent_chat_id, run.id);
     return send({
+      ready: false,
+      ...status,
       saved: await images(run.parent_chat_id),
       state:
         'Check delivery per image. Rendered means decoded and laid out in chat. Missing status is unknown. This does not confirm human review.'
     });
+  }
   if (view === 'history' || view === 'logs') {
     const steps = (list: Step[] | null | undefined) =>
       list
@@ -281,17 +286,26 @@ export async function workerEvidence(
     const results = [];
     const saved = new Set((await images(child)).flatMap((m) => m.images.map((i) => i.id)));
     const unique = [...new Set(paths)];
+    const readSource = async (key: string) =>
+      saved.has(key)
+        ? (await readChatImage(child, key))?.bytes
+        : data?.files.some((f) => f.path === key) && linked(data.tree)
+          ? localChatImage(data.tree.folder, key, true).catch(() => undefined)
+          : undefined;
+    for (const key of unique) turn.trackImage?.(run.id, child + '/' + key, false);
     for (let start = 0; start < unique.length; start += MAX_IMAGES) {
       const batch = [];
       for (const key of unique.slice(start, start + MAX_IMAGES)) {
-        const bytes = saved.has(key)
-          ? (await readChatImage(child, key))?.bytes
-          : data?.files.some((f) => f.path === key) && linked(data.tree)
-            ? await localChatImage(data.tree.folder, key, true).catch(() => undefined)
-            : undefined;
-        batch.push({ key, bytes });
+        batch.push({ key, bytes: await readSource(key) });
       }
       if (!(await still())) return unavailable();
+      // A writer may have renamed its final file between discovery and reading.
+      if (batch.some((item) => !item.bytes)) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        if (!(await still())) return unavailable();
+        for (const item of batch) if (!item.bytes) item.bytes = await readSource(item.key);
+        if (!(await still())) return unavailable();
+      }
       for (const { key, bytes } of batch) {
         let imageId: string | undefined;
         const status = !bytes
@@ -299,6 +313,7 @@ export async function workerEvidence(
           : turn.showImage(bytes, key, true, (id) => (imageId = id))
             ? 'staged'
             : 'reply full or unavailable';
+        if (status === 'staged') turn.trackImage?.(run.id, child + '/' + key, true);
         results.push({
           key,
           imageId,
@@ -310,7 +325,7 @@ export async function workerEvidence(
     }
     return send({
       results,
-      state: 'Staged images are saved when the reply completes. Display is unknown.'
+      state: 'Check delivery before requesting visual approval. Retry failed items only.'
     });
   }
   const second = tasks.find((t) => t.id === input.compareWith);

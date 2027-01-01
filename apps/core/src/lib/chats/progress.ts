@@ -202,6 +202,8 @@ export interface GeneratedImage {
 }
 
 export interface Trail {
+  imageReviewRun?: string;
+  missingImages?: number;
   teamActions?: {
     id: string;
     run: string;

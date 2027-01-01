@@ -1,3 +1,10 @@
+import {
+  beginImageReview,
+  reviewMessage,
+  reviewState,
+  reviewStatus,
+  visualApproval
+} from './image-review.ts';
 import { SessionSupervisor } from './live/session-supervisor.ts';
 import { nameFirstMessage } from './chat-title.ts';
 import { chatUpdated } from './watch/list-events.ts';
@@ -1502,6 +1509,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
   const l = live.get(id)!;
   try {
     while (!l.deleted && l.asking.length) {
+      const review = beginImageReview(id);
       const generated: NonNullable<ReturnType<typeof stageImage>>[] = [];
       const turn = resume(l.asking.at(-1)?.diagnosticScope, async () => {
         const answerId = randomUUID();
@@ -1509,6 +1517,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         l.stop = stop;
         const asking = new Set(l.asking.filter((w) => !w.continuation).map((w) => w.line));
         const teamRun = l.asking[0].teamRun;
+        review.batch.context = teamRun;
         const chatAction: import('./live/turn.ts').ChatAction = {};
         const outcomes = new Map<string, NonNullable<Turn['writes']>>();
         const summaries = new Map<string, Compaction>();
@@ -1627,6 +1636,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 !l.asking[0].continuation
                   ? { chatAction }
                   : {}),
+                trackImage: review.track,
                 onGeneratedImage: (bytes, alt, team, receipt) => {
                   if (
                     stop.signal.aborted ||
@@ -1640,6 +1650,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                   const staged = stageImage(id, bytes, stop.signal, alt, team);
                   if (!staged) return false;
                   generated.push(staged);
+                  if (team) review.batch.images.push(staged.image);
                   receipt?.(staged.image.id);
                   progress.addImage(staged.image);
                   return true;
@@ -1770,7 +1781,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         if (generated.length && !stopped) {
           for (const staged of generated) {
             try {
-              const image = await staged.save();
+              const image = await staged.save().catch(() => staged.save());
               (trail.images ??= []).push(image);
             } catch {
               (trail.asides ??= []).push({ text: 'An image could not be saved on this computer.' });
@@ -1780,6 +1791,27 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             await deleteChatMedia(id);
             return false;
           }
+        }
+        if (!stopped && (review.batch.run || review.batch.images.length)) {
+          trail.imageReviewRun = review.batch.run ?? teamRun ?? progress.leadRun ?? answerId;
+          const missing =
+            review.batch.missing.size +
+            review.batch.images.filter((i) => !trail.images?.includes(i)).length;
+          if (missing) trail.missingImages = missing;
+          const status = reviewState(trail.images ?? [], missing);
+          if (a && !a.failed && !a.drafts?.length) a.answer = reviewMessage(a.answer, status);
+        } else if (
+          !stopped &&
+          a &&
+          !a.failed &&
+          !a.drafts?.length &&
+          (teamRun || progress.leadRun) &&
+          visualApproval(a.answer)
+        ) {
+          const prior = await reviewStatus(id, teamRun ?? progress.leadRun ?? undefined).catch(
+            () => undefined
+          );
+          a.answer = reviewMessage(a.answer, prior ?? reviewState([], 0));
         }
         const r = await db
           .query<ChatMessage>(
@@ -1798,6 +1830,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               JSON.stringify(a?.cites ?? null),
               !a || a.failed === true,
               JSON.stringify(a?.held ?? null),
+              trail.imageReviewRun ||
               trail.teamRun ||
               trail.chatOffers?.length ||
               trail.images?.length ||
@@ -1959,6 +1992,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
       try {
         if (!(await turn)) break;
       } finally {
+        review.close();
         for (const staged of generated) staged.release();
       }
     }
