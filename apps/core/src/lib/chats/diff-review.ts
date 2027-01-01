@@ -1,4 +1,4 @@
-import type { DiffDetail, ReviewLine } from './diff-types.ts';
+import type { DiffDetail, DiffTurn, ReviewLine } from './diff-types.ts';
 
 export type Side = 'old' | 'new';
 export type DiffRow = { old?: ReviewLine; new?: ReviewLine; peer?: ReviewLine; gap?: string };
@@ -169,4 +169,43 @@ export function patchLines(body: string): DiffDetail {
     });
   }
   return { lines, binary: !hunk && /^Binary files /m.test(body), truncated: false };
+}
+
+export const fileOrders = [
+  { value: 'path', label: 'File path' },
+  { value: 'name', label: 'File name' },
+  { value: 'lines', label: 'Changed lines' }
+] as const;
+export type FileOrder = (typeof fileOrders)[number]['value'];
+
+type TeamFile = { path: string; added?: number; removed?: number };
+const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+const changedLines = (file: TeamFile) => (file.added ?? 0) + (file.removed ?? 0);
+const alphabetical = new Intl.Collator(undefined, { numeric: true });
+
+export function sortedFiles(files: TeamFile[], order: FileOrder) {
+  return files.toSorted((a, b) => {
+    if (order === 'lines') {
+      const difference = changedLines(b) - changedLines(a);
+      if (difference) return difference;
+    }
+    if (order === 'name') {
+      const difference = alphabetical.compare(fileName(a.path), fileName(b.path));
+      if (difference) return difference;
+    }
+    return alphabetical.compare(a.path, b.path);
+  });
+}
+
+export function turnOptions(turns: DiffTurn[], selected = '') {
+  return turns.flatMap(({ turnId, filesChanged, added, removed }, index) => {
+    if (!filesChanged && turnId !== selected) return [];
+    const summary =
+      added || removed
+        ? `+${added} −${removed}`
+        : filesChanged
+          ? `${filesChanged} ${filesChanged === 1 ? 'file' : 'files'}`
+          : 'No changes';
+    return [{ value: turnId, label: `Turn ${turns.length - index} · ${summary}` }];
+  });
 }

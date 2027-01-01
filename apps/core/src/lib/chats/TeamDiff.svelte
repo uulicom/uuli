@@ -3,11 +3,18 @@
   import { innerWidth } from 'svelte/reactivity/window';
   import { get } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import InlineResize from '#lib/ui/InlineResize.svelte';
   import DiffCanvas from './DiffCanvas.svelte';
   import DiffViewControls from './DiffViewControls.svelte';
-  import { patchLines, insertDiffComment } from './diff-review.ts';
+  import {
+    patchLines,
+    insertDiffComment,
+    sortedFiles,
+    fileOrders,
+    type FileOrder
+  } from './diff-review.ts';
   import { filePane, minFiles } from './workbench.ts';
   import type { Details } from './workflow-activity.ts';
 
@@ -19,8 +26,11 @@
   const insert = getContext<((text: string) => void) | undefined>(insertDiffComment);
   const files = $derived(details.receipt?.changedFiles ?? []);
   let query = $state('');
+  let order = $state<FileOrder>('path');
+  let list = $state<HTMLDivElement>();
+  const ordered = $derived(sortedFiles(files, order));
   const matched = $derived(
-    files.filter((f) => f.path.toLowerCase().includes(query.trim().toLowerCase()))
+    ordered.filter((f) => f.path.toLowerCase().includes(query.trim().toLowerCase()))
   );
   let selection = $state.raw<{ path: string; patch: Promise<string> }>();
   let width = $state(0),
@@ -55,7 +65,9 @@
     class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-page"
     class:standalone={!docked}
   >
-    <header class="flex shrink-0 items-center gap-2 border-b border-border-subtle px-2 py-1.5">
+    <header
+      class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-2 py-1.5"
+    >
       <Button
         size="sm"
         variant="quiet"
@@ -70,6 +82,19 @@
       <h3 class="font-semibold tabular-nums">
         {files.length} changed {files.length === 1 ? 'file' : 'files'}
       </h3>
+      {#if files.length > 1 && showFiles}
+        <Dropdown
+          label="Sort files by"
+          size="sm"
+          class="w-auto"
+          options={fileOrders}
+          value={order}
+          onchange={(next) => {
+            order = next;
+            if (list) list.scrollTop = 0;
+          }}
+        />
+      {/if}
       <span class="ms-auto flex gap-2 text-caption tabular-nums">
         <span class="text-code-added">+{files.reduce((n, f) => n + (f.added ?? 0), 0)}</span>
         <span class="text-code-removed">−{files.reduce((n, f) => n + (f.removed ?? 0), 0)}</span>
@@ -90,7 +115,7 @@
               bind:value={query}
             />
           {/if}
-          <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div bind:this={list} class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {#each matched as file (file.path)}
               <button
                 type="button"
