@@ -5,6 +5,7 @@ export const workflowUsage = new AsyncLocalStorage<WorkflowAttribution>();
 
 import { cloudProviders } from '../gate/provider.ts';
 import { record } from '../diagnostics.ts';
+import { acpAgentOf } from './acp/attribution.ts';
 import { MCP_TOOLS, type McpTool } from './purposes.ts';
 // What left this Mac: every request to an AI or to ElevenLabs goes out inside `recorded`, so its
 // row is written before anything is sent, and nothing is sent without one.
@@ -64,7 +65,8 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
   let id: string;
   try {
     mem = await memory();
-    id = await mem.startEgress(startOf(row));
+    const acpAgent = row.to === 'acp' ? await acpAgentOf(row.profile) : undefined;
+    id = await mem.startEgress({ ...startOf(row), ...(acpAgent && { acpAgent }) });
   } catch (e) {
     console.error('uuli: ledger failed');
     report('no-ledger');

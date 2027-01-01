@@ -1,7 +1,7 @@
 <script lang="ts">
   import { clock, dateWords, dayOf, HOUR_MS, weekdayOf, WEEKDAYS } from '@uuli/contract';
   import { formatCompactTokens as compact } from '#lib/ui/format.ts';
-  import { providerStyle, scale, stacks, type UsageReport, type UsageView } from './report.ts';
+  import { chartColors, scale, stacks, type UsageReport, type UsageView } from './report.ts';
 
   /** Tokens over time, one column for each hour or day, stacked by provider. */
   let { report, view }: { report: UsageReport; view: UsageView } = $props();
@@ -9,6 +9,7 @@
   let active = $state<number | null>(null);
 
   const data = $derived(stacks(report, view));
+  const colors = $derived(chartColors(report));
   const peak = $derived(scale(Math.max(0, ...data.buckets.map((b) => b.tokens))));
   const hourly = $derived(report.period === '24h');
   const time = (at: number) => clock(new Date(at));
@@ -39,7 +40,7 @@
   <ul class="text-caption text-content-secondary flex flex-wrap gap-x-4 gap-y-1">
     {#each data.providers as name (name)}
       <li class="flex items-center gap-1.5">
-        <span class="size-2 rounded-full" style:background={providerStyle(name).color}></span>
+        <span class="size-2 rounded-full" style:background={colors.get(name)}></span>
         {name}
       </li>
     {/each}
@@ -72,8 +73,7 @@
           >
             {#each b.parts as part (part.name)}
               {#if part.tokens}
-                <span style:flex={part.tokens} style:background={providerStyle(part.name).color}
-                ></span>
+                <span style:flex={part.tokens} style:background={colors.get(part.name)}></span>
               {/if}
             {/each}
           </span>
@@ -92,8 +92,7 @@
           <strong class="text-content-primary">{title(b.at)}</strong>
           {#each b.parts.filter((p) => p.tokens) as part (part.name)}
             <span class="flex items-center gap-1.5">
-              <span class="size-2 rounded-full" style:background={providerStyle(part.name).color}
-              ></span>
+              <span class="size-2 rounded-full" style:background={colors.get(part.name)}></span>
               {part.name}
               <span class="text-content-primary ms-auto">{part.tokens.toLocaleString()}</span>
             </span>

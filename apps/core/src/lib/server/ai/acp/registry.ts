@@ -9,6 +9,7 @@ import { profileId } from '../../mcp-grants.ts';
 import { accountDesktop, macDesktop } from '../../homes.ts';
 import { acpMark } from '../../../chats/provider-marks.ts';
 import type { ModelOption } from '../../../chats/models.ts';
+import { ACP_PROFILE } from './attribution.ts';
 import { checkedMuse, museProgram, museWorkspace } from './muse.ts';
 import { ACP_PRESET_IDS, ACP_PRESETS, kiroMacArgs, presetCategory } from './presets.ts';
 import { windowsHelper } from './windows.ts';
@@ -87,7 +88,7 @@ export type AcpLaunch = z.infer<typeof launch>;
 export type AcpSpec = z.infer<typeof spec>;
 export type AcpConnection = z.infer<typeof connection>;
 export type Registration = z.infer<typeof entry>;
-const key = (id: string) => 'acp-profile:' + id;
+const key = (id: string) => ACP_PROFILE + id;
 export const asAgent = (id: string) => ({ cli: 'acp' as const, profileDir: id });
 
 export async function detectAcp() {

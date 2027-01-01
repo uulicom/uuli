@@ -97,8 +97,8 @@ export async function startEgress(db: Db, start: EgressStart): Promise<string> {
     await tx.query(
       `insert into egress
          (id, at, purpose, to_ai, profile, model, tools, bytes, withheld, pieces, tools_used,
-          chat_id, workflow_id, run_id, stage_id, task_id, agent_id, stage_attempt)
-       values ($1, now(), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+          chat_id, workflow_id, run_id, stage_id, task_id, agent_id, stage_attempt, acp_agent)
+       values ($1, now(), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
       [
         id,
         start.purpose,
@@ -116,7 +116,8 @@ export async function startEgress(db: Db, start: EgressStart): Promise<string> {
         start.stageId ?? null,
         start.taskId ?? null,
         start.agentId ?? null,
-        start.stageAttempt ?? null
+        start.stageAttempt ?? null,
+        start.acpAgent ?? null
       ]
     );
   });
