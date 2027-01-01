@@ -1373,11 +1373,9 @@
     box.setSelectionRange(text.length, text.length);
     box.scrollTop = box.scrollHeight;
   }
-  let pills = $state<PassagePills>();
-  function quoteText(value: string) {
-    const index = passages.length;
-    composer.setPassages([...passages, { text: value, comment: '' }]);
-    void pills?.open(index);
+  function quoteText(value: string, comment = '') {
+    composer.setPassages([...passages, { text: value, comment }]);
+    box?.focus();
     clearWarning();
   }
 
@@ -4409,7 +4407,6 @@
             {/if}
             {#key id}
               <PassagePills
-                bind:this={pills}
                 items={passages}
                 change={composer.setPassages}
                 done={() => box?.focus()}

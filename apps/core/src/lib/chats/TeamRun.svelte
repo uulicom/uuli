@@ -531,7 +531,6 @@
   });
   const maxText = 16_000;
   const canSend = $derived(!!details && !problem && !stalePair && !reconnecting && !draft.sending);
-  let pills = $state<PassagePills>();
   const draftMessage = $derived(withPassages(draft.text, draft.passages));
   const ready = $derived(canSend && draftMessage.length <= maxText && !!draftMessage.trim());
   async function draftRetry(message: string) {
@@ -1660,9 +1659,9 @@
       {#if feed && !hidden && details && !diffing}
         <TextActions
           root={feed}
-          quote={(words) => {
-            draft.passages = [...(draft.passages ?? []), { text: words, comment: '' }];
-            void pills?.open(draft.passages.length - 1);
+          quote={(words, comment = '') => {
+            draft.passages = [...(draft.passages ?? []), { text: words, comment }];
+            composer?.focus();
             draft.failure = '';
           }}
           explain={postMessage}
@@ -1681,7 +1680,6 @@
             }}
           >
             <PassagePills
-              bind:this={pills}
               items={draft.passages ?? []}
               change={(items) => (draft.passages = items)}
               done={() => composer?.focus()}
