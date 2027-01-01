@@ -387,7 +387,8 @@ const entries = (output: string) => output.split('\0').filter(Boolean);
 async function result(
   session: Session,
   access: AccessChoice,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  remaining?: string[]
 ): Promise<GitSnapshot> {
   const tree = verify(session, signal);
   const commit = await previewHead(tree);
@@ -406,11 +407,14 @@ async function result(
       diffStats.removed += Number(removed);
     } else throw new WorkflowError('worktree_create_failed');
   }
-  const dirty = !!(await execute(session, { action: 'status' }, signal));
+  const status = await execute(session, { action: 'status' }, signal);
+  if (remaining) {
+    for (const row of entries(status)) remaining.push(row);
+  }
   if ((await previewHead(tree)) !== commit) throw new WorkflowError('worker_busy');
   return {
     baseCommit: tree.initial,
-    dirty,
+    dirty: !!status,
     branch: tree.branch,
     worktreePath: tree.folder,
     commit,
@@ -450,75 +454,111 @@ function image(path: string) {
     markers: /^(?:<{7,} |>{7,} )/m.test(bytes.toString('utf8'))
   };
 }
+const workerCache = /(^|\/)(node_modules|target\/\.uuli-cargo|\.venv\/uuli-packages)(\/|$)/;
+
 export function snapshotWorker(session: Session, signal?: AbortSignal) {
   return exclusive(session, signal, async (tree, access) => {
-    const dirty = entries(await execute(session, { action: 'status' }, signal));
-    const reg = checkoutRegistration(tree.folder, tree.common);
-    if (!reg) throw new WorkflowError('permission_denied');
-    const merging = lstatSync(join(reg, 'MERGE_HEAD'), { throwIfNoEntry: false });
-    if (merging && (!merging.isFile() || !tree.branch.endsWith('/integrated')))
-      throw new WorkflowError('permission_denied');
-    const conflicts = merging
-      ? await (await memory()).getSetting<Record<string, string | null>>(conflictKey(tree))
-      : undefined;
     const skipped = new Set<string>();
-    const paths: string[] = [];
-    for (const row of dirty) {
-      const file = row.slice(3);
-      if (row.startsWith('?? ')) {
-        validName(file);
-        if (/(^|\/)(node_modules|target\/\.uuli-cargo|\.venv\/uuli-packages)(\/|$)/.test(file)) {
-          skipped.add(row);
-          continue;
-        }
-        try {
-          safeFile(tree, file, access);
-          paths.push(file);
-        } catch (error) {
-          if (!(error instanceof WorkflowError) || error.code !== 'permission_denied') throw error;
-          skipped.add(row);
-        }
+    let pending = entries(await execute(session, { action: 'status' }, signal));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await saveChanges(session, tree, access, pending, skipped, signal);
+      const remaining: string[] = [];
+      const snapshot = await result(session, access, signal, remaining);
+      // A preview can create files while Git commits. Never add late arrivals on retry.
+      pending = remaining.filter((row) => !row.startsWith('?? '));
+      if (!pending.length) {
+        const late = remaining.filter((row) => !skipped.has(row));
+        const warnings: string[] = [];
+        if (skipped.size)
+          warnings.push(`Skipped ${skipped.size} untracked cache, linked or protected entries.`);
+        if (late.length)
+          warnings.push(`Review ${late.length} new untracked entries left outside the snapshot.`);
+        if (warnings.length) snapshot.skipped = warnings;
+        return snapshot;
+      }
+    }
+    throw new WorkflowError(
+      'worker_busy',
+      'Tracked files kept changing during the snapshot. Check this worker’s copy before merging.'
+    );
+  });
+}
+
+async function saveChanges(
+  session: Session,
+  tree: Worktree,
+  access: AccessChoice,
+  dirty: string[],
+  skipped: Set<string>,
+  signal?: AbortSignal
+) {
+  const reg = checkoutRegistration(tree.folder, tree.common);
+  if (!reg) throw new WorkflowError('permission_denied');
+  const merging = lstatSync(join(reg, 'MERGE_HEAD'), { throwIfNoEntry: false });
+  if (merging && (!merging.isFile() || !tree.branch.endsWith('/integrated')))
+    throw new WorkflowError('permission_denied');
+  const conflicts = merging
+    ? await (await memory()).getSetting<Record<string, string | null>>(conflictKey(tree))
+    : undefined;
+  const paths = new Set<string>();
+  const deleted = new Set<string>();
+  for (const row of dirty) {
+    const file = row.slice(3);
+    if (row.startsWith('?? ')) {
+      if (workerCache.test(file)) {
+        skipped.add(row);
         continue;
       }
-      const unresolved = /^(?:DD|AU|UD|UA|DU|AA|UU) /.test(row);
-      if (unresolved) {
-        const current = image(safeFile(tree, file, access));
-        if (
-          !conflicts ||
-          !Object.hasOwn(conflicts, file) ||
-          current?.markers ||
-          conflicts[file] === (current?.hash ?? null)
-        )
-          throw new WorkflowError('git_merge_conflict');
-      } else if (!merging && row[0] !== ' ') {
-        throw new WorkflowError(
-          'worker_busy',
-          'This working copy already has staged changes. Review them before taking a snapshot.'
-        );
+      try {
+        safeFile(tree, file, access);
+        paths.add(file);
+      } catch (error) {
+        if (!(error instanceof WorkflowError) || error.code !== 'permission_denied') throw error;
+        skipped.add(row);
       }
-      if (!unresolved) await trackedFile(session, tree, file, access, signal);
-      if (unresolved || row[1] !== ' ') paths.push(file);
+      continue;
     }
-    if (paths.length && process.platform !== 'win32')
-      await execute(session, { action: 'add', paths }, signal);
-    if (paths.length || merging) {
-      await execute(session, { action: 'commit', paths }, signal);
-      if (merging) await (await memory()).setSetting(conflictKey(tree), null);
+    const unresolved = /^(?:DD|AU|UD|UA|DU|AA|UU) /.test(row);
+    if (unresolved) {
+      const current = image(safeFile(tree, file, access));
       if (
-        entries(await execute(session, { action: 'status' }, signal)).some(
-          (row) => !skipped.has(row)
+        !conflicts ||
+        !Object.hasOwn(conflicts, file) ||
+        current?.markers ||
+        conflicts[file] === (current?.hash ?? null)
+      )
+        throw new WorkflowError('git_merge_conflict');
+    } else if (!merging && row[0] === 'A') {
+      // Staging a new file must not bypass the checks on untracked files.
+      if (workerCache.test(file)) throw new WorkflowError('permission_denied');
+      safeFile(tree, file, access);
+    } else {
+      await trackedFile(session, tree, file, access, signal);
+    }
+    // A staged deletion no longer matches a Git add pathspec.
+    if (!merging && row.startsWith('D ') && process.platform !== 'win32') deleted.add(file);
+    else if (!merging || unresolved || row[1] !== ' ') paths.add(file);
+  }
+  if (!paths.size && !deleted.size && !merging) return;
+  const files = [...paths];
+  if (process.platform !== 'win32') {
+    if (paths.size) await execute(session, { action: 'add', paths: files }, signal);
+    if (!merging) {
+      // Restaging the final contents can undo every staged change.
+      const staged = entries(await execute(session, { action: 'status' }, signal)).filter(
+        (row) => row[0] !== ' ' && !row.startsWith('?? ')
+      );
+      if (
+        staged.some(
+          (row) => !paths.has(row.slice(3)) && !(row.startsWith('D ') && deleted.has(row.slice(3)))
         )
       )
-        throw new WorkflowError(
-          'worker_busy',
-          'The files changed during the snapshot. Check this worker’s copy before merging.'
-        );
+        throw new WorkflowError('worker_busy');
+      if (!staged.length) return;
     }
-    const snapshot = await result(session, access, signal);
-    if (skipped.size)
-      snapshot.skipped = [`Skipped ${skipped.size} untracked cache, linked or protected entries.`];
-    return snapshot;
-  });
+  }
+  await execute(session, { action: 'commit', paths: files }, signal);
+  if (merging) await (await memory()).setSetting(conflictKey(tree), null);
 }
 
 export function mergeBranches(session: Session, inputs: GitSnapshot[], signal?: AbortSignal) {
