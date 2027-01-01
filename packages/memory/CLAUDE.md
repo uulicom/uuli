@@ -57,6 +57,8 @@ Every open goes through `prepare`: the session's zone is set to this computer's 
 - **`resetGathered`** clears what was gathered: moments, keepers, the log, every truth table and the calendar ahead, notes, inferred cares, ready replies, answers and the cares they formed, `app_history`, `writing`, `writing-state` and `passages`. It keeps chats, the ledger (what was sent cannot be unsent), the cares the user answered and the settings the user chose (`access`, `mcp-token`, `people`, `watch`, `voice`, `writing-choice`, `learn-chats`, `once`, `embedder`). The embedding model stays because the stored vectors are its.
 - **Schema and once steps.** `src/schema.ts` runs on every open and is idempotent: add a statement, never edit one. A data change never goes there, since it would run on every open. It goes in `src/once.ts` as a named step that runs once per database, in one transaction, after the schema, its name kept in the `once` setting. A step's `raise notice` goes to the log as a `uuli:` line.
 
+- `src/archive.ts` and `test/archive.test.ts` rehearse local logical recovery in a fresh temporary database. No routes or startup hooks. See `recovery.md` for coverage and limits.
+
 Tests: `npm test -w @uuli/memory` (in-memory PGlite databases); `UULI_TEST_DB=postgres npm test -w @uuli/memory` runs the same tests on Uuli's own Postgres.
 
 - `turn_checkpoints` in `src/schema.ts` records the checkout identity, tree IDs, turn counts and cleanup location. The checkpoint collector removes the row after cleaning up an archived or deleted chat.
