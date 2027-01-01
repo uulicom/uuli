@@ -1,5 +1,4 @@
 <script module lang="ts">
-  import ReturnReview from './ReturnReview.svelte';
   import StopRun from './StopRun.svelte';
   import type { TeamDraft as Draft } from './team-feed.ts';
   // Keep a single round trip in this window. Never put a draft in the URL or storage.
@@ -1460,9 +1459,6 @@
                 </a>
               {/if}
             </div>
-          {/if}
-          {#if ticket.managed && !details.renewal && !finished}
-            {#key details.version}<ReturnReview id={ticket.id} {details} />{/key}
           {/if}
           {#if details.renewal && !finished}
             <section

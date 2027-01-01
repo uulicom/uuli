@@ -239,7 +239,6 @@ test(
   'review rework targets the selected assignment and wakes the parent with context',
   { skip: process.platform !== 'darwin' },
   async (t) => {
-    const { sendBack } = await import('#lib/server/workflows/review-return.ts');
     const { settle } = await import('#lib/server/workflows/runner.ts');
     const { workerNotice, cancelWake } = await import('#lib/server/workflows/wakeups.ts');
     const { orchestration } = await import('#lib/server/workflows/tools.ts');
@@ -293,10 +292,23 @@ test(
       'completed'
     );
     cancelWake(a.id);
-    const version = (await a.current()).version;
-    assert.equal(await sendBack(a.id, version, review.id, [builder.id, other.id]), false);
-    assert.ok(await sendBack(a.id, version, review.id, [builder.id]));
-    assert.equal(await sendBack(a.id, version, review.id, [builder.id]), false);
+    const report = JSON.parse(workerNotice(a.run, review));
+    assert.equal(report.openBlockers, 1);
+    assert.equal(report.decisionOwner, 'parent');
+    const finish = () =>
+      orchestration(parent, 'control_workers', { runId: a.id, action: 'finish_run' });
+    assert.ok((await finish()).refused);
+    const assign = (workerIds: string[]) =>
+      orchestration(parent, 'control_workers', {
+        runId: a.id,
+        action: 'rework',
+        reviewerId: review.id,
+        workerIds
+      });
+    assert.ok((await assign([builder.id, other.id])).refused);
+    const assigned = await assign([builder.id]);
+    assert.ok(!assigned.refused, JSON.stringify(assigned));
+    assert.ok((await assign([builder.id])).refused);
     const [again, untouched] = await a.tasks();
     assert.equal(again.status, 'queued');
     assert.equal(again.child_chat_id, builder.child_chat_id);
@@ -315,9 +327,23 @@ test(
     assert.equal(wakesIdle(), false);
     cancelWake(a.id);
     const notice = JSON.parse(workerNotice(a.run, again));
+    assert.ok((await finish()).refused);
     assert.deepEqual(notice.rework, { reviewerId: review.id, builderIds: [builder.id] });
     assert.equal(notice.contextLeftPct, 19);
     assert.equal(notice.consecutiveFailures, 0);
+    const verify = await orchestration(parent, 'message_worker', {
+      runId: a.id,
+      workerId: review.id,
+      message: 'Recheck the repaired keys.'
+    });
+    assert.ok(!verify.refused, JSON.stringify(verify));
+    const refreshed = (await a.tasks()).find((task) => task.id === review.id)!;
+    assert.deepEqual(refreshed.workspace.returnedTo, [builder.id]);
+    await db.query("update workflow_tasks set status='running' where id=$1", [review.id]);
+    await settle(db, refreshed, receipt('Verified the repair'), 'completed');
+    cancelWake(a.id);
+    assert.equal(refreshed.workspace.returnedTo, undefined);
+    assert.equal(JSON.parse(workerNotice(a.run, refreshed)).openBlockers, undefined);
     for (let count = 1; count <= 2; count++) {
       const follow = await orchestration(parent, 'message_worker', {
         runId: a.id,

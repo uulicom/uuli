@@ -25,6 +25,7 @@ const tools = new Map([
   ['request_access_review', 'Reviewing team access'],
   ['control_workers', 'Updating the team'],
   ['control_workers.merge_branches', 'Combining changes'],
+  ['control_workers.rework', 'Assigning fixes'],
   ['control_workers.finish_run', 'Finishing the run'],
   ['control_workers.set_mode', 'Updating team permissions'],
   ['control_workers.post_update', 'Sharing an update'],

@@ -59,6 +59,8 @@ import {
   unique,
   signInFailure
 } from './runner.ts';
+import { assignRework } from './review-return.ts';
+import { activeBlocker } from '../../chats/review-findings.ts';
 import { enqueueNotice, clearQuestion, cancelWake, workerProgress } from './wakeups.ts';
 import { selectRevision } from './git-handoff.ts';
 import {
@@ -150,7 +152,8 @@ export const check = z.object({
 });
 export const control = z.object({
   runId,
-  action: z.enum(['stop', 'set_mode', 'merge_branches', 'finish_run', 'post_update']),
+  action: z.enum(['stop', 'set_mode', 'merge_branches', 'rework', 'finish_run', 'post_update']),
+  reviewerId: key.optional(),
   workerIds: ids,
   mode,
   mergeLabel: key.optional(),
@@ -1483,6 +1486,13 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
         if (pendingQuestion(selected[0])) return { run, waiting: selected[0] };
         if (request.mode) await changeModes(tx, run, selected, request.mode);
         await steer(tx, run, selected[0], request.message);
+      } else if (operation?.action === 'rework') {
+        if (
+          !operation.reviewerId ||
+          !chosen ||
+          !(await assignRework(tx, run, all, operation.reviewerId, chosen))
+        )
+          throw deny();
       } else if (operation?.action === 'set_mode' && requestedMode) {
         await changeModes(
           tx,
@@ -1513,7 +1523,19 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
         )
           throw new WorkflowError('worker_busy', 'The team still has work or decisions pending.');
         for (const task of all) {
-          if (task.status !== 'completed' || task.workspace.supersededBy) continue;
+          if (task.workspace.supersededBy) continue;
+          if (
+            task.workspace.returnedTo ||
+            (task.status === 'completed' && task.receipt?.findings?.some(activeBlocker))
+          )
+            throw new WorkflowError(
+              'worker_busy',
+              'A review still has open findings.',
+              'Check resultFor ' +
+                task.id +
+                '. Coordinate fixes in Team chat and rerun or refresh that worker to verify the result before finishing.'
+            );
+          if (task.status !== 'completed') continue;
           const stage = run.stages.find((s) => s.id === task.stage_id);
           if (!stage) throw deny();
           if ((reviewStep(stage) || stage.revision) && staleInputs(task, all).length)

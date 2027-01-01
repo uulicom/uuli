@@ -1,3 +1,4 @@
+import { activeBlocker } from '../../chats/review-findings.ts';
 import { WorkflowError } from './errors.ts';
 import { randomUUID } from 'node:crypto';
 import { memory, type Tx } from '@uuli/memory';
@@ -235,13 +236,23 @@ export function workerProgress(task: Task, waiting = task.status === 'waiting_us
   // Follow-ups can retain a prior receipt until the next attempt settles.
   const settled = ['completed', 'failed', 'waiting_user', 'paused_quota'].includes(task.status);
   const receipt = settled ? task.receipt : null;
+  const blockers =
+    task.status === 'completed' && !task.workspace.supersededBy
+      ? (receipt?.findings?.filter(activeBlocker).length ?? 0)
+      : 0;
   const checks = receipt?.checks ?? [];
   const observed = checks.filter((c) => c.source === 'observed');
   return {
     attempt: task.stage_attempt,
+    ...(blockers && {
+      openBlockers: blockers,
+      reviewerId: task.id,
+      returnedTo: task.workspace.returnedTo
+    }),
     decisionOwner: waiting
       ? 'user'
-      : ['failed', 'interrupted', 'waiting_orchestrator', 'paused_quota'].includes(task.status)
+      : blockers ||
+          ['failed', 'interrupted', 'waiting_orchestrator', 'paused_quota'].includes(task.status)
         ? 'parent'
         : undefined,
     supportedNextActions: waiting ? ['wait_for_user'] : receipt ? ['check_workers'] : [],

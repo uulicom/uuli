@@ -770,7 +770,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
     );
   register(
     'control_workers',
-    'For post_update send only runId, action and summary (up to 1200 characters) to speak directly in Team chat. Use workerIds to target specific workers for stop, set_mode or merge_branches into an isolated integration copy. Use finish_run once the result is ready.',
+    'For post_update send only runId, action and summary (up to 1200 characters) to speak directly in Team chat. Use workerIds to target specific workers for stop, set_mode or merge_branches into an isolated integration copy. For rework pass reviewerId and workerIds of the builders who should fix the findings. Use finish_run after verification.',
     control
   );
 }
