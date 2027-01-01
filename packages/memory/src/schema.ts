@@ -825,6 +825,9 @@ create index if not exists unfinished_chat on unfinished (chat_id);
 
 alter table egress add column if not exists cost_usd double precision;
 
+-- Which ACP agent a request went to: a preset id, or 'custom'. Null means not known.
+alter table egress add column if not exists acp_agent text;
+
 `;
 
 /** A vector as the text a `vector(n)` column takes in a query parameter (`$n::vector`). */

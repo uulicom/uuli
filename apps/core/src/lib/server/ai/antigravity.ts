@@ -896,6 +896,7 @@ export function agyResultMeta(stdout: string): {
   conversationId: string | null;
   status: string;
   response: string;
+  finalResponse: string;
   structuredOutput: unknown;
   usage: Record<string, unknown> | undefined;
   numTurns: number | undefined;
@@ -981,6 +982,7 @@ export function agyResultMeta(stdout: string): {
     conversationId,
     status,
     response,
+    finalResponse: str(finalResult?.response),
     canceled:
       canceled(status) ||
       (stepCanceled && !response.trim() && finalResult?.structured_output == null),
@@ -1039,7 +1041,8 @@ export function agyToolsUsed(stdout: string): ToolUse[] | null {
 /** Parses an Antigravity turn's final value (structured JSON or plain text). */
 export function agyAnswer<T>(
   source: string | ReturnType<typeof agyResultMeta>,
-  structured: boolean
+  structured: boolean,
+  peerReply = false
 ):
   | { ok: true; value: T }
   | { ok: false; why: 'failed' | 'unreadable' | 'permission_denied' | 'canceled' } {
@@ -1065,6 +1068,17 @@ export function agyAnswer<T>(
       if (parsed === null) return { ok: false, why: 'unreadable' };
       return { ok: true, value: parsed as T };
     } catch {
+      // Only the completed result can speak for a peer, never earlier tool narration.
+      if (
+        peerReply &&
+        ['DONE', 'SUCCESS'].includes(meta.status) &&
+        meta.finalResponse.trim() &&
+        !meta.permissionDenied &&
+        !/^[[{"]/.test(text) &&
+        !/\{\s*"answer"\s*:/.test(text) &&
+        !/^```json/i.test(text)
+      )
+        return { ok: true, value: { answer: text } as T };
       return { ok: false, why: 'unreadable' };
     }
   }

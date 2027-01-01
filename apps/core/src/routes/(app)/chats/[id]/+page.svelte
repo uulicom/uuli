@@ -148,6 +148,20 @@
       id === tile.id ? undefined : new Tile(id, mounted(slots).find((t) => t.id === id)?.drafts);
     if (previous) releaseUnused([previous]);
   }
+  $effect(() => {
+    chats.onMissing = (id) => {
+      const open = mounted(slots).some((tile) => tile.id === id);
+      if (!open) return;
+      chats.list = chats.list.filter((row) => row.id !== id);
+      for (const tile of slots) if (tile?.member?.id === id) visit(tile, tile.id);
+      if (slots.some((tile) => tile?.id === id)) remove(-1, id);
+      else if (!multi && route === id && active)
+        void goto('/chats/' + encodeURIComponent(active), { replace: true });
+    };
+    return () => {
+      delete chats.onMissing;
+    };
+  });
   let memberNavigation: { tile: Tile; id: string } | undefined;
   onDestroy(() => {
     replace([]);

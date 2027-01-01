@@ -139,3 +139,52 @@ test('live previews belong to one chat and expire on interruption or release', a
     await deleteChat(other.id);
   }
 });
+
+test('worker image receipts are scoped, live and safe for concurrent loads', async () => {
+  const { stageImage } = await import('../src/lib/server/chat-media.ts');
+  const { POST } = await import('../src/routes/api/chats/[id]/media/[image]/+server.ts');
+  const { id } = await createChat({});
+  const other = await createChat({});
+  const staged = Array.from({ length: 21 }, () =>
+    stageImage(id, png, new AbortController().signal, 'preview', true)!
+  );
+  const post = async (chat: string, index: number, status: string) =>
+    (
+      await POST({
+        params: { id: chat, image: staged[index].image.id },
+        request: new Request('http://localhost/', {
+          method: 'POST',
+          headers: { 'x-uuli-image': status }
+        })
+      } as Parameters<typeof POST>[0])
+    ).status;
+  assert.equal(await post(other.id, 0, 'rendered'), 404);
+  assert.equal(await post(id, 0, 'invalid'), 400);
+  assert.equal(await post(id, 0, 'rendered'), 204);
+  const images = await Promise.all(staged.map((i) => i.save()));
+  const { db } = await memory();
+  const line = crypto.randomUUID();
+  await db.query(
+    "insert into chat_messages(id,chat_id,role,text,trail) values($1,$2,'uuli','review',$3)",
+    [line, id, JSON.stringify({ images })]
+  );
+  staged.forEach((i) => i.release());
+  assert.equal(await post(other.id, 1, 'rendered'), 404);
+  await Promise.all(
+    images.map(async (_, i) =>
+      assert.equal(await post(id, i, i === 5 ? 'failed' : 'rendered'), 204)
+    )
+  );
+  const read = async () =>
+    (
+      await db.query<{ images: typeof images }>(
+        "select trail->'images' images from chat_messages where id=$1",
+        [line]
+      )
+    ).rows[0].images;
+  assert.equal((await read()).filter((i) => i.delivery === 'rendered').length, 20);
+  await post(id, 5, 'rendered');
+  assert.ok((await read()).every((i) => i.delivery === 'rendered'));
+  await deleteChat(id);
+  await deleteChat(other.id);
+});

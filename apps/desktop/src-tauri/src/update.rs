@@ -264,8 +264,20 @@ fn check(app: &AppHandle, alpha: bool) -> Result<Option<Update>, String> {
         .as_ref()
         .and_then(|u| u.version.parse().ok())
         .unwrap_or_else(|| app.package_info().version.clone());
-    match tauri::async_runtime::block_on(discover_alpha(&floor)) {
-        Ok(Some(version)) => check_feed(app, Some(version)),
+    let candidate =
+        tauri::async_runtime::block_on(discover_alpha(&floor)).and_then(|version| match version {
+            Some(version) => check_feed(app, Some(version)),
+            None => Ok(None),
+        });
+    prefer_alpha(stable, candidate)
+}
+
+fn prefer_alpha<T>(
+    stable: Option<T>,
+    candidate: Result<Option<T>, String>,
+) -> Result<Option<T>, String> {
+    match candidate {
+        Ok(Some(update)) => Ok(Some(update)),
         Err(e) if stable.is_none() => Err(e),
         _ => Ok(stable),
     }
@@ -638,6 +650,22 @@ fn run(app: AppHandle, port: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broken_alpha_manifest_only_fails_without_a_stable_offer() {
+        let broken = Err(String::from("unexpected alpha manifest"));
+        assert_eq!(
+            prefer_alpha(Some("stable"), broken.clone()),
+            Ok(Some("stable"))
+        );
+        assert_eq!(prefer_alpha(None, broken.clone()), broken);
+        assert_eq!(
+            prefer_alpha(Some("stable"), Ok(Some("alpha"))),
+            Ok(Some("alpha"))
+        );
+        assert_eq!(prefer_alpha(Some("stable"), Ok(None)), Ok(Some("stable")));
+    }
+
     #[test]
     fn counts_chunks_tracks_speed_and_does_not_guess_missing_totals() {
         let start = Instant::now();

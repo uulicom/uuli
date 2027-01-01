@@ -447,6 +447,20 @@ test('with Codex as the AI, the tools switch gives no tools', async () => {
   assert.equal(await toolsAllowed(), false);
 });
 
+test('approved Mac commands keep the failure at the end of long output', async () => {
+  const { plainCommandOutput, OUT_CHARS, OUT_LINES } =
+    await import('../src/lib/server/live/box.ts');
+  const out = 'x'.repeat(OUT_CHARS);
+  assert.equal(plainCommandOutput({ out, printed: OUT_CHARS }), out);
+  const failure = 'FAIL example.test.ts';
+  const tail = 'pass\n'.repeat(OUT_LINES - 1) + failure;
+  const captured = ('\n' + tail).padStart(OUT_CHARS, 'x');
+  assert.equal(
+    plainCommandOutput({ out: captured, printed: OUT_CHARS + 1 }),
+    '(showing the end of long output)\n' + tail
+  );
+});
+
 test('approved Mac commands carry the login name without inheriting provider credentials', async () => {
   const { macCommandEnv } = await import('../src/lib/server/live/mac-command.ts');
   const { userInfo } = await import('node:os');

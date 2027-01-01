@@ -7,7 +7,8 @@ import type { PermitAsk } from '../permits/types.ts';
 import type { Permission } from './permissions.ts';
 import type { ReadAsk } from './read-asks.ts';
 
-export type ChatOffer = { title: string; prompt: string; provider?: AgentCli };
+export type ChatOfferRef = { chat: string; line: string; index: number };
+export type ChatOffer = { title: string; prompt: string; provider?: AgentCli; result?: string };
 export const AI_NAME = {
   claude: 'Claude',
   codex: 'Codex',
@@ -191,6 +192,7 @@ export type HandoffCardMeta = {
 };
 
 export interface GeneratedImage {
+  delivery?: 'pending' | 'rendered' | 'failed';
   position?: { at: number; seq: number };
   alt?: string;
   id: string;

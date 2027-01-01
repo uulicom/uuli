@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test, after, mock } from 'node:test';
 import fs, { mkdirSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -176,52 +177,76 @@ async function setup(existing?: string) {
   };
   return { id, peer: peer.id, request, call, turn, handle };
 }
-for (const field of ['mode', 'model', 'effort', 'purpose', 'archive', 'defaults']) {
-  test(field + ' round trip retires consent, unchanged saves preserve it', async () => {
-    const { saveChatChoice } = await import('#lib/server/chat-model-change.ts');
-    const { idOf } = await import('#lib/server/chat-models.ts');
-    const { unarchiveChats } = await import('#lib/server/chat-folders.ts');
-    const a = await setup();
-    const chat = a.peer;
-    const profile = idOf(agent);
-    const purpose = (await inbox(chat)).purpose;
-    async function save(changed: boolean) {
-      const override = {
-        model: changed && field === 'model' ? 'opus' : 'sonnet',
-        effort: changed && field === 'effort' ? 'high' : 'low'
-      };
-      if (field === 'defaults')
+for (const field of ['mode', 'model', 'effort', 'purpose', 'archive', 'defaults', 'auto']) {
+  const preserve = ['model', 'effort', 'defaults', 'auto'].includes(field);
+  test(
+    field + (preserve ? ' preserves ongoing consent' : ' round trip retires consent'),
+    async () => {
+      const { saveChatChoice } = await import('#lib/server/chat-model-change.ts');
+      const { idOf } = await import('#lib/server/chat-models.ts');
+      const { unarchiveChats } = await import('#lib/server/chat-folders.ts');
+      const a = await setup();
+      const chat = a.peer;
+      const profile = idOf(agent);
+      const purpose = (await inbox(chat)).purpose;
+      async function save(changed: boolean) {
+        const override = {
+          model: changed && field === 'model' ? 'opus' : 'sonnet',
+          effort: changed && field === 'effort' ? 'high' : 'low'
+        };
+        if (field === 'defaults')
+          return saveChatChoice({
+            defaults: true,
+            choice: { profile, override: changed ? override : { model: '', effort: '' } }
+          });
+        if (field === 'purpose') return inbox(chat, { purpose: changed ? 'New purpose' : purpose });
+        if (field === 'archive') return changed ? archiveChats([chat]) : unarchiveChats([chat]);
         return saveChatChoice({
-          defaults: true,
-          choice: { profile, override: changed ? override : { model: '', effort: '' } }
+          chat,
+          reviewed: { downloads: false },
+          choice: {
+            profile,
+            override,
+            mode:
+              changed && field === 'mode' ? 'plan' : changed && field === 'auto' ? 'auto' : 'ask'
+          }
         });
-      if (field === 'purpose') return inbox(chat, { purpose: changed ? 'New purpose' : purpose });
-      if (field === 'archive') return changed ? archiveChats([chat]) : unarchiveChats([chat]);
-      return saveChatChoice({
-        chat,
-        choice: { profile, override, mode: changed && field === 'mode' ? 'plan' : 'ask' }
-      });
-    }
-    closeTurn(a.turn);
-    await save(false);
-    await inbox(chat, { reads: true });
-    const b = await setup(chat);
-    try {
-      const ticket = await b.request(field);
-      const row = exchanges.rows.find((x) => x.id === ticket)!;
+      }
+      closeTurn(a.turn);
       await save(false);
-      assert.equal((await inbox(chat)).reads, true);
-      assert.ok(exchanges.rows.includes(row));
-      await save(true);
-      assert.ok(row.controller.signal.aborted);
-      assert.ok(!exchanges.rows.includes(row));
-      assert.equal(await mem.getSetting('coordination-reads:' + chat), null);
-      await save(false);
-      assert.equal((await inbox(chat)).reads, false);
-    } finally {
-      closeTurn(b.turn);
+      await inbox(chat, { reads: true });
+      const b = await setup(chat);
+      try {
+        const ticket = await b.request(field);
+        const row = exchanges.rows.find((x) => x.id === ticket)!;
+        await save(false);
+        assert.equal((await inbox(chat)).reads, true);
+        assert.ok(exchanges.rows.includes(row));
+        if (preserve) {
+          await withIdleChat(chat, async () => {
+            await inbox(b.id, { ticket, decision: 'ongoing' });
+            await save(true);
+            assert.equal((await inbox(chat)).reads, true);
+            assert.equal(row.controller.signal.aborted, false);
+            const next = await b.request(field + 'again');
+            assert.equal(exchanges.rows.find((x) => x.id === next)?.grant, ticket);
+            await save(false);
+            assert.equal((await inbox(b.id)).items.find((x) => x.id === ticket)?.ongoing, true);
+            await exchanges.forget(b.id);
+          });
+          return;
+        }
+        await save(true);
+        assert.ok(row.controller.signal.aborted);
+        assert.ok(!exchanges.rows.includes(row));
+        assert.equal(await mem.getSetting('coordination-reads:' + chat), null);
+        await save(false);
+        assert.equal((await inbox(chat)).reads, false);
+      } finally {
+        closeTurn(b.turn);
+      }
     }
-  });
+  );
 }
 function event(body: unknown) {
   const url = new URL('http://localhost:4600/');
@@ -836,11 +861,41 @@ test('the database journal restores an approved queue and a pending card before 
   closeTurn(turn);
   await withIdleChat(peer, async () => {
     await inbox(id, { ticket, decision: 'ongoing' });
+    await exchanges.flushed;
+    const { chatTarget, idOf } = await import('#lib/server/chat-models.ts');
+    const target = await chatTarget(id);
+    assert.ok(target);
+    const legacy = createHash('sha256')
+      .update(
+        JSON.stringify([
+          id,
+          null,
+          null,
+          null,
+          '',
+          null,
+          idOf(target.primary),
+          idOf(target.agent),
+          target.mode,
+          target.model,
+          target.effort
+        ])
+      )
+      .digest('hex');
+    const journal =
+      (await mem.getSetting<import('#lib/server/chat-exchanges.ts').Journal>(
+        'coordination-journal-v1'
+      ))!;
+    journal.rows.find((x) => x.id === ticket)!.from.stamp = legacy;
+    await mem.setSetting('coordination-journal-v1', journal);
+    await mem.setSetting('coordination-reads:' + id, legacy);
     clearTimeout(exchanges.timer);
     exchanges.timer = undefined;
     exchanges.rows = [];
     exchanges.grants.clear();
     await (await import('#lib/server/coordination.ts')).resumeExchanges();
+    assert.equal((await inbox(id)).reads, true);
+    await inbox(id, { reads: false });
     const rows = (await inbox(id)).items;
     assert.equal(rows.find((x) => x.id === pending)?.state, 'pending');
     assert.equal(rows.find((x) => x.id === ticket)?.state, 'queued');

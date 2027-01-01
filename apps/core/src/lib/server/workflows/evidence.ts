@@ -144,7 +144,8 @@ export async function workerEvidence(
   if (view === 'delivery')
     return send({
       saved: await images(run.parent_chat_id),
-      state: 'Saved replies only. Display on the device is unknown.'
+      state:
+        'Check delivery per image. Rendered means decoded and laid out in chat. Missing status is unknown. This does not confirm human review.'
     });
   if (view === 'history' || view === 'logs') {
     const steps = (list: Step[] | null | undefined) =>

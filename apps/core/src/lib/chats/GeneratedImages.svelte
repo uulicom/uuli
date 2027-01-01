@@ -14,6 +14,31 @@
   }: { chat: string; images: GeneratedImage[]; attached?: boolean } = $props();
   const tabs = getPreviewTabs();
   const positions = new SvelteMap<string, number>();
+  async function report(url: string, status: 'rendered' | 'failed') {
+    await fetch(url, {
+      method: 'POST',
+      headers: { 'x-uuli-image': status },
+      keepalive: true
+    }).catch(() => {});
+  }
+  async function rendered(node: HTMLImageElement, url: string) {
+    try {
+      await node.decode();
+    } catch {
+      return;
+    }
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
+    if (
+      node.isConnected &&
+      node.naturalWidth &&
+      node.clientWidth &&
+      node.clientHeight &&
+      node.getAttribute('src') === url
+    )
+      await report(url, 'rendered');
+  }
   const missing = new SvelteSet<string>();
   import PreviewMedia from './PreviewMedia.svelte';
   onDestroy(() =>
@@ -142,8 +167,15 @@
                 height={image.height}
                 src={url}
                 alt={label}
-                loading="lazy"
-                onerror={() => missing.add(image.id)}
+                loading={image.delivery ? 'eager' : 'lazy'}
+                onload={(event) => {
+                  if (image.delivery && event.currentTarget instanceof HTMLImageElement)
+                    void rendered(event.currentTarget, url);
+                }}
+                onerror={() => {
+                  missing.add(image.id);
+                  if (image.delivery) void report(url, 'failed');
+                }}
               />
             </button>
           </div>

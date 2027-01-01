@@ -230,6 +230,16 @@ from open_brain_rows r where p.source = 'open-brain' and starts_with(p.id, 'ob:'
   {
     name: 'remove-profile-photo',
     sql: "delete from settings where key = 'portrait';"
+  },
+  {
+    // Older ACP requests kept only the connection's id. Name the agent while its connection is
+    // still here, so disconnecting it later does not lose it. The rest stay unknown.
+    name: 'egress-acp-agent',
+    sql: `
+update egress e set acp_agent = coalesce(s.value->>'preset', 'custom')
+from settings s
+where e.to_ai = 'acp' and e.acp_agent is null and s.key = 'acp-profile:' || e.profile;
+`
   }
 ];
 

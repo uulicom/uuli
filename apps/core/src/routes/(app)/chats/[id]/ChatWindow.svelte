@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RestoreChat from '#lib/chats/RestoreChat.svelte';
   import CommandDrawer from './CommandDrawer.svelte';
   import ChatProject from '#lib/chats/ChatProject.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
@@ -60,7 +61,6 @@
   import TerminalDrawer from '#lib/chats/TerminalDrawer.svelte';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
   import CheckoutFile from '#lib/chats/CheckoutFile.svelte';
-  import { pullFailure } from '#lib/chats/pull-status.ts';
   import PullBar from '#lib/chats/PullBar.svelte';
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import { restoreCaret, watchComposer } from '#lib/voice/composer-dictation.ts';
@@ -210,7 +210,7 @@
   import type { DiffPage } from '#lib/chats/diff-types.ts';
   import { linkedApp, takeRequestedPreviews } from '#lib/chats/app-preview.ts';
   import { terminalActivity } from '#lib/chats/terminal-activity.svelte.ts';
-  import { pulls, resources, refresh as refreshResources } from '#lib/chats/pulls.svelte.ts';
+  import { resources, refresh as refreshResources } from '#lib/chats/pulls.svelte.ts';
   import { PreviewTabs, setPreviewTabs } from '#lib/chats/preview-tabs.svelte.ts';
   const previews = new PreviewTabs();
   setPreviewTabs(previews);
@@ -1181,6 +1181,7 @@
 
   /** Sends what is typed. While Uuli answers it waits its turn, unless `now`. */
   async function submit(q?: string, now = false) {
+    if (chat?.archived_at) return;
     const reference = q === undefined ? composer.reference?.line : undefined;
     let files = q === undefined ? composer.files : [];
     let t = withMarkers(q ?? text, files);
@@ -2936,10 +2937,6 @@
                 onclick={() => previews.toggleRight('changes')}
               >
                 <Icon name="layers" size={16} /><span class="label">Changes</span>
-                {#if pulls.rows[id]?.failedCount}<span
-                    class="size-2 rounded-full bg-status-danger-label"
-                    title="Checks failed"
-                  ></span>{/if}
                 {#if work.view?.session?.files.length}<span class="badge">
                     {work.view.session.files.length}
                   </span>{/if}
@@ -3903,6 +3900,7 @@
                   {#if chat && !chat.private && !chat.archived_at && l.trail?.chatOffers?.length}
                     {#key l.id}
                       <ChatOffers
+                        chat={id}
                         offers={l.trail.chatOffers}
                         line={l.id}
                         folder={chat.folder_id ?? undefined}
@@ -4303,346 +4301,358 @@
       <div
         class="chat-composer max-h-[min(50vh,70%)] overflow-y-auto px-6 pt-1 pb-3 md:px-11 [scrollbar-gutter:stable_both-edges]"
       >
-        {#if transcribing}
-          <p class="text-small text-content-secondary mx-auto max-w-[44rem]" role="status">
-            Transcribing on this {w.computer}…
-          </p>
-        {:else if transcript}
-          <ActionCard
-            class="mx-auto mb-2 max-w-[44rem]"
-            icon="mic"
-            label="Microphone off"
-            title="Review the transcript"
-          >
-            <p class="action-detail copyable max-h-32 overflow-auto">{transcript}</p>
-            <div class="action-footer">
-              <Button onclick={useTranscript}>Use transcript</Button><Button
-                variant="quiet"
-                onclick={() => (transcript = '')}
-              >
-                Cancel
-              </Button>
-            </div>
-          </ActionCard>
-        {/if}
-        <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
-        <div hidden={!localProject && work.failed !== id}>
-          <WorkBar
-            continueAnswer={cards.canContinue ? lastLine?.id : undefined}
-            bind:this={workBar}
-            headerStart={terminalAvailable && localProject}
-            chat={id}
-            answers={lines.length * 2 + (thinking ? 1 : 0)}
-            answering={!!liveLine}
-          />
-        </div>
-        {#if pullFailure(pulls.rows[id]) && !selected?.privateMode}
-          <div class="mb-2"><PullBar chat={id} notice={pullFailure(pulls.rows[id])} /></div>
-        {/if}
-        {#if quickChanges && !changesAvailable}{@render pieceActions()}{/if}
-        {#if form && box && !selected?.privateMode}
+        {#if chat?.archived_at}
           {#key id}
-            <CommandDrawer
-              bind:this={drawer}
-              active={focused && !covered}
-              anchor={form}
-              {box}
-              {text}
-              change={(value) => (composer.text = value)}
-              folder={chat?.folder_id ?? ''}
-              workflows={platform.can('live-commands')}
-              profile={modelPicker?.chatProfiles().active}
-              provider={!guest &&
-              !addressed.length &&
-              !work.view?.session &&
-              (currentAI === 'claude' || currentAI === 'codex')
-                ? AI_NAME[currentAI]
-                : undefined}
+            <RestoreChat
+              {id}
+              folder={chat.folder_id ?? ''}
+              worker={!!chat.context?.startsWith('handoff:')}
             />
           {/key}
-        {/if}
-        <form
-          bind:this={form}
-          class="field bg-surface-card! focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] flex-col gap-2 rounded-14 px-3.5 pt-2.5 pb-2 @max-[470px]:px-2.5 [[data-multi]_&]:gap-1 [[data-multi]_&]:py-1.5"
-          onsubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          {#if clips.length && text.trim()}
-            <div class="text-caption text-content-secondary flex flex-wrap items-center gap-2 pt-1">
-              {#each clips as clip, index (clip.url)}
-                <label class="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={clipForSend === clip}
-                    disabled={sampling}
-                    onchange={(e) =>
-                      (selectedClip = { owner: id, url: e.currentTarget.checked ? clip.url : '' })}
-                  />
-                  {sampling && clipForSend === clip ? 'Reading frames' : frameLabel(text)} · {clip.source}{clips.length >
-                  1
-                    ? ' #' + (index + 1)
-                    : ''}
-                </label>
-              {/each}
-              {#if clipForSend}<span
-                  class="rounded-6 bg-surface-inset px-1.5 py-0.5 font-medium"
-                  title="Shared as still frames without audio"
-                >
-                  Frames only
-                </span>{/if}
-            </div>
-          {/if}
-          {#if composer.reference}
-            <div
-              class="flex min-w-0 flex-wrap items-start gap-1.5 rounded-10 bg-accent-surface px-2.5 py-1 text-small text-accent-label"
+        {:else}
+          {#if transcribing}
+            <p class="text-small text-content-secondary mx-auto max-w-[44rem]" role="status">
+              Transcribing on this {w.computer}…
+            </p>
+          {:else if transcript}
+            <ActionCard
+              class="mx-auto mb-2 max-w-[44rem]"
+              icon="mic"
+              label="Microphone off"
+              title="Review the transcript"
             >
-              <details class="min-w-0 flex-1">
-                <summary class="cursor-pointer font-medium">
-                  {composer.reference.provider} session
-                </summary>
-                <p class="py-1 wrap-anywhere text-content-secondary">
-                  {composer.reference.line.trim()}
-                </p>
-              </details>
-              <button
-                type="button"
-                class="pressable rounded-6 p-0.5"
-                aria-label="Remove session reference"
-                onclick={() => composer.detach()}
-              >
-                <Icon name="x" size={15} />
-              </button>
-            </div>
+              <p class="action-detail copyable max-h-32 overflow-auto">{transcript}</p>
+              <div class="action-footer">
+                <Button onclick={useTranscript}>Use transcript</Button><Button
+                  variant="quiet"
+                  onclick={() => (transcript = '')}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </ActionCard>
           {/if}
-          {#if !composer.reference && !platform.sample && chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
-            {#key id + ':' + chat.folder_id}
-              {@const original = unfinished('chat:' + id)}
-              <AgentInvite
-                bind:routing={discussion.routing}
-                bind:recent={discussion.recent}
-                bind:this={invite}
-                conversation={discussion.library}
-                reviewable={reviewable &&
-                  !composer.files.length &&
-                  !composer.entry?.original &&
-                  !invitation}
-                change={(value) => {
-                  composer.text = value;
-                }}
-                parent={id}
-                folder={chat.folder_id ?? ''}
-                context={chat.context}
+          <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
+          <div hidden={!localProject && work.failed !== id}>
+            <WorkBar
+              continueAnswer={cards.canContinue ? lastLine?.id : undefined}
+              bind:this={workBar}
+              headerStart={terminalAvailable && localProject}
+              chat={id}
+              answers={lines.length * 2 + (thinking ? 1 : 0)}
+              answering={!!liveLine}
+            />
+          </div>
+          {#if quickChanges && !changesAvailable}{@render pieceActions()}{/if}
+          {#if form && box && !selected?.privateMode}
+            {#key id}
+              <CommandDrawer
+                bind:this={drawer}
+                active={focused && !covered}
+                anchor={form}
                 {box}
                 {text}
-                answer={lastLine?.role === 'uuli' && !lastLine.failed ? lastLine.text : ''}
-                clear={() => original.clear()}
+                change={(value) => (composer.text = value)}
+                folder={chat?.folder_id ?? ''}
+                workflows={platform.can('live-commands')}
+                profile={modelPicker?.chatProfiles().active}
+                provider={!guest &&
+                !addressed.length &&
+                !work.view?.session &&
+                (currentAI === 'claude' || currentAI === 'codex')
+                  ? AI_NAME[currentAI]
+                  : undefined}
               />
             {/key}
           {/if}
-          <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
-          <Attachments
-            {composer}
-            {box}
-            onremove={clearWarning}
-            disabled={!!selected?.privateMode}
-            invite={invite ? () => invite?.show() : undefined}
-            workflow={platform.can('live-commands') && !thinking
-              ? async () => {
-                  if (!chat?.folder_id || text || composer.files.length) {
-                    await goto(agentsLink(chat?.folder_id ?? '', 'workflows'));
-                    return;
-                  }
-                  composer.text = '/';
-                  await tick();
-                  box?.focus();
-                }
-              : undefined}
-            project={chat &&
-            !chat.archived_at &&
-            !roomContext?.startsWith('handoff:') &&
-            localProject
-              ? attachProject
-              : undefined}
-            linked={!!projectId || hasWorkspace}
+          <form
+            bind:this={form}
+            class="field bg-surface-card! focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] flex-col gap-2 rounded-14 px-3.5 pt-2.5 pb-2 @max-[470px]:px-2.5 [[data-multi]_&]:gap-1 [[data-multi]_&]:py-1.5"
+            onsubmit={(e) => {
+              e.preventDefault();
+              submit();
+            }}
           >
-            <textarea
-              bind:this={box}
-              bind:clientWidth={boxWidth}
-              bind:value={composer.text}
-              oninput={prepareReply}
-              rows="1"
-              disabled={!!selected?.privateMode}
-              placeholder={selected?.privateMode
-                ? 'Private mode is on. Turn off Private mode to message AI.'
-                : listening
-                  ? 'Listening…'
-                  : thinking
-                    ? queueHint + '…'
-                    : recipient
-                      ? 'Message ' + recipient.name + '…'
-                      : 'Message Uuli…   Type / for commands'}
-              aria-label={'Message ' + (recipient?.name ?? 'Uuli')}
-              class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-h-13 [[data-multi]_&]:min-h-9 [[data-multi]_&]:max-h-[4.25rem] max-h-[max(3.25rem,calc(70cqh-6rem))] min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
-              onkeydown={typing}></textarea>
-            {#snippet controls()}
+            {#if clips.length && text.trim()}
               <div
-                class="min-w-0 flex flex-1 items-center gap-1.5 @max-[470px]:gap-1"
-                hidden={!!guest || !!addressed.length}
+                class="text-caption text-content-secondary flex flex-wrap items-center gap-2 pt-1"
               >
-                {#key id}<ModelPicker
-                    bind:this={modelPicker}
-                    chat={id}
-                    agentChat={!!room}
-                    agent={recipient}
-                    promoteMode={!!projectId || hasWorkspace || !!workerRun}
-                    disabled={thinking}
-                    bind:saving={savingModel}
-                    failure={lastLine?.failed ? lastLine.id : undefined}
-                    onchange={(cli, notice, usage, limited) => {
-                      limitedChat = limited ? id : undefined;
-                      plan = usage ? { chat: id, usage } : undefined;
-                      chatAI = cli;
-                      signInId = notice;
-                    }}
-                  />{/key}
+                {#each clips as clip, index (clip.url)}
+                  <label class="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={clipForSend === clip}
+                      disabled={sampling}
+                      onchange={(e) =>
+                        (selectedClip = {
+                          owner: id,
+                          url: e.currentTarget.checked ? clip.url : ''
+                        })}
+                    />
+                    {sampling && clipForSend === clip ? 'Reading frames' : frameLabel(text)} · {clip.source}{clips.length >
+                    1
+                      ? ' #' + (index + 1)
+                      : ''}
+                  </label>
+                {/each}
+                {#if clipForSend}<span
+                    class="rounded-6 bg-surface-inset px-1.5 py-0.5 font-medium"
+                    title="Shared as still frames without audio"
+                  >
+                    Frames only
+                  </span>{/if}
               </div>
-            {/snippet}
-            {#snippet actions()}
-              {#if !selected?.privateMode && !listening}
-                <button
-                  type="button"
-                  class="pressable size-8 shrink-0 rounded-8 text-accent-label hover:bg-accent-surface text-reading font-semibold"
-                  title="Commands · Save prompts, use skills and review workflows"
-                  aria-label="Commands"
-                  onclick={() => drawer?.toggle()}
-                >
-                  /
-                </button>
-              {/if}
-              {#if liveLine && !listening}
-                {@const line = liveLine}
-                <button
-                  type="button"
-                  class="pressable grid size-9 place-items-center rounded-10 text-content-secondary hover:bg-surface-card-hover"
-                  title="Stop answering"
-                  aria-label="Stop answering"
-                  onclick={() => void stopAnswer(line)}
-                >
-                  <Icon name="stop" size={19} stroke={2} />
-                </button>
-              {:else}
-                <button
-                  type="button"
-                  class="pressable flex size-9 shrink-0 items-center justify-center rounded-10 {listening
-                    ? 'bg-accent-surface text-accent-label shadow-[0_0_0_4px_var(--color-accent-surface)]'
-                    : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
-                  aria-label={listening ? 'Listening. Let go to review.' : 'Hold to talk'}
-                  title="Hold to talk, release to review"
-                  disabled={transcribing || !!transcript || !!selected?.privateMode}
-                  aria-pressed={listening}
-                  onpointerdown={holdStart}
-                  onpointerup={holdEnd}
-                  onpointerleave={holdEnd}
-                  onpointercancel={holdEnd}
-                  onkeydown={(e) => micKey(e, true)}
-                  onkeyup={(e) => micKey(e, false)}
-                  onblur={holdEnd}
-                >
-                  <Icon name="mic" size={18} />
-                </button>
-              {/if}
-              <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
-              <Button
-                type="submit"
-                variant={wrong ? 'quiet' : 'primary'}
-                class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
-                disabled={platform.sample ||
-                  selected?.privateMode ||
-                  !!discussion.busy ||
-                  !!restrictedGuest ||
-                  !!setup ||
-                  checkingLogin ||
-                  sampling ||
-                  savingModel ||
-                  (!!missingChoice && !guest && !addressed.length) ||
-                  (!text.trim() && !composer.files.length)}
-                aria-label={sendLabel}
-                title={thinking ? queueHint : sendLabel + ' · Enter'}
+            {/if}
+            {#if composer.reference}
+              <div
+                class="flex min-w-0 flex-wrap items-start gap-1.5 rounded-10 bg-accent-surface px-2.5 py-1 text-small text-accent-label"
               >
-                <Icon name="send" size={17} stroke={2} />
-              </Button>
-            {/snippet}
-          </Attachments>
-          {#if !addressed.length && room && specialist && members.length > 1}
-            <div class="flex items-center gap-2 text-small text-content-secondary">
-              <ChatRecipient
-                bind:recent={discussion.recent}
-                restricted={!!restrictedGuest}
-                agents={members}
-                selected={recipient?.id ?? specialist.id}
-                hostCli={currentAI ?? undefined}
-                disabled={thinking || !!room.busy}
-                select={(a) => {
-                  if (room) room.selected = a.id;
+                <details class="min-w-0 flex-1">
+                  <summary class="cursor-pointer font-medium">
+                    {composer.reference.provider} session
+                  </summary>
+                  <p class="py-1 wrap-anywhere text-content-secondary">
+                    {composer.reference.line.trim()}
+                  </p>
+                </details>
+                <button
+                  type="button"
+                  class="pressable rounded-6 p-0.5"
+                  aria-label="Remove session reference"
+                  onclick={() => composer.detach()}
+                >
+                  <Icon name="x" size={15} />
+                </button>
+              </div>
+            {/if}
+            {#if !composer.reference && !platform.sample && chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
+              {#key id + ':' + chat.folder_id}
+                {@const original = unfinished('chat:' + id)}
+                <AgentInvite
+                  bind:routing={discussion.routing}
+                  bind:recent={discussion.recent}
+                  bind:this={invite}
+                  conversation={discussion.library}
+                  reviewable={reviewable &&
+                    !composer.files.length &&
+                    !composer.entry?.original &&
+                    !invitation}
+                  change={(value) => {
+                    composer.text = value;
+                  }}
+                  parent={id}
+                  folder={chat.folder_id ?? ''}
+                  context={chat.context}
+                  {box}
+                  {text}
+                  answer={lastLine?.role === 'uuli' && !lastLine.failed ? lastLine.text : ''}
+                  clear={() => original.clear()}
+                />
+              {/key}
+            {/if}
+            <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
+            <Attachments
+              {composer}
+              {box}
+              onremove={clearWarning}
+              disabled={!!selected?.privateMode}
+              invite={invite ? () => invite?.show() : undefined}
+              workflow={platform.can('live-commands') && !thinking
+                ? async () => {
+                    if (!chat?.folder_id || text || composer.files.length) {
+                      await goto(agentsLink(chat?.folder_id ?? '', 'workflows'));
+                      return;
+                    }
+                    composer.text = '/';
+                    await tick();
+                    box?.focus();
+                  }
+                : undefined}
+              project={chat &&
+              !chat.archived_at &&
+              !roomContext?.startsWith('handoff:') &&
+              localProject
+                ? attachProject
+                : undefined}
+              linked={!!projectId || hasWorkspace}
+            >
+              <textarea
+                bind:this={box}
+                bind:clientWidth={boxWidth}
+                bind:value={composer.text}
+                oninput={prepareReply}
+                rows="1"
+                disabled={!!selected?.privateMode}
+                placeholder={selected?.privateMode
+                  ? 'Private mode is on. Turn off Private mode to message AI.'
+                  : listening
+                    ? 'Listening…'
+                    : thinking
+                      ? queueHint + '…'
+                      : recipient
+                        ? 'Message ' + recipient.name + '…'
+                        : 'Message Uuli…   Type / for commands'}
+                aria-label={'Message ' + (recipient?.name ?? 'Uuli')}
+                class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-h-13 [[data-multi]_&]:min-h-9 [[data-multi]_&]:max-h-[4.25rem] max-h-[max(3.25rem,calc(70cqh-6rem))] min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
+                onkeydown={typing}></textarea>
+              {#snippet controls()}
+                <div
+                  class="min-w-0 flex flex-1 items-center gap-1.5 @max-[470px]:gap-1"
+                  hidden={!!guest || !!addressed.length}
+                >
+                  {#key id}<ModelPicker
+                      bind:this={modelPicker}
+                      chat={id}
+                      agentChat={!!room}
+                      agent={recipient}
+                      promoteMode={!!projectId || hasWorkspace || !!workerRun}
+                      disabled={thinking}
+                      bind:saving={savingModel}
+                      failure={lastLine?.failed ? lastLine.id : undefined}
+                      onchange={(cli, notice, usage, limited) => {
+                        limitedChat = limited ? id : undefined;
+                        plan = usage ? { chat: id, usage } : undefined;
+                        chatAI = cli;
+                        signInId = notice;
+                      }}
+                    />{/key}
+                </div>
+              {/snippet}
+              {#snippet actions()}
+                {#if !selected?.privateMode && !listening}
+                  <button
+                    type="button"
+                    class="pressable size-8 shrink-0 rounded-8 text-accent-label hover:bg-accent-surface text-reading font-semibold"
+                    title="Commands · Save prompts, use skills and review workflows"
+                    aria-label="Commands"
+                    onclick={() => drawer?.toggle()}
+                  >
+                    /
+                  </button>
+                {/if}
+                {#if liveLine && !listening}
+                  {@const line = liveLine}
+                  <button
+                    type="button"
+                    class="pressable grid size-9 place-items-center rounded-10 text-content-secondary hover:bg-surface-card-hover"
+                    title="Stop answering"
+                    aria-label="Stop answering"
+                    onclick={() => void stopAnswer(line)}
+                  >
+                    <Icon name="stop" size={19} stroke={2} />
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    class="pressable flex size-9 shrink-0 items-center justify-center rounded-10 {listening
+                      ? 'bg-accent-surface text-accent-label shadow-[0_0_0_4px_var(--color-accent-surface)]'
+                      : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
+                    aria-label={listening ? 'Listening. Let go to review.' : 'Hold to talk'}
+                    title="Hold to talk, release to review"
+                    disabled={transcribing || !!transcript || !!selected?.privateMode}
+                    aria-pressed={listening}
+                    onpointerdown={holdStart}
+                    onpointerup={holdEnd}
+                    onpointerleave={holdEnd}
+                    onpointercancel={holdEnd}
+                    onkeydown={(e) => micKey(e, true)}
+                    onkeyup={(e) => micKey(e, false)}
+                    onblur={holdEnd}
+                  >
+                    <Icon name="mic" size={18} />
+                  </button>
+                {/if}
+                <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
+                <Button
+                  type="submit"
+                  variant={wrong ? 'quiet' : 'primary'}
+                  class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
+                  disabled={platform.sample ||
+                    selected?.privateMode ||
+                    !!discussion.busy ||
+                    !!restrictedGuest ||
+                    !!setup ||
+                    checkingLogin ||
+                    sampling ||
+                    savingModel ||
+                    (!!missingChoice && !guest && !addressed.length) ||
+                    (!text.trim() && !composer.files.length)}
+                  aria-label={sendLabel}
+                  title={thinking ? queueHint : sendLabel + ' · Enter'}
+                >
+                  <Icon name="send" size={17} stroke={2} />
+                </Button>
+              {/snippet}
+            </Attachments>
+            {#if !addressed.length && room && specialist && members.length > 1}
+              <div class="flex items-center gap-2 text-small text-content-secondary">
+                <ChatRecipient
+                  bind:recent={discussion.recent}
+                  restricted={!!restrictedGuest}
+                  agents={members}
+                  selected={recipient?.id ?? specialist.id}
+                  hostCli={currentAI ?? undefined}
+                  disabled={thinking || !!room.busy}
+                  select={(a) => {
+                    if (room) room.selected = a.id;
+                  }}
+                />
+                {#if guest}{AI_NAME[guest.target.cli]} · Guest{/if}
+              </div>
+            {/if}
+          </form>
+          <div
+            class="text-content-muted text-caption mx-auto mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center [&:not(:has(>*))]:hidden"
+          >
+            {#if composerWarning}
+              <span class="text-status-danger-label" role="status">{composerWarning}</span>
+            {:else if platform.sample}
+              <LinkLine line={NO_AI_LINE} />
+            {:else if selected?.privateMode}
+              <a class="text-accent-label" href="/settings#private-mode"> Review Private mode </a>
+            {:else if selected && !currentAI}
+              <LinkLine line={NO_AI_LINE} />
+            {:else if restrictedGuest}
+              <span role="status">
+                {restrictedGuest.name} needs full text access to join as a guest.
+                <a class="text-accent-label hover:underline" href={agentsLink(roomFolder)}>
+                  Chat directly in Agents
+                </a>
+                or
+                <a class="text-accent-label hover:underline" href="/settings#full-text">
+                  review access
+                </a>.
+              </span>
+            {/if}
+          </div>
+          <div
+            class="mx-auto flex max-w-[44rem] flex-wrap justify-end @max-[470px]:justify-center items-center gap-x-0.5 pt-1.5 [[data-multi]_&]:pt-0.5 text-caption text-content-muted tabular-nums"
+          >
+            {#key id}
+              <ContextMeter
+                {lines}
+                {thinking}
+                live={progress?.contextReport}
+                oncompact={async (answer, focus, signal) => {
+                  const chatId = id;
+                  await postChat(
+                    '/api/chats/' + encodeURIComponent(chatId),
+                    'POST',
+                    {
+                      compact: { answer, focus }
+                    },
+                    undefined,
+                    signal
+                  );
+                  await refresh(chats, chatId);
                 }}
               />
-              {#if guest}{AI_NAME[guest.target.cli]} · Guest{/if}
-            </div>
-          {/if}
-        </form>
-        <div
-          class="text-content-muted text-caption mx-auto mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center [&:not(:has(>*))]:hidden"
-        >
-          {#if composerWarning}
-            <span class="text-status-danger-label" role="status">{composerWarning}</span>
-          {:else if platform.sample}
-            <LinkLine line={NO_AI_LINE} />
-          {:else if selected?.privateMode}
-            <a class="text-accent-label" href="/settings#private-mode"> Review Private mode </a>
-          {:else if selected && !currentAI}
-            <LinkLine line={NO_AI_LINE} />
-          {:else if restrictedGuest}
-            <span role="status">
-              {restrictedGuest.name} needs full text access to join as a guest.
-              <a class="text-accent-label hover:underline" href={agentsLink(roomFolder)}>
-                Chat directly in Agents
-              </a>
-              or
-              <a class="text-accent-label hover:underline" href="/settings#full-text">
-                review access
-              </a>.
-            </span>
-          {/if}
-        </div>
-        <div
-          class="mx-auto flex max-w-[44rem] flex-wrap justify-end @max-[470px]:justify-center items-center gap-x-0.5 pt-1.5 [[data-multi]_&]:pt-0.5 text-caption text-content-muted tabular-nums"
-        >
-          {#key id}
-            <ContextMeter
-              {lines}
-              {thinking}
-              live={progress?.contextReport}
-              oncompact={async (answer, focus, signal) => {
-                const chatId = id;
-                await postChat(
-                  '/api/chats/' + encodeURIComponent(chatId),
-                  'POST',
-                  {
-                    compact: { answer, focus }
-                  },
-                  undefined,
-                  signal
-                );
-                await refresh(chats, chatId);
-              }}
+            {/key}
+            <PlanMeters
+              usage={plan?.chat === id && !selected?.privateMode ? plan.usage : undefined}
             />
-          {/key}
-          <PlanMeters
-            usage={plan?.chat === id && !selected?.privateMode ? plan.usage : undefined}
-          />
-        </div>
+          </div>
+        {/if}
       </div>
     </div>
   </WorkbenchFrame>
@@ -4651,7 +4661,7 @@
 <main class="h-full" class:compact={multi} class:linux-chat={platform.os === 'linux'}>
   <StageStrip {multi} run={memberOf ? undefined : workerRun} {id} {thread} />
 </main>
-{#if content}
+{#if content && !chat?.archived_at}
   {#key id}
     <TextActions
       bind:this={textActions}

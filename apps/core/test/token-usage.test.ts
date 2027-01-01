@@ -168,7 +168,7 @@ test('whole ledger, provider filters, top five, partial counts, boundaries and n
   await write('chat', 'acp', hour, 8, 6, 2);
   const withAcp = await tokenReport('24h', now);
   assert.equal(withAcp.views[0].totals.tokens, 400);
-  assert.equal(withAcp.views.find((v) => v.name === 'ACP')?.totals.tokens, 8);
+  assert.equal(withAcp.views.find((v) => v.name === 'Unknown ACP agent')?.totals.tokens, 8);
   assert.equal(JSON.stringify(withAcp).includes('private-path'), false);
   const response = await GET({
     url: new URL('http://localhost/api/usage?period=30d')

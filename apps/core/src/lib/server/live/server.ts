@@ -809,7 +809,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
   );
   register(
     'check_workers',
-    'Read current workers, contextLeftPct (null if unknown), consecutiveFailures, approved access, references, questions and errors for this chat. Set resultFor to one worker ID for its full result, checks, changed files and findings. Use evidence artifacts for live files and saved image IDs, file with a relative path or saved PNG ID for inspection, diff with one relative path and optional sinceCommit from worker commits, history for messages and tools, logs for command and preview output, preview with port and optional show, compare with compareWith worker ID and optional path. Use images with paths (relative files or saved image IDs, up to 32) to stage batches inline without copying. Check delivery for saved parent images on later turns. Staging does not confirm display. Pin attempt for revisions. Use the returned offset for more. Do not poll.',
+    'Read current workers, contextLeftPct (null if unknown), consecutiveFailures, approved access, references, questions and errors for this chat. Set resultFor to one worker ID for its full result, checks, changed files and findings. Use evidence artifacts for live files and saved image IDs, file with a relative path or saved PNG ID for inspection, diff with one relative path and optional sinceCommit from worker commits, history for messages and tools, logs for command and preview output, preview with port and optional show, compare with compareWith worker ID and optional path. Use images with paths (relative files or saved image IDs, up to 32) to stage batches inline without copying. Check delivery for per-image render receipts on later turns. Staging does not confirm display. Pin attempt for revisions. Use the returned offset for more. Do not poll.',
     check
   );
   if (!turn.teamWorker && !turn.guest && turn.chat && !workflowWorkers.has(turn.chat))
@@ -1261,6 +1261,33 @@ function buildServer(
             };
             if (chatAction.requested || turn.closed || turn.signal.aborted) return refused;
             chatAction.requested = true;
+            const { memory } = await import('@uuli/memory');
+            const { chatFamily } = await import('../workflows/cascade.ts');
+            const { chatCheckouts } = await import('./worktree.ts');
+            const { watching } = await import('../../chats/pull-status.ts');
+            const { db } = await memory();
+            const { ids } = await chatFamily(db, [chat], deleting ? 'delete' : 'archive');
+            const trees = new Set((await chatCheckouts(ids, true)).map((tree) => tree.folder));
+            const watches = await db.query<{ value: import('./pull-watch.ts').Job | null }>(
+              'select value from settings where key=any($1::text[])',
+              [ids.map((id) => 'github-watch:' + id)]
+            );
+            const active = watches.rows.filter(
+              (row) => row.value && watching(row.value.state)
+            ).length;
+            const warning =
+              (active
+                ? deleting
+                  ? ' Active pull request watches will stop (' + active + ').'
+                  : ' Active pull request watches will continue (' + active + ').'
+                : '') +
+              (trees.size
+                ? ' Uuli will keep the linked worktrees (' +
+                  trees.size +
+                  '). They may contain uncommitted changes. To review them first, cancel and choose ' +
+                  verb +
+                  ' in the sidebar.'
+                : '');
             const { askLocal, openPermitCall, closePermitCall } = await import('../ai/permits.ts');
             const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
             try {
@@ -1273,7 +1300,8 @@ function buildServer(
                       'After this reply, team work will stop. ' +
                       (deleting
                         ? 'Messages will be permanently deleted. This cannot be undone.'
-                        : 'You can find these chats in the archive and bring them back.')
+                        : 'You can find these chats in the archive and bring them back.') +
+                      warning
                   },
                   {},
                   AbortSignal.any([signal, turn.signal])

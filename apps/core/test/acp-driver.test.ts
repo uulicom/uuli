@@ -178,6 +178,15 @@ function success(frame: Frame, send: (r: Frame) => void) {
   });
 }
 
+test('registered ACP agents get single-turn guidance and a conditional Teams alternative', async () => {
+  const h = mockServer(success);
+  assert.equal(await acpDriver(turn)(h.host), true);
+  const prompt = JSON.stringify(h.frames.find((f) => f.method === 'session/prompt')?.params);
+  assert.match(prompt, /Do not launch native background subagents/);
+  assert.match(prompt, /Work inline/);
+  assert.match(prompt, /user requests delegation and spawn_worker is available/);
+});
+
 test('Windows ACP guidance accounts for an isolated login at each connection stage', () => {
   for (const issue of ['start', 'initialize', 'session', 'auth'] as const) {
     const message = acpConnectionIssue(issue, true);

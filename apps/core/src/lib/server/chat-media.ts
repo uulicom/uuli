@@ -102,10 +102,21 @@ const pending = new Map<
   { chat: string; bytes: Buffer; image: GeneratedImage; signal: AbortSignal }
 >();
 
-export function stageImage(chat: string, bytes: Buffer, signal: AbortSignal, alt?: string) {
+export function stageImage(
+  chat: string,
+  bytes: Buffer,
+  signal: AbortSignal,
+  alt?: string,
+  team = false
+) {
   const info = identify(bytes);
   if (!UUID.test(chat) || !info || signal.aborted) return;
-  const image = { id: randomUUID(), ...info, ...(alt ? { alt } : {}) };
+  const image: GeneratedImage = {
+    id: randomUUID(),
+    ...info,
+    ...(team ? { delivery: 'pending' as const } : {}),
+    ...(alt ? { alt } : {})
+  };
   pending.set(image.id, { chat, bytes, image, signal });
   return {
     image,
@@ -231,4 +242,30 @@ export async function readChatImage(chat: string, id: string) {
   } catch {
     return;
   }
+}
+
+// Only the owning reply can receive a receipt. Update one JSON element so parallel
+// loads cannot overwrite sibling receipts or other chat metadata.
+export async function recordImageDelivery(chat: string, id: string, status: 'rendered' | 'failed') {
+  if (!UUID.test(chat) || !UUID.test(id)) return false;
+  const live = pending.get(id);
+  if (live && (live.chat !== chat || live.signal.aborted || !live.image.delivery)) return false;
+  if (live) live.image.delivery = status;
+  const { db } = await memory();
+  const { rows } = await db.query(
+    `update chat_messages m set trail=jsonb_set(m.trail,array['images',
+ (select (n-1)::text from jsonb_array_elements(m.trail->'images') with ordinality as i(value,n)
+ where value->>'id'=$2 limit 1),'delivery'],to_jsonb($3::text))
+ where chat_id=$1 and role='uuli' and (trail->'images') @> $4::jsonb
+ and exists(select 1 from jsonb_array_elements(trail->'images') i where i->>'id'=$2 and i ? 'delivery' and i->>'delivery'<>$3)
+ returning id`,
+    [chat, id, status, JSON.stringify([{ id }])]
+  );
+  if (live || rows.length) return true;
+  return !!(
+    await db.query(
+      "select 1 from chat_messages where chat_id=$1 and role='uuli' and (trail->'images') @> $2::jsonb limit 1",
+      [chat, JSON.stringify([{ id, delivery: status }])]
+    )
+  ).rows.length;
 }
