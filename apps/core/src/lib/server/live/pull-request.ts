@@ -496,6 +496,23 @@ export async function publish(
               base,
               account,
               auto,
+              ...(source &&
+                !turn.teamWorker &&
+                !turn.coordinating &&
+                step !== 'create' && {
+                  repairSource: {
+                    line: source.line,
+                    session: session.id,
+                    attempts:
+                      saved?.repairSource?.line === source.line &&
+                      saved.number === number &&
+                      saved.repo === repo
+                        ? saved.repairSource.attempts
+                        : 0
+                  },
+                  ...(saved?.sha === sha &&
+                    saved.repairSource?.line === source.line && { repair: saved.repair })
+                }),
               ...(auto && source && { request: { line: source.line, session: session.id } }),
               ...(guest ? { reviewedOnGuest: true as const } : {}),
               profile,
