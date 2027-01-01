@@ -2365,7 +2365,8 @@ async function send<T>(
     if (app && interactiveChat(req) && !result && !exit && !req.signal?.aborted) {
       const receipt = [
         final?.restoredQuestion && 'You can reply to the saved question in this chat.',
-        final?.cancelledPreview && 'The preview request ended without approval.'
+        final?.cancelledPreview && 'The preview request ended without approval.',
+        final?.cancelledPullRequest && 'The pull request action ended without approval.'
       ]
         .filter(Boolean)
         .join(' ');
