@@ -1430,8 +1430,19 @@ function selected(group: Checkout[]) {
 }
 
 export async function reviewChatTrees(ids: string[], busy: (chat: string) => boolean) {
-  const rows = [];
-  for (const group of await cleanupGroups(ids)) {
+  const groups = await cleanupGroups(ids);
+  const folders = new Set(groups.map(([target]) => target.folder));
+
+  // Git runs from the source, which may be inside another selected checkout.
+  function parentName(target: Checkout) {
+    let path = target.worktree?.source;
+    while (path && path !== dirname(path)) {
+      if (path !== target.folder && folders.has(path)) return basename(path);
+      path = dirname(path);
+    }
+  }
+
+  async function reviewGroup(group: Checkout[]) {
     const target = group[0];
     const review = group.some((c) => busy(c.chat) || starting.has(c.chat))
       ? { reason: 'Waiting for running work in this chat to finish. Checking again…', retry: true }
@@ -1441,17 +1452,30 @@ export async function reviewChatTrees(ids: string[], busy: (chat: string) => boo
             retry: true
           }
         : await reviewRemoval(target, group);
-    rows.push({
+    const parent = parentName(target);
+    return {
       chat: target.chat,
       chats: [...selected(group)],
       name: basename(target.folder),
+      ...(parent ? { parent } : {}),
       active: checkoutLocks(target.folder, selected(group)).length > 0,
       ...review,
       ...('reason' in review && review.reason === shared
         ? { sharing: sharingSession(target, selected(group))?.chat }
         : {})
-    });
+    };
   }
+
+  // The phone binds its review revision to the original group order.
+  const rows: Awaited<ReturnType<typeof reviewGroup>>[] = [];
+  let next = 0;
+  async function worker() {
+    while (next < groups.length) {
+      const index = next++;
+      rows[index] = await reviewGroup(groups[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, groups.length) }, worker));
   return rows;
 }
 
