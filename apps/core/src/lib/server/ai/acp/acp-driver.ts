@@ -461,6 +461,10 @@ export function acpDriver(
           type: 'text',
           text: [
             t.system,
+            'Uuli closes this ACP session when the turn ends. Native subagents cannot wake you later. Do not launch native background subagents such as invoke_subagent. Work inline.' +
+              (t.live && !t.workerSession
+                ? ' If the user requests delegation and spawn_worker is available, use Uuli Teams (spawn_worker) so Uuli can track the work.'
+                : ''),
             t.schema
               ? 'Return only JSON matching this schema. ' + t.schema
               : 'Respond in Markdown.',
