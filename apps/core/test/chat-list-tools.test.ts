@@ -216,7 +216,8 @@ describe('a change acts by id, keeps the exact time, and has Undo', () => {
     const shown = await cards();
     assert.equal(shown.length, 1);
     assert.equal(shown[0].tool, 'change_item');
-    assert.match(shown[0].text, /Moved .* to Sun 13 Dec, 11:30 AM/);
+    const year = new Date().getFullYear() === 2026 ? '' : ' 2026';
+    assert.match(shown[0].text, new RegExp(`Moved .* to Sun 13 Dec${year}, 11:30 AM`));
     assert.equal(turn.list!.done[0].ids[0], 'k-quince');
     // Undo puts the date back and takes the card away.
     assert.equal(await unnote(CHAT, LINE, shown[0].id), true);
