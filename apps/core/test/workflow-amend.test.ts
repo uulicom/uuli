@@ -17,7 +17,11 @@ test('the parent can add, order and reuse temporary specialists without restarti
   const add = (task: string, afterWorkerIds: string[]) =>
     orchestration(turn, 'spawn_worker', {
       ...request,
-      who: { provider: 'claude', name: 'Pat', role: 'Designer' },
+      who: {
+        provider: 'claude',
+        name: task === 'Draft' ? 'Pat' : 'Robin',
+        role: task === 'Draft' ? 'Visual design' : 'Visual-design specialist'
+      },
       task,
       afterWorkerIds
     });

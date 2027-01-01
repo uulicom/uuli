@@ -1,4 +1,5 @@
 import type { AgentDefinition } from '@uuli/contract';
+import { agentRole, roleLabel } from './team.ts';
 import { AI_NAME } from './progress.ts';
 import { teamUsage } from './token-mix.ts';
 import { attemptLink } from './sidebar-runs.ts';
@@ -48,6 +49,7 @@ export function teamRows(
     const agent =
       stage.standIn ??
       workerFace(roster, step?.agent ?? stage.agentId ?? stage.agentIds?.[0], step?.specialist);
+    const person = roster.find((p) => p.id === agent.id);
     const current = i === ticket.idx;
     let state = step?.status ?? ticket.pathStates?.[i];
     if (step?.child && pending.has(step.child)) state = 'waiting_user';
@@ -85,7 +87,11 @@ export function teamRows(
       title: stage.item?.title ?? stage.name,
       number: stepNumber(display, i),
       agent,
-      role: roster.find((person) => person.id === agent.id)?.role,
+      role: person?.role,
+      responsibility:
+        stage.standIn?.specialty ??
+        (person?.role === 'custom' ? roleLabel(person) : agentRole(person?.role ?? stage.role)),
+      modelSpec: step?.modelSpec ?? spec ?? stage.modelSpec,
       name: spec ? AI_NAME[spec.provider] : agent.name,
       spec,
       usage: history.some((s) => s.status !== 'queued') ? teamUsage(history, now) : undefined,
@@ -104,14 +110,20 @@ export function teamRows(
 export type TeamRow = ReturnType<typeof teamRows>[number];
 
 // Keep the real step numbers so a task has the same label in the map and chat.
-export function progressRows(rows: TeamRow[]) {
-  function rank(row: TeamRow) {
-    if (row.needs) return 0;
-    if (row.live) return 1;
-    if (row.state === 'failed' || row.state === 'cancelled') return 2;
-    return row.done || row.state === 'skipped' ? 4 : 3;
-  }
-  return [...rows].sort((a, b) => rank(a) - rank(b));
+export function progressGroup(row: TeamRow) {
+  if (row.needs) return 'Needs you';
+  if (row.status === 'Paused') return 'Stopped';
+  if (row.live) return 'Working';
+  if (row.done) return 'Completed';
+  if (['failed', 'cancelled', 'skipped'].includes(row.state)) return 'Stopped';
+  return 'Up next';
+}
+
+export function progressGroups(rows: TeamRow[]) {
+  const order = ['Needs you', 'Working', 'Stopped', 'Up next', 'Completed'];
+  return order
+    .map((label) => rows.filter((row) => progressGroup(row) === label))
+    .filter((group) => group.length);
 }
 
 type Mention = Pick<TeamRow, 'name' | 'number' | 'href' | 'title'>;

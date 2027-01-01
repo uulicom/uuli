@@ -104,7 +104,11 @@ export const spawn = z.strictObject({
         .optional(),
       mode,
       name: key.optional(),
-      role: key.optional()
+      role: key
+        .optional()
+        .describe(
+          'Stable function for a temporary specialist, e.g. Accessibility. Reuse it across tasks.'
+        )
     })
   ]),
   task: body,
@@ -242,6 +246,7 @@ function summary(t: Task, run: Run, peers: Task[]) {
             .map(({ tool, at, outcome }) => ({ tool, at, outcome }))
         : undefined,
     label: step?.name,
+    specialty: step?.workers[0]?.standIn?.specialty,
     who: [
       step?.workers[0]?.standIn?.name ??
         step?.workers[0]?.label ??
@@ -309,6 +314,16 @@ function requireLive(run: Run, parent: string, where: Where, historicalRead = fa
   if (!workerPermissionsCurrent(p, parent)) throw new AccessReviewRequired(run);
   return scope;
 }
+// Keep technical punctuation (C++ and C# are distinct). Assignment details belong in task.
+function specialtyKey(role: string) {
+  return role
+    .normalize('NFKC')
+    .toLowerCase()
+    .trim()
+    .replace(/[\s_-]+/g, ' ')
+    .replace(/ (?:specialist|expert)$/, '');
+}
+
 function workerStep(
   input: Spawn,
   roster: Roster,
@@ -449,10 +464,11 @@ function workerStep(
     instructions: agentInstructions(agent),
     target
   };
-  if (spec.name && spec.role) {
+  if (!existing && spec.name && spec.role) {
+    const specialty = specialtyKey(spec.role);
     const prior = current
       .flatMap((s) => s.workers)
-      .find((w) => w.standIn?.name === spec.name && w.standIn?.specialty === spec.role);
+      .find((w) => w.standIn && specialtyKey(w.standIn.specialty) === specialty);
     worker = prior
       ? { ...prior, target }
       : standInWorker(
@@ -1019,6 +1035,8 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
     scope ? ceiling(scope) : where.developer?.isolated ? 'auto' : where.base ? 'ask' : 'plan',
     run?.stages ?? []
   );
+  const specialist = step.workers[0].standIn;
+  const identity = specialist && { name: specialist.name, role: specialist.specialty };
   if (
     input.refreshWorkerId &&
     (!scope?.project ||
@@ -1074,6 +1092,7 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
       return data({
         ...toolOutcome('accepted', 'queued'),
         workerId: step.id,
+        ...(identity && { specialist: identity }),
         runId: id,
         status: 'queued'
       });
@@ -1173,6 +1192,7 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
       return data({
         ...toolOutcome('accepted', 'queued'),
         workerId: step.id,
+        ...(identity && { specialist: identity }),
         runId: id,
         status: 'queued'
       });
@@ -1194,6 +1214,7 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
     ...data({
       ...toolOutcome('waiting', 'needs_approval', ['wait_for_user']),
       workerId: step.id,
+      ...(identity && { specialist: identity }),
       runId: id,
       status: 'awaiting_approval'
     }),

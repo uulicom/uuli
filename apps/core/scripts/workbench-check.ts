@@ -1679,6 +1679,9 @@ try {
         assert.equal(await page.getByRole('region', { name: 'Workbench', exact: true }).count(), 0);
         if (mac) {
           // Parent teams use the workbench even in chats without a checkout.
+          await page.route('**/codex-mark.svg', (r) =>
+            r.fulfill({ path: root + 'static/codex-mark.svg' })
+          );
           await page.route('**/agent-portraits.png', (r) =>
             r.fulfill({ path: root + 'static/agent-portraits.png' })
           );
@@ -1749,7 +1752,9 @@ try {
                   stages: garden.stages.map((s, i) => ({
                     id: 's' + i,
                     name: s.name,
-                    agentId: s.agent
+                    agentId: s.agent,
+                    role: i ? 'review' : 'pm',
+                    modelSpec: { provider: 'codex', model: 'gpt-5.4', mode: 'plan' }
                   })),
                   steps: garden.stages.map((s, i) => ({
                     ...s.attempts[0],
@@ -1901,6 +1906,24 @@ try {
           );
           assert.equal(await thread.getAttribute('data-current'), '');
           await capture('watch-team');
+          const openProgress = async (pane: typeof panel) => {
+            await pane.getByRole('radio', { name: 'Progress', exact: true }).click();
+            const completed = pane.getByRole('button', { name: 'Completed 1' });
+            await completed.waitFor();
+            if ((await completed.getAttribute('aria-expanded')) === 'false')
+              await completed.click();
+            return pane
+              .locator('aside.expanded a[data-member-chat]')
+              .filter({ hasText: 'Choose a schedule' });
+          };
+          await (await openProgress(teamCard)).click();
+          await teamCard.locator('[data-member-window]').waitFor();
+          assert.equal(
+            await thread.getByRole('textbox', { name: 'Message Uuli', exact: true }).inputValue(),
+            'Keep my draft'
+          );
+          await teamCard.getByRole('link', { name: 'Back to parent chat' }).click();
+          await teamCard.locator('[data-member-window]').waitFor({ state: 'hidden' });
           for (const card of [laterTeam, teamCard])
             await card.getByRole('button', { name: 'Remove from grid' }).click();
           await watch(companion.title).click();
@@ -1976,6 +1999,14 @@ try {
             assert.equal(await parentBox.inputValue(), 'Keep this parent draft.');
             assert.equal(await teamBox.inputValue(), note);
           }
+          const progressLink = await openProgress(panel);
+          await progressLink.locator('.provider').last().hover();
+          await progressLink.getByText('Codex · GPT-5.4', { exact: true }).waitFor();
+          await capture('team-progress-model');
+          await progressLink.click();
+          await member.getByText('The soil is damp today.', { exact: true }).waitFor();
+          await backToParent.click();
+          assert.equal(await parentBox.inputValue(), 'Keep this parent draft.');
           await parentBox.fill('');
           await panel.getByRole('radio', { name: 'Diff', exact: true }).click();
           const diff = panel.getByRole('region', { name: 'Team diff' });

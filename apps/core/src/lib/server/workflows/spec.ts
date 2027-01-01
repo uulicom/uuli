@@ -12,6 +12,11 @@ export function workerSpec(
   target?: SpecialistTarget
 ): WorkerSpec | undefined {
   if (id === 'inline-integration' || (id && !id.startsWith('inline-')) || !target?.cli) return;
+  return publicModel(target);
+}
+
+export function publicModel(target?: SpecialistTarget): WorkerSpec | undefined {
+  if (!target?.cli) return;
   return {
     provider: target.cli,
     model: target.model || undefined,

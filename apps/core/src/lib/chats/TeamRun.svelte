@@ -228,6 +228,13 @@
   );
   let showLive = $state(false);
   let drawer = $state<HTMLElement>();
+  const teammates = $derived(
+    new Set(
+      stages.flatMap(({ stage }) =>
+        stage.agentIds?.length ? stage.agentIds : stage.agentId ? [stage.agentId] : []
+      )
+    ).size
+  );
   const done = $derived(stages.filter((r) => r.done).length);
   const running = $derived(stages.filter((r) => r.live).length);
   const lead = $derived(hidden ? undefined : ticket.parentAgent);
@@ -1741,12 +1748,29 @@
     >
       <div class="sticky top-0 z-10 bg-surface-window py-4">
         <div class="flex items-baseline gap-3 justify-between">
-          <h2 class="font-display text-heading font-semibold">Team progress</h2>
-          {#if stages.length}<span class="text-caption tabular-nums text-content-secondary">
-              {progressLabel}
-            </span>{/if}
+          {#if docked}
+            <h2 aria-label="Team progress" class="text-small font-medium">
+              {done} of {stages.length} assignments complete
+            </h2>
+            {#if teammates}<span class="text-caption text-content-secondary">
+                {teammates}
+                {teammates === 1 ? 'teammate' : 'teammates'}
+              </span>{/if}
+          {:else}
+            <h2 class="font-display text-heading font-semibold">Team progress</h2>
+            {#if stages.length}<span class="text-caption tabular-nums text-content-secondary">
+                {progressLabel}
+              </span>{/if}
+          {/if}
         </div>
-        {@render segments()}
+        {#if docked}
+          <div class="mt-2 h-1 rounded-full bg-surface-inset">
+            <div
+              class="h-full rounded-full bg-accent"
+              style:inline-size={(100 * done) / (stages.length || 1) + '%'}
+            ></div>
+          </div>
+        {:else}{@render segments()}{/if}
         {#if details}<div class="lead mt-3">{@render coordinator()}</div>{/if}
       </div>
       {#if details}

@@ -7,6 +7,7 @@
   let {
     spec,
     size = 30,
+    compact = false,
     iconOnly = false,
     textOnly = false,
     header = false,
@@ -14,6 +15,7 @@
   }: {
     spec: WorkerSpec;
     size?: number;
+    compact?: boolean;
     iconOnly?: boolean;
     textOnly?: boolean;
     header?: boolean;
@@ -35,11 +37,12 @@
 
 <span
   class="inline-flex min-w-0 max-w-full items-center gap-2 align-middle"
-  title={title + ' · ' + caption}
+  title={compact ? undefined : title + ' · ' + caption}
 >
   {#if !textOnly}
     <span
       class="mark inline-grid place-items-center rounded-full border border-border-subtle bg-surface-card text-content-primary shrink-0"
+      class:compact
       style:--size={size + 'px'}
       aria-hidden="true"
     >
@@ -77,6 +80,10 @@
   .mark {
     inline-size: var(--size);
     block-size: var(--size);
+  }
+  .mark.compact {
+    border: 0;
+    background: transparent;
   }
   .glyph,
   img {
