@@ -70,7 +70,7 @@ async function disabled(profile: string) {
   return paths;
 }
 
-function locations(turn: LiveTurn, root: string) {
+function locations(turn: Pick<LiveTurn, 'agent'>, root: string) {
   const { agent } = turn;
   const profile = agent.profileDir ? resolve(agent.profileDir) : defaultProfileDir(root, agent.cli);
   const roots = [join(profile, 'skills')];
@@ -98,7 +98,7 @@ export function skillPath(turn: LiveTurn, home: string, path: string) {
 
 export type SkillSource = { folder: string; body: string; root: string };
 export async function readSkills(
-  turn: LiveTurn,
+  turn: Pick<LiveTurn, 'agent' | 'typed' | 'access'>,
   home: string,
   input?: { name: string; file?: string },
   onlyRoot?: string,
