@@ -145,7 +145,13 @@ async function viewOf(chat: string, ending = false, latest?: string) {
       ? await sessionFiles(
           session,
           'review',
-          !!(ending && !session.worktree && access?.liveReads && access.liveWrites && !access.privateMode)
+          !!(
+            ending &&
+            !session.worktree &&
+            access?.liveReads &&
+            access.liveWrites &&
+            !access.privateMode
+          )
         )
       : null;
   const cleanup =
