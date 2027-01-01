@@ -432,6 +432,7 @@ test('a new revision replaces only the waiting watch and requires a fresh merge 
   assert.deepEqual(leases, [absent, job.sha]);
   const fresh = (await load(chat))!;
   assert.deepEqual(fresh, {
+    repairSource: { line: 'orchard-request', session: session.id, attempts: 0 },
     repo: job.repo,
     number: job.number,
     branch,
@@ -875,4 +876,69 @@ test('an Auto continuation keeps the original PR, scope and deadline only for th
   assert.ok((await pending).notes.join(' ').includes('declined'));
   assert.equal((await load(f.chat))?.request, undefined);
   assert.equal(leases.length, 2);
+});
+
+test('failed checks wake only the originating idle chat once with vetted log context', async (t) => {
+  const { chat } = await managedReview(branch);
+  const job = (await load(chat))!;
+  let busy = true;
+  let line = 'orchard-request';
+  const wakes: unknown[][] = [];
+  const chats = await import('../src/lib/server/chats.ts');
+  t.mock.module('../src/lib/server/chats.ts', {
+    namedExports: {
+      ...chats,
+      chatOccupied: () => busy,
+      getChat: async () => ({
+        chat: {},
+        messages: [
+          { role: 'you', id: line },
+          { role: 'uuli', id: 'reply' }
+        ]
+      }),
+      continueTurn: async (...args: unknown[]) => {
+        wakes.push(args);
+        return true;
+      }
+    }
+  });
+  reviewed = { statusCheckRollup: [{ conclusion: 'FAILURE' }] };
+  const watch = async (attempts = 0) => {
+    await save(chat, {
+      ...job,
+      merge: true,
+      state: 'waiting',
+      step: 'merge',
+      repairSource: { line: 'orchard-request', session: session.id, attempts }
+    });
+    await pollPulls();
+  };
+  await watch();
+  await pollPulls();
+  assert.equal((await load(chat))?.repair, 'pending');
+  assert.equal((await load(chat))?.merge, false);
+  busy = false;
+  await pollPulls();
+  assert.equal((await load(chat))?.repair, 'sent');
+  assert.equal(JSON.stringify(await load(chat)).includes('Map test failed'), false);
+  assert.deepEqual(wakes[0]?.[3], {
+    line,
+    session: session.id,
+    profile: job.profile,
+    body: 'Map test failed'
+  });
+  await pollPulls();
+  await watch(3);
+  assert.equal((await load(chat))?.repair, 'blocked');
+  await watch();
+  line = 'newer';
+  await pollPulls();
+  assert.equal((await load(chat))?.repair, 'blocked');
+  line = 'orchard-request';
+  await watch();
+  session = { ...session, id: 'changed' };
+  await pollPulls();
+  assert.equal((await load(chat))?.repair, 'blocked');
+  assert.equal(wakes.length, 1);
+  reviewed = {};
 });

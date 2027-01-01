@@ -28,8 +28,7 @@
       job &&
       request.chat === chat &&
       request.number === job.number &&
-      request.sha === job.sha &&
-      (request.kind !== 'checks' || job.state === 'failed' || !!job.failedCount)
+      request.sha === job.sha
     );
   }
   async function choose(kind: ReviewPick['kind']) {
@@ -49,7 +48,6 @@
       );
       if (!current()) throw Error();
       rows = page.rows;
-      if (kind === 'checks' && rows.length) selected = [rows[0].id];
       if (!rows.length) problem = 'No shareable feedback found. Check the review in your browser.';
     } catch {
       problem = 'Open a work session on the reviewed commit and check your access.';
@@ -63,13 +61,7 @@
     busy = true;
     try {
       if (
-        !(await send(
-          id,
-          target.kind === 'checks' ? 'Fix the failing checks.' : 'Address the selected comments.',
-          false,
-          [],
-          { ...target, ids: selected }
-        ))
+        !(await send(id, 'Address the selected comments.', false, [], { ...target, ids: selected }))
       )
         throw Error();
       dialog.close();
@@ -145,16 +137,16 @@
         Releases
       </a>
     {/if}
-    {#if canFix && (job.state === 'failed' || job.failedCount)}
-      <button
-        class="text-accent-label hover:underline"
-        disabled={chats.thinking[chat] || busy}
-        onclick={() => void choose('checks')}
-      >
-        {notice
-          ? 'Review failed checks'
-          : 'Fix failing checks' + (job.failedCount ? ' (' + job.failedCount + ')' : '')}
-      </button>
+    {#if job.failedCount && (job.state === 'failed' || job.state === 'review')}
+      <span>
+        {job.repair === 'pending'
+          ? 'Waiting for AI review'
+          : job.repair === 'sent'
+            ? chats.thinking[chat]
+              ? 'AI investigating'
+              : 'Sent to chat'
+            : 'Needs attention'}
+      </span>
     {/if}
     <!-- A review can gain comments after the watch ends. Keep the on-demand picker available. -->
     {#if !notice && canFix}
@@ -180,9 +172,7 @@
   aria-labelledby={titleId}
   class="bg-surface-card text-content-primary text-body border-border-control m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-16 border p-5 text-start shadow-3 backdrop:bg-surface-window/70"
 >
-  <h2 id={titleId} class="font-semibold">
-    {request?.kind === 'checks' ? 'Review the failed log' : 'Choose review comments'}
-  </h2>
+  <h2 id={titleId} class="font-semibold">Choose review comments</h2>
   <p class="text-content-secondary text-small my-2">
     Your AI will see the selected text and work in this session. Check for private details before
     sharing.

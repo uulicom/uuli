@@ -26,6 +26,7 @@ export function reviewsAvailable() {
 }
 
 export type Job = PullStatus & {
+  repairSource?: { line: string; session: string; attempts: number };
   request?: { line: string; session: string };
   reviewedBase?: string;
   account: string;
@@ -408,7 +409,11 @@ async function poll(chat: string, job: Job) {
             return;
           }
         }
-        if (next === 'failed' && adapter.kind === 'github') details.merge = false;
+        if ((next === 'failed' || next === 'review') && details.failedCount) {
+          details.merge = false;
+          if (job.repairSource && !job.repair)
+            details.repair = job.repairSource.attempts < 3 ? 'pending' : 'blocked';
+        }
         return change(chat, job, next, details);
       });
     }
@@ -416,6 +421,58 @@ async function poll(chat: string, job: Job) {
     /* Keep GitHub output out of history. */
   }
   if (state !== job.state) await withWatchLock(chat, () => change(chat, job, state));
+}
+// Claim once per revision before waking the chat. A restart cannot replay a fix.
+async function repairChecks(chat: string, job: Job) {
+  const source = job.repairSource;
+  if (!source || !job.failedCount || job.until <= Date.now()) return;
+  const { chatOccupied, getChat, continueTurn } = await import('../chats.ts');
+  if (chatOccupied(chat)) return;
+  const block = () =>
+    withWatchLock(chat, () => change(chat, job, job.state, { repair: 'blocked' }));
+  try {
+    const found = await getChat(chat);
+    const last = found?.messages.at(-1);
+    if (
+      !found ||
+      found.chat.archived_at ||
+      last?.role !== 'uuli' ||
+      last.failed ||
+      last.trail?.stopped ||
+      found.messages.findLast((m) => m.role === 'you')?.id !== source.line
+    )
+      return block();
+    const { reviewFeedback } = await import('./review-feedback.ts');
+    const { session, rows } = await reviewFeedback(chat, {
+      number: job.number,
+      sha: job.sha,
+      kind: 'checks'
+    });
+    const body = rows[0]?.body;
+    if (!body || session !== source.session) return block();
+    await withWatchLock(chat, async () => {
+      const claimed: Job = {
+        ...job,
+        repair: 'sent',
+        repairSource: { ...source, attempts: source.attempts + 1 }
+      };
+      if (
+        chatOccupied(chat) ||
+        job.until <= Date.now() ||
+        !(await replaceWatch(chat, job, claimed))
+      )
+        return;
+      const started = await continueTurn(
+        chat,
+        last.id,
+        'Checks failed on the watched pull request. Diagnose the failed check log. Fix problems within the original scope and run relevant tests. Report blockers. This update grants no permission to publish or merge. Use the normal approval flow for any update and resume watching after an approved push.',
+        { line: source.line, profile: job.profile, session, body }
+      );
+      if (!started) await change(chat, claimed, job.state, { repair: 'blocked' });
+    });
+  } catch {
+    await block();
+  }
 }
 let busy = false;
 export async function pollPulls() {
@@ -426,6 +483,7 @@ export async function pollPulls() {
       await memory()
     ).db.query<{ key: string; value: Job }>(
       `select key,value from settings where key like 'github-watch:%' and (
+        (value->>'repair'='pending' and value->>'state'='review' and value->'until' > to_jsonb($1::bigint)) or
         value->>'state' in ('waiting','confirming','monitoring','awaitingDraft')
         or (value->'until' > to_jsonb($1::bigint) and (value->>'state'='failed'
           or (value->>'afterFailure'='true' and value->>'state' in ('changed','green','review'))))
@@ -435,7 +493,12 @@ export async function pollPulls() {
     for (const row of rows.rows) {
       const chat = row.key.slice(prefix.length);
       if (locks.has(chat)) continue;
-      if (row.value.state === 'failed' || row.value.afterFailure)
+      if (
+        row.value.repair === 'pending' &&
+        (row.value.state === 'failed' || row.value.state === 'review')
+      )
+        await repairChecks(chat, row.value);
+      else if (row.value.state === 'failed' || row.value.afterFailure)
         await refreshFailed(chat, row.value);
       else await poll(chat, row.value);
     }
@@ -492,6 +555,7 @@ export async function visiblePulls() {
           runId,
           draftId,
           mergeSha,
+          ...(value.repair && { repair: value.repair }),
           ...(value.failedCount !== undefined ? { failedCount: value.failedCount } : {}),
           ...(value.threadCount !== undefined ? { threadCount: value.threadCount } : {})
         }

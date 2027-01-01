@@ -46,6 +46,7 @@ export type PullStatus = {
   mergeSha?: string;
   runId?: number;
   failedCount?: number;
+  repair?: 'pending' | 'sent' | 'blocked';
   threadCount?: number;
   draftId?: number;
   state: PullState;

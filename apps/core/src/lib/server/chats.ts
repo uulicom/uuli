@@ -18,7 +18,7 @@ import { carried, contextLines } from '../chats/context.ts';
 import { restoredSources } from './inline-creations.ts';
 import { retireThread } from './ai/continuity.ts';
 import { APPLY_DEFAULTS, chatDefaults, resolvedFolder } from './folder-defaults.ts';
-import { chatChoiceKey, chatTarget, type ChatTarget } from './chat-models.ts';
+import { chatChoiceKey, chatTarget, idOf, type ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
 import { error } from '@sveltejs/kit';
 import { record, framesOf, scope, resume } from './diagnostics.ts';
@@ -1244,7 +1244,12 @@ async function claimRetry(id: string, answer: string, background: boolean) {
 
 // Claim the latest answer under the same insert lock used by say(). A new
 // user message can queue as soon as the live turn exists, not after it ends.
-export async function continueTurn(id: string, answer: string, update: string): Promise<boolean> {
+export async function continueTurn(
+  id: string,
+  answer: string,
+  update: string,
+  repair?: { line: string; profile: string; session: string; body: string }
+): Promise<boolean> {
   if (!answer || !update || live.has(id) || inserts.has(id)) return false;
   const lock = Promise.withResolvers<void>();
   inserts.set(id, lock.promise);
@@ -1263,6 +1268,13 @@ export async function continueTurn(id: string, answer: string, update: string): 
       last.failed ||
       last.trail?.stopped ||
       !source ||
+      (repair &&
+        (source.id !== repair.line ||
+          !target ||
+          idOf(target.agent) !== repair.profile ||
+          target.mode === 'plan' ||
+          last.trail?.teamRun ||
+          peerTurns.has(id))) ||
       live.has(id)
     )
       return false;
@@ -1275,6 +1287,7 @@ export async function continueTurn(id: string, answer: string, update: string): 
           target,
           line: source.id,
           text: continuationPrompt(update),
+          ...(repair && { reviewContext: { session: repair.session, body: repair.body } }),
           diagnosticScope: scope(),
           done: () => {}
         }
