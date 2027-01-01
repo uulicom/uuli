@@ -4,6 +4,8 @@ import { measure } from '../../usage/efficiency.ts';
 import { addDays, dayBounds, dayOf, HOUR_MS, startOfDay } from '@uuli/contract';
 import { EGRESS_KEEP_DAYS, memory } from '@uuli/memory';
 import { dayCount, spanDays, type Span } from '../../usage/span.ts';
+import { INTEGRATION, UNKNOWN_ACP } from '../../usage/report.ts';
+import { acpNames, type AcpNames } from './acp/attribution.ts';
 import type { AiPurpose } from './purposes.ts';
 
 const features = {
@@ -46,6 +48,11 @@ type UsageRow = {
   ms: number | null;
   at: Date;
   provider: keyof typeof providers;
+  /** ACP only: the connection's local id and the kind of agent, when it was recorded. */
+  profile?: string | null;
+  acp?: string | null;
+  /** The provider as shown. Each ACP agent has its own, and no two share one. */
+  who: string;
   purpose: keyof typeof features;
   model: string | null;
   ok: boolean;
@@ -146,18 +153,24 @@ export function keptSince(now: Date) {
   return +at;
 }
 
-type Group = Counts & Pick<UsageRow, 'provider' | 'purpose' | 'model'> & { current: boolean };
+type Group = Counts & Pick<UsageRow, 'who' | 'purpose' | 'model'> & { current: boolean };
+
+const whoOf = (row: Pick<UsageRow, 'provider' | 'profile' | 'acp'>, names: AcpNames) =>
+  row.provider === 'acp' ? names(row.acp, row.profile) : providers[row.provider];
+
+// Only ACP rows need the connection, so other profiles never leave the query.
+const ACP_COLUMNS = `case when to_ai='acp' then profile end as profile, acp_agent as acp`;
 
 // Counts for this period and the one before, added up by the database. Each request is one row.
-async function grouped(span: Span, now: Date) {
+async function grouped(span: Span, now: Date, names: AcpNames) {
   const range = previousRange(span, now);
   const limit = keptSince(now);
   const mem = await memory();
   const sum = (column: string) =>
     `coalesce(sum(${column}) filter (where tokens is not null),0)::float8`;
   const reports = (column: string) => `(count(${column}) filter (where tokens is not null))::int`;
-  const { rows } = await mem.db.query<Group>(
-    `select at >= $3 as current, to_ai as provider, purpose, model,
+  const { rows: found } = await mem.db.query<Omit<Group, 'who'> & Omit<UsageRow, 'who'>>(
+    `select at >= $3 as current, to_ai as provider, ${ACP_COLUMNS}, purpose, model,
        count(*)::int as requests, count(tokens)::int as reported,
        (count(*) filter (where tokens is null and not ok))::int as "failedWithoutCount",
        ${sum('tokens')} as tokens,
@@ -171,7 +184,7 @@ async function grouped(span: Span, now: Date) {
      from egress
      where ((at >= $1 and at < $2) or (at >= $3 and at < $4)) and at >= $7 and ok is not null
        and to_ai = any($5::text[]) and purpose = any($6::text[])
-     group by 1, 2, 3, 4`,
+     group by 1, 2, 3, 4, 5, 6`,
     [
       new Date(range.from).toISOString(),
       new Date(range.until).toISOString(),
@@ -182,6 +195,10 @@ async function grouped(span: Span, now: Date) {
       new Date(limit).toISOString()
     ]
   );
+  const rows: Group[] = found.map(({ provider, profile, acp, ...group }) => ({
+    ...group,
+    who: whoOf({ provider, profile, acp }, names)
+  }));
   // Old rows are pruned and a new ledger starts empty. Without a row from before the earlier
   // period, its total may be short, so no change can be claimed.
   const { rows: ledger } = await mem.db.query<{ kept: boolean; first: Date | null }>(
@@ -206,14 +223,14 @@ function total(groups: Counts[]) {
   return sum;
 }
 
-const modelKey = (r: Pick<UsageRow, 'provider' | 'model'>) => JSON.stringify([r.provider, r.model]);
+const modelKey = (r: Pick<UsageRow, 'who' | 'model'>) => JSON.stringify([r.who, r.model]);
 const byTokens = (a: Counts, b: Counts) => b.tokens - a.tokens || b.requests - a.requests;
 
 // One entry for each provider and model used in this period. A null model was not recorded.
 function byModel(rows: Group[], before: Group[]) {
   return [...Map.groupBy(rows, modelKey)]
     .map(([key, lines]) => ({
-      provider: providers[lines[0].provider],
+      provider: lines[0].who,
       model: lines[0].model,
       ...total(lines),
       previous: total(before.filter((r) => modelKey(r) === key))
@@ -249,7 +266,7 @@ function summarize(rows: UsageRow[], starts: number[], current: Group[], before:
       largest.push({
         at: +row.at,
         feature,
-        provider: providers[row.provider],
+        provider: row.who,
         model: row.model,
         tokens: row.tokens,
         input: row.input,
@@ -289,8 +306,9 @@ export function byWorkflow(rows: UsageRow[]) {
       // Inline IDs are positional within one roster. Across runs a different
       // provider can occupy the same slot.
       if (row.agent_id?.startsWith('inline-')) {
-        const agent = row.agent_id === 'inline-integration' ? 'Uuli' : providers[row.provider];
-        return { ...row, agent, agent_id: 'inline-' + agent };
+        // Uuli's own step keeps its id, so no agent's name can join it.
+        if (row.agent_id === 'inline-integration') return { ...row, agent: INTEGRATION };
+        return { ...row, agent: row.who, agent_id: 'inline-agent-' + row.who };
       }
       const starter = row.agent_id && !row.face && faces.get(row.agent_id);
       return starter ? { ...row, face: starter, agent: starter.name } : row;
@@ -330,7 +348,13 @@ export function byWorkflow(rows: UsageRow[]) {
           runs,
           tasks,
           taskTokens: sum((r) => (r.task ? r.tokens : 0)),
-          models: [...new Set(lines.map((r) => [r.provider, r.model].filter(Boolean).join(' · ')))],
+          models: [
+            ...new Set(
+              lines.map((r) =>
+                [r.provider === 'acp' ? r.who : r.provider, r.model].filter(Boolean).join(' · ')
+              )
+            )
+          ],
           duration: sum((r) => r.ms),
           reworkMs: sum((r) => ((r.attempt ?? 1) > 1 ? r.ms : 0)),
           top:
@@ -377,8 +401,9 @@ export async function tokenReport(span: Span, now = new Date()) {
   const starts = bucketStarts(span, now);
   // Exclude MCP, local tools, voice, installs and sign-ins even when they name the same provider.
   const mem = await memory();
-  const { rows } = await mem.db.query<UsageRow>(
-    `select at, purpose, to_ai as provider, model, ok, tokens, input_tokens as input, output_tokens as output
+  const names = await acpNames();
+  const { rows: found } = await mem.db.query<Omit<UsageRow, 'who'>>(
+    `select at, purpose, to_ai as provider, ${ACP_COLUMNS}, model, ok, tokens, input_tokens as input, output_tokens as output
        ,r.folder_id,f.name as folder,e.workflow_id,e.stage_id,e.agent_id,e.run_id as run,e.task_id as task,e.stage_attempt as attempt,e.ms,
         e.cache_read_tokens as cached,e.cache_write_tokens as written,
         case when a.id is not null then jsonb_build_object('id',a.id,'name',a.name,'icon',a.icon,'role',coalesce(nullif(a.summary,''),a.role),'removed',a.deleted_at is not null)
@@ -401,18 +426,25 @@ export async function tokenReport(span: Span, now = new Date()) {
       Object.keys(features)
     ]
   );
-  const { before, comparison, coverage } = await grouped(span, now);
+  const rows = found.map((row): UsageRow => ({ ...row, who: whoOf(row, names) }));
+  const { before, comparison, coverage } = await grouped(span, now, names);
   // From the rows above, so a request that ends between the two reads cannot make models and
   // totals disagree.
   const current = rows.map((row) => {
-    const { provider, purpose, model } = row;
-    const group: Group = { ...counts(), provider, purpose, model, current: true };
+    const { who, purpose, model } = row;
+    const group: Group = { ...counts(), who, purpose, model, current: true };
     add(group, row);
     return group;
   });
   const views = [{ name: 'All providers', ...summarize(rows, starts, current, before) }];
-  for (const [id, name] of Object.entries(providers)) {
-    const own = (r: { provider: string }) => r.provider === id;
+  // Every request has one name, so the views after the first add up to it.
+  const agents = [...rows, ...before].map((r) => r.who);
+  const shown = new Set([
+    ...Object.entries(providers).map(([id, name]) => (id === 'acp' ? UNKNOWN_ACP : name)),
+    ...agents.sort((a, b) => a.localeCompare(b))
+  ]);
+  for (const name of shown) {
+    const own = (r: { who: string }) => r.who === name;
     views.push({
       name,
       ...summarize(rows.filter(own), starts, current.filter(own), before.filter(own))
@@ -424,7 +456,7 @@ export type TokenReport = Awaited<ReturnType<typeof tokenReport>>;
 
 // The same totals as the report, without reading each request.
 export async function tokenSummary(span: Span, now = new Date()) {
-  const { now: current, before, comparison, coverage } = await grouped(span, now);
+  const { now: current, before, comparison, coverage } = await grouped(span, now, await acpNames());
   return {
     ...named(span, now),
     comparison,

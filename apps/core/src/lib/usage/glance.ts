@@ -217,7 +217,12 @@ export const partial = (count: TokenCount, requests: number) =>
   count.sum !== null && count.from < requests;
 
 /** Each AI with requests in the period, most tokens first, and the All row. */
-export function tokenRows(report: UsageReport): { rows: TokenRow[]; all?: TokenRow } {
+export function tokenRows<T extends Pick<UsageReport, 'views'>>(
+  report: T
+): {
+  rows: TokenRow[];
+  all?: TokenRow;
+} {
   const [all, ...providers] = report.views;
   const rows = providers
     .filter((v) => v.totals.requests)

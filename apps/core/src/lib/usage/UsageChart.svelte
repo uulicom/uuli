@@ -4,7 +4,7 @@
   import {
     hourly as byHour,
     knownFrom,
-    providerStyle,
+    chartColors,
     scale,
     stacks,
     type UsageReport,
@@ -17,6 +17,7 @@
   let active = $state<number | null>(null);
 
   const data = $derived(stacks(report, view));
+  const colors = $derived(chartColors(report));
   const peak = $derived(scale(Math.max(0, ...data.buckets.map((b) => b.tokens))));
   const hourly = $derived(byHour(report));
   const known = $derived(knownFrom(report));
@@ -60,7 +61,7 @@
   <ul class="text-caption text-content-secondary flex flex-wrap gap-x-4 gap-y-1">
     {#each data.providers as name (name)}
       <li class="flex items-center gap-1.5">
-        <span class="size-2 rounded-full" style:background={providerStyle(name).color}></span>
+        <span class="size-2 rounded-full" style:background={colors.get(name)}></span>
         {name}
       </li>
     {/each}
@@ -93,8 +94,7 @@
           >
             {#each b.parts as part (part.name)}
               {#if part.tokens}
-                <span style:flex={part.tokens} style:background={providerStyle(part.name).color}
-                ></span>
+                <span style:flex={part.tokens} style:background={colors.get(part.name)}></span>
               {/if}
             {/each}
           </span>
@@ -113,8 +113,7 @@
           <strong class="text-content-primary">{title(b.at)}</strong>
           {#each b.parts.filter((p) => p.tokens) as part (part.name)}
             <span class="flex items-center gap-1.5">
-              <span class="size-2 rounded-full" style:background={providerStyle(part.name).color}
-              ></span>
+              <span class="size-2 rounded-full" style:background={colors.get(part.name)}></span>
               {part.name}
               <span class="text-content-primary ms-auto">{part.tokens.toLocaleString()}</span>
             </span>

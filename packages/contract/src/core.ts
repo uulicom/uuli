@@ -230,7 +230,10 @@ export interface EgressEntry extends TokenCounts, WorkflowAttribution {
 export type EgressStart = Omit<
   EgressEntry,
   'id' | 'at' | 'ok' | 'ms' | keyof TokenCounts | 'toolsUsed'
->;
+> & {
+  /** For ACP: the preset id, or 'custom'. Never a name, a path or an account. */
+  acpAgent?: string;
+};
 
 /** An open item on the user's list: an ask, a promise, a plan or a thing to remember. */
 export interface ListItem {
