@@ -22,3 +22,12 @@ export const GET: RequestHandler = async ({ params, url }) => {
     );
   return new Response(image.bytes, { headers });
 };
+
+export const POST: RequestHandler = async ({ params, request }) => {
+  const status = request.headers.get('x-uuli-image');
+  if (status !== 'rendered' && status !== 'failed') return new Response(null, { status: 400 });
+  const { recordImageDelivery } = await import('#lib/server/chat-media.ts');
+  return new Response(null, {
+    status: (await recordImageDelivery(params.id, params.image, status)) ? 204 : 404
+  });
+};
