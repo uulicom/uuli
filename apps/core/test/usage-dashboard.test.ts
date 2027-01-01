@@ -27,7 +27,11 @@ import {
   ALL,
   breakdown,
   change,
+  comparesRows,
+  goneNote,
+  listed,
   partial,
+  rowChange,
   scale,
   sortRows,
   stacks,
@@ -434,7 +438,11 @@ test('the change names the earlier period, and claims nothing it cannot know', (
   const at = (tokens: number, reported = 1, complete = true) =>
     change(
       { ...r, comparison: { from: 0, until: 1, complete } },
-      { ...r.views[0], previous: { tokens, requests: 1, reported } }
+      {
+        ...r.views[0],
+        totals: { ...all, reported: all.requests },
+        previous: { tokens, requests: 1, reported }
+      }
     )?.text;
   assert.equal(at(800), 'Up 25% from the previous 24 hours');
   assert.equal(at(2000), 'Down 50% from the previous 24 hours');
@@ -443,6 +451,235 @@ test('the change names the earlier period, and claims nothing it cannot know', (
   assert.equal(at(0, 0), 'No counts from the previous 24 hours');
   assert.match(at(800, 1, false)!, /Not enough history/);
   assert.equal(change(r, r.views[0]), undefined);
+});
+
+test('a zero baseline is a zero, and requests without counts are not', () => {
+  const r = report({ comparison: { from: 0, until: 1, complete: true } });
+  const at = (now: Partial<Counts>, previous: [number, number, number]) => {
+    const [tokens, requests, reported] = previous;
+    const c = change(r, view(ALL, counts(now), { previous: { tokens, requests, reported } }));
+    return c && [c.text.replace(' the previous 24 hours', ''), c.short];
+  };
+  const full = { requests: 2, reported: 2, tokens: 50 };
+  assert.deepEqual(at(full, [0, 0, 0]), ['Up from 0 in', 'New']);
+  assert.deepEqual(at(full, [0, 3, 3]), ['Up from 0 in', 'From 0']);
+  assert.deepEqual(at(full, [0, 3, 0]), ['No counts from', '–']);
+  assert.deepEqual(at({ ...full, tokens: 0 }, [0, 3, 3]), ['Same as', '0%']);
+  // Nothing used now is a real drop. Nothing in either period has nothing to say.
+  assert.deepEqual(at({}, [80, 3, 2]), ['Down 100% from', '−100%']);
+  assert.equal(at({}, [0, 0, 0]), undefined);
+  // Nothing counted now is unknown, so it is never a drop.
+  assert.equal(at({ requests: 2 }, [80, 3, 3]), undefined);
+});
+
+test('a change between partial counts never claims more than was counted', () => {
+  const r = report({ comparison: { from: 0, until: 1, complete: true } });
+  const at = (tokens: number, missing: number, before: number, missingBefore: number) => {
+    const c = change(
+      r,
+      view(ALL, counts({ requests: 4 + missing, reported: 4, tokens }), {
+        previous: { tokens: before, requests: 4 + missingBefore, reported: 4 }
+      })
+    )!;
+    return [c.text.replace(' the previous 24 hours', ''), c.short];
+  };
+  // What is missing can only widen these.
+  assert.deepEqual(at(150, 1, 100, 0), ['Up at least 50% from', '~+50%']);
+  assert.deepEqual(at(50, 0, 100, 1), ['Down at least 50% from', '~−50%']);
+  assert.deepEqual(at(1496, 1, 1000, 0), ['Up at least 49% from', '~+50%']);
+  // What is missing could undo these.
+  assert.deepEqual(at(150, 0, 100, 1), ['Counted tokens up 50% from', '~+50%']);
+  assert.deepEqual(at(50, 1, 100, 0), ['Counted tokens down 50% from', '~−50%']);
+  assert.deepEqual(at(150, 1, 100, 1), ['Counted tokens up 50% from', '~+50%']);
+  assert.deepEqual(at(100, 1, 100, 0), ['Counted tokens same as', '~0%']);
+  assert.deepEqual(at(1001, 1, 1000, 0), ['Counted tokens up <1% from', '~+<1%']);
+});
+
+test('each row compares with itself, and only when the earlier period is whole', () => {
+  const previous = { tokens: 600, requests: 4, reported: 4 };
+  const models = [
+    { provider: 'Claude', model: 'sample-large', ...claude, previous },
+    { provider: 'Codex', model: null, ...codex, previous: { tokens: 0, requests: 0, reported: 0 } }
+  ];
+  const whole = { from: 0, until: 1, complete: true };
+  const views = [view(ALL, all, { models }), view('Claude', claude, { previous })];
+  const r = report({ comparison: whole, views });
+  const { rows } = breakdown(r, r.views[0], 'Models');
+  assert.ok(comparesRows(r, rows));
+  assert.deepEqual(
+    rows.map((row) => rowChange(r, row).short),
+    ['+50%', 'New']
+  );
+  assert.ok(!comparesRows({ ...r, comparison: { ...whole, complete: false } }, rows));
+  // Workflows carry no earlier counts, so they get no column of dashes.
+  assert.ok(!comparesRows(r, breakdown(r, r.views[0], 'Workflows').rows));
+  const unknown = { ...rows[0], reported: 0, tokens: null };
+  assert.equal(rowChange(r, unknown).short, '–');
+});
+
+test('a model claims no change that requests with no model could undo', () => {
+  const was = (tokens: number, requests = tokens ? 2 : 0) => ({
+    tokens,
+    requests,
+    reported: requests
+  });
+  const used = (tokens: number) => counts(was(tokens));
+  // One named model, and the same AI's requests with no model: [now, before] for each.
+  const at = (named: [number, number], unnamed: [number, number], other = 'Codex') => {
+    const models = [
+      { provider: 'Codex', model: 'named', ...used(named[0]), previous: was(named[1]) },
+      { provider: other, model: null, ...used(unnamed[0]), previous: was(unnamed[1]) }
+    ];
+    const r = report({
+      comparison: { from: 0, until: 1, complete: true },
+      views: [view(ALL, all, { models })]
+    });
+    const row = breakdown(r, r.views[0], 'Models').rows[0];
+    const { text, short } = rowChange(r, row);
+    return { r, row, short, text: text.replace(' the previous 24 hours', '') };
+  };
+  const unknown = 'Some requests have no model recorded, so it can’t compare with';
+  // Earlier use may sit under no model, so the model is not known to be new.
+  const fresh = at([500, 0], [0, 400]);
+  assert.deepEqual([fresh.short, fresh.text], ['–', unknown]);
+  // Use now may sit there, so it is not known to have stopped, and its zeros are not zeros.
+  const gone = at([0, 500], [400, 0]);
+  assert.deepEqual([gone.short, gone.text], ['–', unknown]);
+  assert.equal(goneNote(gone.row), 'Not known now · 500 tokens before');
+  for (const k of COUNTS) assert.equal(gone.row[k], null, k);
+  // Sizes: none where the unnamed requests could undo the change, or make one.
+  for (const [named, unnamed] of [
+    [
+      [150, 100],
+      [0, 400]
+    ],
+    [
+      [50, 100],
+      [400, 0]
+    ],
+    [
+      [150, 100],
+      [10, 10]
+    ],
+    [
+      [50, 100],
+      [10, 10]
+    ],
+    [
+      [100, 100],
+      [10, 0]
+    ],
+    [
+      [100, 100],
+      [0, 10]
+    ]
+  ] as [[number, number], [number, number]][])
+    assert.equal(at(named, unnamed).short, '–', JSON.stringify([named, unnamed]));
+  // They can only widen these.
+  assert.equal(at([150, 100], [10, 0]).text, 'Up at least 50% from');
+  assert.equal(at([50, 100], [0, 10]).text, 'Down at least 50% from');
+  assert.equal(at([500, 0], [400, 0]).short, 'New');
+  const ended = at([0, 500], [0, 400]);
+  assert.deepEqual(
+    [ended.short, goneNote(ended.row), ended.row.tokens],
+    ['−100%', 'No requests now · 500 tokens before', 0]
+  );
+  // The row with no model is not new, or gone, when only the recording of names changed.
+  const rest = (named: [number, number], unnamed: [number, number]) => {
+    const { r } = at(named, unnamed);
+    const row = breakdown(r, r.views[0], 'Models').rows[1];
+    return [rowChange(r, row).short, row.tokens, goneNote(row)];
+  };
+  assert.deepEqual(rest([0, 500], [400, 0]), ['–', 400, undefined]);
+  // It is known to have no requests now.
+  assert.deepEqual(rest([500, 0], [0, 400]), ['–', 0, 'No requests now · 400 tokens before']);
+  // Another AI's requests say nothing about this one.
+  assert.equal(at([500, 0], [0, 400], 'Claude').short, 'New');
+  assert.equal(at([0, 500], [400, 0], 'Claude').short, '−100%');
+  assert.equal(at([150, 100], [10, 10], 'Claude').text, 'Up 50% from');
+});
+
+test('what was used only in the earlier period is listed as a drop, and both periods add up', () => {
+  const whole = { from: 0, until: 1, complete: true };
+  const was = (tokens: number, requests: number, reported = requests) => ({
+    tokens,
+    requests,
+    reported
+  });
+  const grok = was(80, 3, 2);
+  const silent = was(0, 1, 0);
+  const before = was(680, 8, 6);
+  const gone = [
+    { provider: 'Grok Build', model: 'old', ...counts(), previous: grok },
+    { provider: 'Ollama', model: 'quiet', ...counts(), previous: silent }
+  ];
+  const models = [
+    { provider: 'Claude', model: 'sample-large', ...claude, previous: was(600, 4) },
+    { provider: 'Codex', model: null, ...codex, previous: was(0, 0) },
+    ...gone
+  ];
+  const views = [
+    view(ALL, all, {
+      previous: before,
+      models,
+      features: models.map((m) => ({ ...m, name: 'For ' + m.provider }))
+    }),
+    view('Claude', claude, { previous: was(600, 4) }),
+    view('Codex', codex, { previous: was(0, 0) }),
+    view('Grok Build', counts(), { previous: grok }),
+    view('Ollama', counts(), { previous: silent }),
+    view('LM Studio', counts(), { previous: was(0, 0) })
+  ];
+  const r = report({ comparison: whole, views });
+  for (const lens of ['Providers', 'Models', 'Features'] as const) {
+    const { rows } = breakdown(r, r.views[0], lens);
+    assert.equal(rows.length, 4, lens);
+    for (const key of ['tokens', 'requests', 'reported'] as const) {
+      const sum = (read: (row: (typeof rows)[number]) => number) =>
+        rows.reduce((n, row) => n + read(row), 0);
+      assert.equal(
+        sum((row) => row[key] ?? 0),
+        all[key]
+      );
+      assert.equal(
+        sum((row) => row.before![key]),
+        before[key]
+      );
+    }
+    const [, , dropped, unknown] = rows;
+    // No requests now is a zero in every count, never a missing one.
+    for (const k of COUNTS) assert.deepEqual([dropped[k], partial(dropped, k)], [0, false], k);
+    assert.equal(rowChange(r, dropped).short, '−100%');
+    assert.equal(goneNote(dropped), 'No requests now · 80 tokens before, 2 of 3 counted');
+    // Nothing was counted before either, so the drop has no size.
+    assert.deepEqual(
+      [unknown.tokens, rowChange(r, unknown).text, goneNote(unknown)],
+      [
+        0,
+        'No counts from the previous 24 hours',
+        'No requests now · 1 request before, none counted'
+      ]
+    );
+    assert.equal(goneNote(rows[0]), undefined);
+    // An earlier period that is not whole claims no drop.
+    const short = { ...r, comparison: { ...whole, complete: false } };
+    assert.equal(breakdown(short, r.views[0], lens).rows.length, 2, lens);
+  }
+  // Requests now without counts stay unknown beside a provider that made none.
+  const now = report({
+    comparison: whole,
+    views: [views[0], view('Codex', counts({ requests: 2 }), { previous: was(50, 1) }), views[3]]
+  });
+  const [unknown, none] = breakdown(now, now.views[0], 'Providers').rows;
+  assert.deepEqual(
+    [unknown.tokens, rowChange(now, unknown).short, goneNote(unknown)],
+    [null, '–', undefined]
+  );
+  assert.equal(none.tokens, 0);
+  // A provider opened on its own still shows its drop when it has nothing now.
+  assert.equal(breakdown(r, r.views[3], 'Providers').rows.length, 1);
+  assert.ok(listed(r, r.views[3].totals, r.views[3].previous));
+  assert.ok(!listed(r, r.views[5].totals, r.views[5].previous));
 });
 
 test('each chart column stacks to its total, with one provider order', () => {

@@ -52,8 +52,8 @@ The only way a request leaves the Mac for an AI or ElevenLabs, each recorded fir
 - `tools-used.ts` reads tool names and counts from the app's events, never arguments or results. Null means Uuli could not tell.
 - `usage.ts` reads the local ledger for Token usage. `call-log.ts` normalizes final provider counts before `ledger.ts` records them. A missing count stays unknown. `lib/usage/efficiency.ts` measures rework, cached input and tokens per task for each workflow group, with the requests each ratio covers.
   - Cache reads and writes are already inside input. A field with no reports is unknown, not zero.
-  - `previous` covers the same stretch one period earlier. Show a change only when `comparison.complete` is true.
-  - Each ACP agent is its own provider, named by `acp/attribution.ts`. Every request has one name (`who`), so the views add up to All providers. One with no known agent counts as Unknown ACP agent.
+  - `previous` covers the same stretch one period earlier. Show a change only when `comparison.complete` is true. No requests then is a true zero. Models and features used only then stay in the report with no requests now, so both periods add up. When either side has requests without counts, `change` in `lib/usage/report.ts` says so. Requests with no model recorded may belong to any model of the same AI, so `rowChange` claims no change between named and unnamed rows that only the recording could explain.
+  - Each ACP agent is its own provider, named by `acp/attribution.ts`. Every request has one name (`who`), so the views add up to All providers. One with no known agent counts as Unknown ACP agent. Its requests may be any ACP agent’s, so those rows follow the same rule as requests with no model.
   - `coverage` says what the ledger can answer for: nothing before `limit` (`EGRESS_KEEP_DAYS`), nothing known before `first`. Reads leave out rows past `limit` that are not pruned yet.
   - Step over days with `addDays`. A single chosen day is split into its 23 to 25 hours.
   - Workflow groups carry the same counts and report counts as the totals. Subtract both to get what ran outside a workflow.

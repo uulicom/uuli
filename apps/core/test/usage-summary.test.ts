@@ -151,8 +151,16 @@ test('cache counts stay inside input, and missing is distinct from zero', async 
     all.models.map((m) => [m.provider, m.model, m.tokens, m.requests, m.reported]),
     [
       ['Claude', 'model-a', 170, 2, 2],
-      ['Codex', null, 7, 2, 1]
+      ['Codex', null, 7, 2, 1],
+      // Used only in the earlier period.
+      ['Codex', 'gone', 0, 0, 0]
     ]
+  );
+  assert.equal(all.models[2].previous.tokens, 9);
+  const top = (await tokenSummary('24h', now)).models;
+  assert.deepEqual(
+    top.map((m) => m.model),
+    ['model-a', null]
   );
   assert.equal(all.models[0].previous.tokens, 30);
   assert.equal(all.models[1].previous.requests, 0);
@@ -161,7 +169,10 @@ test('cache counts stay inside input, and missing is distinct from zero', async 
   const own = report.views.find((v) => v.name === 'Codex')!;
   assert.equal(own.totals.tokens, 7);
   assert.equal(own.previous.tokens, 9);
-  assert.equal(own.models.length, 1);
+  assert.deepEqual(
+    own.models.map((m) => m.model),
+    [null, 'gone']
+  );
   assert.equal(all.features[0].previous.tokens, 39);
 });
 
@@ -184,7 +195,7 @@ test('the summary, each view and its models add up to the same totals', async ()
     assert.deepEqual(summary.totals, all.totals);
     assert.deepEqual(summary.previous, all.previous);
     assert.deepEqual(summary.comparison, report.comparison);
-    assert.deepEqual(summary.models, all.models.slice(0, 3));
+    assert.deepEqual(summary.models, all.models.filter((m) => m.requests).slice(0, 3));
     for (const key of ['tokens', 'requests', 'unsplit', 'cacheRead', 'inputReports'] as const) {
       const sum = (list: Record<typeof key, number>[]) => list.reduce((n, c) => n + c[key], 0);
       assert.equal(sum(all.models), all.totals[key]);
@@ -192,6 +203,10 @@ test('the summary, each view and its models add up to the same totals', async ()
       assert.equal(sum(all.buckets), all.totals[key]);
       assert.equal(sum(rest.map((v) => v.totals)), all.totals[key]);
       assert.equal(sum(rest.map((v) => v.previous)), all.previous[key]);
+      for (const v of report.views) {
+        assert.equal(sum(v.models.map((m) => m.previous)), v.previous[key]);
+        assert.equal(sum(v.features.map((f) => f.previous)), v.previous[key]);
+      }
     }
   }
 });
