@@ -500,6 +500,21 @@ test('the newest running activity stays last through overlapping calls and a gap
   assert.equal(liveActivityRows(steps).at(-1)?.count, 3);
 });
 
+test('a leading Markdown PR link survives commentary while raw arrays stay hidden', () => {
+  const p = new AnswerProgress('Open a PR', []);
+  p.asking('codex', true);
+  p.shaped();
+  const text = '[PR #580](https://github.com/example/repo/pull/580) is open.';
+  p.line({
+    type: 'item.completed',
+    item: { type: 'agent_message', phase: 'commentary', text }
+  });
+  assert.equal(p.update(JSON.stringify([text])), false);
+  assert.equal(p.update('[{"answer":"partial'), false);
+  assert.equal(p.view().updates?.[0]?.text, text);
+  assert.equal(p.finish().updates?.length, 1);
+});
+
 test('only completed public updates stay with an answer, outside the draft and sidebar', () => {
   const p = new AnswerProgress('Check a report', []);
   p.asking('codex', true);
