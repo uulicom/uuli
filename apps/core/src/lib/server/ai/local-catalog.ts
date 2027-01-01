@@ -48,8 +48,7 @@ const codingDescriptions: Record<string, string> = {
   run_check: 'Run a listed project check.',
   commit: 'Commit approved changes only on explicit request.',
   draft: 'Prepare a draft for review without sending it.',
-  inspect_git:
-    'Inspect team checkout status, diff, history or HEAD. Uuli checkpoints edits automatically.',
+  inspect_git: 'Inspect checkout status, diff, history or HEAD using work session permissions.',
   run_command:
     'Run a foreground shell command in this checkout. Never push, commit via shell or start a server.',
   dev_server:
@@ -138,6 +137,10 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
   )
     for (const name of handoffTools) ready.add(name);
   if (allowed.has('check_workers')) for (const name of handoffTools) ready.add(name);
+  if (turn.write?.session?.worktree) {
+    ready.add('inspect_git');
+    ready.add('pull_request');
+  }
   if (turn.workflowPreview) ready.add('dev_server');
   if (turn.projectPreview || turn.write?.session?.worktree) {
     ready.add('folder_settings');

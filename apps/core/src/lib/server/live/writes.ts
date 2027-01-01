@@ -1592,7 +1592,7 @@ async function boxed(
         cwd: c.cwd,
         ms: writable ? Math.min(c.ms ?? 600000, 3600000) : c.ms,
         autoWorktree: writable,
-        workerCommon: writable ? session.worktree?.common : undefined,
+        worktreeCommon: writable || !workerMode(session) ? session.worktree?.common : undefined,
         delegated: !!delegated,
         workerSetup: !!c.setup,
         signal: AbortSignal.any([

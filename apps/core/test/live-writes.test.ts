@@ -2965,6 +2965,21 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
         assert.ok(existsSync(join(s.folder, 'src/worktree.test.ts')));
         assert.ok(!existsSync(join(repo, 'src/worktree.test.ts')));
         assert.match(
+          await call(turn.token, 'inspect_git', { action: 'status' }),
+          /worktree\.test\.ts/
+        );
+        assert.ok(
+          (await call(turn.token, 'inspect_git', { action: 'head' })).includes(
+            git('rev-parse', 'HEAD')
+          )
+        );
+        assert.match(
+          await call(turn.token, 'run_command', {
+            command: 'git diff --check && git log -1 --oneline'
+          }),
+          /exit code 0/
+        );
+        assert.match(
           await call(turn.token, 'write_file', { path: '~/Notes/keep-out.md', text: 'outside' }),
           /outside this session/
         );
