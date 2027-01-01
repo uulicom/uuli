@@ -245,7 +245,9 @@ export class AnswerProgress {
       return false;
     const own = this.swap ? this.swap(raw) : raw;
     const text = shownDraft(own).trim();
-    if (!text || /^[{[]/.test(text) || text.length > 4000) return false;
+    if (!text || text.startsWith('{') || text.length > 4000) return false;
+    // Keep raw and partial arrays out, but allow commentary to open with a Markdown link.
+    if (text.startsWith('[') && !/^\[[^\]"\r\n]+\]\(https?:\/\/[^\s)]+\)/i.test(text)) return false;
     if (!this.say || decideText({ text }, this.say).action !== 'keep') return false;
     if (
       this.updates.some((u) => u.text === text) ||
