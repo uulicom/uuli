@@ -3456,7 +3456,11 @@
                     <span aria-hidden="true">·</span>
                     {#if Number.isFinite(sentTime(l))}{@render timestamp(l)}{:else}{took(l.post.at)} in{/if}
                   </header>
-                  <div data-find-text class="markdown text-reading copyable break-words">
+                  <div
+                    data-answer-line={l.post.answer ?? ''}
+                    data-find-text
+                    class="markdown text-reading copyable break-words"
+                  >
                     {@html renderMarkdown(l.text)}
                   </div>
                   <div class="-ms-2 flex flex-wrap items-center gap-0.5">

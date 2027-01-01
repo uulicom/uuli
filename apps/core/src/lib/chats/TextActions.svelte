@@ -29,7 +29,8 @@
   let editor: HTMLDialogElement;
   let field: HTMLTextAreaElement;
   let words = $state('');
-  let editing = $state('');
+  let editing = $state<{ line: string }>();
+  const saveInChat = $derived(chat && editing?.line);
   let error = $state('');
   let busy = $state(false);
   let copied = $state(false);
@@ -156,7 +157,7 @@
     else if (action === 'quote') quote(text);
     else if (action === 'explain') explain(explainPassage(text));
     else {
-      editing = line;
+      editing = { line };
       words = text;
       error = '';
       copied = false;
@@ -166,7 +167,7 @@
   }
   async function save() {
     if (!editing || busy || !words.trim() || words.length > DRAFT_CHARS) return;
-    if (!chat) {
+    if (!chat || !editing.line) {
       if (sending) return;
       quote(words);
       editor.close();
@@ -179,7 +180,7 @@
       const res = await fetch('/api/chats/' + id, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ saveExcerpt: { line: editing, text: words } })
+        body: JSON.stringify({ saveExcerpt: { line: editing.line, text: words } })
       });
       if (!res.ok) {
         error =
@@ -246,15 +247,17 @@
     if (busy) e.preventDefault();
   }}
   onclose={() => {
-    editing = '';
+    editing = undefined;
     words = '';
   }}
 >
   <h2 class="font-semibold">Edit a copy</h2>
   <p class="text-small text-content-muted mt-1 mb-3">
-    The original stays unchanged. {chat
+    The original stays unchanged. {saveInChat
       ? 'Saved copies become part of this chat’s context.'
-      : 'Add the edited quote to your team draft before sending.'}
+      : chat
+        ? 'Add the edited quote to your draft before sending.'
+        : 'Add the edited quote to your team draft before sending.'}
   </p>
   <textarea
     bind:this={field}
@@ -282,7 +285,7 @@
       disabled={!words.trim() || words.length > DRAFT_CHARS || busy || sending}
       onclick={save}
     >
-      {busy ? 'Saving…' : chat ? 'Save to chat' : 'Add to chat'}
+      {busy ? 'Saving…' : saveInChat ? 'Save to chat' : 'Add to chat'}
     </Button>
   </div>
 </dialog>
