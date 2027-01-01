@@ -26,6 +26,7 @@ let unavailableTip = false;
 let afterRead: (() => Promise<void>) | undefined;
 const absent = '0'.repeat(40);
 let managed = absent;
+let unrelated: string | undefined;
 let reviewed: Partial<PullView> = {};
 const leases: (string | undefined)[] = [];
 mock.module('../src/lib/server/live/mac-command.ts', {
@@ -48,11 +49,14 @@ mock.module('../src/lib/server/live/commit.ts', {
   namedExports: {
     ...git,
     checkout: async () => ({ branch: session.worktree?.branch ?? branch, parent: sha }),
-    nativeRange: async (_folder: string, _head: string, base = parent) => ({
-      base,
-      count: '2',
-      paths: '"map.md"'
-    })
+    nativeRange: async (_folder: string, _head: string, base = parent) =>
+      _head === unrelated || base === unrelated
+        ? undefined
+        : {
+            base,
+            count: '2',
+            paths: '"map.md"'
+          }
   }
 });
 mock.module('../src/lib/server/live/github.ts', {
@@ -499,6 +503,54 @@ test('a native update reviews the range from the watched commit and can stop at 
   assert.equal(fresh.state, 'created');
   assert.equal(fresh.sha, sha);
   assert.equal(fresh.merge, false);
+});
+
+test('a failed watch can resume from a verified intermediate GitHub revision after fresh review', async () => {
+  for (const move of [false, true]) {
+    const { job, chat, turn, publishAgain } = await waitingReview();
+    const failed = { ...job, state: 'failed' as const };
+    await save(chat, failed);
+    turn.native = { folder: session.folder, current: () => true } as NonNullable<
+      LiveTurn['native']
+    >;
+    managed = 'c'.repeat(40);
+    sha = 'd'.repeat(40);
+    const pending = publishAgain();
+    const card = await publicationCard();
+    assert.ok(card.fields.some((field) => field.name === 'Base' && field.value === managed));
+    assert.equal(card.local?.pullRequest?.suggested, 'checks');
+    if (move) managed = 'e'.repeat(40);
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'checks'));
+    const result = await pending;
+    if (move) {
+      assert.deepEqual(leases, [absent]);
+      assert.deepEqual(await load(chat), failed);
+      assert.match(result.notes[0], /head changed/);
+    } else {
+      assert.equal(result.actionOutcome, 'changed');
+      assert.deepEqual(leases, [absent, 'c'.repeat(40)]);
+      assert.equal((await load(chat))?.sha, sha);
+      assert.equal((await load(chat))?.merge, false);
+    }
+  }
+});
+
+test('a failed watch rejects unrelated history on either side of the remote head', async () => {
+  const { job, chat, turn, publishAgain } = await waitingReview();
+  await save(chat, { ...job, state: 'failed' });
+  turn.native = { folder: session.folder, current: () => true } as NonNullable<LiveTurn['native']>;
+  managed = 'c'.repeat(40);
+  sha = 'd'.repeat(40);
+  try {
+    unrelated = job.sha;
+    assert.match((await publishAgain()).notes[0], /PR head changed/);
+    unrelated = sha;
+    assert.match((await publishAgain()).notes[0], /No new commits verified/);
+    assert.deepEqual(leases, [absent]);
+    assert.equal((await load(chat))?.sha, job.sha);
+  } finally {
+    unrelated = undefined;
+  }
 });
 
 test('a replacement cannot take over another branch, checkout, merge, CI or unrelated history', async () => {

@@ -143,7 +143,7 @@ export async function publish(
     const previous = await load(chat);
     if (previous?.state === 'uncertain')
       return said('Verify the previous merge on the code host before dismissing it in chat.');
-    const prior = previous?.branch === branch ? previous : undefined;
+    const saved = previous?.branch === branch ? previous : undefined;
     const replacing = previous && watching(previous.state) ? previous : undefined;
     const alreadyWatching = () =>
       said(
@@ -153,10 +153,10 @@ export async function publish(
       );
     if (
       replacing &&
-      (!prior ||
-        prior.state !== 'waiting' ||
-        prior.mergeSha ||
-        prior.sha === sha ||
+      (!saved ||
+        saved.state !== 'waiting' ||
+        saved.mergeSha ||
+        saved.sha === sha ||
         update !== undefined)
     )
       return alreadyWatching();
@@ -169,14 +169,14 @@ export async function publish(
     for (const item of history.reverse())
       if (item.commit?.sha === parent) {
         // A follow-up must start at the revision the user already published.
-        if (item.published || parent === prior?.sha) break;
+        if (item.published || parent === saved?.sha) break;
         publishing.push(item.id);
         parent = item.commit.parent;
       }
     if (
       !native &&
       (!/^[a-f0-9]{40}$/.test(sha) ||
-        (parent === sha && sha !== prior?.sha) ||
+        (parent === sha && sha !== saved?.sha) ||
         !/^[a-f0-9]{40}$/.test(parent))
     )
       return said(
@@ -238,7 +238,36 @@ export async function publish(
         signal
       });
     }
-    if (prior && (prior.repo !== repo || prior.profile !== profile)) return said(stopped);
+    if (saved && (saved.repo !== repo || saved.profile !== profile)) return said(stopped);
+    // A fix may already have landed on the branch after checks failed.
+    // Keep the saved watch intact until the newly reviewed update succeeds.
+    let revision = saved?.sha;
+    if (native && gitHub && saved?.state === 'failed' && !saved.mergeSha && sha !== saved.sha) {
+      const view = await githubCall(
+        chat,
+        Buffer.byteLength(repo),
+        async () => {
+          if (!(await valid()) || (await adapter.authStatus()) !== saved.account) return;
+          return adapter.getChecks(saved);
+        },
+        repo
+      );
+      if (
+        !view ||
+        view.state !== 'OPEN' ||
+        !matchesReview({ ...saved, sha: view.headRefOid }, view)
+      )
+        return said('The account or pull request changed. Check the open PR and its branches.');
+      if (view.headRefOid !== saved.sha) {
+        if (!(await nativeRange(folder, view.headRefOid, saved.sha)))
+          return said(
+            'The PR head changed. Verify that it includes the last published commit before updating.'
+          );
+        revision = view.headRefOid;
+      }
+    }
+    const recovering = saved && revision !== saved.sha;
+    const prior = saved && revision ? { ...saved, sha: revision } : saved;
     const range =
       native && sha !== prior?.sha
         ? await nativeRange(folder, sha, prior?.sha ?? tree?.initial)
@@ -305,7 +334,7 @@ export async function publish(
       const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
       try {
         const pullRequest: { suggested: PullStep; selected?: PullStep; service?: string } = {
-          suggested: replacing && merges(step) ? 'checks' : step,
+          suggested: (replacing || recovering) && merges(step) ? 'checks' : step,
           ...(!gitHub ? { service: host } : {})
         };
         const ok = await askLocal(
@@ -324,6 +353,12 @@ export async function publish(
             Title: title,
             Branch: branch,
             Commit: sha,
+            ...(recovering
+              ? {
+                  Watch:
+                    'GitHub advanced since checks failed. Review the current base and choose whether to merge this revision.'
+                }
+              : {}),
             ...(replacing
               ? {
                   Watch:
@@ -372,7 +407,10 @@ export async function publish(
             if (prior) {
               if (prior.base !== base || prior.account !== account) return said(stopped);
               const view = await adapter.getChecks(prior);
-              if (view.state !== 'OPEN' || !matchesReview(prior, view)) return said(stopped);
+              if (view.state !== 'OPEN' || !matchesReview(prior, view))
+                return said(
+                  'The PR closed or its branch, base or head changed. Check the PR before publishing.'
+                );
             }
             if (base === branch || (!prior && !(await adapter.compareBase(base, parent))))
               return said(
