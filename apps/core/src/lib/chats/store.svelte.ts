@@ -305,7 +305,14 @@ export async function startChat(
   from?:
     | 'home'
     | 'make'
-    | { folder?: string; agentSlot?: string; inSlot?: boolean; title?: string; forkLine?: string },
+    | {
+        folder?: string;
+        agentSlot?: string;
+        inSlot?: boolean;
+        title?: string;
+        forkLine?: string;
+        offer?: import('./progress.ts').ChatOfferRef;
+      },
   choice?: import('./models.ts').ChatChoice | null,
   projectId?: string
 ) {
@@ -340,7 +347,8 @@ export async function startChat(
       context,
       choice,
       typeof from === 'object' ? from.folder : undefined,
-      typeof from === 'object' ? from.forkLine : undefined
+      typeof from === 'object' ? from.forkLine : undefined,
+      typeof from === 'object' ? from.offer : undefined
     );
   }, toast);
   if (!made) return null;

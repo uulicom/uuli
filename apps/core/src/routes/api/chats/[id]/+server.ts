@@ -20,6 +20,7 @@ import {
   deleteChat,
   editChatDraft,
   saveChatExcerpt,
+  dismissChatOffers,
   getChat,
   liveFileSets,
   restoreReaction,
@@ -199,6 +200,7 @@ export async function POST({ params, request }) {
     review?: unknown;
     text?: string;
     now?: boolean;
+    dismissOffers?: { line: string; indices: number[] };
     notice?: { line: string; kind: Notice; index: number; key: string };
     saveCsv?: { line: string; index: number };
     saveLine?: { line?: unknown; update?: unknown; kind?: unknown; undo?: unknown; edit?: unknown };
@@ -258,6 +260,10 @@ export async function POST({ params, request }) {
     )
       error(400);
     if (!(await compactContext(params.id, answer, focus.trim(), request.signal))) error(409);
+    return json({ ok: true });
+  }
+  if (body.dismissOffers) {
+    await dismissChatOffers(params.id, body.dismissOffers.line, body.dismissOffers.indices);
     return json({ ok: true });
   }
   if (body.notice) {
