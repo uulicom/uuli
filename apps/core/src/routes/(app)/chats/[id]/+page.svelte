@@ -549,7 +549,6 @@
         class="relative min-h-0 min-w-0"
         class:tile={multi}
         class:empty={!tile}
-        class:target={hover === i && source !== i}
       >
         {#if tile?.concealed}
           <div class="relative flex size-full items-center justify-center overflow-hidden">
@@ -655,15 +654,22 @@
         {/if}
         {#if hover === i && source !== i}
           <div
-            class="pointer-events-none absolute inset-0 z-30 grid place-items-center rounded-12 bg-accent-surface/90 text-small font-semibold text-accent-label"
+            class="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 rounded-12 border-2 border-accent text-heading font-semibold text-content-primary {tile
+              ? 'bg-accent-surface'
+              : 'bg-surface-card'}"
           >
-            {source >= 0
-              ? tile
-                ? 'Swap views'
-                : 'Move here'
-              : tile
-                ? 'Replace view'
-                : 'Open here'}
+            {#if tile}
+              <span class="rounded-12 bg-surface-card px-4 py-2 shadow-1">
+                {source >= 0 ? 'Swap views' : 'Replace view'}
+              </span>
+            {:else}
+              <span
+                class="grid size-10 place-items-center rounded-12 border border-accent-line bg-accent-surface text-accent-label"
+              >
+                <Icon name="chat-plus" size={22} />
+              </span>
+              {source >= 0 ? 'Move here' : 'Open here'}
+            {/if}
           </div>
         {/if}
       </div>
@@ -689,8 +695,7 @@
     overflow: visible;
     z-index: 25;
   }
-  .tile[data-current],
-  .target {
+  .tile[data-current] {
     border-color: var(--color-accent-line);
     box-shadow: 0 0 0 1px var(--color-accent-line);
   }
