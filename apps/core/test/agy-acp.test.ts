@@ -11,7 +11,7 @@ const home = useThrowawayHome('agy-acp');
 const { acpDriver, acpSupported, acpArgs, closeAgyPool } =
   await import('#lib/server/ai/agy-acp.ts');
 const { DriverSummary } = await import('#lib/server/ai/driver-summary.ts');
-const { agyStreamAdapter, agyResultMeta, agyToolsUsed } =
+const { agyStreamAdapter, agyResultMeta, agyToolsUsed, agyAnswer } =
   await import('#lib/server/ai/antigravity.ts');
 const { agyAction, settledAgyActions, registerAgyReceipts } =
   await import('#lib/server/ai/agy-receipts.ts');
@@ -445,3 +445,77 @@ for (const [model, effort] of [
         : [])
     ]);
   });
+
+test('Antigravity asks once for session-only Auto commands and preserves unanswered denials', async () => {
+  for (const scenario of ['approve', 'decline', 'plan', 'recover']) {
+    const plan = scenario === 'plan';
+    let reviews = 0;
+    let promptId: unknown, reviewResult: unknown;
+    const h = harness(({ method, id, result }, send) => {
+      const update = (data: Frame) =>
+        send({
+          method: 'session/update',
+          params: { sessionId: 'one', update: data }
+        });
+      const message = (text: string) =>
+        update({
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text }
+        });
+      if (method === 'session/new') send({ id, result: { sessionId: 'one' } });
+      else if (method === 'session/prompt') {
+        promptId = id;
+        if (scenario !== 'plan') message('Checking now');
+        const tool = {
+          name: 'run_command',
+          toolCallId: 'cmd',
+          rawInput: { CommandLine: 'npm test', Cwd: home }
+        };
+        update({ ...tool, sessionUpdate: 'tool_call' });
+        send({
+          method: 'session/request_permission',
+          id: 'review',
+          params: {
+            sessionId: 'one',
+            toolCall: tool,
+            options: [{ kind: 'allow_once', optionId: 'yes' }]
+          }
+        });
+      } else {
+        reviewResult = result;
+        if (scenario === 'recover' || scenario === 'approve') message('Final reply');
+        send({ id: promptId, result: { stopReason: 'end_turn' } });
+      }
+    });
+    const native: NonNullable<AgyTurn['native']> = {
+      trusted: plan,
+      reviewMode: plan ? 'plan' : undefined,
+      folder: home,
+      provider: 'agy',
+      current: () => true,
+      connection: () => false,
+      addConnection: () => false,
+      review: async () => {},
+      command: async (request, cwd) => {
+        assert.equal(cwd, home);
+        assert.deepEqual(JSON.parse(request), { CommandLine: 'npm test', Cwd: home });
+        reviews++;
+        return scenario === 'approve';
+      }
+    };
+    assert.equal(await acpDriver({ ...turn, native, mode: plan ? 'plan' : 'auto' })(h.host), true);
+    assert.equal(reviews, plan ? 0 : 1);
+    assert.deepEqual(reviewResult, {
+      outcome:
+        scenario === 'approve' ? { outcome: 'selected', optionId: 'yes' } : { outcome: 'cancelled' }
+    });
+
+    assert.deepEqual(
+      agyAnswer(h.transcript.stdout(), false),
+      scenario === 'approve' || scenario === 'recover'
+        ? { ok: true, value: 'Final reply' }
+        : { ok: false, why: 'permission_denied' }
+    );
+    closeAgyPool();
+  }
+});
