@@ -326,8 +326,7 @@ export async function GET({ url }) {
       `select first_turn.started as "firstStarted",first_turn.finished as "firstFinished", t.stage_id as stage,t.target,t.agent_id as agent,t.stage_attempt as attempt,t.status,
         case when t.status='failed' then t.receipt->'error'->>'code' end as "errorCode",
         ${legacySignInColumn} as "legacySignIn",
-        (t.workspace ? 'checkout' and t.target->>'mode' <> 'plan' and t.agent_id <> 'inline-integration') as "canRework",
-        t.workspace ? 'returnedTo' as "returned",t.id as task,t.child_chat_id as child,coalesce(t.started_at,t.created_at) as started,t.finished_at as finished,
+t.id as task,t.child_chat_id as child,coalesce(t.started_at,t.created_at) as started,t.finished_at as finished,
         case when t.agent_id='inline-integration' then 'Uuli' else (select a.name from agents a where a.id=t.agent_id) end as specialist,
         case when t.status not in ('queued','running') then left(t.receipt->>'summary',2000) end as summary,case when t.status not in ('queued','running') then jsonb_array_length(t.receipt->'changedFiles') end as files,
         case when t.status not in ('queued','running') then t.receipt->'findings' end as findings,case when t.status not in ('queued','running') then t.receipt->'checks' end as checks,
@@ -695,23 +694,6 @@ export async function POST({ request }) {
       void drain();
       return json({ ok: true });
     });
-  }
-  if (body?.action === 'send_back') {
-    const { id, version, reviewerId, builderIds } = body;
-    if (
-      typeof id !== 'string' ||
-      !Number.isSafeInteger(version) ||
-      typeof reviewerId !== 'string' ||
-      !Array.isArray(builderIds) ||
-      !builderIds.length ||
-      builderIds.length > 100 ||
-      builderIds.some((key) => typeof key !== 'string')
-    )
-      error(400);
-    const { sendBack } = await import('#lib/server/workflows/review-return.ts');
-    if (!(await sendBack(id, version, reviewerId, builderIds))) error(409);
-    void drain();
-    return json({ ok: true });
   }
   if (body?.action === 'stop_run') {
     if (typeof body.id !== 'string' || !body.id) error(400);
