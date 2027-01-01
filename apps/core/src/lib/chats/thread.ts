@@ -125,6 +125,7 @@ export interface Line {
 
 /** The part of the page's chat state a send changes. */
 export interface Thread {
+  onMissing?: (id: string) => void;
   /** Chats waiting on an answer. */
   thinking: Record<string, boolean>;
   /** Chats that answered while not on screen. */
@@ -350,11 +351,13 @@ export function createChat(
   context?: string,
   choice?: import('./models.ts').ChatChoice | null,
   folder?: string,
-  forkLine?: string
+  forkLine?: string,
+  offer?: import('./progress.ts').ChatOfferRef
 ): Promise<ChatRow> {
   return send<{ chat: ChatRow }>('/api/chats', 'POST', {
     title,
     forkLine,
+    offer,
     context,
     ...(choice ? { choice } : {}),
     ...(folder !== undefined ? { folder } : {})
@@ -438,6 +441,7 @@ export async function refresh(state: Thread, id: string): Promise<boolean> {
     if (reading.get(id) !== read) return true;
     if (r.status === 404) {
       settleFiles(id, []);
+      state.onMissing?.(id);
       delete state.liveSets?.[id];
       delete state.thinking[id];
       delete state.progress?.[id];

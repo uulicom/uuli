@@ -16,7 +16,7 @@ process.env.PATH = join(home, 'bin') + delimiter + process.env.PATH;
 const { useCliRunner } = await import('#lib/server/ai/run.ts');
 const { fakeCli } = await import('./fake-cli.ts');
 const { toolThrough } = await import('./tool-notes.ts');
-const { createChat, say, getChat } = await import('#lib/server/chats.ts');
+const { createChat, say, getChat, dismissChatOffers } = await import('#lib/server/chats.ts');
 const { memory } = await import('@uuli/memory');
 const { permitAsks } = await import('#lib/server/ai/permits.ts');
 const { answerHandoff, restoreHandoffs } = await import('#lib/server/workflows/proposals.ts');
@@ -207,6 +207,18 @@ test('two standalone Antigravity chats stay editable offers and a fork copies on
   const history = (await getChat(id))!.messages;
   assert.deepEqual(history.at(-1)?.trail?.chatOffers, offers, JSON.stringify(notes));
   assert.equal(permitAsks().length, 0);
+  const line = history.at(-1)!.id;
+  const offer = { chat: id, line, index: 0 };
+  const results = async () =>
+    (await getChat(id))!.messages.at(-1)!.trail!.chatOffers!.map((row) => row.result);
+  const child = await createChat({ offer });
+  assert.deepEqual(await results(), [child.id, undefined]);
+  await assert.rejects(createChat({ offer }));
+  await assert.rejects(dismissChatOffers(id, line, [1, 0]));
+  assert.deepEqual(await results(), [child.id, undefined]);
+  await dismissChatOffers(id, line, [1]);
+  await assert.rejects(createChat({ offer: { ...offer, index: 1 } }));
+  assert.deepEqual(await results(), [child.id, 'dismissed']);
   const fork = await createChat({ forkLine: history[0].id });
   const copied = (await getChat(fork.id))!.messages;
   assert.deepEqual(

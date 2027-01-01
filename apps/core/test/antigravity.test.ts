@@ -1039,6 +1039,24 @@ test('queued follow-ups count all work and return the final response', () => {
   assert.equal(meta.durationMs, 4000);
 });
 
+test('only completed peer results recover Markdown without a JSON envelope', () => {
+  const result = (response: string, status = 'DONE') =>
+    JSON.stringify({ event: 'result', result: { status, response } });
+  const markdown = '**Plant in spring**';
+  for (const status of ['SUCCESS', 'DONE']) {
+    const output = result(markdown, status);
+    assert.deepEqual(agyAnswer(output, true, true), { ok: true, value: { answer: markdown } });
+    assert.equal(agyAnswer(output, true).ok, false);
+  }
+  for (const output of [
+    result(markdown, 'FAILED'),
+    result(markdown, 'CANCELED'),
+    result('{"answer":"partial'),
+    result('')
+  ])
+    assert.equal(agyAnswer(output, true, true).ok, false);
+});
+
 test('permission aborts close sibling steps and never become empty successes', () => {
   for (const state of ['CANCELED', 'CANCELLED']) {
     for (const location of [

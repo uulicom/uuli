@@ -257,10 +257,65 @@ export function chatListChanged() {
   for (const listener of chatListListeners) listener();
 }
 
+async function resolveOffers(
+  tx: Tx,
+  chat: string,
+  line: string,
+  indices: number[],
+  result: string,
+  folder?: string
+) {
+  if (
+    typeof chat !== 'string' ||
+    typeof line !== 'string' ||
+    !Array.isArray(indices) ||
+    !indices.length ||
+    indices.length > 10
+  )
+    error(400, 'Choose a chat offer.');
+  const source = (
+    await tx.query<{
+      id: string;
+      title_private: boolean | null;
+      folder_id: string | null;
+      trail: Trail;
+    }>(
+      `select c.id,c.title_private,c.folder_id,m.trail from chats c join chat_messages m on m.chat_id=c.id
+     where c.id=$1 and m.id=$2 and m.role='uuli' and not m.failed and c.archived_at is null
+     for share of c for update of m`,
+      [chat, line]
+    )
+  ).rows[0];
+  const offers = source?.trail?.chatOffers;
+  const { markedPrivate } = await import('./chat-privacy.ts');
+  if (
+    !offers ||
+    (result !== 'dismissed' && source.folder_id !== (folder ?? null)) ||
+    (await markedPrivate([source], tx)).size
+  )
+    error(409, 'These offers are no longer available.');
+  for (const index of indices) {
+    if (!Number.isInteger(index) || !offers[index]) error(400, 'Choose a chat offer.');
+    if (offers[index].result) error(409, 'This offer has already been handled.');
+    offers[index].result = result;
+  }
+  await tx.query(
+    "update chat_messages set trail=jsonb_set(trail,'{chatOffers}',$2::jsonb) where id=$1",
+    [line, JSON.stringify(offers)]
+  );
+}
+
+export async function dismissChatOffers(chat: string, line: string, indices: number[]) {
+  await (
+    await memory()
+  ).db.transaction((tx) => resolveOffers(tx, chat, line, indices, 'dismissed'));
+}
+
 export async function createChat(
   opts: {
     title?: string;
     forkLine?: string;
+    offer?: import('../chats/progress.ts').ChatOfferRef;
     context?: string | null;
     folder?: string;
   },
@@ -284,7 +339,12 @@ async function insertChat(
   const parent = opts.context?.startsWith('handoff:')
     ? opts.context.slice('handoff:'.length)
     : undefined;
-  if (opts.folder !== undefined || parent !== undefined || opts.forkLine !== undefined) {
+  if (
+    opts.offer !== undefined ||
+    opts.folder !== undefined ||
+    parent !== undefined ||
+    opts.forkLine !== undefined
+  ) {
     // A folder deleted since the menu opened must not leave a loose chat behind.
     const folder = opts.folder;
     return db.transaction(async (tx) => {
@@ -296,6 +356,12 @@ async function insertChat(
         if (!source.rows.length) error(409, 'The parent chat moved, was archived or was deleted.');
       }
       async function finish(chat: Chat) {
+        if (opts.offer !== undefined) {
+          if (!opts.offer || opts.context || opts.forkLine !== undefined)
+            error(400, 'Choose a chat offer.');
+          const { chat: source, line, index } = opts.offer;
+          await resolveOffers(tx, source, line, [index], id, folder);
+        }
         if (opts.forkLine === undefined) return chat;
         if (typeof opts.forkLine !== 'string' || opts.context)
           error(400, 'Choose a message to fork.');

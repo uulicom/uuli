@@ -4866,6 +4866,8 @@ test('chat actions require one approval and wait for the saved reply', async (t)
       port = await reservePreviewPort(started.session.id, turn.signal, () => false);
       assert.ok(port);
     }
+    await mem.setSetting('github-watch:' + id, { state: 'monitoring' });
+    await mem.setSetting('chat-previous-worktrees:' + id, [{ folder: '/example/checkout' }]);
     const receipts: string[] = [];
     let next: ReturnType<typeof say> | undefined;
     const fake = fakeCli(async (run) => {
@@ -4886,6 +4888,11 @@ test('chat actions require one approval and wait for the saved reply', async (t)
       await new Promise((resolve) => setTimeout(resolve, 10));
     const card = permitAsks().find((a) => a.chat === id);
     assert.ok(card?.local, JSON.stringify(receipts));
+    assert.match(card.local.detail, /uncommitted changes/);
+    assert.match(
+      card.local.detail,
+      tool === 'delete_chat' ? /watches will stop/ : /watches will continue/
+    );
     assert.match(card.local.title, tool === 'delete_chat' ? /Delete/ : /Archive/);
     assert.ok(answerPermit(card.id, card.code, approve));
     const answer = await result;
