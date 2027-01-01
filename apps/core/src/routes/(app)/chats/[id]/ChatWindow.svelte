@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CommandDrawer from './CommandDrawer.svelte';
   import ChatProject from '#lib/chats/ChatProject.svelte';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
   import FirstChatSetup from '#lib/chats/FirstChatSetup.svelte';
@@ -736,41 +737,7 @@
       stale = true;
     };
   });
-  let workflowChoices = $state<{ id: string; slug: string; name: string }[]>([]);
-  const workflowPrefix = $derived(
-    platform.can('live-commands') ? /^\/([a-z0-9-]*)$/i.exec(text)?.[1] : undefined
-  );
-  let workflowPanel = $state<HTMLDivElement>();
-  let workflowIndex = $state(0);
-  let workflowDismissed = $state(false);
-  const showWorkflows = $derived(
-    focused && workflowPrefix !== undefined && !workflowDismissed && !selected?.privateMode
-  );
-  $effect(() => {
-    void text;
-    workflowIndex = 0;
-    workflowDismissed = false;
-  });
-  $effect(() => {
-    const folder = chat?.folder_id;
-    if (!folder || !showWorkflows) {
-      workflowChoices = [];
-      return;
-    }
-    let stale = false;
-    get<{ workflows: typeof workflowChoices }>(
-      '/api/agents?library&folder=' + encodeURIComponent(folder)
-    )
-      .then((value) => {
-        if (!stale) workflowChoices = value.workflows;
-      })
-      .catch(() => {
-        if (!stale) workflowChoices = [];
-      });
-    return () => {
-      stale = true;
-    };
-  });
+  let drawer = $state<ReturnType<typeof CommandDrawer>>();
   // File errors stay with the attachment even when the user edits the message.
   const composerWarning = $derived(
     checkMarkedFiles(composer.files) ?? all.findLast((l) => l.blocked)?.failed
@@ -1414,31 +1381,7 @@
 
   function typing(e: KeyboardEvent) {
     if (invite?.keydown(e)) return;
-    if (workflowPanel && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
-      const links = workflowPanel.querySelectorAll('a');
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        workflowDismissed = true;
-        return;
-      }
-      if (links.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-        e.preventDefault();
-        workflowIndex =
-          (workflowIndex + (e.key === 'ArrowDown' ? 1 : -1) + links.length) % links.length;
-        links[workflowIndex]?.scrollIntoView({ block: 'nearest' });
-        return;
-      }
-      const link = links[workflowIndex];
-      if (
-        link &&
-        (e.key === 'Tab' || (e.key === 'Enter' && (!workflowPrefix || link.dataset.workflow)))
-      ) {
-        e.preventDefault();
-        if (e.key === 'Tab') link.focus();
-        else if (!e.repeat) link.click();
-        return;
-      }
-    }
+    if (drawer?.keydown(e)) return;
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
     e.preventDefault();
     if (!e.repeat) submit(undefined, e.metaKey || e.ctrlKey);
@@ -2357,6 +2300,14 @@
           collisionPadding={10}
           class="z-50 w-52 max-h-[var(--bits-dropdown-menu-content-available-height)] overflow-y-auto rounded-12 border border-border-control bg-surface-card p-1 text-small text-content-primary shadow-2"
         >
+          {#if mine && drawer && !l.trail?.internalPrompt && !l.trail?.handoff}
+            <DropdownMenu.Item
+              class={MENU_ITEM}
+              onSelect={() => void tick().then(() => drawer?.edit(l.text))}
+            >
+              Save as command
+            </DropdownMenu.Item>
+          {/if}
           {#if canFork}
             <DropdownMenu.Item
               class={MENU_ITEM}
@@ -4385,6 +4336,27 @@
           />
         </div>
         {#if quickChanges && !changesAvailable}{@render pieceActions()}{/if}
+        {#if form && box && !selected?.privateMode}
+          {#key id}
+            <CommandDrawer
+              bind:this={drawer}
+              active={focused && !covered}
+              anchor={form}
+              {box}
+              {text}
+              change={(value) => (composer.text = value)}
+              folder={chat?.folder_id ?? ''}
+              workflows={platform.can('live-commands')}
+              profile={modelPicker?.chatProfiles().active}
+              provider={!guest &&
+              !addressed.length &&
+              !work.view?.session &&
+              (currentAI === 'claude' || currentAI === 'codex')
+                ? AI_NAME[currentAI]
+                : undefined}
+            />
+          {/key}
+        {/if}
         <form
           bind:this={form}
           class="field bg-surface-card! focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] flex-col gap-2 rounded-14 px-3.5 pt-2.5 pb-2 @max-[470px]:px-2.5 [[data-multi]_&]:gap-1 [[data-multi]_&]:py-1.5"
@@ -4438,32 +4410,6 @@
               >
                 <Icon name="x" size={15} />
               </button>
-            </div>
-          {/if}
-          {#if showWorkflows}
-            <div
-              bind:this={workflowPanel}
-              role="group"
-              aria-label="Review a workflow"
-              class="flex flex-wrap gap-2 py-1 text-small max-h-32 overflow-auto p-1"
-            >
-              {#each workflowChoices.filter( (w) => w.slug.startsWith(workflowPrefix?.toLowerCase() ?? '') ) as w, index (w.id)}
-                <a
-                  data-workflow={w.id}
-                  aria-current={workflowIndex === index ? 'true' : undefined}
-                  class="rounded-full border border-border-subtle px-3 py-1 wrap-anywhere hover:bg-surface-card-hover aria-[current=true]:bg-accent-surface aria-[current=true]:border-accent-line aria-[current=true]:text-accent-label"
-                  href={'/agents?folder=' +
-                    encodeURIComponent(chat?.folder_id ?? '') +
-                    '&workflow=' +
-                    encodeURIComponent(w.id)}
-                >
-                  /{w.slug} · Review {w.name} →
-                </a>
-              {:else}
-                <a class="text-content-link" href={agentsLink(chat?.folder_id ?? '', 'workflows')}>
-                  View workflows
-                </a>
-              {/each}
             </div>
           {/if}
           {#if !composer.reference && !platform.sample && chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
@@ -4532,7 +4478,7 @@
                     ? queueHint + '…'
                     : recipient
                       ? 'Message ' + recipient.name + '…'
-                      : 'Message Uuli…'}
+                      : 'Message Uuli…   Type / for commands'}
               aria-label={'Message ' + (recipient?.name ?? 'Uuli')}
               class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-h-13 [[data-multi]_&]:min-h-9 [[data-multi]_&]:max-h-[4.25rem] max-h-[max(3.25rem,calc(70cqh-6rem))] min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
               onkeydown={typing}></textarea>
@@ -4560,6 +4506,17 @@
               </div>
             {/snippet}
             {#snippet actions()}
+              {#if !selected?.privateMode && !listening}
+                <button
+                  type="button"
+                  class="pressable size-8 shrink-0 rounded-8 text-accent-label hover:bg-accent-surface text-reading font-semibold"
+                  title="Commands · Save prompts, use skills and review workflows"
+                  aria-label="Commands"
+                  onclick={() => drawer?.toggle()}
+                >
+                  /
+                </button>
+              {/if}
               {#if liveLine && !listening}
                 {@const line = liveLine}
                 <button

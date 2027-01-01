@@ -698,6 +698,23 @@ for (const cli of ['claude', 'codex'] as const) {
       assert.equal(await rememberPermit(grant.id, grant.code), false);
       assert.match(decisions.at(-1)!, /always allow skills/);
       assert.equal((await chatPreview(agent))?.connectors, false);
+      const { idOf } = await import('../src/lib/server/chat-models.ts');
+      const catalog = async () =>
+        (
+          await GET({
+            url: new URL(
+              'http://localhost/api/agent-tools?commandSkills&profile=' +
+                encodeURIComponent(idOf(agent))
+            )
+          } as Parameters<typeof GET>[0])
+        ).json();
+      const items = await catalog();
+      assert.deepEqual(items.items.map((s: { name: string }) => s.name).sort(), [
+        'flowers',
+        'herbs',
+        'regular'
+      ]);
+      assert.doesNotMatch(JSON.stringify(items), /Guide to/);
       const key = skillKey(agent);
       assert.equal((await settings()).skills, key);
       assert.equal((await settings()).otherPreviews, false);
@@ -713,6 +730,7 @@ for (const cli of ['claude', 'codex'] as const) {
       assert.equal(permitAsks().length, 0);
       assert.equal(decisions.length, 3);
       await post({ revokeSkills: key });
+      assert.deepEqual(await catalog(), { approval: true });
       assert.equal((await next.list()).isError, true);
       assert.equal((await settings()).skills, null);
       next.close();

@@ -1,3 +1,4 @@
+import { readSkills } from '#lib/server/live/skills.ts';
 import { profiles, idOf, chatAgent } from '#lib/server/chat-models.ts';
 import { withChatTarget } from '#lib/server/chat-context.ts';
 import { programChoices } from '#lib/server/ai/local-programs.ts';
@@ -79,6 +80,37 @@ export async function GET({ url }) {
       { agent: privateMode ? null : (access?.agent?.cli ?? null), privateMode },
       { headers: { 'cache-control': 'no-store' } }
     );
+  }
+  if (url.searchParams.has('commandSkills')) {
+    const id = url.searchParams.get('profile');
+    const home = readHome();
+    const headers = { 'cache-control': 'no-store' };
+    if (!id || !home || !access?.liveReads || access.privateMode || !chatToolsAvailable())
+      return json(null, { headers });
+    return forProfile(id, async (selected) => {
+      const agent = selected?.agent;
+      if (
+        !agent ||
+        idOf(agent) !== id ||
+        (agent.cli !== 'claude' && agent.cli !== 'codex') ||
+        !(await fullTextAllowed(selected))
+      )
+        return json(null, { headers });
+      if ((await (await memory()).getSetting(skillKey(agent))) !== true)
+        return json({ approval: true }, { headers });
+      const result = await readSkills({ agent, access: selected, typed: '' }, home);
+      return json(
+        {
+          items: result.lines.flatMap((line) => {
+            const name = line.cite?.split('/')[1];
+            return name && line.passage
+              ? [{ name, description: line.passage.passage.slice(name.length + 3) }]
+              : [];
+          })
+        },
+        { headers }
+      );
+    });
   }
   // Mode setup only needs this login's grant. Don't enumerate servers or inspect programs.
   if (url.searchParams.has('autoTools')) {
