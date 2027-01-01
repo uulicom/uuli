@@ -906,8 +906,8 @@ test('a stored-only chat leaves other people’s passages out until the question
   }
 });
 
-test('a chat can turn on automatic notes only after an inline choice, without replaying a turn', async (t) => {
-  const { createChat, getChat, say } = await import('#lib/server/chats.ts');
+test('automatic notes resume the pending save only on Allow & continue', async (t) => {
+  const { createChat, getChat, say, waiting } = await import('#lib/server/chats.ts');
   const { learningMode, LEARN_SETTING } = await import('#lib/server/learned.ts');
   const { GET, POST } = await import('../src/routes/api/settings/permissions/+server.ts');
   const learned = await import('../src/routes/api/learned/+server.ts');
@@ -919,7 +919,26 @@ test('a chat can turn on automatic notes only after an inline choice, without re
   const chat = (await createChat({})).id;
   const question = 'Can you remember the garden plan for tomorrow?';
   let blocked = false;
+  let continuing = false;
   const client = fakeCli(async (run) => {
+    if (continuing && run.args.includes('-p')) {
+      assert.match(
+        await callThrough(run, 'read_attachment', { number: 1 }),
+        /planting tulips tomorrow/
+      );
+      assert.match(
+        await callThrough(run, 'note', {
+          text: 'An unrelated update.',
+          because: 'The user chose to continue'
+        }),
+        /Not kept/
+      );
+      const result = await callThrough(run, 'note', {
+        text: 'I am planting tulips tomorrow.',
+        because: 'remember this plan'
+      });
+      return { value: { answer: result, sources: [] } };
+    }
     if (blocked && run.args.includes('-p')) {
       const message = await callThrough(run, 'note', {
         text: 'I have a garden plan.',
@@ -937,11 +956,11 @@ test('a chat can turn on automatic notes only after an inline choice, without re
   });
   useCliRunner(client.runner);
   let changes = 0;
-  const click = (line: string, allow: boolean) =>
+  const click = (line: string, allow: boolean, proceed = false) =>
     POST({
       request: new Request('http://localhost/api/settings/permissions', {
         method: 'POST',
-        body: JSON.stringify({ chat, line, id: 'learnChats', allow })
+        body: JSON.stringify({ chat, line, id: 'learnChats', allow, continue: proceed })
       }),
       fetch: async (path: string, init: RequestInit) => {
         changes++;
@@ -978,6 +997,20 @@ test('a chat can turn on automatic notes only after an inline choice, without re
   blocked = false;
   assert.equal((await answerQuestion({ chat, question })).permissions, undefined);
   assert.equal(changes, 1);
+
+  await mem.setSetting(LEARN_SETTING, false);
+  const last = (await say(chat, 'Please remember this plan. [Attachment 1]', {
+    attachments: [{ marker: '[Attachment 1]', text: 'I am planting tulips tomorrow.' }]
+  }))!.reply;
+  continuing = true;
+  assert.equal((await (await click(last.id, true, true)).json()).continued, true);
+  for (let i = 0; i < 400 && waiting(chat).thinking; i++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(waiting(chat).thinking, false);
+  const finished = (await getChat(chat))!.messages;
+  assert.equal(finished.length, rows.length + 3);
+  assert.equal(finished.at(-3)?.noted?.length, 1, finished.at(-1)?.text);
+  await assert.rejects(click(last.id, true, true), { status: 409 });
 });
 
 test('external memory help distinguishes passive imports and requires a click for thought writes', async () => {

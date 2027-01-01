@@ -260,6 +260,7 @@ export interface AskInput {
   question?: string;
   /** Human words for local consent when question is a server-authored continuation. */
   requestWords?: string;
+  resumeNote?: boolean;
   /** The conversation so far, oldest first, so "and why?" works. */
   history?: Turn[];
   resumeHistory?: Turn[];
@@ -1675,6 +1676,9 @@ async function answerTurn(
     turn.localCoding = localCoding;
     turn.webModel = currentTarget()?.model;
     turn.snapshots = input.snapshots;
+    // Only note may quote the original message. Other tools still see no new user instruction.
+    if (input.resumeNote && input.line)
+      turn.noteWords = g.turns.find((m) => m.id === input.line && m.role === 'you')?.text;
     turn.attachmentLines = input.attachmentLines;
     if (handoff) turn.handoff = true;
     if (activeWorker) {

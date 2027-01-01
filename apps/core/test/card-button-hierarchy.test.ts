@@ -34,7 +34,8 @@ for (const [name, label] of [
   ['ChangeCard', 'Allow folder access']
 ])
   test(name + ' styles the alternate grant as secondary', () => {
-    const source = card(name),
-      idx = source.indexOf(label);
-    assert.match(source.slice(source.lastIndexOf('<Button', idx), idx), /variant=[^\n]*secondary/);
+    const buttons = card(name).match(/<Button\b[\s\S]*?<\/Button>/g) ?? [];
+    const button = buttons.find((markup) => markup.includes(label));
+    assert.ok(button, `Missing ${label} button in ${name}`);
+    assert.match(button, /variant=[^\n]*secondary/);
   });

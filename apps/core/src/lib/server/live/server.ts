@@ -1785,7 +1785,7 @@ function buildServer(
     registerNote(
       server,
       turn,
-      () => list.own.text,
+      () => turn.noteWords ?? list.own.text,
       (read) => answer(turn, 'note', read)
     );
   // The control lines as tools (docs/decisions/2026-12-09_what-the-ai-does-it-does-with-a-tool.md).
