@@ -97,6 +97,40 @@ for (const [label, first, next] of [
   });
 }
 
+test('a free slot cannot skip a conflict, and two failures keep the first error', async (t) => {
+  const { bodies, reply, review, action, resolved } = await dialog(t, [
+    tree('a'),
+    tree('b'),
+    tree('c', ['c'], 'a'),
+    tree('d'),
+    tree('e')
+  ]);
+  const done = confirmCleanup();
+  await reply(1, { ok: true, warning: 'Check b.' });
+  assert.equal(bodies.length, 2);
+  await reply(0, { ok: true, warning: 'Check a.' });
+  assert.deepEqual(
+    bodies.map((body) => body.name),
+    ['a', 'b', 'c', 'd']
+  );
+  await reply(2, { ok: false, message: 'Check c.' });
+  assert.ok(cleanup.busy);
+  await reply(3, { ok: false, message: 'Check d.' });
+  await done;
+  assert.equal(bodies.length, 4);
+  assert.equal(review.completed, 2);
+  assert.deepEqual(warnings, ['Check b.', 'Check a.']);
+  assert.deepEqual(
+    review.trees.map((row) => row.choice),
+    ['keep', 'keep', 'permanent']
+  );
+  assert.equal(cleanup.error, 'Check c.');
+  assert.deepEqual(resolved, []);
+  cancelCleanup();
+  await action;
+  assert.deepEqual(resolved, [false]);
+});
+
 for (const refused of [true, false]) {
   test(
     (refused ? 'refusal' : 'network error') + ' drains a late success and allows retry',

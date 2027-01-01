@@ -25,7 +25,7 @@ const { beginWork, worktreeMissing, reviewChatTrees, cleanChatTree } =
 const { treeKey, previousTreesKey } = await import('#lib/server/folder-defaults.ts');
 const { checkoutName, registrationName } = await import('@uuli/platform');
 const { steps } = await import('#lib/server/live/journal.ts');
-const { reserveCheckout, sessionOf } = await import('#lib/server/live/session.ts');
+const { reserveCheckout, sessionOf, stopSession } = await import('#lib/server/live/session.ts');
 const { provisionWorker } = await import('#lib/server/workflows/git-handoff.ts');
 const { waitForWork, workRequest } = await import('#lib/server/live/work-wait.ts');
 const { openPermitCall, askLocal, permitAsks } = await import('#lib/server/ai/permits.ts');
@@ -105,6 +105,15 @@ test('parallel deletions and Trash unregister only their own copies in a shared 
   const home = realpathSync(process.env.UULI_SCAN_HOME!);
   const path = mkdtempSync(join(home, 'Shared'));
   await initializeEmptyRoot(path);
+  const sibling = randomUUID();
+  const kept = await beginWork(sibling, path, 'head');
+  assert.ok(kept.ok);
+  t.after(() => {
+    stopSession(sibling);
+  });
+  writeFileSync(join(kept.session.folder, 'keep.txt'), 'keep');
+  const [before] = await reviewChatTrees([sibling], () => false);
+  assert.ok('token' in before && before.dirty);
   for (const mode of ['permanent', 'trash', 'permanent', 'trash'] as const) {
     const chats = [randomUUID(), randomUUID()];
     for (const chat of chats) {
@@ -132,6 +141,8 @@ test('parallel deletions and Trash unregister only their own copies in a shared 
         );
       })
     );
+    const [after] = await reviewChatTrees([sibling], () => false);
+    assert.deepEqual(after, before);
     for (const [i, row] of rows.entries()) {
       const result = results[i];
       assert.ok(result.ok, JSON.stringify(result));
