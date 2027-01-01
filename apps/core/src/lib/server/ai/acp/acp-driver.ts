@@ -130,10 +130,19 @@ async function permission(t: AgyTurn, tool: Row, previous: Row | undefined, sign
   const args = obj(tool.rawInput);
   const n = t.native;
   const worker = t.workerSession;
+  // A session-only Auto grant has no saved Developer Mode identity.
+  // Let its command reach the same one-time review, never auto-approve it.
+  const sessionCommand =
+    tool.name === 'run_command' &&
+    n?.provider === 'agy' &&
+    !n.reviewMode &&
+    t.mode === 'auto' &&
+    t.live &&
+    !t.guest;
   if (
     worker
       ? !t.live || t.guest || n || !autoWorktree(worker)
-      : !n?.trusted || n.reviewMode === 'plan'
+      : !n || n.reviewMode === 'plan' || (!n.trusted && !sessionCommand)
   )
     return deny('unavailable');
   const folder = worker?.folder ?? n!.folder;
@@ -233,6 +242,7 @@ export function acpDriver(
       prompting = false,
       success = false,
       failedStream = false,
+      refused = false,
       afterTool = false;
     const cancel = () => {
       bridge?.session.prompt(false);
@@ -291,6 +301,7 @@ export function acpDriver(
         const id = str(tool.toolCallId);
         const observed = tools.get(id)?.tool;
         if (!current || (!observed && !acpUuliTool) || !id || reviewed.has(id)) {
+          if (current) refused = true;
           denied(tool, current ? 'mismatch' : 'inactive');
           front.send({ id: frame.id, result: { outcome: refusal() } });
           return;
@@ -319,7 +330,10 @@ export function acpDriver(
               !signal.aborted
                 ? { outcome: 'selected', optionId: once?.optionId }
                 : refusal();
-            if (ok && outcome.optionId !== once?.optionId) denied(tool, 'inactive');
+            if (outcome.optionId !== once?.optionId || !ok) {
+              refused = true;
+              if (ok) denied(tool, 'inactive');
+            }
             front.send({ id: frame.id, result: { outcome } });
           });
         return;
@@ -349,6 +363,7 @@ export function acpDriver(
         messageId = next || messageId;
         if (answer.length + text.length > 2_000_000) return cancel();
         answer += text;
+        if (text.trim()) refused = false;
         if (text) step({ step_type: 'AGENT_RESPONSE', text_delta: text });
       } else if (kind === 'agent_thought_chunk') {
         step({ step_type: 'AGENT_RESPONSE', thinking_delta: '…' });
@@ -464,13 +479,15 @@ export function acpDriver(
             t.schema
               ? 'Return only JSON matching this schema. ' + t.schema
               : 'Respond in Markdown.',
-            t.workerSession
-              ? 'Use local tools only inside this sandboxed assignment. Use uuli-local run_command for installs and dev_server for previews. If denied, check the available uuli-local tools.'
-              : !t.native
-                ? t.live || preset
-                  ? 'Use only the uuli-local tools offered for this request. Never use native tools.'
-                  : 'Answer using only this conversation. No tools, file or command access is available.'
-                : '',
+            preset && t.native?.reviewMode === 'plan'
+              ? 'Use only read-only uuli-local tools. Never request native commands or edits. If blocked, explain what requires Ask me mode.'
+              : t.workerSession
+                ? 'Use local tools only inside this sandboxed assignment. Use uuli-local run_command for installs and dev_server for previews. If denied, check the available uuli-local tools.'
+                : !t.native
+                  ? t.live || preset
+                    ? 'Use only the uuli-local tools offered for this request. Never use native tools.'
+                    : 'Answer using only this conversation. No tools, file or command access is available.'
+                  : '',
             t.live && !t.workerSession && (t.native || t.acpChatReply)
               ? 'Use uuli-local request_permission for missing permissions when offered. In Plan mode request switchToAsk for edits. Respect refusals.'
               : '',
@@ -505,7 +522,9 @@ export function acpDriver(
       const usage = obj(result.usage);
       const finished =
         result.stopReason === 'end_turn' && !permissions.size && !bridge?.session.pending;
-      if (afterTool && t.schema) answer = '';
+      // Some agy versions end immediately after a refusal, without a tool update.
+      const blocked = preset && refused && (afterTool || !answer.trim());
+      if (blocked || (afterTool && t.schema)) answer = '';
       const rawAnswer = answer.trim();
       const wholeFence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(rawAnswer);
       if (t.schema) answer = wholeFence ? wholeFence[1] : rawAnswer;
@@ -546,7 +565,13 @@ export function acpDriver(
         result: {
           conversation_id: sid,
           response: answer,
-          status: finished ? 'DONE' : result.stopReason === 'cancelled' ? 'CANCELED' : 'FAILED',
+          status: blocked
+            ? 'PERMISSION_DENIED'
+            : finished
+              ? 'DONE'
+              : result.stopReason === 'cancelled'
+                ? 'CANCELED'
+                : 'FAILED',
           duration_seconds: (performance.now() - started) / 1000,
           usage: {
             cost_usd: costUsd,

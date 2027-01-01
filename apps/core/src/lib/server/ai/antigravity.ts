@@ -877,7 +877,7 @@ export function agyStreamAdapter(
       latestContextUsed = null;
       onNormalized({
         type: 'result',
-        is_error: failed(status) || canceled(status),
+        is_error: failed(status) || canceled(status) || status === 'PERMISSION_DENIED',
         result: str(res.response),
         structured_output: res.structured_output,
         usage: res.usage,
@@ -984,7 +984,7 @@ export function agyResultMeta(stdout: string): {
     canceled:
       canceled(status) ||
       (stepCanceled && !response.trim() && finalResult?.structured_output == null),
-    permissionDenied,
+    permissionDenied: permissionDenied || status === 'PERMISSION_DENIED',
     nativeReadDenied,
     readOnly: readOnly && !multipleInputs && !conversationChanged,
     wroteText,
@@ -1044,6 +1044,7 @@ export function agyAnswer<T>(
   | { ok: true; value: T }
   | { ok: false; why: 'failed' | 'unreadable' | 'permission_denied' | 'canceled' } {
   const meta = typeof source === 'string' ? agyResultMeta(source) : source;
+  if (meta.status === 'PERMISSION_DENIED') return { ok: false, why: 'permission_denied' };
   if (failed(meta.status)) return { ok: false, why: 'failed' };
   if (
     meta.canceled ||
