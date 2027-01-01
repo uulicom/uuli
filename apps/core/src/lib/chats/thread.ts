@@ -125,6 +125,7 @@ export interface Line {
 
 /** The part of the page's chat state a send changes. */
 export interface Thread {
+  onMissing?: (id: string) => void;
   /** Chats waiting on an answer. */
   thinking: Record<string, boolean>;
   /** Chats that answered while not on screen. */
@@ -438,6 +439,7 @@ export async function refresh(state: Thread, id: string): Promise<boolean> {
     if (reading.get(id) !== read) return true;
     if (r.status === 404) {
       settleFiles(id, []);
+      state.onMissing?.(id);
       delete state.liveSets?.[id];
       delete state.thinking[id];
       delete state.progress?.[id];

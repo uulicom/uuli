@@ -162,7 +162,14 @@ export async function loadChats() {
   const r = await fetch('/api/chats');
   if (!r.ok) return;
   const { chats: rows } = (await r.json()) as { chats: ChatRow[] };
-  if (revision === listRevision) chats.list = rows;
+  if (revision !== listRevision) return;
+  const previous = chats.list;
+  chats.list = rows;
+  // The sidebar is capped. Confirm a disappearance before closing an older chat.
+  for (const id of visible.keys()) {
+    if (previous.some((row) => row.id === id) && !rows.some((row) => row.id === id))
+      void refresh(chats, id);
+  }
 }
 
 // The title inside the chat can be private. Always get the sidebar version from
