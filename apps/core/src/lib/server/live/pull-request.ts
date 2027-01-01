@@ -22,7 +22,14 @@ import { macCommandsAvailable, reviewable } from './mac-command.ts';
 import { said, actionResult, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 import * as github from './github.ts';
-import { githubCall, guestReviews, load, save } from './pull-watch.ts';
+import {
+  githubCall,
+  guestReviews,
+  load,
+  replaceWatch,
+  withWatchLock,
+  type Job
+} from './pull-watch.ts';
 import { directRequest, matchesReview } from './pull-policy.ts';
 import { watching, pullLabels, merges, type PullStep } from '../../chats/pull-status.ts';
 import type { LinkedPull } from '../../chats/resources.ts';
@@ -34,6 +41,7 @@ async function pullLinks(chat: string) {
 }
 
 const reviewedUpdates = new WeakSet<LiveTurn>();
+const usedPublication = new WeakSet<LiveTurn>();
 
 // Only a direct request in this turn. Without a number there must be a single linked PR.
 export function directUpdate(text: string, number: number, single: boolean) {
@@ -43,6 +51,11 @@ export function directUpdate(text: string, number: number, single: boolean) {
       words
     );
   return !!m && (m[1] ? Number(m[1]) === number : single);
+}
+
+// A poll may refresh counts while the card is open without changing the approved scope.
+function watchScope(job: Job | null) {
+  return job && { ...job, failedCount: undefined, threadCount: undefined };
 }
 
 const busy = new Set<string>();
@@ -130,13 +143,23 @@ export async function publish(
     const previous = await load(chat);
     if (previous?.state === 'uncertain')
       return said('Verify the previous merge on the code host before dismissing it in chat.');
-    if (previous && watching(previous.state))
-      return said(
+    const prior = previous?.branch === branch ? previous : undefined;
+    const replacing = previous && watching(previous.state) ? previous : undefined;
+    const alreadyWatching = () =>
+      said(
         'Already watching ' +
-          reviewNumber(previous.repo, previous.number) +
+          reviewNumber(previous!.repo, previous!.number) +
           '. Stop that watch in chat before changing its scope.'
       );
-    const prior = previous?.branch === branch ? previous : undefined;
+    if (
+      replacing &&
+      (!prior ||
+        prior.state !== 'waiting' ||
+        prior.mergeSha ||
+        prior.sha === sha ||
+        update !== undefined)
+    )
+      return alreadyWatching();
     const history = steps().filter(
       (s) =>
         s.chat === chat && s.ok && !s.undone && s.path === folder && s.commit?.branch === branch
@@ -193,6 +216,7 @@ export async function publish(
       );
       if (matches.length === 1) update = matches[0].number;
     }
+    if (replacing && update !== undefined) return alreadyWatching();
     if (update !== undefined && !gitHub)
       return said(
         'Use open to update a review on this managed branch. Review the branch and new commit before pushing.'
@@ -210,7 +234,7 @@ export async function publish(
         sha,
         history,
         profile,
-        valid,
+        valid: async () => isDeepStrictEqual(await load(chat), previous) && (await valid()),
         signal
       });
     }
@@ -245,6 +269,7 @@ export async function publish(
       prior.request.line === source.line &&
       prior.request.session === session.id &&
       prior.step === step &&
+      (!merges(step) || prior.sha === sha) &&
       prior.until > Date.now() &&
       (prior.state === 'created' || prior.state === 'failed') &&
       turn.mode === 'auto' &&
@@ -254,6 +279,8 @@ export async function publish(
       !work.typed.trim()
     );
     const auto =
+      !replacing &&
+      !usedPublication.has(turn) &&
       !guest &&
       gitHub &&
       !parentBranch &&
@@ -262,6 +289,8 @@ export async function publish(
       session.preset.profile === profile &&
       (step === 'create' || step === 'merge') &&
       (continuation || directRequest(work.typed, merges(step)));
+    // A single Auto request cannot authorize another revision in this turn.
+    usedPublication.add(turn);
     const proposal: PullProposal = {
       kind: 'pull',
       folder,
@@ -276,7 +305,7 @@ export async function publish(
       const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
       try {
         const pullRequest: { suggested: PullStep; selected?: PullStep; service?: string } = {
-          suggested: step,
+          suggested: replacing && merges(step) ? 'checks' : step,
           ...(!gitHub ? { service: host } : {})
         };
         const ok = await askLocal(
@@ -295,13 +324,22 @@ export async function publish(
             Title: title,
             Branch: branch,
             Commit: sha,
+            ...(replacing
+              ? {
+                  Watch:
+                    'This push replaces the watch on ' +
+                    reviewNumber(repo, replacing.number) +
+                    '. Earlier merge permission ends. Choose a merge option now to allow this revision to merge.'
+                }
+              : {}),
             ...(range ? { Base: range.base, Commits: range.count, Files: range.paths } : {}),
             Destination: parentBranch ? repo + ' · ' + parentBranch : 'Default branch of ' + repo
           },
           signal
         );
         if (!ok || !pullRequest.selected) {
-          if (prior?.request) await (await import('./pull-watch.ts')).forgetRequest(chat, prior);
+          if (!replacing && prior?.request)
+            await (await import('./pull-watch.ts')).forgetRequest(chat, prior);
           return said('The request was declined or expired. Do not retry.');
         }
         step = pullRequest.selected;
@@ -311,110 +349,150 @@ export async function publish(
       }
     } else if (!(await logApproval(chat, `pull-request:${step}`, 'allowed', 'request', turn.agent)))
       return said('Could not save the approval.');
-    const stillValid = async () =>
-      (!continuation ||
-        (!source?.stop?.aborted &&
-          prior!.until > Date.now() &&
-          isDeepStrictEqual(await load(chat), prior))) &&
-      (await valid()) &&
-      (!auto || ((await effectiveSession(chat)) as Session | null)?.preset?.mode === 'auto') &&
-      (await checkout(folder).then((local) => local.branch === branch && local.parent === sha)) &&
-      (await github.origin(folder, true)) === repo;
-    if (!(await stillValid())) return said(stopped);
-    const result = await githubCall(
-      chat,
-      Buffer.byteLength(title + branch + repo),
-      async () => {
-        const account = await adapter.authStatus();
-        const base = parentBranch ?? (await adapter.destination());
-        if (prior) {
-          if (prior.base !== base || prior.account !== account) return said(stopped);
-          const view = await adapter.getChecks(prior);
-          if (view.state !== 'OPEN' || !matchesReview(prior, view)) return said(stopped);
-        }
-        if (base === branch || (!prior && !(await adapter.compareBase(base, parent))))
-          return said(
-            'The worktree includes earlier work outside this chat. If asked to update the checked-out PR, use pull_request update with its number. Never request tokens or push via commands.'
-          );
-        if (!(await stillValid()) || (await adapter.authStatus()) !== account) return said(stopped);
-        // A phone reviewed a specific comparison. Never publish it against
-        // a different destination, even if the original branch moved forward.
-        const reviewed = proposal.approved;
-        if (
-          reviewed &&
-          (base !== reviewed.target ||
-            (await adapter.tip(base)) !== reviewed.oid ||
-            !(await stillValid()))
-        )
-          return said(stopped);
-        // A change of monitoring scope for the same revision needs no new push.
-        if (sha !== prior?.sha) {
-          phase = 'Could not confirm the push. Check the remote branch before retrying.';
-          await adapter.updateReview(common, sha, branch, prior?.sha ?? '0'.repeat(40));
-          for (const id of publishing) recordPublished(id);
-          phase = 'Branch pushed. Check the review before retrying.';
-          if (!(await stillValid()) || (await adapter.authStatus()) !== account)
-            return said('Branch pushed. ' + stopped);
-          if (prior) {
-            const updated = { ...prior, sha };
-            const view = await adapter.getChecks(updated);
-            if (view.state !== 'OPEN' || !matchesReview(updated, view)) return said(phase);
-          }
-        }
-        const number = prior?.number ?? (await adapter.createReview(branch, base, sha, title));
-        phase = reviewNumber(repo, number) + ' exists. Monitoring could not start.';
-        if (!(await stillValid()) || (await adapter.authStatus()) !== account)
-          return said(
-            phase +
-              (host === 'GitHub' && !guest
-                ? ' Check the GitHub CLI login in Folder settings > CLI access.'
-                : ' Check your ' + host + ' CLI login.')
-          );
-        await save(chat, {
-          repo,
-          number,
-          branch,
-          sha,
-          base,
-          account,
-          auto,
-          ...(auto && source && { request: { line: source.line, session: session.id } }),
-          ...(guest ? { reviewedOnGuest: true as const } : {}),
-          profile,
-          step,
-          merge: merges(step),
-          ...(reviewed ? { reviewedBase: reviewed.oid } : {}),
-          state: step === 'create' ? 'created' : 'waiting',
-          until: continuation ? prior!.until : Date.now() + 86400000
-        });
-        await linkPull(chat, { repo, number, sha, kind: 'published' }).catch(() => {
-          work.macCommand?.decision('Could not keep a separate link to the PR.');
-        });
-        const text =
-          reviewNumber(repo, number) +
-          ' on ' +
-          host +
-          '. ' +
-          {
-            create: 'Leave the review open without monitoring.',
-            checks: 'Watching checks only.',
-            merge: 'Watching to merge when green.',
-            ci: 'Watching to merge when green and monitor post-merge CI.'
-          }[step];
-        work.macCommand?.decision(text);
-        return actionResult(
-          text +
-            ' ' +
-            reviewURL(repo, number) +
-            (step === 'create'
-              ? ' Do not poll or merge.'
-              : ' Uuli checks in the background for up to 24 hours. Do not poll or wait in chat.'),
-          'changed'
+    return await withWatchLock(chat, async () => {
+      const expected = await load(chat);
+      if (!isDeepStrictEqual(watchScope(expected), watchScope(previous))) return said(stopped);
+      const stillValid = async () =>
+        isDeepStrictEqual(await load(chat), expected) &&
+        (!continuation || (!source?.stop?.aborted && prior!.until > Date.now())) &&
+        (await valid()) &&
+        (!auto || ((await effectiveSession(chat)) as Session | null)?.preset?.mode === 'auto') &&
+        (await checkout(folder).then((local) => local.branch === branch && local.parent === sha)) &&
+        (await github.origin(folder, true)) === repo;
+      if (!(await stillValid())) return said(stopped);
+      let retireOldGrant = false;
+      let installed = false;
+      try {
+        return await githubCall(
+          chat,
+          Buffer.byteLength(title + branch + repo),
+          async () => {
+            const account = await adapter.authStatus();
+            const base = parentBranch ?? (await adapter.destination());
+            if (prior) {
+              if (prior.base !== base || prior.account !== account) return said(stopped);
+              const view = await adapter.getChecks(prior);
+              if (view.state !== 'OPEN' || !matchesReview(prior, view)) return said(stopped);
+            }
+            if (base === branch || (!prior && !(await adapter.compareBase(base, parent))))
+              return said(
+                'The worktree includes earlier work outside this chat. If asked to update the checked-out PR, use pull_request update with its number. Never request tokens or push via commands.'
+              );
+            if (!(await stillValid()) || (await adapter.authStatus()) !== account)
+              return said(stopped);
+            // A phone reviewed a specific comparison. Never publish it against
+            // a different destination, even if the original branch moved forward.
+            const reviewed = proposal.approved;
+            if (
+              reviewed &&
+              (base !== reviewed.target ||
+                (await adapter.tip(base)) !== reviewed.oid ||
+                !(await stillValid()))
+            )
+              return said(stopped);
+            // A change of monitoring scope for the same revision needs no new push.
+            if (sha !== prior?.sha) {
+              phase = 'Could not confirm the push. Check the remote branch before retrying.';
+              try {
+                await adapter.updateReview(common, sha, branch, prior?.sha ?? '0'.repeat(40));
+              } catch (error) {
+                if (!replacing) throw error;
+                // Git can lose the reply after the host accepts the push. Never retry it.
+                retireOldGrant = true;
+                if (!(await stillValid()) || (await adapter.authStatus()) !== account)
+                  return said(phase);
+                const tip = await adapter.tip(branch);
+                if (tip === replacing.sha) {
+                  const view = await adapter.getChecks(replacing);
+                  if (
+                    view.state === 'OPEN' &&
+                    matchesReview(replacing, view) &&
+                    (await adapter.authStatus()) === account &&
+                    (await stillValid())
+                  ) {
+                    retireOldGrant = false;
+                    return said('The push failed. The original watch is still active.');
+                  }
+                }
+                if (tip !== sha) return said(phase);
+              }
+              retireOldGrant = true;
+              phase = 'Branch pushed. Check the review before retrying.';
+              for (const id of publishing) recordPublished(id);
+              if (!(await stillValid()) || (await adapter.authStatus()) !== account)
+                return said('Branch pushed. ' + stopped);
+              if (prior) {
+                const updated = { ...prior, sha };
+                const view = await adapter.getChecks(updated);
+                if (view.state !== 'OPEN' || !matchesReview(updated, view)) return said(phase);
+              }
+            }
+            const number = prior?.number ?? (await adapter.createReview(branch, base, sha, title));
+            phase = reviewNumber(repo, number) + ' exists. Monitoring could not start.';
+            if (!(await stillValid()) || (await adapter.authStatus()) !== account)
+              return said(
+                phase +
+                  (host === 'GitHub' && !guest
+                    ? ' Check the GitHub CLI login in Folder settings > CLI access.'
+                    : ' Check your ' + host + ' CLI login.')
+              );
+            installed = await replaceWatch(chat, expected, {
+              repo,
+              number,
+              branch,
+              sha,
+              base,
+              account,
+              auto,
+              ...(auto && source && { request: { line: source.line, session: session.id } }),
+              ...(guest ? { reviewedOnGuest: true as const } : {}),
+              profile,
+              step,
+              merge: merges(step),
+              ...(reviewed ? { reviewedBase: reviewed.oid } : {}),
+              state: step === 'create' ? 'created' : 'waiting',
+              until: continuation ? prior!.until : Date.now() + 86400000
+            });
+            if (!installed) return said(phase);
+            if (replacing) record('chat.pull', { outcome: 'replaced' });
+            await linkPull(chat, { repo, number, sha, kind: 'published' }).catch(() => {
+              work.macCommand?.decision('Could not keep a separate link to the PR.');
+            });
+            const text =
+              reviewNumber(repo, number) +
+              ' on ' +
+              host +
+              '. ' +
+              {
+                create: 'Leave the review open without monitoring.',
+                checks: 'Watching checks only.',
+                merge: 'Watching to merge when green.',
+                ci: 'Watching to merge when green and monitor post-merge CI.'
+              }[step];
+            work.macCommand?.decision(text);
+            return actionResult(
+              text +
+                ' ' +
+                reviewURL(repo, number) +
+                (step === 'create'
+                  ? ' Do not poll or merge.'
+                  : ' Uuli checks in the background for up to 24 hours. Do not poll or wait in chat.'),
+              'changed'
+            );
+          },
+          repo
         );
-      },
-      repo
-    );
-    return result;
+      } finally {
+        // Never leave a merge grant on a moved or unverifiable head.
+        if (retireOldGrant && !installed && replacing && expected)
+          await replaceWatch(chat, expected, {
+            ...expected,
+            state: 'changed',
+            merge: false,
+            request: undefined
+          });
+      }
+    });
   } catch {
     record('chat.pull', { outcome: 'error' }, 'warn');
     return said(
@@ -651,10 +729,12 @@ async function updateCheckedOut(
   let pushed = false;
   try {
     return await githubCall(chat, bytes, async () => {
-      if (!(await current()) || (await github.account()) !== user.id || !(await valid()))
-        return pause('The account or checkout changed just before the push.');
-      await github.push(common, repo, sha, destination, separate ? '0'.repeat(40) : expected);
-      pushed = true;
+      await withWatchLock(chat, async () => {
+        if (!(await current()) || (await github.account()) !== user.id || !(await valid())) return;
+        await github.push(common, repo, sha, destination, separate ? '0'.repeat(40) : expected);
+        pushed = true;
+      });
+      if (!pushed) return pause('The account, watch or checkout changed just before the push.');
       for (const id of ids) recordPublished(id);
       const after = await github.updateTarget(repo, number);
       if (
