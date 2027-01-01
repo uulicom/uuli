@@ -269,6 +269,22 @@
     }
     return result;
   });
+  function focusFolders(group: Group) {
+    const paths = new Map(tree.map(({ f, path }) => [f.id, path]));
+    const byFolder = new Map<string | null, { chat: ChatRow; run?: SidebarRun }[]>();
+    for (const item of activity.get(group) ?? []) {
+      const id = item.run?.folder ?? item.chat.folder_id;
+      const key = id && paths.has(id) ? id : null;
+      const rows = byFolder.get(key);
+      if (rows) rows.push(item);
+      else byFolder.set(key, [item]);
+    }
+    return Array.from(byFolder, ([id, rows]) => ({
+      id,
+      rows,
+      path: id ? paths.get(id) : 'Outside folders'
+    }));
+  }
   const counts = $derived(
     groups
       .map((group) => ({ group, count: activity.get(group)?.length ?? 0 }))
@@ -1107,7 +1123,7 @@
       {/if}
       <a
         href="/chats/{c.id}"
-        onclick={(e) => openInSlot(e, c.id)}
+        onclick={(e) => openInSlot(e, c.id, runsTab && !selecting)}
         oncontextmenu={(e) => workerMenu(e, c.id)}
         draggable="false"
         title={agents.length
@@ -1284,7 +1300,7 @@
         onclick={() => tab(runs)}
       >
         <Icon name={runs ? 'activity' : 'chat-bubble'} size={16} />
-        {runs ? 'Runs' : 'Chats'}
+        {runs ? 'Focus' : 'Chats'}
         {#if runs && running}<span
             title="{running} running"
             class="bg-accent-surface text-accent-label rounded-6 px-1.5 text-caption font-semibold"
@@ -1358,7 +1374,7 @@
   {/if}
 
   {#if runsTab && !selecting}<RunInbox />{/if}
-  {#if runsTab && counts.length && !selecting}
+  {#if runsTab && (counts.length > 1 || filter) && !selecting}
     <div
       class="filters flex items-center gap-1 px-1 pb-2"
       role="group"
@@ -1685,51 +1701,59 @@
     {#if runsTab && !selecting}
       {#each counts.filter((entry) => !filter || filter === entry.group) as entry (entry.group)}
         <li class="mt-1 mb-2">
-          <h2 class="text-caption px-1.5 py-1 font-semibold {tone(entry.group)}">
-            {entry.group} · {entry.count}
+          <h2
+            class="text-caption flex items-center gap-1.5 px-1.5 py-1.5 font-semibold {tone(
+              entry.group
+            )}"
+          >
+            {entry.group}<span class="ms-auto tabular-nums">{entry.count}</span>
           </h2>
-          <ul>
-            {#each activity.get(entry.group) ?? [] as { chat, run } (run ? 'run:' + run.id : chat.id)}
-              {@const child = run?.child ? workers.get(run.child) : undefined}
-              {@const id = run?.child ?? chat.id}
-              {@const question = permits.asks.find((a) => !a.recovered && a.chat === id)
-                ?.questions?.[0]?.question}
-              {@const path =
-                tree.find((e) => e.f.id === (run?.folder ?? chat.folder_id))?.path ??
-                'Outside folders'}
-              <li
-                class="mb-1 rounded-10 p-1 {entry.group === 'Needs you'
-                  ? 'bg-surface-card border border-border-subtle'
-                  : ''}"
-              >
-                <p class="px-1.5 truncate text-caption text-content-muted" title={path}>{path}</p>
-                {#if run && (!child || naming?.id !== child.id)}
-                  <RunStack
-                    {run}
-                    title={child?.title_renamed ? titleOf(child) : run.title}
-                    oncontextmenu={child ? (e) => workerMenu(e, child.id) : undefined}
-                    {now}
-                    selected={selectedRun === run.id}
-                    pending={pendingFor(run)}
-                  />
-                {:else if child}{@render nameField('Rename chat')}
-                {:else}{@render row(chat)}{/if}
-                {#if question && !(child ?? chat).private}
-                  <a
-                    class="block px-2 pb-1 text-small text-content-secondary hover:text-accent-label"
-                    href="/chats/{id}"
-                    onclick={(e) => openInSlot(e, id)}
-                  >
-                    <span class="line-clamp-3">{question}</span><span
-                      class="text-accent-label text-caption font-semibold"
-                    >
-                      Reply →
-                    </span>
-                  </a>
-                {/if}
-              </li>
-            {/each}
-          </ul>
+          {#each focusFolders(entry.group) as folder (folder.id)}
+            <section
+              class="mb-1 rounded-10 p-1 {entry.group === 'Needs you'
+                ? 'bg-surface-card border border-border-subtle border-s-2 border-s-status-caution-label'
+                : ''}"
+            >
+              <h3 class="px-1.5 truncate text-caption text-content-muted" title={folder.path}>
+                {folder.path}
+              </h3>
+              <ul>
+                {#each folder.rows as { chat, run } (run ? 'run:' + run.id : chat.id)}
+                  {@const child = run?.child ? workers.get(run.child) : undefined}
+                  {@const id = run?.child ?? chat.id}
+                  {@const question = permits.asks.find((a) => !a.recovered && a.chat === id)
+                    ?.questions?.[0]?.question}
+                  <li>
+                    {#if run && (!child || naming?.id !== child.id)}
+                      <RunStack
+                        fromFocus
+                        {run}
+                        title={child?.title_renamed ? titleOf(child) : run.title}
+                        oncontextmenu={child ? (e) => workerMenu(e, child.id) : undefined}
+                        {now}
+                        selected={selectedRun === run.id}
+                        pending={pendingFor(run)}
+                      />
+                    {:else if child}{@render nameField('Rename chat')}
+                    {:else}{@render row(chat)}{/if}
+                    {#if question && !(child ?? chat).private}
+                      <a
+                        class="block px-2 pb-1 text-small text-content-secondary hover:text-accent-label"
+                        href="/chats/{id}"
+                        onclick={(e) => openInSlot(e, id, true)}
+                      >
+                        <span class="line-clamp-3">{question}</span><span
+                          class="text-accent-label text-caption font-semibold"
+                        >
+                          Reply →
+                        </span>
+                      </a>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            </section>
+          {/each}
         </li>
       {:else}<li class="text-content-muted text-small px-2 py-3">No recent activity.</li>{/each}
     {:else}
