@@ -60,13 +60,14 @@ const group = (name: string, efficiency?: Efficiency) => ({
   efficiency
 });
 type Group = ReturnType<typeof group>;
-const words = (workflows: Group[], agents: Group[] = []) =>
-  render(Card, {
+const words = (workflows: Group[], agents: Group[] = []) => {
+  const { body } = render(Card, {
     props: { usage: { 'By Workflow': workflows, 'By Agent': agents } }
-  } as never)
-    .body.replace(/<!--.*?-->/g, '')
-    .replace(/<[^>]+>/g, ' ')
+  } as never);
+  return Array.from(body.matchAll(/>([^<]+)</g), (match) => match[1])
+    .join(' ')
     .replace(/\s+/g, ' ');
+};
 
 test('full counts give every ratio, and say they cover everything', () => {
   const e = measure([
