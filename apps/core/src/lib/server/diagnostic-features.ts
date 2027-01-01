@@ -127,10 +127,13 @@ export const featureEvents = {
       'ideas.prepare',
       'order.list',
       'cares.refresh',
-      'processors.run'
+      'processors.run',
+      'usage.report',
+      'usage.summary'
     ]),
     ms: count
   }),
+  'usage.failed': z.strictObject({ view: z.enum(['report', 'summary']), ms: count }),
   'database.operation': z.strictObject({
     operation: z.enum([
       'connect',

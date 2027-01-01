@@ -143,11 +143,23 @@ export const PLACES: Place[] = [
   },
   {
     href: '/usage',
-    label: 'Token usage',
-    help: 'see how many tokens each AI request uses',
+    label: 'Usage',
+    help: 'see the tokens your AI uses and what each plan has left',
     icon: 'usage',
     group: 'app',
-    words: ['tokens', 'consumption', 'spend', 'usage', 'activity', 'models', 'ai']
+    words: [
+      'token usage',
+      'tokens',
+      'limits',
+      'remaining',
+      'plan limits',
+      'quota',
+      'consumption',
+      'spend',
+      'activity',
+      'models',
+      'ai'
+    ]
   },
   {
     href: '/settings',

@@ -9,6 +9,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import { glideFrom, glideTo, settle } from '#lib/ui/motion.ts';
   import KeepAwake from './KeepAwake.svelte';
+  import UsagePopup from '#lib/usage/UsagePopup.svelte';
   import Breather from './Breather.svelte';
   import { get } from '#lib/api.ts';
   import AgentShortcut from './AgentShortcut.svelte';
@@ -167,14 +168,17 @@
   {/if}
 {/snippet}
 
-{#snippet shortcut(p: Place)}
+{#snippet shortcut(p: Place, popup?: { open: boolean; id: string })}
   {@const name = p.href === '/usage' ? 'Usage' : p.label}
   <a
     href={p.href}
     class={rail}
-    title={scrolling ? name : undefined}
+    title={scrolling && !popup ? name : undefined}
     aria-label={name + (notices[p.href] ? ' · ' + notices[p.href]?.count : '')}
     aria-current={here(p.href) ? 'page' : undefined}
+    aria-haspopup={popup && 'dialog'}
+    aria-expanded={popup?.open}
+    aria-controls={popup?.open ? popup.id : undefined}
   >
     {#if p.href === '/agents'}
       <AgentShortcut agents={portraits} active={here(p.href)} />
@@ -184,7 +188,7 @@
       >
         {@render badge(notices[p.href])}
       </span>{/if}
-    <span aria-hidden="true" class="tooltip">{name}</span>
+    {#if !popup}<span aria-hidden="true" class="tooltip">{name}</span>{/if}
   </a>
 {/snippet}
 
@@ -307,7 +311,11 @@
       <div class="flex-1"></div>
     </Breather>
     <div class="relative z-40"><KeepAwake /></div>
-    {#each places.filter((p) => p.group === 'app') as p (p.href)}{@render shortcut(p)}{/each}
+    {#each places.filter((p) => p.group === 'app') as p (p.href)}
+      {#if p.href === '/usage'}
+        <UsagePopup>{#snippet children(popup)}{@render shortcut(p, popup)}{/snippet}</UsagePopup>
+      {:else}{@render shortcut(p)}{/if}
+    {/each}
   </nav>
   {#if !railOnly}
     {#if collapsed && peek}

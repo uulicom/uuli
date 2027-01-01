@@ -3,13 +3,10 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import AgentFace from './AgentFace.svelte';
-  import {
-    formatDuration,
-    formatCompactTokens as compact,
-    exactTokens,
-    formatShare
-  } from '#lib/ui/format.ts';
-  import { tokenMix } from './token-mix.ts';
+  import { formatDuration, formatShare } from '#lib/ui/format.ts';
+  import type { Count, Row } from '#lib/usage/report.ts';
+  import TokenCount from '#lib/usage/TokenCount.svelte';
+  import { workflowCard } from '#lib/usage/workflow-card.ts';
 
   let { usage }: { usage: TokenReport['workflowUsage'] } = $props();
   let lens = $state<keyof typeof usage>('By Workflow');
@@ -17,8 +14,8 @@
   const top = $derived(Math.max(1, groups[0]?.tokens ?? 0));
 </script>
 
-{#snippet amount(n: number)}
-  <span class="font-medium text-content-primary" title={exactTokens(n)}>{compact(n)}</span>
+{#snippet amount(value: number | null, row?: Row, of?: Count)}
+  <span class="font-medium text-content-primary"><TokenCount {value} {row} {of} /></span>
 {/snippet}
 
 <section class="card p-5 md:p-6 tabular-nums" aria-label="Workflow usage">
@@ -41,8 +38,7 @@
   </div>
   {#key lens}
     {#each groups as group (group.key)}
-      {@const share = formatShare(group.rework, group.tokens)}
-      {@const mix = tokenMix(group)}
+      {@const card = workflowCard(group)}
       <details class="group border-b border-border-subtle last:border-0">
         <summary
           class="grid gap-2 cursor-pointer list-none rounded-8 py-3.5 hover:bg-surface-card-hover focus-visible:-outline-offset-2"
@@ -67,7 +63,12 @@
               </div>
             </div>
             <div class="ms-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-small">
-              <strong title={exactTokens(group.tokens)}>{compact(group.tokens)} tokens</strong>
+              {#if card.counted}
+                <span class="text-caption text-content-muted">{card.counted}</span>
+              {/if}
+              <strong>
+                <TokenCount value={card.row.tokens} />{card.row.tokens === null ? '' : ' tokens'}
+              </strong>
               <span class="min-w-15 text-end text-content-secondary">
                 {formatDuration(group.duration)}
               </span>
@@ -77,7 +78,10 @@
                   ? 'bg-status-caution-surface text-status-caution-label'
                   : 'bg-surface-inset text-content-secondary'}"
               >
-                {share} rework
+                {#if card.rework === null}<TokenCount value={null} />{:else}{formatShare(
+                    card.rework,
+                    group.tokens
+                  )}{/if} rework
               </span>
             </div>
           </div>
@@ -100,17 +104,17 @@
               {group.runs === 1 ? 'run' : 'runs'} · {group.tasks}
               {group.tasks === 1 ? 'task' : 'tasks'}
             </p>
-            <p>{@render amount(Math.round(group.tokens / group.runs))} per run</p>
+            <p>{@render amount(card.perRun)} per run</p>
             {#if group.tasks}<p>
-                {@render amount(Math.round(group.taskTokens / group.tasks))} per task
+                {@render amount(card.perTask)} per task
               </p>{/if}
           </div>
           <div class="space-y-1">
             <h4 class="font-semibold text-content-primary">
-              Token mix{mix.hit === null ? '' : ' · ' + mix.hit + '% cached'}
+              Token mix{card.hit === null ? '' : ' · ' + card.hit + '% cached'}
             </h4>
-            {#each mix.parts as part}<p>
-                {@render amount(part.count)}
+            {#each card.parts as part}<p>
+                {@render amount(part.value, card.row, part.of)}
                 {part.label.toLowerCase()}
               </p>{/each}
           </div>
@@ -118,11 +122,11 @@
             <h4 class="font-semibold text-content-primary">Time &amp; rework</h4>
             <p>
               {formatDuration(group.duration - group.reworkMs)} initial · {@render amount(
-                group.tokens - group.rework
+                card.initial
               )}
             </p>
-            <p>{formatDuration(group.reworkMs)} rework · {@render amount(group.rework)}</p>
-            <p>Most tokens in {group.top}</p>
+            <p>{formatDuration(group.reworkMs)} rework · {@render amount(card.rework)}</p>
+            {#if card.row.tokens}<p>Most tokens in {group.top}</p>{/if}
           </div>
           <div>
             <h4 class="font-semibold text-content-primary mb-2">Models</h4>

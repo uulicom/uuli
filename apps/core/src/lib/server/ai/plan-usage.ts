@@ -24,6 +24,7 @@ function reading(used: unknown, reset: unknown, now: number): PlanWindow | undef
     return;
   return {
     left: Math.round((100 - used) * 10) / 10,
+    asOf: now,
     resetsAt,
     expires: Math.min(now + 15 * 60_000, resetsAt ?? Infinity)
   };
@@ -51,10 +52,11 @@ export function planUsage(agent: AgentChoice, now = Date.now()) {
   return usage?.week ? { week: usage.week, fiveHours: undefined, asOf: usage.asOf } : undefined;
 }
 
-export function workerLimited(agent: AgentChoice, probe = false) {
+// Whether new work would wait. This includes the Codex five-hour window, which is never displayed.
+export function workerLimited(agent: AgentChoice, probe = false, now = Date.now()) {
   const health = providerHealth(agent);
-  if (!probe && health?.issue === 'limit' && health.retryAt > Date.now()) return true;
-  const plan = activeWindows(agent, Date.now());
+  if (!probe && health?.issue === 'limit' && health.retryAt > now) return true;
+  const plan = activeWindows(agent, now);
   return plan?.week?.left === 0 || plan?.fiveHours?.left === 0;
 }
 

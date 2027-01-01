@@ -26,7 +26,7 @@ The app's routes. Paths are from `apps/core/`. The UI is a single-page app (`+la
   - The reveal's "Show me" opens `lib/flow/HelpPanel.svelte` (`/api/help`, files from the picked everyday folders; Show in Finder through `/api/help/finder`, ids only). "Help me clean this up" opens `/organize`.
 - `/memory`: the names Uuli knows beside the map (`apps/core/CLAUDE.md`, "Memory"; the map is `lib/memory-map/`, a deterministic canvas that sleeps when idle; `/dev/memory-map` shows a fixture, `?live=1` this Mac's memory). The panel uses `/api/overlay`. The standalone `/api/ask` endpoint remains available for compatibility.
 - `/buckets`: Your buckets (`apps/core/CLAUDE.md`, "Your buckets"; the server side is `lib/server/life/CLAUDE.md`).
-- `/usage` and `/api/usage`: local token history, activity totals and the five largest requests in the selected period (`lib/server/ai/usage.ts`).
+- `/usage` and `/api/usage`: local token history, activity totals and the five largest requests in the selected period, with models, cache counts and the period before (`lib/server/ai/usage.ts`). `/api/usage/summary` gives totals, top models and known plan limits for a hover (`lib/server/ai/usage-summary.ts`).
 - `/home/voice` opens the voice walkthrough from Home and Settings. It shares `lib/settings/HeadsUpDisplay.svelte` and `PillSees.svelte` with Settings.
 - `/settings`: rules, built-in categories, Connect your AI.
 - `/api/menu`: the menu bar's lines, `text/plain`, at most three, each cut to width and passed through `visibleName`, no AI and no write. From the one order Home reads (`orderList`, then `menuLines` in `lib/keepers/views.ts`):

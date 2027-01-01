@@ -25,7 +25,7 @@ const windows = [
   ['/memory', 'Memory'],
   ['/mirror', 'The Mirror'],
   ['/defender', 'Defender'],
-  ['/usage', 'Token usage'],
+  ['/usage', 'Usage'],
   ['/settings#overview', 'Your settings'],
   ['/settings#memory', 'Memory & writing'],
   ['/settings#day', 'Tasks & day'],
