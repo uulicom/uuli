@@ -60,7 +60,6 @@
   import TerminalDrawer from '#lib/chats/TerminalDrawer.svelte';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
   import CheckoutFile from '#lib/chats/CheckoutFile.svelte';
-  import { pullFailure } from '#lib/chats/pull-status.ts';
   import PullBar from '#lib/chats/PullBar.svelte';
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import { restoreCaret, watchComposer } from '#lib/voice/composer-dictation.ts';
@@ -210,7 +209,7 @@
   import type { DiffPage } from '#lib/chats/diff-types.ts';
   import { linkedApp, takeRequestedPreviews } from '#lib/chats/app-preview.ts';
   import { terminalActivity } from '#lib/chats/terminal-activity.svelte.ts';
-  import { pulls, resources, refresh as refreshResources } from '#lib/chats/pulls.svelte.ts';
+  import { resources, refresh as refreshResources } from '#lib/chats/pulls.svelte.ts';
   import { PreviewTabs, setPreviewTabs } from '#lib/chats/preview-tabs.svelte.ts';
   const previews = new PreviewTabs();
   setPreviewTabs(previews);
@@ -2936,10 +2935,6 @@
                 onclick={() => previews.toggleRight('changes')}
               >
                 <Icon name="layers" size={16} /><span class="label">Changes</span>
-                {#if pulls.rows[id]?.failedCount}<span
-                    class="size-2 rounded-full bg-status-danger-label"
-                    title="Checks failed"
-                  ></span>{/if}
                 {#if work.view?.session?.files.length}<span class="badge">
                     {work.view.session.files.length}
                   </span>{/if}
@@ -4336,9 +4331,6 @@
             answering={!!liveLine}
           />
         </div>
-        {#if pullFailure(pulls.rows[id]) && !selected?.privateMode}
-          <div class="mb-2"><PullBar chat={id} notice={pullFailure(pulls.rows[id])} /></div>
-        {/if}
         {#if quickChanges && !changesAvailable}{@render pieceActions()}{/if}
         {#if form && box && !selected?.privateMode}
           {#key id}

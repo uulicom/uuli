@@ -46,7 +46,6 @@ export type PullStatus = {
   mergeSha?: string;
   runId?: number;
   failedCount?: number;
-  repair?: 'pending' | 'sent' | 'blocked';
   threadCount?: number;
   draftId?: number;
   state: PullState;
@@ -64,11 +63,3 @@ export type ReviewPick = {
   kind: 'checks' | 'comments';
   ids: string[];
 };
-
-export function pullFailure(job?: PullStatus) {
-  if (!job) return;
-  if (job.state === 'ciFailed') return 'CI failed after merge';
-  if (job.state !== 'failed' && !(job.state === 'review' && job.failedCount)) return;
-  if (!job.failedCount) return 'Checks failed';
-  return job.failedCount === 1 ? '1 check failed' : job.failedCount + ' checks failed';
-}

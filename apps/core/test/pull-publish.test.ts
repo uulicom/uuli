@@ -921,6 +921,8 @@ test('failed checks wake only the originating idle chat once with vetted log con
   await pollPulls();
   assert.equal((await load(chat))?.repair, 'sent');
   assert.equal(JSON.stringify(await load(chat)).includes('Map test failed'), false);
+  assert.match(String(wakes[0]?.[2]), /Checks failed on PR #42/);
+  assert.equal((await chats.getChat(chat))?.messages.length, 0);
   assert.deepEqual(wakes[0]?.[3], {
     line,
     session: session.id,
@@ -929,6 +931,12 @@ test('failed checks wake only the originating idle chat once with vetted log con
   });
   await pollPulls();
   await watch(3);
+  await pollPulls();
+  const messages = (await chats.getChat(chat))?.messages;
+  assert.deepEqual(
+    messages?.map((m) => [m.role, m.text]),
+    [['uuli', 'Checks failed on PR #42. I reached the automatic retry limit.']]
+  );
   assert.equal((await load(chat))?.repair, 'blocked');
   await watch();
   line = 'newer';

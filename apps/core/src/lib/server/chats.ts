@@ -1298,6 +1298,7 @@ export async function continueTurn(
       watching: new Set()
     });
     void answerTurns(id, found.chat.context);
+    if (repair) chatUpdated();
     return true;
   } catch {
     // A completed grant must not be reported as failed if the chat closed.
