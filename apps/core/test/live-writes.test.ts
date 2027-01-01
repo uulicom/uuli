@@ -3421,6 +3421,50 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     assert.equal(readFileSync(path, 'utf8'), 'working copy');
   });
 
+  test('forced cleanup preserves an index-only version staged during the workflow check', async (t) => {
+    const { beginWork, reviewRemoval, removeWorktree } =
+      await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { id } = await createChat({});
+    const mem = await memory();
+    await mem.setSetting('access', ACCESS);
+    const made = await beginWork(id, repo, 'head');
+    assert.ok(made.ok, JSON.stringify(made));
+    const { folder } = made.session;
+    try {
+      const path = join(folder, 'draft.md');
+      writeFileSync(path, 'index only');
+      const blob = git('-C', folder, 'hash-object', '-w', 'draft.md').trim();
+      writeFileSync(path, 'working copy');
+      const review = await reviewRemoval(made.session);
+      assert.ok('deleteToken' in review && review.dirty);
+      let checks = 0;
+      const query = mem.db.query.bind(mem.db);
+      t.mock.method(mem.db, 'query', (...args: Parameters<typeof query>) => {
+        const pending = query(...args);
+        // The first query belongs to reviewRemoval. The second follows its snapshot.
+        if (String(args[0]).includes('from workflow_tasks t join workflow_runs') && ++checks === 2)
+          git('-C', folder, 'update-index', '--add', '--cacheinfo', '100644', blob, 'draft.md');
+        return pending;
+      });
+      const result = await removeWorktree(
+        made.session,
+        'permanent',
+        review.deleteToken,
+        () => false
+      );
+      assert.equal(result.ok, false);
+      assert.ok(checks >= 2);
+      assert.equal(git('-C', folder, 'show', ':draft.md'), 'index only');
+      assert.equal(readFileSync(path, 'utf8'), 'working copy');
+      assert.equal(sessionOf(id)?.id, made.session.id);
+    } finally {
+      t.mock.restoreAll();
+      stopSession(id);
+      if (existsSync(folder)) git('worktree', 'remove', '--force', folder);
+    }
+  });
+
   test('permanent cleanup needs its own fresh confirmation and removes only the linked checkout', async () => {
     const { beginWork, reviewRemoval } = await import('../src/lib/server/live/worktree.ts');
     const { createChat } = await import('../src/lib/server/chats.ts');

@@ -1718,6 +1718,12 @@ export async function removeWorktree(
       (permanent || check.dirty || check.orphan || locks.length || !(await stillEligible()))
     )
       return failure(inUse);
+    // Workflow and eligibility checks can yield long enough for another app to
+    // stage a version absent from disk. Recheck before reserving or ending chats.
+    const latest = await reviewRemoval(session, group);
+    if ('reason' in latest) return failure(latest.reason);
+    if ((permanent ? latest.deleteToken : latest.token) !== token)
+      return failure('The worktree changed. Review it again before cleanup.');
     const reason = blocked(session, tree, chats, !!check.orphan);
     if (reason) return failure(reason);
     if (
