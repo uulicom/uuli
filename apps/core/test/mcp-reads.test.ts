@@ -753,7 +753,8 @@ describe('close_item and set_due through the MCP handler', () => {
     // This year, since the answer says the year only for a date outside the year it is said in.
     const year = new Date().getFullYear();
     const said = await call('set_due', { id: 'k3', when: `${year}-11-28` });
-    assert.match(said, /^Set k3 to due Sat 28 Nov\./);
+    const weekday = new Date(year, 10, 28).toLocaleDateString('en-US', { weekday: 'short' });
+    assert.ok(said.startsWith(`Set k3 to due ${weekday} 28 Nov.`), said);
     // Your list says the change from its local midnight, so it reads the 28th here too.
     assert.deepEqual(await dueOf('k3'), {
       due: null,

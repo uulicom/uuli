@@ -825,7 +825,7 @@ export async function integrationPaths(tree: Worktree) {
 }
 
 // Inspect only the approved checkout. Never invoke a repository's diff driver.
-export async function workflowChanges(tree: Worktree, path?: string) {
+export async function workflowChanges(tree: Worktree, path?: string, sinceCommit?: string) {
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (
     !tree.initial ||
@@ -886,9 +886,14 @@ export async function workflowChanges(tree: Worktree, path?: string) {
       const [sha, ...subject] = line.split('\t');
       return { sha, subject: subject.join(' ') };
     });
+  if (
+    sinceCommit !== undefined &&
+    (!treeOid.test(sinceCommit) || !commits.some((c) => c.sha === sinceCommit))
+  )
+    return;
   const patch =
     path && changedFiles.some((f) => f.path === path) && allowed(path)
-      ? await inspect([...diff, tree.initial, '--', path])
+      ? await inspect([...diff, sinceCommit ?? tree.initial, '--', path])
       : undefined;
   if (!linked(tree)) return;
   return { commits, changedFiles, patch };
