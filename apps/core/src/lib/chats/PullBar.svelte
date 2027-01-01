@@ -7,7 +7,8 @@
   import Icon from '../ui/Icon.svelte';
   import { pulls, stopPull } from './pulls.svelte.ts';
   import { pullLabels, watching } from './pull-status.ts';
-  let { chat }: { chat: string } = $props();
+  let { chat, notice }: { chat: string; notice?: string } = $props();
+  const titleId = $props.id();
   import { send as post } from '../api.ts';
   import type { ReviewPick, ReviewExcerpt } from './pull-status.ts';
   let dialog: HTMLDialogElement;
@@ -27,7 +28,8 @@
       job &&
       request.chat === chat &&
       request.number === job.number &&
-      request.sha === job.sha
+      request.sha === job.sha &&
+      (request.kind !== 'checks' || job.state === 'failed' || !!job.failedCount)
     );
   }
   async function choose(kind: ReviewPick['kind']) {
@@ -89,6 +91,9 @@
     class="text-small text-content-secondary mx-auto flex flex-wrap items-center gap-2 max-w-[44rem] rounded-10 bg-surface-card px-3 py-2"
     role="status"
   >
+    {#if notice}<span class="text-status-danger-label inline-flex items-center gap-1 font-medium">
+        <Icon name="alert" size={16} />{notice}
+      </span>{/if}
     <a
       href={reviewURL(job.repo, job.number)}
       target="_blank"
@@ -98,11 +103,11 @@
     >
       {reviewNumber(job.repo, job.number)}<Icon name="external" size={13} />
     </a>
-    <span>
-      {pullLabels[job.state]
-        .replace('GitHub', forgeName[kindOf(job.repo)])
-        .replace('PR open', kindOf(job.repo) === 'gitlab' ? 'MR open' : 'PR open')}
-    </span>
+    {#if !notice}<span>
+        {pullLabels[job.state]
+          .replace('GitHub', forgeName[kindOf(job.repo)])
+          .replace('PR open', kindOf(job.repo) === 'gitlab' ? 'MR open' : 'PR open')}
+      </span>{/if}
     {#if watching(job.state)}<span class="text-caption text-content-muted">
         {job.state === 'monitoring' || job.state === 'awaitingDraft'
           ? 'GitHub Actions'
@@ -112,7 +117,7 @@
               ? 'Merge when green'
               : 'Watch only'} · {job.base}
       </span>{/if}
-    {#if openReview}
+    {#if !notice && openReview}
       <button
         class="text-accent-label hover:underline"
         onclick={() => openReview({ branch: true })}
@@ -146,11 +151,13 @@
         disabled={chats.thinking[chat] || busy}
         onclick={() => void choose('checks')}
       >
-        Fix failing checks{job.failedCount ? ' (' + job.failedCount + ')' : ''}
+        {notice
+          ? 'Review failed checks'
+          : 'Fix failing checks' + (job.failedCount ? ' (' + job.failedCount + ')' : '')}
       </button>
     {/if}
     <!-- A review can gain comments after the watch ends. Keep the on-demand picker available. -->
-    {#if canFix}
+    {#if !notice && canFix}
       <button
         class="text-accent-label hover:underline"
         disabled={chats.thinking[chat] || busy}
@@ -170,10 +177,10 @@
 
 <dialog
   bind:this={dialog}
-  aria-labelledby="review-feedback-title"
+  aria-labelledby={titleId}
   class="bg-surface-card text-content-primary text-body border-border-control m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-16 border p-5 text-start shadow-3 backdrop:bg-surface-window/70"
 >
-  <h2 id="review-feedback-title" class="font-semibold">
+  <h2 id={titleId} class="font-semibold">
     {request?.kind === 'checks' ? 'Review the failed log' : 'Choose review comments'}
   </h2>
   <p class="text-content-secondary text-small my-2">

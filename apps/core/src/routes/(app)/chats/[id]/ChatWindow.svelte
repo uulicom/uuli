@@ -60,6 +60,7 @@
   import TerminalDrawer from '#lib/chats/TerminalDrawer.svelte';
   import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
   import CheckoutFile from '#lib/chats/CheckoutFile.svelte';
+  import { pullFailure } from '#lib/chats/pull-status.ts';
   import PullBar from '#lib/chats/PullBar.svelte';
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import { restoreCaret, watchComposer } from '#lib/voice/composer-dictation.ts';
@@ -4335,6 +4336,9 @@
             answering={!!liveLine}
           />
         </div>
+        {#if pullFailure(pulls.rows[id]) && !selected?.privateMode}
+          <div class="mb-2"><PullBar chat={id} notice={pullFailure(pulls.rows[id])} /></div>
+        {/if}
         {#if quickChanges && !changesAvailable}{@render pieceActions()}{/if}
         {#if form && box && !selected?.privateMode}
           {#key id}

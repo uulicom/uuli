@@ -515,6 +515,10 @@ test('a failed watch can resume from a verified intermediate GitHub revision aft
     >;
     managed = 'c'.repeat(40);
     sha = 'd'.repeat(40);
+    if (!move) {
+      await pollPulls();
+      assert.equal((await load(chat))?.state, 'changed');
+    }
     const pending = publishAgain();
     const card = await publicationCard();
     assert.ok(card.fields.some((field) => field.name === 'Base' && field.value === managed));
