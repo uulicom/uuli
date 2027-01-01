@@ -6,7 +6,6 @@ import type { Job } from '../src/lib/server/live/pull-watch.ts';
 useThrowawayHome('pulls');
 const { directRequest, githubRepo, nextState, pushResult, completeDraft } =
   await import('../src/lib/server/live/pull-policy.ts');
-const { pullFailure } = await import('../src/lib/chats/pull-status.ts');
 const sha = 'a'.repeat(40);
 const job: Job = {
   repo: 'orchard/maps',
@@ -78,7 +77,7 @@ mock.module('../src/lib/server/live/mac-command.ts', {
   namedExports: { ...mac, macCommandsAvailable: () => true }
 });
 const { memory } = await import('@uuli/memory');
-const { createChat } = await import('../src/lib/server/chats.ts');
+const { createChat, getChat } = await import('../src/lib/server/chats.ts');
 const { idOf } = await import('../src/lib/server/chat-models.ts');
 const { save, pollPulls, load, stopWatch } = await import('../src/lib/server/live/pull-watch.ts');
 // Complete module loading before the runner can tear down the temporary home.
@@ -241,6 +240,10 @@ test('monitoring uses the merged revision and cannot grant another merge', async
   await pollPulls();
   await pollPulls();
   assert.equal((await load(id))?.state, 'ciFailed');
+  assert.deepEqual(
+    (await getChat(id))?.messages.map((m) => [m.role, m.text]),
+    [['uuli', 'CI failed after PR #7 merged.']]
+  );
   assert.equal(merges, count + 1);
   assert.equal(reads, 1);
   current = { ...view, state: 'MERGED', mergeCommit: { oid: merged } };
@@ -482,12 +485,4 @@ test('a green rerun never revives a failed merge and a late refresh cannot resto
   await pollPulls();
   assert.deepEqual(await load(id), { ...failed, until: 0 });
   assert.equal(merges, count);
-});
-
-test('the chat reports failures and removes obsolete counts when the review moves on', () => {
-  assert.equal(pullFailure({ ...job, state: 'failed', failedCount: 2 }), '2 checks failed');
-  assert.equal(pullFailure({ ...job, state: 'review', failedCount: 1 }), '1 check failed');
-  assert.equal(pullFailure({ ...job, state: 'ciFailed' }), 'CI failed after merge');
-  for (const state of ['merged', 'changed', 'waiting', 'green', 'closed'] as const)
-    assert.equal(pullFailure({ ...job, state, failedCount: 2 }), undefined);
 });

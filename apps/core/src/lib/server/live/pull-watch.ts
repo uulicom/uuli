@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { forge } from './forges/index.ts';
-import { forgeName, kindOf } from '../../chats/forge.ts';
+import { chatUpdated } from '../watch/list-events.ts';
+import { randomUUID } from 'node:crypto';
+import { forgeName, kindOf, reviewNumber } from '../../chats/forge.ts';
 import { githubLogin, withGithubLogin } from './github-profile.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
@@ -26,6 +28,8 @@ export function reviewsAvailable() {
 }
 
 export type Job = PullStatus & {
+  repair?: 'pending' | 'sent' | 'blocked';
+  repairSource?: { line: string; session: string; attempts: number };
   request?: { line: string; session: string };
   reviewedBase?: string;
   account: string;
@@ -126,16 +130,46 @@ export async function allowed(chat: string, job: Job) {
 // A poll, cancellation and a restarted server can overlap. Only one owns this transition.
 export async function replaceWatch(chat: string, expected: Job | null, next: Job) {
   const { db } = await memory();
-  const { rows } = expected
-    ? await db.query(
-        'update settings set value=$3::jsonb where key=$1 and value=$2::jsonb returning key',
-        [key(chat), JSON.stringify(expected), JSON.stringify(next)]
-      )
-    : await db.query(
-        'insert into settings (key,value) values ($1,$2::jsonb) on conflict (key) do nothing returning key',
-        [key(chat), JSON.stringify(next)]
-      );
-  if (rows.length) record('chat.pull', { outcome: next.state });
+  // Only a failed handoff or post-merge CI needs a local message. A resumed agent
+  // speaks for itself. Commit the message and the watch transition together.
+  const receipt =
+    next.state === 'ciFailed' && expected?.state !== 'ciFailed'
+      ? 'CI failed after ' + reviewNumber(next.repo, next.number) + ' merged.'
+      : next.repair === 'blocked' && expected?.repair !== 'blocked'
+        ? 'Checks failed on ' +
+          reviewNumber(next.repo, next.number) +
+          '. ' +
+          (next.repairSource && next.repairSource.attempts >= 3
+            ? 'I reached the automatic retry limit.'
+            : 'I couldn’t resume the original request. You can ask me to investigate here.')
+        : undefined;
+  const write = (tx: Pick<typeof db, 'query'>) =>
+    expected
+      ? tx.query(
+          'update settings set value=$3::jsonb where key=$1 and value=$2::jsonb returning key',
+          [key(chat), JSON.stringify(expected), JSON.stringify(next)]
+        )
+      : tx.query(
+          'insert into settings (key,value) values ($1,$2::jsonb) on conflict (key) do nothing returning key',
+          [key(chat), JSON.stringify(next)]
+        );
+  const { rows } = receipt
+    ? await db.transaction(async (tx) => {
+        const change = await write(tx);
+        if (change.rows.length)
+          await tx.query(
+            `with active as (update chats set updated_at=now() where id=$2 and archived_at is null returning id)
+       insert into chat_messages(id,chat_id,role,text,inbox_unread)
+       select $1,id,'uuli',$3,true from active`,
+            [randomUUID(), chat, receipt]
+          );
+        return change;
+      })
+    : await write(db);
+  if (rows.length) {
+    record('chat.pull', { outcome: next.state });
+    if (receipt) chatUpdated();
+  }
   return rows.length === 1;
 }
 function change(chat: string, job: Job, state: Job['state'], extra: Partial<Job> = {}) {
@@ -408,7 +442,12 @@ async function poll(chat: string, job: Job) {
             return;
           }
         }
-        if (next === 'failed' && adapter.kind === 'github') details.merge = false;
+        if ((next === 'failed' || next === 'review') && details.failedCount) {
+          details.merge = false;
+          if (!job.repair)
+            details.repair =
+              job.repairSource && job.repairSource.attempts < 3 ? 'pending' : 'blocked';
+        }
         return change(chat, job, next, details);
       });
     }
@@ -416,6 +455,60 @@ async function poll(chat: string, job: Job) {
     /* Keep GitHub output out of history. */
   }
   if (state !== job.state) await withWatchLock(chat, () => change(chat, job, state));
+}
+// Claim once per revision before waking the chat. A restart cannot replay a fix.
+async function repairChecks(chat: string, job: Job) {
+  const source = job.repairSource;
+  if (!source || !job.failedCount || job.until <= Date.now()) return;
+  const { chatOccupied, getChat, continueTurn } = await import('../chats.ts');
+  if (chatOccupied(chat)) return;
+  const block = () =>
+    withWatchLock(chat, () => change(chat, job, job.state, { repair: 'blocked' }));
+  try {
+    const found = await getChat(chat);
+    const last = found?.messages.at(-1);
+    if (
+      !found ||
+      found.chat.archived_at ||
+      last?.role !== 'uuli' ||
+      last.failed ||
+      last.trail?.stopped ||
+      found.messages.findLast((m) => m.role === 'you')?.id !== source.line
+    )
+      return block();
+    const { reviewFeedback } = await import('./review-feedback.ts');
+    const { session, rows } = await reviewFeedback(chat, {
+      number: job.number,
+      sha: job.sha,
+      kind: 'checks'
+    });
+    const body = rows[0]?.body;
+    if (!body || session !== source.session) return block();
+    await withWatchLock(chat, async () => {
+      const claimed: Job = {
+        ...job,
+        repair: 'sent',
+        repairSource: { ...source, attempts: source.attempts + 1 }
+      };
+      if (
+        chatOccupied(chat) ||
+        job.until <= Date.now() ||
+        !(await replaceWatch(chat, job, claimed))
+      )
+        return;
+      const started = await continueTurn(
+        chat,
+        last.id,
+        'Checks failed on ' +
+          reviewNumber(job.repo, job.number) +
+          '. Tell the user what failed and what you are doing in this chat. Diagnose the failed check log. Fix problems within the original scope and run relevant tests. Report blockers. This update grants no permission to publish or merge. Use the normal approval flow for any update and resume watching after an approved push.',
+        { line: source.line, profile: job.profile, session, body }
+      );
+      if (!started) await change(chat, claimed, job.state, { repair: 'blocked' });
+    });
+  } catch {
+    await block();
+  }
 }
 let busy = false;
 export async function pollPulls() {
@@ -426,6 +519,7 @@ export async function pollPulls() {
       await memory()
     ).db.query<{ key: string; value: Job }>(
       `select key,value from settings where key like 'github-watch:%' and (
+        (value->>'repair'='pending' and value->>'state'='review' and value->'until' > to_jsonb($1::bigint)) or
         value->>'state' in ('waiting','confirming','monitoring','awaitingDraft')
         or (value->'until' > to_jsonb($1::bigint) and (value->>'state'='failed'
           or (value->>'afterFailure'='true' and value->>'state' in ('changed','green','review'))))
@@ -435,7 +529,12 @@ export async function pollPulls() {
     for (const row of rows.rows) {
       const chat = row.key.slice(prefix.length);
       if (locks.has(chat)) continue;
-      if (row.value.state === 'failed' || row.value.afterFailure)
+      if (
+        row.value.repair === 'pending' &&
+        (row.value.state === 'failed' || row.value.state === 'review')
+      )
+        await repairChecks(chat, row.value);
+      else if (row.value.state === 'failed' || row.value.afterFailure)
         await refreshFailed(chat, row.value);
       else await poll(chat, row.value);
     }

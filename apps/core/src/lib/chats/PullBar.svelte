@@ -7,7 +7,7 @@
   import Icon from '../ui/Icon.svelte';
   import { pulls, stopPull } from './pulls.svelte.ts';
   import { pullLabels, watching } from './pull-status.ts';
-  let { chat, notice }: { chat: string; notice?: string } = $props();
+  let { chat }: { chat: string } = $props();
   const titleId = $props.id();
   import { send as post } from '../api.ts';
   import type { ReviewPick, ReviewExcerpt } from './pull-status.ts';
@@ -28,13 +28,12 @@
       job &&
       request.chat === chat &&
       request.number === job.number &&
-      request.sha === job.sha &&
-      (request.kind !== 'checks' || job.state === 'failed' || !!job.failedCount)
+      request.sha === job.sha
     );
   }
-  async function choose(kind: ReviewPick['kind']) {
+  async function chooseComments() {
     if (!job) return;
-    const target = { number: job.number, sha: job.sha, kind };
+    const target = { number: job.number, sha: job.sha, kind: 'comments' as const };
     request = { ...target, chat };
     selected = [];
     rows = [];
@@ -49,7 +48,6 @@
       );
       if (!current()) throw Error();
       rows = page.rows;
-      if (kind === 'checks' && rows.length) selected = [rows[0].id];
       if (!rows.length) problem = 'No shareable feedback found. Check the review in your browser.';
     } catch {
       problem = 'Open a work session on the reviewed commit and check your access.';
@@ -63,13 +61,7 @@
     busy = true;
     try {
       if (
-        !(await send(
-          id,
-          target.kind === 'checks' ? 'Fix the failing checks.' : 'Address the selected comments.',
-          false,
-          [],
-          { ...target, ids: selected }
-        ))
+        !(await send(id, 'Address the selected comments.', false, [], { ...target, ids: selected }))
       )
         throw Error();
       dialog.close();
@@ -91,9 +83,6 @@
     class="text-small text-content-secondary mx-auto flex flex-wrap items-center gap-2 max-w-[44rem] rounded-10 bg-surface-card px-3 py-2"
     role="status"
   >
-    {#if notice}<span class="text-status-danger-label inline-flex items-center gap-1 font-medium">
-        <Icon name="alert" size={16} />{notice}
-      </span>{/if}
     <a
       href={reviewURL(job.repo, job.number)}
       target="_blank"
@@ -103,11 +92,11 @@
     >
       {reviewNumber(job.repo, job.number)}<Icon name="external" size={13} />
     </a>
-    {#if !notice}<span>
-        {pullLabels[job.state]
-          .replace('GitHub', forgeName[kindOf(job.repo)])
-          .replace('PR open', kindOf(job.repo) === 'gitlab' ? 'MR open' : 'PR open')}
-      </span>{/if}
+    <span>
+      {pullLabels[job.state]
+        .replace('GitHub', forgeName[kindOf(job.repo)])
+        .replace('PR open', kindOf(job.repo) === 'gitlab' ? 'MR open' : 'PR open')}
+    </span>
     {#if watching(job.state)}<span class="text-caption text-content-muted">
         {job.state === 'monitoring' || job.state === 'awaitingDraft'
           ? 'GitHub Actions'
@@ -117,7 +106,7 @@
               ? 'Merge when green'
               : 'Watch only'} · {job.base}
       </span>{/if}
-    {#if !notice && openReview}
+    {#if openReview}
       <button
         class="text-accent-label hover:underline"
         onclick={() => openReview({ branch: true })}
@@ -145,23 +134,12 @@
         Releases
       </a>
     {/if}
-    {#if canFix && (job.state === 'failed' || job.failedCount)}
-      <button
-        class="text-accent-label hover:underline"
-        disabled={chats.thinking[chat] || busy}
-        onclick={() => void choose('checks')}
-      >
-        {notice
-          ? 'Review failed checks'
-          : 'Fix failing checks' + (job.failedCount ? ' (' + job.failedCount + ')' : '')}
-      </button>
-    {/if}
     <!-- A review can gain comments after the watch ends. Keep the on-demand picker available. -->
-    {#if !notice && canFix}
+    {#if canFix}
       <button
         class="text-accent-label hover:underline"
         disabled={chats.thinking[chat] || busy}
-        onclick={() => void choose('comments')}
+        onclick={() => void chooseComments()}
       >
         Address review comments{job.threadCount ? ' (' + job.threadCount + ')' : ''}
       </button>
@@ -180,9 +158,7 @@
   aria-labelledby={titleId}
   class="bg-surface-card text-content-primary text-body border-border-control m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-16 border p-5 text-start shadow-3 backdrop:bg-surface-window/70"
 >
-  <h2 id={titleId} class="font-semibold">
-    {request?.kind === 'checks' ? 'Review the failed log' : 'Choose review comments'}
-  </h2>
+  <h2 id={titleId} class="font-semibold">Choose review comments</h2>
   <p class="text-content-secondary text-small my-2">
     Your AI will see the selected text and work in this session. Check for private details before
     sharing.

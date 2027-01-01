@@ -26,7 +26,7 @@ import { carried, contextLines } from '../chats/context.ts';
 import { restoredSources } from './inline-creations.ts';
 import { retireThread } from './ai/continuity.ts';
 import { APPLY_DEFAULTS, chatDefaults, resolvedFolder } from './folder-defaults.ts';
-import { chatChoiceKey, chatTarget, type ChatTarget } from './chat-models.ts';
+import { chatChoiceKey, chatTarget, idOf, type ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
 import { error } from '@sveltejs/kit';
 import { record, framesOf, scope, resume } from './diagnostics.ts';
@@ -633,9 +633,16 @@ export async function stopChatWork(
     clearOffers(id);
   }
   revokeWorkerPermissions([...ids]);
-  const stopped = stopSessions(new Set(ids));
   await Promise.all([
     import('./workflows/wakeups.ts').then(({ cancelParentWakes }) => cancelParentWakes(ids)),
+    stopChatSessions(ids)
+  ]);
+}
+
+// Archiving can run while the chat is returning its saved reply. Leave the answer queue alone.
+export async function stopChatSessions(ids: readonly string[]) {
+  const stopped = stopSessions(new Set(ids));
+  await Promise.all([
     import('./live/preview-session.ts').then(({ stopProjectPreviews }) => stopProjectPreviews(ids)),
     ...stopped.map((session) => stopPreview(session))
   ]);
@@ -1318,7 +1325,12 @@ async function claimRetry(id: string, answer: string, background: boolean) {
 
 // Claim the latest answer under the same insert lock used by say(). A new
 // user message can queue as soon as the live turn exists, not after it ends.
-export async function continueTurn(id: string, answer: string, update: string): Promise<boolean> {
+export async function continueTurn(
+  id: string,
+  answer: string,
+  update: string,
+  repair?: { line: string; profile: string; session: string; body: string }
+): Promise<boolean> {
   if (!answer || !update || live.has(id) || inserts.has(id)) return false;
   const lock = Promise.withResolvers<void>();
   inserts.set(id, lock.promise);
@@ -1337,6 +1349,13 @@ export async function continueTurn(id: string, answer: string, update: string): 
       last.failed ||
       last.trail?.stopped ||
       !source ||
+      (repair &&
+        (source.id !== repair.line ||
+          !target ||
+          idOf(target.agent) !== repair.profile ||
+          target.mode === 'plan' ||
+          last.trail?.teamRun ||
+          peerTurns.has(id))) ||
       live.has(id)
     )
       return false;
@@ -1349,6 +1368,7 @@ export async function continueTurn(id: string, answer: string, update: string): 
           target,
           line: source.id,
           text: continuationPrompt(update),
+          ...(repair && { reviewContext: { session: repair.session, body: repair.body } }),
           diagnosticScope: scope(),
           done: () => {}
         }
@@ -1359,6 +1379,7 @@ export async function continueTurn(id: string, answer: string, update: string): 
       watching: new Set()
     });
     void answerTurns(id, found.chat.context);
+    if (repair) chatUpdated();
     return true;
   } catch {
     // A completed grant must not be reported as failed if the chat closed.
