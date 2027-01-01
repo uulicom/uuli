@@ -16,7 +16,7 @@ import { ownProfileDir } from '../agent-env.ts';
 import { openGate } from '../gate/index.ts';
 import { openMatcher } from '../gate/match.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
-import { connectedOutput, OUT_CHARS, tailOf, type BoxResult } from './box.ts';
+import { connectedOutput, OUT_CHARS, plainCommandOutput, type BoxResult } from './box.ts';
 import { workers } from '../workflows/active.ts';
 import { pauseForDecision } from '../decision-time.ts';
 import { activeWorkerGrant, autoWorktree, workerMode } from './worker-grants.ts';
@@ -500,9 +500,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
                   fingerprint() === identityOfTool
                   ? connectedOutput(r, connectedValues)
                   : 'Access changed. Output withheld. Do not retry.'
-                : r.printed > OUT_CHARS
-                  ? '(long output withheld)'
-                  : tailOf(r.out),
+                : plainCommandOutput(r),
               why: 'The Mac command could not start.'
             };
             return { ok: r.started && r.code === 0 && !r.timedOut, tokens: null };
