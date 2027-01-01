@@ -59,7 +59,9 @@ export function usesGitHubLogin(cli: CredentialCommand) {
     /(?:^|\/)gh$/.test(cli.executable) && ['GH_TOKEN', 'GITHUB_TOKEN'].includes(cli.variable ?? '')
   );
 }
+const workerReview = Symbol();
 type Request = {
+  [workerReview]?: Review;
   credential?: CredentialCommand;
   command: string;
   cwd: string;
@@ -239,18 +241,15 @@ export async function prepareBlockedCheck(
   attempts.set(owner, seen);
   const resume = pauseForDecision(work.chat);
   try {
-    return await prepare(
-      turn,
-      {
-        command,
-        cwd,
-        ms: Math.min(ms ?? 600000, 3600000),
-        reason:
-          (worker ? 'A team worker' : 'The agent') +
-          ' saw a permission error. Rerun this check once? Project code can use your Mac account, files and network. Earlier effects may repeat. Only approve trusted code.'
-      },
-      review
-    );
+    return await prepareMacCommand(turn, {
+      [workerReview]: review,
+      command,
+      cwd,
+      ms: Math.min(ms ?? 600000, 3600000),
+      reason:
+        (worker ? 'A team worker' : 'The agent') +
+        ' saw a permission error. Rerun this check once? Project code can use your Mac account, files and network. Earlier effects may repeat. Only approve trusted code.'
+    });
   } finally {
     resume();
   }
@@ -258,10 +257,7 @@ export async function prepareBlockedCheck(
 
 // Only this closure can run the reviewed text. No part of the command comes back from the UI.
 export async function prepareMacCommand(turn: LiveTurn, request: Request) {
-  return prepare(turn, request);
-}
-
-async function prepare(turn: LiveTurn, request: Request, review?: Review) {
+  const review = request[workerReview];
   const work = turn.write;
   const approval = review ?? work?.macCommand;
   const session = work?.session;
