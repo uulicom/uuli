@@ -460,6 +460,18 @@ test('only the refused attachment gets a frame, and retry clears it even when na
   assert.equal(files[1].problem, undefined);
 });
 
+test('only a missing history closes the chat', async () => {
+  const t = thread('c1');
+  const missing: string[] = [];
+  t.onMissing = (id) => missing.push(id);
+  answering(500);
+  await refresh(t, 'c1');
+  assert.deepEqual(missing, []);
+  answering(404);
+  await refresh(t, 'c1');
+  assert.deepEqual(missing, ['c1']);
+});
+
 test('a chat line the core refuses stays with the failure under it, and the next one is answered', async () => {
   const t = thread('c1');
   chatCore(500);
