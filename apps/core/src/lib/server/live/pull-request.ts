@@ -60,7 +60,7 @@ function watchScope(job: Job | null) {
       ...job,
       failedCount: undefined,
       threadCount: undefined,
-      retryAt: job.afterFailure ? undefined : job.retryAt
+      retryAt: job.afterFailure || job.afterReview ? undefined : job.retryAt
     }
   );
 }

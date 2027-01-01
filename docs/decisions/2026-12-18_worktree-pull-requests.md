@@ -8,7 +8,7 @@ On Windows and Linux, require a verified managed worktree with commands enabled,
 
 On Mac, for a checked-out PR, a direct request to push in Auto can update the original branch once using the signed-in GitHub CLI. Only the chat’s committed changes on top of the recorded revision qualify. Require the open PR in the same repository, a matching head, a non-default source branch, the same account and a current session. Ask for review on ambiguity. If the branch moved, offer a comparison or leave the work local. When GitHub confirms the original commit is still in its history, the user can also review a separate follow-up PR against that branch. Never infer permission to merge or retry an uncertain push.
 
-Failed checks end merge permission. Until the original watch expires, Uuli may refresh the GitHub status every five minutes with the same access, account, repository, PR and branches. Show an advanced head as changed and recognize a verified external merge or closure. Keep the published revision for review. Dismissal ends refreshes.
+Failed checks, a review block or a changed revision end merge permission. Refreshing the outcome cannot restore that permission. Until the original watch expires, Uuli may refresh the GitHub status every five minutes with the same access, account, repository, PR and branches. Show an advanced head as changed and recognize a verified external merge or closure. Keep the published revision for review. Dismissal ends refreshes.
 
 After checks fail, a native GitHub update can start from a newer head on the same open PR if local Git verifies the saved revision is its ancestor and the new commit includes it. Show the current head as the comparison base, require fresh approval and recheck that exact head before pushing.
 
