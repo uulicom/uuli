@@ -64,6 +64,19 @@ export interface WorkSet {
   items: WorkItem[];
 }
 
+export type EndChoiceId = 'keep' | 'trash' | 'permanent';
+
+export type ChangeCounts = { staged: number; unstaged: number };
+
+export type Removal =
+  | { token: string; deleteToken: string; dirty: boolean; orphan?: boolean; counts?: ChangeCounts }
+  | { reason: string; counts?: ChangeCounts };
+
+export type EndReview = {
+  counts: ChangeCounts | null;
+  choices: EndChoiceId[];
+};
+
 export interface WorkSession {
   base?: string;
   absolutePath?: string;
@@ -71,7 +84,8 @@ export interface WorkSession {
   services?: { name: string; status: string }[];
   id: string;
   isolated: boolean;
-  cleanup?: { token: string; deleteToken: string; dirty: boolean } | { reason: string };
+  cleanup?: Removal;
+  endReview?: EndReview;
   requestId?: string;
   grant?: { kind: 'commandsFine' | 'fetchesFine' | 'commitsFine'; answerId: string };
   connectors?: boolean;

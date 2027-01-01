@@ -70,6 +70,9 @@
   export function showDetails() {
     current?.showDetails();
   }
+  export function endSession() {
+    return current?.endSession();
+  }
   export function expiresSoon() {
     return current?.expiresSoon();
   }
