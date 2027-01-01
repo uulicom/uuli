@@ -1,7 +1,15 @@
 <script lang="ts">
   import { clock, dateWords, dayOf, HOUR_MS, weekdayOf, WEEKDAYS } from '@uuli/contract';
   import { formatCompactTokens as compact } from '#lib/ui/format.ts';
-  import { chartColors, scale, stacks, type UsageReport, type UsageView } from './report.ts';
+  import {
+    hourly as byHour,
+    knownFrom,
+    chartColors,
+    scale,
+    stacks,
+    type UsageReport,
+    type UsageView
+  } from './report.ts';
 
   /** Tokens over time, one column for each hour or day, stacked by provider. */
   let { report, view }: { report: UsageReport; view: UsageView } = $props();
@@ -11,7 +19,8 @@
   const data = $derived(stacks(report, view));
   const colors = $derived(chartColors(report));
   const peak = $derived(scale(Math.max(0, ...data.buckets.map((b) => b.tokens))));
-  const hourly = $derived(report.period === '24h');
+  const hourly = $derived(byHour(report));
+  const known = $derived(knownFrom(report));
   const time = (at: number) => clock(new Date(at));
   const day = (at: number) => dateWords(dayOf(at));
   const title = (at: number) =>
@@ -19,10 +28,22 @@
   const requests = (n: number) => n.toLocaleString() + (n === 1 ? ' request' : ' requests');
   function label(at: number, i: number) {
     if (report.period === '7d') return WEEKDAYS[weekdayOf(dayOf(at))].slice(0, 3);
-    const step = hourly ? (width < 340 ? 8 : width < 580 ? 6 : 3) : width < 480 ? 7 : 4;
-    return i % step ? '' : hourly ? time(at) : day(at);
+    // About eight dates across, or four where there is little room.
+    const step = hourly
+      ? width < 340
+        ? 8
+        : width < 580
+          ? 6
+          : 3
+      : Math.ceil(data.buckets.length / (width < 480 ? 4.5 : 8));
+    // No year: it would not fit, and a report never covers the same date twice.
+    return i % step ? '' : hourly ? time(at) : dateWords(dayOf(at), new Date(at));
   }
-  function words(b: (typeof data.buckets)[number]) {
+  // Nothing is kept from before the oldest request, so an empty column there is not a zero.
+  const unknown = (i: number) =>
+    !data.buckets[i].requests && (data.buckets[i + 1]?.at ?? Infinity) <= known;
+  function words(b: (typeof data.buckets)[number], i: number) {
+    if (unknown(i)) return title(b.at) + ', Nothing saved';
     const counted =
       b.reported === b.requests
         ? requests(b.requests)
@@ -56,7 +77,7 @@
         <button
           type="button"
           class="column relative flex min-w-0 flex-1 items-end justify-center rounded-8"
-          aria-label={words(b)}
+          aria-label={words(b, i)}
           onpointerenter={() => (active = i)}
           onpointerleave={() => (active = null)}
           onfocus={() => (active = i)}
@@ -99,9 +120,11 @@
           {/each}
           <span class="flex justify-between gap-2">
             <span>
-              {b.reported === b.requests
-                ? requests(b.requests)
-                : b.reported + ' of ' + requests(b.requests) + ' counted'}
+              {unknown(active)
+                ? 'Nothing saved'
+                : b.reported === b.requests
+                  ? requests(b.requests)
+                  : b.reported + ' of ' + requests(b.requests) + ' counted'}
             </span>
             {#if b.reported}<strong class="text-content-primary">
                 {b.tokens.toLocaleString()}

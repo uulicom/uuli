@@ -1,13 +1,13 @@
 // What the Usage page reads from /api/usage, and the rows it makes from it. Pure: no fetch, no DOM.
 // Fields marked optional can be missing from a report. The page then says so and never shows a zero.
+import { dateWords, dayOf } from '@uuli/contract';
 import { AI_NAME } from '../chats/progress.ts';
 import { acpMark, type ProviderMarkId } from '../chats/provider-marks.ts';
 import { ACP_PRESET_UI } from '../settings/acp-presets.ts';
 import { formatShare } from '../ui/format.ts';
 import type { Efficiency } from './efficiency.ts';
+import { KEEP_DAYS, previousWords, type DayRange, type PagePeriod, type Span } from './span.ts';
 
-export const PERIODS = ['24h', '7d', '30d'] as const;
-export type Period = (typeof PERIODS)[number];
 export const ALL = 'All providers';
 /** Requests to an ACP agent from before Uuli kept which one, when its connection is gone. */
 export const UNKNOWN_ACP = 'Unknown ACP agent';
@@ -81,10 +81,14 @@ export interface UsageView {
 }
 
 export interface UsageReport {
-  period: Period;
+  period: PagePeriod | 'custom';
+  /** The calendar days covered, both included. None for 24h, which is elapsed hours. */
+  days?: DayRange | null;
   until: number;
   /** Complete when the ledger reaches back past the whole earlier period. */
   comparison?: { from: number; until: number; complete: boolean };
+  /** Requests before `limit` are deleted. `first` is the oldest one still kept, if any. */
+  coverage?: { limit: number; first: number | null };
   /** All providers first, then one for each. */
   views: UsageView[];
   workflowUsage: { 'By Workflow': WorkflowGroup[]; 'By Agent': WorkflowGroup[] };
@@ -267,16 +271,42 @@ export function sortRows(rows: Row[], key: SortKey, down: boolean) {
   });
 }
 
-const SPAN = { '24h': '24 hours', '7d': '7 days', '30d': '30 days' } as const;
-export const spanWords = (period: Period) => SPAN[period];
+/** The span a report answers. */
+export const spanOf = (r: Pick<UsageReport, 'period' | 'days'>): Span | undefined =>
+  r.period === 'custom' ? (r.days ?? undefined) : r.period;
+/** One column for each hour: the last 24 hours, or a single chosen day. */
+export const hourly = (r: Pick<UsageReport, 'period' | 'days'>) =>
+  r.period === '24h' || (!!r.days && r.days.from === r.days.to);
+
+/** Before this, no request is kept, so an empty hour or day says nothing about what was used. */
+export const knownFrom = ({ coverage: c }: Pick<UsageReport, 'coverage'>) =>
+  c ? Math.max(c.limit, c.first ?? 0) : 0;
+/** What the report cannot answer for, when the ledger does not reach back to its first day. */
+export function coverageNote(report: Pick<UsageReport, 'coverage' | 'views'>) {
+  const start = report.views[0]?.buckets[0]?.at;
+  const c = report.coverage;
+  if (start === undefined || !c) return;
+  if (start < c.limit)
+    return `Uuli keeps ${KEEP_DAYS} days of requests. Usage before ${dateWords(new Date(c.limit))} is no longer here.`;
+  if (c.first !== null && dayOf(c.first) > dayOf(start))
+    return `The oldest request Uuli has kept is from ${dateWords(dayOf(c.first))}. Usage before then is unknown.`;
+}
 
 /** How this period compares with the one before it. Nothing when the report has no earlier period. */
 export function change(report: UsageReport, view: UsageView) {
   const before = view.previous;
   if (!before || !view.totals.reported) return;
-  const than = 'the previous ' + SPAN[report.period];
+  const span = spanOf(report);
+  if (!span) return;
+  const than = previousWords(span);
+  const { comparison, coverage } = report;
+  if (comparison && coverage && comparison.from < coverage.limit)
+    return {
+      way: 'none',
+      text: `Uuli keeps ${KEEP_DAYS} days, so it can’t compare with ${than}`
+    } as const;
   // The ledger starts partway through, so the earlier total may be short. Claim no change.
-  if (report.comparison && !report.comparison.complete)
+  if (comparison && !comparison.complete)
     return { way: 'none', text: 'Not enough history to compare with ' + than } as const;
   if (!before.reported) return { way: 'none', text: 'No counts from ' + than } as const;
   const diff = view.totals.tokens - before.tokens;
