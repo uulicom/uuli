@@ -486,3 +486,67 @@ test('a green rerun never revives a failed merge and a late refresh cannot resto
   assert.deepEqual(await load(id), { ...failed, until: 0 });
   assert.equal(merges, count);
 });
+
+test('an existing draft or conflict follows an external merge without adopting its new revision', async () => {
+  const { id } = await createChat({});
+  const review: Job = {
+    ...job,
+    state: 'review',
+    profile: idOf({ cli: 'codex' }),
+    until: Date.now() + 900000,
+    threadCount: 2
+  };
+  const count = merges;
+  user = job.account;
+  await save(id, review);
+  current = { ...view, isDraft: true };
+  await pollPulls();
+  const draft = (await load(id))!;
+  assert.equal(draft.state, 'review');
+  assert.equal(draft.merge, false);
+  assert.ok(draft.retryAt);
+  current = { ...view, headRefOid: 'e'.repeat(40) };
+  await pollPulls();
+  assert.deepEqual(await load(id), draft);
+  await save(id, { ...draft, retryAt: 0 });
+  await pollPulls();
+  const moved = (await load(id))!;
+  assert.equal(moved.state, 'changed');
+  assert.equal(moved.afterFailure, undefined);
+  current = { ...current, state: 'MERGED', mergeCommit: { oid: merged } };
+  await save(id, { ...moved, retryAt: 0 });
+  await pollPulls();
+  const result = (await load(id))!;
+  assert.equal(result.state, 'merged');
+  assert.equal(result.mergeSha, merged);
+  assert.equal(result.sha, sha);
+  assert.equal(result.threadCount, undefined);
+  assert.equal(result.merge, false);
+  assert.equal(result.afterReview, undefined);
+  assert.equal(merges, count);
+  current = view;
+});
+
+test('a cleared review stays read-only through pending checks, green and external closure', async () => {
+  const { id } = await createChat({});
+  const count = merges;
+  await save(id, {
+    ...job,
+    state: 'review',
+    profile: idOf({ cli: 'codex' }),
+    until: Date.now() + 900000
+  });
+  for (const [state, remote] of [
+    ['waiting', { ...view, statusCheckRollup: [] }],
+    ['green', view],
+    ['closed', { ...view, state: 'CLOSED' }]
+  ] as const) {
+    current = { ...remote, statusCheckRollup: [...remote.statusCheckRollup] };
+    await save(id, { ...(await load(id))!, retryAt: 0 });
+    await pollPulls();
+    assert.equal((await load(id))?.state, state);
+    assert.equal((await load(id))?.merge, false);
+  }
+  assert.equal(merges, count);
+  current = view;
+});

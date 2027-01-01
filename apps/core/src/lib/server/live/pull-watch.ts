@@ -38,6 +38,7 @@ export type Job = PullStatus & {
   reviewedOnGuest?: true;
   mergedAt?: number;
   afterFailure?: boolean;
+  afterReview?: boolean;
   retryAt?: number;
   errors?: number;
 };
@@ -226,6 +227,7 @@ export async function approveReviewedPull(
       until: Date.now() + 120000
     };
     delete approved.afterFailure;
+    delete approved.afterReview;
     delete approved.retryAt;
     const adapter = forge(job.repo);
     const green = await githubCall(
@@ -267,7 +269,8 @@ export async function stopWatch(chat: string, number: number, sha: string, expec
     if (!watching(expected as Job['state'])) return false;
     if (
       !(await change(chat, job, job.mergeSha ? 'ciStopped' : 'stopped', {
-        afterFailure: undefined
+        afterFailure: undefined,
+        afterReview: undefined
       }))
     )
       return false;
@@ -328,19 +331,25 @@ async function monitor(chat: string, job: Job) {
     });
   }
 }
-// A failed watch can learn the outcome, but can never resume its old merge grant.
+// A blocked watch can learn the outcome, but can never resume its old merge grant.
 // Keep the published SHA for the next reviewed update, even when GitHub advances.
-async function refreshFailed(chat: string, job: Job) {
+async function refreshOutcome(chat: string, job: Job) {
   const now = Date.now();
   if (job.until <= now && job.state === 'waiting')
-    return withWatchLock(chat, () => change(chat, job, 'stopped', { afterFailure: undefined }));
+    return withWatchLock(chat, () =>
+      change(chat, job, 'stopped', { afterFailure: undefined, afterReview: undefined })
+    );
   if (job.until <= now || job.mergeSha || (job.retryAt ?? 0) > now || kindOf(job.repo) !== 'github')
     return;
   const retryAt = now + 300_000;
   try {
     if (!(await allowed(chat, job)))
       return withWatchLock(chat, () =>
-        change(chat, job, 'paused', { merge: false, afterFailure: undefined })
+        change(chat, job, 'paused', {
+          merge: false,
+          afterFailure: undefined,
+          afterReview: undefined
+        })
       );
     const adapter = forge(job.repo);
     const view = await githubCall(
@@ -358,20 +367,30 @@ async function refreshFailed(chat: string, job: Job) {
       !/^[a-f0-9]{40}$/.test(view.headRefOid)
     ) {
       return withWatchLock(chat, () =>
-        change(chat, job, 'paused', { merge: false, afterFailure: undefined })
+        change(chat, job, 'paused', {
+          merge: false,
+          afterFailure: undefined,
+          afterReview: undefined
+        })
       );
     }
     const advanced = view.headRefOid !== job.sha;
+    const afterFailure = job.state === 'failed' || !!job.afterFailure;
     const state = nextState({ ...job, merge: false, sha: view.headRefOid }, view);
     if (state === 'merge' || state === 'confirming' || state === 'changed') return;
     const terminal = state === 'merged' || state === 'closed';
-    const result = terminal ? state : advanced ? 'changed' : state;
+    const blocked =
+      !afterFailure &&
+      state === 'green' &&
+      (view.reviewDecision === 'REVIEW_REQUIRED' || view.mergeStateStatus !== 'CLEAN');
+    const result = terminal ? state : advanced ? 'changed' : blocked ? 'review' : state;
     const oid = view.mergeCommit?.oid;
     return withWatchLock(chat, async () => {
       if (!(await allowed(chat, job))) return;
       return change(chat, job, result, {
         merge: false,
-        afterFailure: terminal ? undefined : true,
+        afterFailure: !terminal && afterFailure ? true : undefined,
+        afterReview: !terminal && !afterFailure ? true : undefined,
         retryAt: terminal ? undefined : retryAt,
         failedCount: terminal || advanced ? undefined : failedChecks(view),
         threadCount: terminal || advanced ? undefined : job.threadCount,
@@ -380,7 +399,7 @@ async function refreshFailed(chat: string, job: Job) {
     });
   } catch {
     // A transient host error is not evidence that the PR changed.
-    return withWatchLock(chat, () => change(chat, job, job.state, { retryAt }));
+    return withWatchLock(chat, () => change(chat, job, job.state, { merge: false, retryAt }));
   }
 }
 async function poll(chat: string, job: Job) {
@@ -436,12 +455,13 @@ async function poll(chat: string, job: Job) {
               job.repo
             );
             if (ok) return afterMerge(chat, job, ok.sha);
-            return change(chat, job, 'review');
+            return change(chat, job, 'review', { merge: false });
           } catch {
             // Leave the claim uncertain. Never retry a merge after a lost response.
             return;
           }
         }
+        if (next === 'review' || next === 'changed') details.merge = false;
         if ((next === 'failed' || next === 'review') && details.failedCount) {
           details.merge = false;
           if (!job.repair)
@@ -519,11 +539,10 @@ export async function pollPulls() {
       await memory()
     ).db.query<{ key: string; value: Job }>(
       `select key,value from settings where key like 'github-watch:%' and (
-        (value->>'repair'='pending' and value->>'state'='review' and value->'until' > to_jsonb($1::bigint)) or
         value->>'state' in ('waiting','confirming','monitoring','awaitingDraft')
-        or (value->'until' > to_jsonb($1::bigint) and (value->>'state'='failed'
-          or (value->>'afterFailure'='true' and value->>'state' in ('changed','green','review'))))
-      ) order by (value->>'state'='failed' or value ? 'afterFailure')`,
+        or (value->'until' > to_jsonb($1::bigint) and (value->>'state' in ('failed','review','changed')
+          or (value->>'state'='green' and (value ? 'afterFailure' or value ? 'afterReview'))))
+      ) order by (value->>'state' in ('failed','review','changed') or value ? 'afterFailure' or value ? 'afterReview')`,
       [Date.now()]
     );
     for (const row of rows.rows) {
@@ -534,8 +553,12 @@ export async function pollPulls() {
         (row.value.state === 'failed' || row.value.state === 'review')
       )
         await repairChecks(chat, row.value);
-      else if (row.value.state === 'failed' || row.value.afterFailure)
-        await refreshFailed(chat, row.value);
+      else if (
+        ['failed', 'review', 'changed'].includes(row.value.state) ||
+        row.value.afterFailure ||
+        row.value.afterReview
+      )
+        await refreshOutcome(chat, row.value);
       else await poll(chat, row.value);
     }
   } finally {
