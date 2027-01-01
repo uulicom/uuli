@@ -139,7 +139,12 @@
           {#if id === 'writingStudy'}
             Optional for future drafts. You can still save files without it.
           {:else if id === 'learnChats'}
-            To keep an earlier message, choose <strong>Remember This</strong> beneath it.
+            {#if idle && canContinue}
+              Continue to let your AI save what you just asked it to remember. Allow only turns on
+              notes for future messages.
+            {:else}
+              To keep an earlier message, choose <strong>Remember This</strong> beneath it.
+            {/if}
           {:else if id === 'aiSaves'}
             Check “Allow changes” under Settings → AI providers → Profile access. Then ask your AI
             app to save the thought again.

@@ -157,7 +157,7 @@ export function offeredPermissions(
 }
 
 export function canContinuePermission(id: Permission) {
-  return !['writingStudy', 'learnChats', 'aiSaves'].includes(id);
+  return !['writingStudy', 'aiSaves'].includes(id);
 }
 
 /** Only the final decision may restart an idle answer. */

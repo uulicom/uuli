@@ -142,7 +142,7 @@ export async function POST({ request, fetch }) {
       allow &&
       setup !== true &&
       canContinuePermission(choice) &&
-      (await continueTurn(chat, line, receipt));
+      (await continueTurn(chat, line, receipt, choice === 'learnChats'));
     return json({ ok: true, recorded: kept, ...(proceed === true ? { continued } : {}) });
   } finally {
     saving.delete(choice);

@@ -126,6 +126,7 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  noteWords?: string;
   peerQueue?: (message?: string) => Promise<import('./lines.ts').LiveRead>;
   requestedPermissions?: Set<import('#lib/chats/permissions.ts').Permission>;
   /** A server-originated parent wakeup can only use the team coordination tools. */
