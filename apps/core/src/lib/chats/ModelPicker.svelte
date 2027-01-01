@@ -373,7 +373,7 @@
         <AiPillPopover profile={active} {agent} {model} {disabled}>
           {@render fields(data)}
         </AiPillPopover>
-        {#if active && promoteMode && canPickMode(active)}
+        {#if active && (promoteMode || choice?.mode === 'auto') && canPickMode(active)}
           {@render mode(active, true)}
         {/if}
       </div>
