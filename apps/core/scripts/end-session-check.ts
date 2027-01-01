@@ -58,11 +58,36 @@ const fixture = `
     );
     let menuOpen = $state(false);
     let failNextEnding = false;
+    let holdEnding = null;
+    let busy = $state(false);
+    let posted = [];
+    let holdPost = null;
     let workSession = $state();
 
     window.harness = {
       failNextEnding() {
         failNextEnding = true;
+      },
+      holdNextEnding() {
+        return new Promise((resolve) => {
+          holdEnding = resolve;
+        });
+      },
+      resolveHeldEnding(view) {
+        const fn = holdEnding;
+        holdEnding = null;
+        fn?.(view);
+      },
+      holdNextPost() {
+        holdPost = 'pending';
+      },
+      resolveHeldPost(ok = true) {
+        const fn = holdPost;
+        holdPost = null;
+        if (typeof fn === 'function') fn(ok);
+      },
+      posted() {
+        return posted;
       },
       backgroundRefresh() {
         // Background refresh omits cleanup and endReview for the same session.
@@ -86,8 +111,23 @@ const fixture = `
           }
         });
       },
-      switchSession() {
-        session = makeSession({ id: 'fixture-session-2' });
+      switchSession(id = 'fixture-session-2') {
+        session = makeSession({ id });
+      },
+      restoreReviewedSession(id = 'fixture-session-1') {
+        session = makeSession({
+          id,
+          cleanup: {
+            token: 'trash-1',
+            deleteToken: 'del-1',
+            dirty: false,
+            counts: cleanCounts
+          },
+          endReview: {
+            counts: cleanCounts,
+            choices: ['keep', 'trash', 'permanent']
+          }
+        });
       }
     };
 
@@ -96,7 +136,28 @@ const fixture = `
         failNextEnding = false;
         return null;
       }
+      if (ending && holdEnding) {
+        const wait = new Promise((resolve) => {
+          holdEnding = resolve;
+        });
+        return wait;
+      }
       return { session, offers: [], project: null };
+    }
+
+    async function post(body) {
+      posted.push(body);
+      if (holdPost === 'pending') {
+        busy = true;
+        try {
+          return await new Promise((resolve) => {
+            holdPost = resolve;
+          });
+        } finally {
+          busy = false;
+        }
+      }
+      return true;
     }
   </script>
 
@@ -138,10 +199,10 @@ const fixture = `
         bind:this={workSession}
         chat="fixture-chat"
         {session}
-        busy={false}
+        {busy}
         answering={false}
         {read}
-        post={async () => true}
+        {post}
       />
     </main>
   </div>
@@ -267,9 +328,10 @@ try {
   }
 
   // Background refresh preserves snapshot and destructive choice.
-  await confirmDialog.getByRole('button', { name: /Move to / }).click();
+  const cleanupGroup = confirmDialog.getByRole('group', { name: 'Worktree cleanup' });
+  await cleanupGroup.getByRole('button', { name: /Move to / }).click();
   assert.equal(
-    await confirmDialog.getByRole('button', { name: /Move to / }).getAttribute('aria-pressed'),
+    await cleanupGroup.getByRole('button', { name: /Move to / }).getAttribute('aria-pressed'),
     'true'
   );
   await page.evaluate(() =>
@@ -280,7 +342,7 @@ try {
   await page.waitForTimeout(50);
   assert.equal(await confirmDialog.isVisible(), true);
   assert.equal(
-    await confirmDialog.getByRole('button', { name: /Move to / }).getAttribute('aria-pressed'),
+    await cleanupGroup.getByRole('button', { name: /Move to / }).getAttribute('aria-pressed'),
     'true'
   );
 
@@ -290,7 +352,7 @@ try {
   );
   await page.waitForTimeout(50);
   assert.equal(
-    await confirmDialog
+    await cleanupGroup
       .getByRole('button', { name: 'Keep', exact: true })
       .getAttribute('aria-pressed'),
     'true'
@@ -338,6 +400,44 @@ try {
     (window as unknown as { harness: { switchSession: () => void } }).harness.switchSession()
   );
   await confirmDialog.waitFor({ state: 'detached' });
+
+  // 5. Frozen reviewed token survives background refresh and Cancel is disabled while busy.
+  await page.evaluate(() =>
+    (
+      window as unknown as { harness: { restoreReviewedSession: () => void } }
+    ).harness.restoreReviewedSession()
+  );
+  await drawerEndButton.click();
+  await confirmDialog.waitFor({ state: 'visible' });
+  await cleanupGroup.getByRole('button', { name: /Move to / }).click();
+  await page.evaluate(() => {
+    const h = (
+      window as unknown as {
+        harness: { backgroundRefresh: () => void; holdNextPost: () => void };
+      }
+    ).harness;
+    h.backgroundRefresh();
+    h.holdNextPost();
+  });
+  await page.waitForTimeout(50);
+  await confirmDialog
+    .getByRole('button', { name: /Move to / })
+    .nth(1)
+    .click();
+  const cancelBtn = confirmDialog.getByRole('button', { name: 'Cancel' });
+  assert.equal(await cancelBtn.isDisabled(), true, 'Cancel must be disabled while busy');
+  await page.keyboard.press('Escape');
+  assert.equal(await confirmDialog.isVisible(), true, 'Escape must not close while busy');
+  await page.evaluate(() =>
+    (
+      window as unknown as { harness: { resolveHeldPost: (ok: boolean) => void } }
+    ).harness.resolveHeldPost(true)
+  );
+  await confirmDialog.waitFor({ state: 'detached' });
+  const posted = await page.evaluate(() =>
+    (window as unknown as { harness: { posted: () => unknown[] } }).harness.posted()
+  );
+  assert.deepEqual(posted, [{ stop: true, session: 'fixture-session-1', trash: 'trash-1' }]);
 
   assert.deepEqual(errors, [], 'Expected zero page errors');
   console.log('end-session-check passed');

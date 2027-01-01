@@ -5,6 +5,7 @@
 // docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
 import { chats } from './store.svelte.ts';
 import { mergeEndingSnapshot, mergeWorkView } from './end-session.ts';
+import type { EndReview, Removal } from '../end-review.ts';
 
 export interface WorkDiffLine {
   op: ' ' | '+' | '-' | '…';

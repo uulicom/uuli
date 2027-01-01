@@ -23,6 +23,7 @@
     summarizeEndReview,
     type EndReviewState
   } from './end-session.ts';
+  import { captureReturnFocus } from '#lib/ui/confirm-focus.ts';
   import type { WorkSession, WorkView } from './work.svelte.ts';
 
   let {
@@ -132,13 +133,13 @@
   // Never change a pending cleanup confirmation into a different action.
   $effect(() => {
     if (answering && reviewState.open && reviewState.choice !== 'keep' && !busy) {
-      reviewState = { ...reviewState, open: false, choice: 'keep' };
+      reviewState = initialEndReviewState();
     }
   });
 
   async function checkBeforeEnding() {
     if (checking) return;
-    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const trigger = captureReturnFocus(document.activeElement);
     const expectedSessionId = session.id;
     const seq = ++reviewSeq;
     checking = true;
@@ -181,7 +182,7 @@
   }
 
   function openChanges() {
-    reviewState = { ...reviewState, open: false, choice: 'keep' };
+    reviewState = initialEndReviewState();
     returnFocus = null;
     panel = null;
     openReview?.();
@@ -212,7 +213,7 @@
     disabled={checking || !payload}
     oncancel={() => {
       if (!busy) {
-        reviewState = { ...reviewState, open: false, choice: 'keep' };
+        reviewState = initialEndReviewState();
         returnFocus = null;
       }
     }}
@@ -220,7 +221,7 @@
       if (busy || checking || !payload) return;
       const removing = reviewState.choice !== 'keep';
       if ((await post(payload)) || removing) {
-        reviewState = { ...reviewState, open: false, choice: 'keep' };
+        reviewState = initialEndReviewState();
         returnFocus = null;
       }
     }}

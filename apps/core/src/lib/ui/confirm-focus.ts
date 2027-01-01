@@ -11,6 +11,39 @@ export interface DialogLike {
 }
 
 /**
+ * Captures the element that should regain focus after Confirm closes. When triggered from a
+ * transient popover menu item (e.g. Workspace options dropdown), resolves the owning trigger
+ * button before the popover unmounts so focus does not fall back to document.body.
+ */
+export function captureReturnFocus(
+  activeElement: Element | null | undefined,
+  doc: Pick<Document, 'querySelector'> | null | undefined = typeof document !== 'undefined'
+    ? document
+    : null
+): HTMLElement | null {
+  if (!(activeElement instanceof HTMLElement)) return null;
+  if (doc) {
+    const popover = activeElement.closest<HTMLElement>('[data-popover-content], [role="menu"]');
+    if (popover) {
+      if (popover.id) {
+        const controlled = doc.querySelector<HTMLElement>(
+          `[aria-controls="${CSS.escape(popover.id)}"]`
+        );
+        if (controlled) return controlled;
+      }
+      const label = popover.getAttribute('aria-label');
+      if (label) {
+        const byLabel = doc.querySelector<HTMLElement>(
+          `button[aria-expanded="true"][aria-label="${CSS.escape(label)}"], button[aria-label="${CSS.escape(label)}"]`
+        );
+        if (byLabel && !popover.contains(byLabel)) return byLabel;
+      }
+    }
+  }
+  return activeElement;
+}
+
+/**
  * Picks the element to restore focus to when Confirm closes: prefers an explicit connected
  * trigger captured before async review disabled it (e.g. Drawer footer End session button),
  * otherwise falls back to the current active element (e.g. Popover trigger after menu close).

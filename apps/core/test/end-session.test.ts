@@ -596,7 +596,8 @@ test('UI wiring exposes direct End session in dropdown, details footer, and top-
   const confirm = readFileSync(join(root, 'src/lib/ui/Confirm.svelte'), 'utf8');
   const workStore = readFileSync(join(root, 'src/lib/chats/work.svelte.ts'), 'utf8');
 
-  // work.svelte.ts retains EndChoiceId and avoids duplicate inline EndReview/ChangeCounts/Removal.
+  // work.svelte.ts imports Ellis's shared EndReview/Removal types, retains EndChoiceId, and avoids duplicates.
+  assert.match(workStore, /import type \{ EndReview, Removal \} from '\.\.\/end-review\.ts';/);
   assert.match(workStore, /export type EndChoiceId = 'keep' \| 'trash' \| 'permanent';/);
   assert.doesNotMatch(workStore, /export type ChangeCounts\b/);
   assert.doesNotMatch(workStore, /export type Removal\b/);
@@ -614,8 +615,12 @@ test('UI wiring exposes direct End session in dropdown, details footer, and top-
   assert.match(workSession, /await read\(true\)/);
   assert.match(workSession, /\{#snippet footer\(\)\}[\s\S]*\{@render endSessionButton\(\)\}/);
 
-  // Confirm uses native modal dialog top layer with focus management so sidebar cannot block it.
+  // Confirm uses native modal dialog top layer with focus management and disables Cancel while busy.
   assert.match(confirm, /<dialog[\s\S]*role="alertdialog"[\s\S]*aria-modal="true"/);
   assert.match(confirm, /node\.showModal\(\)/);
   assert.match(confirm, /cancel\?\.querySelector\('button'\)/);
+  assert.match(
+    confirm,
+    /<Button variant="secondary" disabled=\{busy\} onclick=\{oncancel\}>Cancel<\/Button>/
+  );
 });
