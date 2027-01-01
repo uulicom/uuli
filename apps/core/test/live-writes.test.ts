@@ -4816,3 +4816,63 @@ test('work_session closes only a clean isolated checkout and retains files', asy
   assert.equal(sessionOf(id), null);
   assert.ok(existsSync(join(folder, 'README.md')));
 });
+
+test('chat actions require one approval and wait for the saved reply', async (t) => {
+  const { createChat, getChat, say, deleteChat } = await import('#lib/server/chats.ts');
+  const { permitAsks, answerPermit } = await import('#lib/server/ai/permits.ts');
+  const { memory } = await import('@uuli/memory');
+  const { fakeCli } = await import('./fake-cli.ts');
+  const { toolThrough } = await import('./tool-notes.ts');
+  const { useCliRunner } = await import('#lib/server/ai/run.ts');
+  const { useReactor } = await import('@uuli/models');
+  useReactor(async () => null);
+  const mem = await memory();
+  const old = await mem.getSetting('access');
+  await mem.setSetting('access', ACCESS);
+  t.after(async () => {
+    useCliRunner(null);
+    useReactor(null);
+    await mem.setSetting('access', old ?? null);
+  });
+  for (const [tool, approve, followUp] of [
+    ['delete_chat', false],
+    ['archive_chat', true],
+    ['delete_chat', true],
+    ['delete_chat', true, true]
+  ] as const) {
+    const { id } = await createChat({});
+    const receipts: string[] = [];
+    let next: ReturnType<typeof say> | undefined;
+    const fake = fakeCli(async (run) => {
+      if (receipts.length) return { text: 'Still here.' };
+      receipts.push(await toolThrough(run, tool, {}));
+      assert.ok((await getChat(id))?.chat && !(await getChat(id))?.chat.archived_at);
+      receipts.push(await toolThrough(run, tool, {}));
+      if (followUp) {
+        const accepted = Promise.withResolvers<void>();
+        next = say(id, 'Wait, keep this chat.', { onAccepted: () => accepted.resolve() });
+        await accepted.promise;
+      }
+      return { text: 'I checked your request.' };
+    });
+    useCliRunner(fake.runner);
+    const result = say(id, tool === 'delete_chat' ? 'Delete this chat' : 'Archive this chat');
+    for (let i = 0; i < 300 && !permitAsks().some((a) => a.chat === id); i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    const card = permitAsks().find((a) => a.chat === id);
+    assert.ok(card?.local, JSON.stringify(receipts));
+    assert.match(card.local.title, tool === 'delete_chat' ? /Delete/ : /Archive/);
+    assert.ok(answerPermit(card.id, card.code, approve));
+    await result;
+    if (followUp) assert.ok(await next);
+    assert.match(receipts[0], approve ? /Pending/ : /Do not retry/);
+    assert.match(receipts[1], /Do not retry/);
+    const found = await getChat(id);
+    if (approve && !followUp && tool === 'delete_chat') assert.equal(found, null);
+    else {
+      assert.ok(found);
+      assert.equal(!!found.chat.archived_at, approve && !followUp);
+      await deleteChat(id);
+    }
+  }
+});
