@@ -1,6 +1,8 @@
-Decision (2026-12-30, @joshxpierce): Installed desktop apps check at launch and hourly by default. Opening Uuli never waits for an update. Choose Download in the banner or Settings, then Install after verification. Dismissing a version leaves it in Settings. A brief celebration runs once per version, with static emoji for reduced motion.
+Decision (2026-12-31, @joshxpierce): Installed desktop apps check at launch and hourly by default. Opening Uuli never waits for an update. Choose Download in the banner or Settings, then Install after verification. Dismissing a version leaves it in Settings. A brief celebration runs once per version, with static emoji for reduced motion.
 
 Offer each newer stable release to everyone on the next automatic or manual check. With a small user base, there is little benefit to delaying updates for most people. Revisit staged releases as the user base grows.
+
+Stable is the default for existing and new installations. Mac users may opt into Alpha for earlier testing. The shell also checks GitHub’s public release list for numbered Alpha prereleases and uses the higher eligible version. The final Stable outranks its Alphas. Switching clears pending offers and restart approval without downgrading. Separate signed drafts keep experimental builds out of the Stable feed.
 
 Restart approval applies only to this version in this session. A missed overnight window expires. Linux requires interactive system approval. Check for withdrawal, verify the signed package and confirm the app is idle before restarting.
 

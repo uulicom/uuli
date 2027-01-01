@@ -12,9 +12,9 @@ const decoded = (text) => decode(text).toString('utf8').trim().split('\n');
 
 export function manifest(version, archive, signature) {
   if (
-    !/^\d+\.\d+\.\d+$/.test(version) ||
-    !archive.startsWith('Uuli-' + version + '-') ||
-    !/^Uuli-\d+\.\d+\.\d+-macOS-arm64-\d+-\d+\.app\.tar\.gz$/.test(archive)
+    !/^\d+\.\d+\.\d+(?:-alpha\.[1-9]\d*)?$/.test(version) ||
+    !archive.startsWith('Uuli-' + version + '-macOS-arm64-') ||
+    !/^Uuli-\d+\.\d+\.\d+(?:-alpha\.[1-9]\d*)?-macOS-arm64-\d+-\d+\.app\.tar\.gz$/.test(archive)
   )
     throw Error('Wrong Mac updater name or version');
   return {

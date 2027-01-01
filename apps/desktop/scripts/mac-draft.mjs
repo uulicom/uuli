@@ -6,14 +6,32 @@ import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { createReadStream, appendFileSync, readFileSync, readdirSync } from 'node:fs';
 
-export function releasePlan(releases) {
+export function releasePlan(releases, channel = 'stable') {
+  if (!['alpha', 'stable'].includes(channel)) throw Error('Unknown release channel');
   const published = releases
-    .filter((r) => !r.draft && /^v\d+\.\d+\.\d+$/.test(r.tag_name))
+    .filter((r) => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name))
     .map((release) => ({ release, parts: release.tag_name.slice(1).split('.').map(Number) }))
     .sort((a, b) => b.parts[0] - a.parts[0] || b.parts[1] - a.parts[1] || b.parts[2] - a.parts[2]);
   const latest = published[0];
   const [major, minor, patch] = latest?.parts ?? [0, 0, 0];
-  const version = `${major}.${minor}.${patch + 1}`;
+  const base = `${major}.${minor}.${patch + 1}`;
+  let version = base;
+  let previous = latest?.release;
+  if (channel === 'alpha') {
+    const prefix = 'v' + base + '-alpha.';
+    let last = 0;
+    for (const r of releases) {
+      if (r.draft || !r.tag_name.startsWith(prefix)) continue;
+      const n = r.tag_name.slice(prefix.length);
+      if (!/^[1-9]\d*$/.test(n)) continue;
+      if (!Number.isSafeInteger(Number(n) + 1)) throw Error('Invalid alpha number');
+      if (Number(n) > last) {
+        last = Number(n);
+        previous = r;
+      }
+    }
+    version += '-alpha.' + (last + 1);
+  }
   const tag = 'v' + version;
   const tagged = releases.find((r) => r.draft && r.tag_name === tag);
   const recoverable = releases.filter((r) => canRecover(r, version));
@@ -24,7 +42,7 @@ export function releasePlan(releases) {
   return {
     version,
     tag,
-    previous: latest?.release,
+    previous,
     draft: tagged ?? recoverable[0]
   };
 }
@@ -62,7 +80,11 @@ function gh(args) {
 const api = (...args) => JSON.parse(gh(['api', ...args]));
 const repo = process.env.GH_REPO;
 const releasesUrl = `repos/${repo}/releases`;
-const plan = () => releasePlan(api('--paginate', '--slurp', releasesUrl + '?per_page=100').flat());
+const plan = () =>
+  releasePlan(
+    api('--paginate', '--slurp', releasesUrl + '?per_page=100').flat(),
+    process.env.RELEASE_CHANNEL
+  );
 const output = (name, value) => appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
 
 // latest.json is a stable URL. Upload it only once the archive it names exists.
@@ -115,6 +137,7 @@ export function createDraft(tag, sha, version, notes, run = gh) {
     'create',
     tag,
     '--draft',
+    ...(version.includes('-alpha.') ? ['--prerelease'] : []),
     '--target',
     sha,
     '--title',
@@ -307,6 +330,8 @@ async function attach() {
       output('rebuild', current.target_commitish !== sha);
       return null;
     }
+    if (current.prerelease !== version.includes('-alpha.'))
+      throw Error('Unexpected prerelease setting. Check the release draft.');
     if (current.tag_name !== expectedTag)
       throw new Error('The installer draft tag changed during upload.');
     return current;
@@ -336,7 +361,7 @@ async function attach() {
     if (assets.includes(asset.name)) continue;
     if (
       !managedDesktopAsset(asset.name) &&
-      !/^Uuli-\d+\.\d+\.\d+-macOS-arm64-\d+-\d+\.(?:dmg|models\.json|app\.tar\.gz(?:\.sig)?)$|^SHA256SUMS-\d+-\d+\.txt$/.test(
+      !/^Uuli-\d+\.\d+\.\d+(?:-alpha\.[1-9]\d*)?-macOS-arm64-\d+-\d+\.(?:dmg|models\.json|app\.tar\.gz(?:\.sig)?)$|^SHA256SUMS-\d+-\d+\.txt$/.test(
         asset.name
       )
     )
