@@ -17,6 +17,7 @@ const files: Record<string, string> = {
     import {platform} from '#lib/platform.svelte.ts'
     export {permits} from '#lib/permits/permits.svelte.ts'
     import {loadChats} from '#lib/chats/store.svelte.ts'
+    export {moveChats} from '#lib/chats/folders.svelte.ts'
     import {page} from '$app/state'
     export function switchChat(id){
        page.shallow=null;page.params={id}
@@ -151,6 +152,7 @@ try {
       let manyFolders = false;
       let refuseChat = false;
       let twoChats = false;
+      let movedAuto = false;
       let privateHerbs = false;
       let reviewing = false;
       const commitFiles = [
@@ -254,6 +256,12 @@ try {
           const folder = { id: 'folder-' + madeFolders.length, name, parent_id: parent };
           madeFolders.push(folder);
           return json({ folder });
+        }
+        if (key === '/api/chats/bulk' && req.postDataJSON().action === 'move') {
+          const { folder, apply } = req.postDataJSON();
+          row.folder_id = folder;
+          movedAuto = apply?.choice?.mode === 'auto';
+          return json({ ok: true, chats: 1 });
         }
         if (key === '/api/chats' && req.method() === 'POST') {
           if (refuseChat) return route.fulfill({ status: 400, json: { message: 'Try again.' } });
@@ -442,7 +450,7 @@ try {
               saved: {}
             })),
             primary: 'codex',
-            choice: twoChats ? { profile: 'codex', mode: 'auto' } : null
+            choice: twoChats || movedAuto ? { profile: 'codex', mode: 'auto' } : null
           });
         if (key === '/api/chats/chat/diffs') {
           if (req.method() !== 'GET') writes++;
@@ -589,6 +597,25 @@ try {
           );
         }
         if (mac) {
+          // Applying only the mode must update the open composer without a project or reload.
+          project = false;
+          row.folder_id = '';
+          await load();
+          const composer = page.locator('.chat-composer');
+          await composer.getByText(/Codex/).first().waitFor();
+          const auto = composer.getByText('🚀 Auto', { exact: true });
+          assert.equal(await auto.count(), 0);
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            await (
+              await import(entry)
+            ).moveChats(['chat'], 'plants', {
+              choice: { profile: 'codex', mode: 'auto' }
+            });
+          });
+          await auto.waitFor();
+          movedAuto = false;
+          project = true;
           twoChats = true;
           reviewing = true;
           await page.setViewportSize({ width: 1920, height: 1080 });

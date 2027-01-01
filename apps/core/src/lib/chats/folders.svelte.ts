@@ -8,6 +8,8 @@ import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { toast } from '#lib/ui/toast.svelte.ts';
 import { chats, loadChats } from './store.svelte.ts';
+import { refreshProjects } from './projects.svelte.ts';
+import { refreshWork } from './work.svelte.ts';
 
 export interface ChatFolder {
   id: string;
@@ -106,7 +108,11 @@ export async function moveChats(
       );
     return false;
   }
-  if (apply) window.dispatchEvent(new Event('uuli-chat-models'));
+  if (apply) {
+    window.dispatchEvent(new Event('uuli-chat-models'));
+    if (apply.project) void refreshProjects();
+    for (const id of ids) void refreshWork(id);
+  }
   toast(
     folder
       ? `Moved ${chatsWord(r.chats)} to ${name ?? 'the folder'}.`
