@@ -738,7 +738,8 @@ describe('close_item and set_due through the MCP handler', () => {
     }
   });
 
-  test('set_due with a date alone keeps that day with no time, and says it as that day', async () => {
+  test('set_due with a date alone keeps that day with no time, and says it as that day', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
     const mem = await memory();
     await mem.setSetting('access', {
       aiReadsText: true,
@@ -750,15 +751,13 @@ describe('close_item and set_due through the MCP handler', () => {
       `insert into keepers (id, kind, title, who, app, found, title_by)
        values ('k3', 'promise', 'Book the venue', null, 'Messages', now(), 'you')`
     );
-    // This year, since the answer says the year only for a date outside the year it is said in.
-    const year = new Date().getFullYear();
-    const said = await call('set_due', { id: 'k3', when: `${year}-11-28` });
+    const said = await call('set_due', { id: 'k3', when: '2026-11-28' });
     assert.match(said, /^Set k3 to due Sat 28 Nov\./);
     // Your list says the change from its local midnight, so it reads the 28th here too.
     assert.deepEqual(await dueOf('k3'), {
       due: null,
-      due_day: `${year}-11-28`,
-      change_due: `${year}-11-28T11:00:00.000Z`
+      due_day: '2026-11-28',
+      change_due: '2026-11-28T11:00:00.000Z'
     });
 
     assert.match(await call('set_due', { id: 'k3', when: 'none' }), /^Set k3 to no due date\./);
