@@ -11,6 +11,7 @@
     artStyles,
     imageTypes,
     imageProblem,
+    referencePreview,
     openAvatar,
     cropAvatar,
     generateAvatar
@@ -90,7 +91,29 @@
   );
   let description = $state('');
   let style = $state('uuli');
-  let picking = $state(false);
+  let picking = $state(!initial);
+  let reference = $state('');
+  let referencePicker = $state<HTMLInputElement>();
+  async function attach(file?: File) {
+    if (!file || busy) return;
+    busy = 'reference';
+    problem = '';
+    try {
+      reference = await referencePreview(file);
+    } catch {
+      problem = imageProblem;
+    } finally {
+      busy = '';
+    }
+  }
+  function paste(event: ClipboardEvent) {
+    const image = Array.from(event.clipboardData?.files ?? []).find((file) =>
+      file.type.startsWith('image/')
+    );
+    if (!image) return;
+    event.preventDefault();
+    void attach(image);
+  }
   let generating = $state(false);
   let generated = $state(false);
   let portrait = $state('');
@@ -151,13 +174,17 @@
   }
 
   async function generate() {
-    if (busy || !artist || !description.trim()) return;
+    if (busy || !artist || (!reference && !description.trim())) return;
     problem = '';
     busy = 'portrait';
     pending = new AbortController();
     try {
       await preview(
-        await generateAvatar(artist, description, style, pending.signal, { name, role: summary })
+        await generateAvatar(artist, description, style, pending.signal, {
+          name,
+          role: summary,
+          reference: reference.split(',')[1]
+        })
       );
       generated = true;
     } catch (e) {
@@ -368,6 +395,7 @@
                   : 'Describe your portrait and style'}
               </span>
               <textarea
+                onpaste={paste}
                 class="field px-3 py-2"
                 rows="2"
                 maxlength="1200"
@@ -377,6 +405,44 @@
                 disabled={!!busy}
                 bind:value={description}></textarea>
             </label>
+            <div class="flex items-center gap-2">
+              <input
+                hidden
+                type="file"
+                accept={imageTypes.join(',')}
+                bind:this={referencePicker}
+                onchange={() => {
+                  if (!referencePicker) return;
+                  void attach(referencePicker.files?.[0]);
+                  referencePicker.value = '';
+                }}
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!!busy}
+                onclick={() => referencePicker?.click()}
+              >
+                <Icon name="plus" size={15} />{reference ? 'Replace image' : 'Add image'}
+              </Button>
+              {#if reference}
+                <img
+                  src={reference}
+                  alt="Portrait reference"
+                  class="size-12 rounded-8 bg-surface-inset"
+                />
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  disabled={!!busy}
+                  onclick={() => (reference = '')}
+                >
+                  Remove
+                </Button>
+              {:else}
+                <span class="text-small text-content-secondary">Or paste an image above</span>
+              {/if}
+            </div>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span
                 class="text-caption text-content-secondary inline-flex items-center gap-1.5"
@@ -389,7 +455,9 @@
                   ></span>
                   Codex is drawing your portrait…
                 {:else}
-                  <Icon name="info" size={14} /> Codex gets the agent’s name, role, description and style.
+                  <Icon name="info" size={14} /> Codex gets the agent’s name, role, description{reference
+                    ? ','
+                    : ' and'} style{reference ? ' and reference image' : ''}.
                 {/if}
               </span>
               {#if busy === 'portrait'}
@@ -400,7 +468,7 @@
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={!!busy || !description.trim()}
+                  disabled={!!busy || (!reference && !description.trim())}
                   onclick={generate}
                 >
                   <Icon name={generated ? 'refresh' : 'sparkle'} size={14} />{generated
@@ -431,9 +499,10 @@
         placeholder="What should they do, check or ask before acting?"></textarea>
     </label>
     <div class="grid gap-1.5">
-      <section class="card grid gap-2 p-4 text-body">
+      <details class="card space-y-2 p-4 text-body">
+        <summary class="cursor-pointer text-small font-semibold">Connection policy</summary>
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 class="text-small font-semibold">Connection policy</h3>
+          <span class="text-small">Default access</span>
           <Dropdown label="Connection policy" bind:value={connectionRule} options={rules} />
         </div>
         <p class="text-small text-content-secondary">
@@ -483,7 +552,7 @@
             </Button>
           </div>
         </details>
-      </section>
+      </details>
       <label for="{uid}-personality" class="text-small font-semibold">
         Personality <span class="ms-1 font-normal text-content-secondary">Optional</span>
       </label>

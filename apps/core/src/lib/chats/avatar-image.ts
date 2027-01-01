@@ -33,12 +33,30 @@ export function cropAvatar(image: ImageBitmap, zoom = 100) {
   return canvas.toDataURL('image/png');
 }
 
+// Fit the full reference inside the same bounded PNG as a saved portrait.
+export async function referencePreview(file: Blob) {
+  const image = await openAvatar(file);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const context = canvas.getContext('2d');
+    if (!context) throw Error();
+    const scale = 256 / Math.max(image.width, image.height);
+    const w = image.width * scale,
+      h = image.height * scale;
+    context.drawImage(image, (256 - w) / 2, (256 - h) / 2, w, h);
+    return canvas.toDataURL('image/png');
+  } finally {
+    image.close();
+  }
+}
+
 export async function generateAvatar(
   profile: string,
   description: string,
   style: string,
   signal: AbortSignal,
-  subject: { project: true } | { name: string; role: string }
+  subject: { project: true } | { name: string; role: string; reference?: string }
 ) {
   const endpoint = '/api/agents/identity';
   const response = await fetch(endpoint, {
@@ -51,7 +69,11 @@ export async function generateAvatar(
       style,
       ...('project' in subject
         ? { project: true }
-        : { name: subject.name.trim() || undefined, role: subject.role.trim() || undefined })
+        : {
+            name: subject.name.trim() || undefined,
+            role: subject.role.trim() || undefined,
+            reference: subject.reference
+          })
     }),
     signal
   });

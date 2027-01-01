@@ -8,6 +8,15 @@ on:
       - docs/uuli-readme-header.jpg
       - 'docs/**/*.md'
   workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel for this draft
+        type: choice
+        options: [stable, alpha]
+        default: stable
+
+env:
+  RELEASE_CHANNEL: ${{ inputs.channel || 'stable' }}
 
 permissions:
   contents: read
@@ -33,7 +42,7 @@ jobs:
         env:
           ENABLED: ${{ vars.UULI_DESKTOP_DRAFTS }}
         run: |
-          if [[ "$ENABLED" == true ]]; then echo desktop=true; else echo desktop=false; fi >> "$GITHUB_OUTPUT"
+          if [[ "$ENABLED" == true && "$RELEASE_CHANNEL" == stable ]]; then echo desktop=true; else echo desktop=false; fi >> "$GITHUB_OUTPUT"
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,7 +81,7 @@ jobs:
           cache: npm
       # Derive before any dependencies execute. Only the scoped value reaches the shell compiler.
       - name: Derive a build-specific diagnostics credential
-        if: vars.UULI_RELEASE_TELEMETRY == 'true'
+        if: inputs.channel != 'alpha' && vars.UULI_RELEASE_TELEMETRY == 'true'
         id: diagnostics
         env:
           UULI_TELEMETRY_MASTER_KEY: ${{ secrets.UULI_TELEMETRY_MASTER_KEY }}
@@ -128,7 +137,7 @@ jobs:
           SCOPED_TOKEN: ${{ steps.diagnostics.outputs.token }}
           BUILD_ID: ${{ steps.diagnostics.outputs.build }}
           TEAM_ID: ${{ vars.UULI_MAC_TEAM_ID }}
-          WITH_TELEMETRY: ${{ vars.UULI_RELEASE_TELEMETRY }}
+          WITH_TELEMETRY: ${{ steps.diagnostics.outcome == 'success' }}
         shell: bash
         run: |
           export -n SCOPED_TOKEN
@@ -279,7 +288,7 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-          DIAGNOSTICS_TEAM: ${{ vars.UULI_RELEASE_TELEMETRY == 'true' && vars.UULI_MAC_TEAM_ID || '' }}
+          DIAGNOSTICS_TEAM: ${{ inputs.channel != 'alpha' && vars.UULI_RELEASE_TELEMETRY == 'true' && vars.UULI_MAC_TEAM_ID || '' }}
           APPLE_API_KEY_CONTENTS: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
@@ -933,4 +942,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh workflow run mac-draft.yml --ref main
+        run: gh workflow run mac-draft.yml --ref main -f channel="$RELEASE_CHANNEL"

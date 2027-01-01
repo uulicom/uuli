@@ -147,8 +147,14 @@ pub fn watch(app: AppHandle, port: u16) {
     });
 }
 
-fn tell(port: u16, phase: &str, version: Option<&str>, failure: Option<&str>) -> Option<Value> {
-    let mut body = json!({"phase":phase,"version":version,"terminals":crate::pty::active_count()});
+fn tell(
+    port: u16,
+    phase: &str,
+    version: Option<&str>,
+    failure: Option<&str>,
+    alpha: bool,
+) -> Option<Value> {
+    let mut body = json!({"alpha":alpha,"phase":phase,"version":version,"terminals":crate::pty::active_count()});
     if let ("ready", Some(version)) = (phase, version) {
         let tabs = crate::pty::restart_tabs(version);
         body["terminals"] = json!(tabs.len());
@@ -212,15 +218,84 @@ fn should_offer(current: &semver::Version, candidate: &semver::Version) -> bool 
     candidate.pre.is_empty() && candidate.build.is_empty() && candidate > current
 }
 
-fn check(app: &AppHandle) -> Result<Option<Update>, String> {
-    let updater = app
-        .updater_builder()
+fn newest_alpha(releases: &[Value], floor: &semver::Version) -> Option<semver::Version> {
+    releases
+        .iter()
+        .filter_map(|r| {
+            if r["draft"] != false || r["prerelease"] != true {
+                return None;
+            }
+            let v = r["tag_name"]
+                .as_str()?
+                .strip_prefix('v')?
+                .parse::<semver::Version>()
+                .ok()?;
+            let n = v.pre.as_str().strip_prefix("alpha.")?;
+            (v > *floor
+                && v.build.is_empty()
+                && !n.starts_with('0')
+                && !n.is_empty()
+                && n.bytes().all(|b| b.is_ascii_digit()))
+            .then_some(v)
+        })
+        .max()
+}
+
+async fn discover_alpha(floor: &semver::Version) -> Result<Option<semver::Version>, String> {
+    let response = reqwest::Client::new()
+        .get("https://api.github.com/repos/uulicom/uuli/releases?per_page=30")
+        .header("User-Agent", "Uuli-Updater")
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?;
+    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
+    let releases: Vec<Value> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    Ok(newest_alpha(&releases, floor))
+}
+
+fn check(app: &AppHandle, alpha: bool) -> Result<Option<Update>, String> {
+    let stable = check_feed(app, None)?;
+    if !alpha || !cfg!(target_os = "macos") {
+        return Ok(stable);
+    }
+    let floor = stable
+        .as_ref()
+        .and_then(|u| u.version.parse().ok())
+        .unwrap_or_else(|| app.package_info().version.clone());
+    match tauri::async_runtime::block_on(discover_alpha(&floor)) {
+        Ok(Some(version)) => check_feed(app, Some(version)),
+        Err(e) if stable.is_none() => Err(e),
+        _ => Ok(stable),
+    }
+}
+
+fn check_feed(
+    app: &AppHandle,
+    expected: Option<semver::Version>,
+) -> Result<Option<Update>, String> {
+    let mut builder = app.updater_builder();
+    if let Some(v) = &expected {
+        let url = format!("https://github.com/uulicom/uuli/releases/download/v{v}/latest.json");
+        builder = builder
+            .endpoints(vec![url.parse().map_err(|_| "invalid endpoint")?])
+            .map_err(|e| e.to_string())?;
+    }
+    let alpha = expected.is_some();
+    let updater = builder
         .target(target().ok_or("unknown package")?)
         .timeout(Duration::from_secs(5))
-        .version_comparator(|current, release| should_offer(&current, &release.version))
+        .version_comparator(move |current, release| match &expected {
+            Some(v) => release.version == *v && v > &current,
+            None => should_offer(&current, &release.version),
+        })
         .build()
         .map_err(|e| e.to_string())?;
     let found = tauri::async_runtime::block_on(updater.check()).map_err(|e| e.to_string())?;
+    if alpha && found.is_none() {
+        return Err("unexpected alpha manifest".into());
+    }
     if let Some(update) = &found {
         if !package_url(
             &update.target,
@@ -251,7 +326,7 @@ fn cached(update: &Update, path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn prepare(mut update: Update, port: u16, path: &Path) -> Result<(), &'static str> {
+fn prepare(mut update: Update, port: u16, path: &Path, alpha: bool) -> Result<(), &'static str> {
     update.timeout = Some(Duration::from_secs(15 * 60));
     *TRANSFER.lock().unwrap() = Some(Transfer::new(Instant::now()));
     let result = thread::scope(|scope| {
@@ -259,7 +334,7 @@ fn prepare(mut update: Update, port: u16, path: &Path) -> Result<(), &'static st
         let (done, stop) = std::sync::mpsc::channel::<()>();
         let version = &update.version;
         scope.spawn(move || loop {
-            tell(port, "downloading", Some(version), None);
+            tell(port, "downloading", Some(version), None, alpha);
             if !matches!(
                 stop.recv_timeout(Duration::from_millis(600)),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout)
@@ -402,6 +477,7 @@ fn run(app: AppHandle, port: u16) {
     });
     let mut offer: Option<Update> = None;
     let mut phase = "idle";
+    let mut alpha = false;
     let mut failure = None;
     loop {
         let reply = tell(
@@ -409,11 +485,19 @@ fn run(app: AppHandle, port: u16) {
             phase,
             offer.as_ref().map(|u| u.version.as_str()),
             failure,
+            alpha,
         );
         if let Some(mut reply) = reply {
+            if let Some(channel) = reply["resetAlpha"].as_bool() {
+                alpha = channel && cfg!(target_os = "macos");
+                offer = None;
+                phase = "idle";
+                failure = None;
+                continue;
+            }
             if reply["check"] == true {
                 failure = None;
-                match check(&app) {
+                match check(&app, alpha) {
                     Ok(Some(update)) => {
                         let same = offer
                             .as_ref()
@@ -456,7 +540,7 @@ fn run(app: AppHandle, port: u16) {
                 let install_requested =
                     phase == "ready" && reply["install"].as_str() == Some(update.version.as_str());
                 if download_requested || install_requested {
-                    let issue = match check(&app) {
+                    let issue = match check(&app, alpha) {
                         Ok(Some(current)) if current.version == update.version && current.signature == update.signature => None,
                         Err(_) => Some(CHECK_FAILED),
                         _ => Some("This update is no longer available. Check again for the latest version."),
@@ -469,7 +553,7 @@ fn run(app: AppHandle, port: u16) {
                     }
                 }
                 if download_requested {
-                    match prepare(update.clone(), port, &path) {
+                    match prepare(update.clone(), port, &path, alpha) {
                         Ok(()) => phase = "ready",
                         Err(message) => {
                             server::note(&log, message);
@@ -509,7 +593,7 @@ fn run(app: AppHandle, port: u16) {
                     };
                     // Check consent and idle state again after reading the large archive.
                     if crate::pty::reserve_restart()
-                        && tell(port, "confirm", Some(&update.version), None)
+                        && tell(port, "confirm", Some(&update.version), None, alpha)
                             .is_some_and(|a| a["install"].as_str() == Some(update.version.as_str()))
                     {
                         server::note(&log, "installing update");
@@ -583,6 +667,35 @@ mod tests {
         assert_eq!(t.snapshot(at(14))["percent"], Value::Null);
         t.finishing = Some(VERIFY);
         assert_eq!(t.snapshot(at(30))["note"], VERIFY);
+    }
+
+    #[test]
+    fn alpha_requires_a_published_numbered_prerelease_above_stable_and_installed() {
+        let releases = [
+            "0.0.25-alpha.9",
+            "0.0.25-alpha.10",
+            "0.0.26-beta.1",
+            "0.0.26-alpha.0",
+            "0.0.26-alpha.1+dev",
+            "0.0.26-alpha.1.2",
+        ]
+        .map(|v| json!({"tag_name":format!("v{v}"),"draft":false,"prerelease":true}));
+        let alpha = newest_alpha(&releases, &"0.0.24".parse().unwrap()).unwrap();
+        assert_eq!(alpha.to_string(), "0.0.25-alpha.10");
+        let stable = "0.0.25".parse().unwrap();
+        assert!(should_offer(&alpha, &stable));
+        assert!(!should_offer(&stable, &alpha));
+        assert_eq!(newest_alpha(&releases, &stable), None);
+        assert_eq!(
+            newest_alpha(
+                &[
+                    json!({"tag_name":"v0.0.26-alpha.1","draft":true,"prerelease":true}),
+                    json!({"tag_name":"v0.0.26-alpha.2","draft":false,"prerelease":false})
+                ],
+                &stable
+            ),
+            None
+        );
     }
 
     #[test]

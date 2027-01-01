@@ -98,6 +98,7 @@ const fake = fakeCli(async (run) => {
     return { stream: [{ type: 'turn.completed' }] };
   }
   if (run.input.includes('starry owl')) {
+    if (run.images?.length) assert.ok(existsSync(run.images[0]));
     const path = join(run.cwd, '.codex', 'generated_images', 'fixture');
     mkdirSync(path, { recursive: true });
     writeFileSync(join(path, 'portrait.png'), png);
@@ -351,4 +352,16 @@ test('both portrait styles send only the current name and role as fenced charact
     assert.match(fake.runs.at(-1)!.input, /Agent name: Luis/);
     assert.match(fake.runs.at(-1)!.input, /Role: Robotics engineer/);
   }
+});
+
+test('only agent generation receives a disposable reference picture', async () => {
+  const reference = png.toString('base64');
+  await assert.rejects(generate({ ...portrait, reference: 'invalid' }), { status: 400 });
+  await assert.rejects(generate({ ...portrait, project: true, reference }), { status: 400 });
+  await generate({ ...portrait, reference });
+  const run = fake.runs.at(-1)!;
+  assert.doesNotMatch(run.input, /iVBOR/);
+  assert.match(run.input, /visual reference/);
+  assert.equal(run.images?.length, 1);
+  assert.equal(existsSync(run.images![0]), false);
 });

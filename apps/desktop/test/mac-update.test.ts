@@ -34,6 +34,19 @@ test('an updater signature binds the archived app, version and key', async (t) =
     update.platforms['darwin-aarch64'].url,
     'https://github.com/uulicom/uuli/releases/download/v0.0.2/' + name
   );
+  const alpha = '0.0.25-alpha.1';
+  const alphaName = 'Uuli-' + alpha + '-macOS-arm64-999-1.app.tar.gz';
+  const alphaFile = join(dir, alphaName);
+  writeFileSync(alphaFile, 'synthetic alpha');
+  run(['sign', '--app-version', alpha, alphaFile], {
+    TAURI_SIGNING_PRIVATE_KEY: secret,
+    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'fixture'
+  });
+  const alphaSig = readFileSync(alphaFile + '.sig', 'utf8').trim();
+  await verifyUpdate(alphaFile, alpha, alphaSig, pub);
+  await assert.rejects(verifyUpdate(alphaFile, '0.0.25', alphaSig, pub));
+  assert.equal(manifest(alpha, alphaName, alphaSig).version, alpha);
+  assert.throws(() => manifest('0.0.25', alphaName, alphaSig));
   const installers = draftAssets('0.0.2', '999-1').slice(0, -1);
   const signatures: Record<string, string> = {};
   for (const name of installers) {

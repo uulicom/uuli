@@ -178,6 +178,7 @@ export const featureEvents = {
     })
   }),
   'reveal.failed': z.strictObject({ ms: count }),
+  'update.channel': z.strictObject({ channel: z.enum(['stable', 'alpha']), ok: z.boolean() }),
   'update.phase': z.strictObject({
     phase: z.enum([
       'checking',
@@ -191,7 +192,7 @@ export const featureEvents = {
     ]),
     version: z
       .string()
-      .regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/)
+      .regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-alpha\.[1-9]\d{0,8})?$/)
       .nullable()
   }),
   'model.download': z.strictObject({ phase: z.enum(['started', 'received', 'failed']), ms: count }),

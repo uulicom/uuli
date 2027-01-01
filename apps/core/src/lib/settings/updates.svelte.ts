@@ -60,7 +60,8 @@ export async function choose(
     | 'stop-all',
   auto = updates.view?.auto,
   hour = updates.view?.hour,
-  keys?: string[]
+  keys?: string[],
+  channel?: UpdateView['channel']
 ) {
   if (updates.saving) return;
   updates.saving = true;
@@ -72,6 +73,7 @@ export async function choose(
       version: updates.view?.version,
       auto,
       hour,
+      channel,
       keys
     });
     updates.view = view;

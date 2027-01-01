@@ -1,10 +1,12 @@
 // Preferences live on disk. Permission to restart belongs to one verified version in this launch.
 import { addDays, atHour, dayOf, HOUR_MS } from '@uuli/contract';
-export type Preferences = { auto: boolean; hour: number };
+export type Channel = 'stable' | 'alpha';
+export type Preferences = { channel?: Channel; auto: boolean; hour: number };
 type Transfer = { percent: number | null; detail: string; note: string };
 type UpdateStatus = { progress?: Transfer; failure?: string };
 export type UpdateView = Preferences &
   UpdateStatus & {
+    channel: Channel;
     current: string;
     phase:
       | 'idle'
@@ -40,6 +42,7 @@ export class DesktopUpdates {
     this.interactive = interactive;
     this.view = {
       current,
+      channel: prefs?.channel === 'alpha' ? 'alpha' : 'stable',
       auto: prefs?.auto ?? true,
       hour: prefs?.hour ?? 2,
       phase: 'idle',
@@ -48,6 +51,20 @@ export class DesktopUpdates {
       scheduled: null,
       now: false
     };
+  }
+
+  setPreferences(prefs: Required<Preferences>) {
+    const changed = this.view.channel !== prefs.channel;
+    Object.assign(this.view, prefs);
+    if (!changed) return;
+    this.nextCheck = 0;
+    this.manual = false;
+    const v = this.view;
+    v.phase = v.auto ? 'checking' : 'idle';
+    v.checkedAt = v.version = v.scheduled = null;
+    v.now = false;
+    delete v.failure;
+    delete v.progress;
   }
 
   choose(action: unknown, version: unknown, time = Date.now()): boolean {

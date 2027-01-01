@@ -4,7 +4,7 @@ import { aiEvents } from './diagnostic-ai.ts';
 import { featureEvents } from './diagnostic-features.ts';
 import { nativeEvents } from './diagnostic-native.ts';
 
-export const version = z.string().regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/);
+export const version = z.string().regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-alpha\.[1-9]\d{0,8})?$/);
 export const step = z.enum([
   'run.start',
   'run.end',

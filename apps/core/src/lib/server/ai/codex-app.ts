@@ -1,4 +1,4 @@
-import { awaitingPreview, previewRequest } from './preview-wait.ts';
+import { approvalRequest, awaitingApproval } from './approval-wait.ts';
 import { decodeGeneratedImage, MAX_IMAGES } from '../chat-media.ts';
 import { developerKeys } from '../developer-env.ts';
 import { blockedMessage, type NativeBlock } from './native-approval.ts';
@@ -420,6 +420,7 @@ export function codexApp(turn: Turn): ChatDriver {
     const explained = new Set<string>();
     let restoredQuestion = false;
     let cancelledPreview = false;
+    let cancelledPullRequest = false;
     const answers: Promise<string | null>[] = [];
     // After turn/completed the reader can be awaiting a card instead of reading
     // the next frame. EOF or a dead child must still invalidate that answer.
@@ -538,8 +539,8 @@ export function codexApp(turn: Turn): ChatDriver {
         emit({ type: 'item.started', item: step });
         const catalog = turn.catalog;
         const invoke = () => catalog.call(tool, p.arguments, controller.signal);
-        const reply = await (tool === 'dev_server'
-          ? previewRequest.run(controller.signal, invoke)
+        const reply = await (tool === 'dev_server' || tool === 'pull_request'
+          ? approvalRequest.run({ tool, signal: controller.signal }, invoke)
           : invoke());
         if (signal.aborted || controller.signal.aborted) return;
         emit({
@@ -1091,11 +1092,14 @@ export function codexApp(turn: Turn): ChatDriver {
           }
           if (obj(p.turn).status !== 'completed') return fail('turn-interrupted');
           if (pending.size) {
-            if (![...pending.values()].every((c) => awaitingPreview.has(c.signal)))
-              return fail('pending-at-complete');
+            const waiting = new Set(
+              [...pending.values()].map((c) => awaitingApproval.get(c.signal))
+            );
+            if (waiting.has(undefined)) return fail('pending-at-complete');
             // Abort the still-unanswered cards before returning control to the chat.
+            cancelledPreview ||= waiting.has('dev_server');
+            cancelledPullRequest ||= waiting.has('pull_request');
             cancel();
-            cancelledPreview = true;
           }
           answerId = '';
           if (answers.length) {
@@ -1127,7 +1131,8 @@ export function codexApp(turn: Turn): ChatDriver {
             type: 'turn.completed',
             usage,
             ...(restoredQuestion ? { restoredQuestion } : {}),
-            ...(cancelledPreview ? { cancelledPreview } : {})
+            ...(cancelledPreview ? { cancelledPreview } : {}),
+            ...(cancelledPullRequest ? { cancelledPullRequest } : {})
           });
           if (lease?.possible && usage && detach && !signal.aborted) {
             const stop = old ? undefined : detach();

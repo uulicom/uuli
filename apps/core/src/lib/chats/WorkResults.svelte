@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { send } from '#lib/api.ts';
+  import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -465,7 +466,7 @@
             {:else if !app.copy?.starting && !app.copy?.control && launch?.task !== app.task}
               <p class="text-small text-content-secondary">
                 {app.copy?.needsSetup
-                  ? 'No verified launch for this version. Review a request for Uuli to check it in this working copy.'
+                  ? `Want to try these changes on your ${platform.words.computer}? Choose “Set up preview” to review the plan before Uuli runs anything.`
                   : 'Preview the full app locally from this working copy.'}
               </p>
             {/if}

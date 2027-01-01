@@ -724,8 +724,12 @@ export async function withIdleChat<T>(id: string, work: () => Promise<T>, peer?:
       if (peerTurns.get(id) === peer) peerTurns.delete(id);
     }
   }
-  const turn = Promise.withResolvers<void>();
+  return holdInserts(id, work);
+}
 
+// Call only after checking inserts. A later send must see the result of cleanup.
+async function holdInserts<T>(id: string, work: () => Promise<T>) {
+  const turn = Promise.withResolvers<void>();
   inserts.set(id, turn.promise);
   try {
     return await work();
@@ -1432,6 +1436,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         l.stop = stop;
         const asking = new Set(l.asking.filter((w) => !w.continuation).map((w) => w.line));
         const teamRun = l.asking[0].teamRun;
+        const chatAction: import('./live/turn.ts').ChatAction = {};
         const outcomes = new Map<string, NonNullable<Turn['writes']>>();
         const summaries = new Map<string, Compaction>();
         // A history read can overlap Undo and still contain the deleted row.
@@ -1542,6 +1547,13 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               answerQuestion({
                 teamRun,
                 answerId,
+                ...(!teamRun &&
+                !restarted &&
+                !retry &&
+                l.asking.length === 1 &&
+                !l.asking[0].continuation
+                  ? { chatAction }
+                  : {}),
                 onGeneratedImage: (bytes, alt) => {
                   if (stop.signal.aborted || l.deleted || generated.length >= MAX_IMAGES)
                     return false;
@@ -1814,6 +1826,26 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               /* Delivery must never delay a turn. */
             }
           }
+        if (
+          chatAction.approved &&
+          a &&
+          !a.failed &&
+          !stopped &&
+          !stop.signal.aborted &&
+          !l.deleted &&
+          !l.queued.length &&
+          !inserts.has(id) &&
+          answered.length === 1
+        ) {
+          await holdInserts(id, async () => {
+            if (chatAction.approved === 'delete_chat') await deleteChat(id);
+            else {
+              await (await import('./chat-folders.ts')).archiveChats([id]);
+              chatListChanged();
+            }
+            chatUpdated();
+          });
+        }
         answered.forEach((w) =>
           w.done({
             reply: r.rows[0],
