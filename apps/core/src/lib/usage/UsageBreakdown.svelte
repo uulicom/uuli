@@ -7,10 +7,14 @@
   import {
     ALL,
     breakdown,
-    countsRow,
+    comparesRows,
+    earlierWhen,
+    goneNote,
     LENSES,
     providerStyle,
+    rowChange,
     sortRows,
+    viewRow,
     type Count,
     type Lens,
     type Row,
@@ -37,7 +41,11 @@
   let down = $state(true);
   const found = $derived(breakdown(report, view, lens));
   const rows = $derived(sortRows(found.rows, sort, down));
-  const all = $derived(countsRow('all', 'All', view.totals));
+  const all = $derived(viewRow(report, view, 'all', 'All'));
+  const compares = $derived(comparesRows(report, found.rows));
+  const noAgent = $derived(
+    found.rows.some((r) => r.unsure?.lacks.includes('agent') && (r.unsure.now || r.unsure.before))
+  );
   const columns: { key: Count; label: string }[] = [
     { key: 'input', label: 'Input' },
     { key: 'output', label: 'Output' },
@@ -81,6 +89,12 @@
   <td class="text-end">
     {row.tokens === null ? '–' : formatShare(row.tokens, view.totals.tokens)}
   </td>
+  {#if compares}
+    {@const moved = rowChange(report, row)}
+    <td class="text-end whitespace-nowrap" title={moved.text}>
+      <span aria-hidden="true">{moved.short}</span><span class="sr-only">{moved.text}</span>
+    </td>
+  {/if}
   {#each columns as c (c.key)}{@render amount(row, c.key)}{/each}
 {/snippet}
 
@@ -118,6 +132,7 @@
             {@render head('name', lens.slice(0, -1))}
             {@render head('tokens', 'Total')}
             <th scope="col" class="text-end font-medium">Share</th>
+            {#if compares}<th scope="col" class="text-end font-medium">Change</th>{/if}
             {#each columns as c (c.key)}{@render head(c.key, c.label)}{/each}
           </tr>
         </thead>
@@ -154,13 +169,14 @@
                     <span class="text-caption text-content-muted block">
                       {[
                         row.note,
-                        row.reported !== undefined && row.reported < row.requests
-                          ? row.reported.toLocaleString() +
-                            ' of ' +
-                            row.requests.toLocaleString() +
-                            ' counted'
-                          : row.requests.toLocaleString() +
-                            (row.requests === 1 ? ' request' : ' requests'),
+                        goneNote(row) ??
+                          (row.reported !== undefined && row.reported < row.requests
+                            ? row.reported.toLocaleString() +
+                              ' of ' +
+                              row.requests.toLocaleString() +
+                              ' counted'
+                            : row.requests.toLocaleString() +
+                              (row.requests === 1 ? ' request' : ' requests')),
                         row.rework && row.tokens && formatShare(row.rework, row.tokens) + ' rework'
                       ]
                         .filter(Boolean)
@@ -184,6 +200,12 @@
     <p class="text-caption text-content-muted">
       Cache reads and writes are part of input. A dash means none was reported. A plus means only
       some requests reported it.
+      {#if compares}
+        Change compares each total with {earlierWhen(report)}. A dash there means the change is not
+        known. A ~ means some requests had no count{lens === 'Models' ? ' or no model' : ''}{noAgent
+          ? ' or no agent'
+          : ''}.
+      {/if}
     </p>
   {/if}
 </section>
