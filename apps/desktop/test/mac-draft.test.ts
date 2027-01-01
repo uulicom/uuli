@@ -340,3 +340,23 @@ test('a completed upload with different bytes cannot advance the feed', async ()
   );
   assert.deepEqual(calls, ['package']);
 });
+
+test('alpha drafts follow the next stable patch and advance only after publication', () => {
+  const stable = { tag_name: 'v0.0.24', draft: false };
+  const pending = { tag_name: 'v0.0.25', draft: true };
+  const releases = [stable, pending];
+  const first = releasePlan(releases, 'alpha');
+  assert.equal(first.version, '0.0.25-alpha.1');
+  const args: string[] = [];
+  createDraft(first.tag, 'abc', first.version, 'Notes', (a: string[]) => args.push(...a));
+  assert.ok(args.includes('--draft') && args.includes('--prerelease'));
+  const draft = { tag_name: first.tag, draft: true, prerelease: true };
+  releases.push(draft);
+  assert.equal(releasePlan(releases, 'alpha').draft, draft);
+  draft.draft = false;
+  assert.equal(releasePlan(releases, 'alpha').version, '0.0.25-alpha.2');
+  assert.equal(releasePlan(releases).draft, pending);
+  assert.equal(releasePlan(releases).previous, stable);
+  pending.draft = false;
+  assert.equal(releasePlan(releases, 'alpha').version, '0.0.26-alpha.1');
+});

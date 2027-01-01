@@ -266,3 +266,24 @@ test('Failed stops do not restart or release the gate before other stops settle'
   assert.equal(review.stopping, false);
   assert.equal(app.view.now, false);
 });
+
+test('new, legacy and unknown preferences default to stable, with no inherited restart consent', () => {
+  assert.equal(new DesktopUpdates('0.0.24').view.channel, 'stable');
+  assert.equal(new DesktopUpdates('0.0.24', { auto: false, hour: 6 }).view.channel, 'stable');
+  assert.equal(
+    new DesktopUpdates('0.0.24', { auto: true, hour: 6, channel: 'beta' as never }).view.channel,
+    'stable'
+  );
+  const app = new DesktopUpdates('0.0.24', { auto: true, hour: 6, channel: 'alpha' });
+  assert.equal(app.view.channel, 'alpha');
+  const candidate = '0.0.25-alpha.1';
+  app.report('ready', candidate, false, evening);
+  assert.ok(app.choose('tonight', candidate, evening));
+  app.setPreferences({ channel: 'stable', auto: false, hour: 6 });
+  assert.equal(app.view.version, null);
+  assert.equal(app.view.scheduled, null);
+  assert.deepEqual(app.report('confirm', candidate, false, two), {});
+  assert.deepEqual(app.report('idle', null, false, two), {});
+  app.setPreferences({ channel: 'alpha', auto: true, hour: 6 });
+  assert.deepEqual(app.report('idle', null, false, two), { check: true });
+});

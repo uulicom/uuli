@@ -133,6 +133,35 @@
         {/if}
       {/if}
     </div>
+    {#if platform.os === 'darwin'}
+      <div class="flex flex-wrap items-center justify-between gap-4 p-4">
+        <div class="min-w-48 flex-1">
+          <strong>Release channel</strong>
+          <p class="text-content-muted">
+            Stable is recommended. Alpha also includes early builds that may have bugs or incomplete
+            features.
+          </p>
+          {#if v.current.includes('-alpha.')}
+            <p class="text-content-muted">
+              Returning to Stable keeps this build until a newer stable version is available.
+            </p>
+          {/if}
+          {#if v.scheduled !== null || v.now}
+            <p class="text-content-muted">Changing channels cancels the pending restart.</p>
+          {/if}
+        </div>
+        <Dropdown
+          label="Release channel"
+          value={v.channel}
+          disabled={updates.saving || v.phase === 'downloading' || v.phase === 'installing'}
+          options={[
+            { value: 'stable', label: 'Stable' },
+            { value: 'alpha', label: 'Alpha' }
+          ] as const}
+          onchange={(channel) => choose('preferences', v?.auto, v?.hour, undefined, channel)}
+        />
+      </div>
+    {/if}
     <div class="flex items-center justify-between gap-4 p-4">
       <div>
         <strong>Check for updates automatically</strong>
