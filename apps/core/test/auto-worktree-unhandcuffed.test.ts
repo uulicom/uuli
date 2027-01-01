@@ -135,6 +135,35 @@ test(
       'scripts/verify.mjs',
       "import fs from 'node:fs'; for(const d of ['node_modules/.vite-temp','dist']){fs.mkdirSync(d,{recursive:true});fs.writeFileSync(d+'/built','yes')}"
     );
+    await run(
+      [
+        'git init -q "$TMPDIR/fixture"',
+        'git -C "$TMPDIR/fixture" config user.name Test',
+        'git -C "$TMPDIR/fixture" config user.email test@example.invalid',
+        'git -C "$TMPDIR/fixture" commit --allow-empty -qm fixture',
+        'git -C "$TMPDIR/fixture" worktree add --detach "$TMPDIR/linked" HEAD'
+      ].join(' && ')
+    );
+    await run('git status --short && git diff --check && git log -1 --oneline | grep .');
+    const { handleLocalMcp } = await import('#lib/server/live/server.ts');
+    const response = await handleLocalMcp(
+      new Request('http://127.0.0.1/mcp/local', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: 'Bearer ' + turn.token,
+          'mcp-protocol-version': '2025-06-18'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'inspect_git', arguments: { action: 'status' } }
+        })
+      })
+    );
+    assert.match(await response.text(), /index\.html/);
     await run('npm install');
     assert.ok(existsSync(file('installed')));
     await run('npx --version && node scripts/verify.mjs && npm test');
@@ -150,6 +179,9 @@ test(
       'cat "' + join(login, 'config') + '"',
       'cat "' + join(dir, 'uuli', 'private') + '"',
       'echo nope > .git',
+      'git add index.html',
+      'git commit -m forbidden',
+      'git -C "$TMPDIR/fixture" commit -m fixture && git push',
       'git push'
     ]) {
       const result = await shell(cmd);

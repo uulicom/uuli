@@ -1402,6 +1402,8 @@ function liveWords(
         text: 'Requesting one Mac command',
         done: 'requested one Mac command'
       };
+    case 'inspect_git':
+      return { kind, verb: 'use', text: 'Inspecting Git', done: 'inspected Git' };
     case 'run_check':
     case 'run_command':
       return {

@@ -48,6 +48,8 @@ const codingDescriptions: Record<string, string> = {
   run_check: 'Run a listed project check.',
   commit: 'Commit approved changes only on explicit request.',
   draft: 'Prepare a draft for review without sending it.',
+  inspect_git:
+    'Inspect team checkout status, diff, history or HEAD. Uuli checkpoints edits automatically.',
   run_command:
     'Run a foreground shell command in this checkout. Never push, commit via shell or start a server.',
   dev_server:
