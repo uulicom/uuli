@@ -675,6 +675,12 @@ export function boundOutput(values: string[], send: (tail: string) => void) {
   };
 }
 
+const LONG_OUTPUT_NOTICE = '(showing the end of long output)\n';
+
+export function plainCommandOutput(run: Pick<BoxResult, 'out' | 'printed'>) {
+  return (run.printed > OUT_CHARS ? LONG_OUTPUT_NOTICE : '') + tailOf(run.out);
+}
+
 // Capture includes an overlap for values spanning the output limit.
 export function connectedOutput(
   run: Pick<BoxResult, 'out' | 'printed'>,
@@ -683,9 +689,7 @@ export function connectedOutput(
 ) {
   const truncated = run.printed > limit;
   const clean = filteredOutput(run.out, values, Math.max(0, run.out.length - limit));
-  return truncated || clean.length > limit
-    ? '(showing the end of long output)\n' + clean.slice(-limit)
-    : clean;
+  return truncated || clean.length > limit ? LONG_OUTPUT_NOTICE + clean.slice(-limit) : clean;
 }
 
 /** The last `OUT_LINES` lines and `OUT_CHARS` characters of `text`. */

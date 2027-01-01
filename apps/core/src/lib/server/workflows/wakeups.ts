@@ -162,18 +162,34 @@ export const {
         [run, parent]
       )
     ).rows[0];
-    const permissions = row?.stages[0]?.permissions;
+    if (!row || !(await visibleRun(mem.db, row)) || signal.aborted) {
+      cancelWake(run);
+      return;
+    }
+    async function interruptIfSettled() {
+      if (signal.aborted) return;
+      // Resume rebuilds the coordination packet from the durable receipts.
+      await mem.db.transaction(async (tx) => {
+        const current = await locked(tx, run);
+        if (signal.aborted || current?.status !== 'running' || current.parent_chat_id !== parent)
+          return;
+        const active = await tx.query(
+          "select 1 from workflow_tasks where run_id=$1 and status not in ('completed','failed','cancelled') limit 1",
+          [run]
+        );
+        if (!active.rows.length) await transition(tx, current, 'interrupted');
+      });
+      accepted();
+    }
+    const permissions = row.stages[0]?.permissions;
     if (
-      !row ||
       !access?.liveReads ||
       access.privateMode ||
       access.aiReadsText === false ||
       !permissions ||
-      !workerPermissionsCurrent(permissions, parent) ||
-      !(await visibleRun(mem.db, row)) ||
-      signal.aborted
+      !workerPermissionsCurrent(permissions, parent)
     ) {
-      cancelWake(run);
+      await interruptIfSettled();
       return;
     }
     if (
@@ -213,19 +229,7 @@ export const {
       if (remind && !signal.aborted && notices.get(run)?.items.size === 0)
         enqueueNotice(parent, run, reviewKey, 'All assignments have settled.');
     } catch {
-      if (signal.aborted) return;
-      // Resume rebuilds the coordination packet from the durable receipts.
-      await mem.db.transaction(async (tx) => {
-        const current = await locked(tx, run);
-        if (signal.aborted || current?.status !== 'running' || current.parent_chat_id !== parent)
-          return;
-        const active = await tx.query(
-          "select 1 from workflow_tasks where run_id=$1 and status not in ('completed','failed','cancelled') limit 1",
-          [run]
-        );
-        if (!active.rows.length) await transition(tx, current, 'interrupted');
-      });
-      accepted();
+      await interruptIfSettled();
     } finally {
       if (sent) packets.delete(sent);
     }

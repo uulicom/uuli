@@ -477,3 +477,18 @@ test('moving a parent waits for active runs and keeps finished runs and workers 
   await moveChats([parent], null);
   await check(null);
 });
+
+test('restoring to a missing destination keeps the archived chat in its original folder', async () => {
+  const original = await createFolder('Original');
+  const destination = await createFolder('Destination');
+  const id = await chat('Choose a folder');
+  await moveChats([id], original!.id);
+  await archiveChats([id]);
+  await deleteFolder(destination!.id);
+  assert.equal(await moveChats([id], destination!.id), null);
+  assert.ok((await row(id))?.archived_at);
+  assert.equal((await row(id))?.folder_id, original!.id);
+  await moveChats([id], null);
+  assert.equal((await row(id))?.archived_at, null);
+  assert.equal((await row(id))?.folder_id, null);
+});

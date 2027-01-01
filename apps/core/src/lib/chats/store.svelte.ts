@@ -162,7 +162,14 @@ export async function loadChats() {
   const r = await fetch('/api/chats');
   if (!r.ok) return;
   const { chats: rows } = (await r.json()) as { chats: ChatRow[] };
-  if (revision === listRevision) chats.list = rows;
+  if (revision !== listRevision) return;
+  const previous = chats.list;
+  chats.list = rows;
+  // The sidebar is capped. Confirm a disappearance before closing an older chat.
+  for (const id of visible.keys()) {
+    if (previous.some((row) => row.id === id) && !rows.some((row) => row.id === id))
+      void refresh(chats, id);
+  }
 }
 
 // The title inside the chat can be private. Always get the sidebar version from
@@ -305,7 +312,14 @@ export async function startChat(
   from?:
     | 'home'
     | 'make'
-    | { folder?: string; agentSlot?: string; inSlot?: boolean; title?: string; forkLine?: string },
+    | {
+        folder?: string;
+        agentSlot?: string;
+        inSlot?: boolean;
+        title?: string;
+        forkLine?: string;
+        offer?: import('./progress.ts').ChatOfferRef;
+      },
   choice?: import('./models.ts').ChatChoice | null,
   projectId?: string
 ) {
@@ -340,7 +354,8 @@ export async function startChat(
       context,
       choice,
       typeof from === 'object' ? from.folder : undefined,
-      typeof from === 'object' ? from.forkLine : undefined
+      typeof from === 'object' ? from.forkLine : undefined,
+      typeof from === 'object' ? from.offer : undefined
     );
   }, toast);
   if (!made) return null;

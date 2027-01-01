@@ -1,12 +1,18 @@
 // What the Usage page reads from /api/usage, and the rows it makes from it. Pure: no fetch, no DOM.
 // Fields marked optional can be missing from a report. The page then says so and never shows a zero.
+import { dateWords, dayOf } from '@uuli/contract';
 import { AI_NAME } from '../chats/progress.ts';
-import type { ProviderMarkId } from '../chats/provider-marks.ts';
+import { acpMark, type ProviderMarkId } from '../chats/provider-marks.ts';
+import { ACP_PRESET_UI } from '../settings/acp-presets.ts';
 import { formatShare } from '../ui/format.ts';
+import type { Efficiency } from './efficiency.ts';
+import { KEEP_DAYS, previousWords, type DayRange, type PagePeriod, type Span } from './span.ts';
 
-export const PERIODS = ['24h', '7d', '30d'] as const;
-export type Period = (typeof PERIODS)[number];
 export const ALL = 'All providers';
+/** Requests to an ACP agent from before Uuli kept which one, when its connection is gone. */
+export const UNKNOWN_ACP = 'Unknown ACP agent';
+/** The step that combines a team's work, in the agent breakdown. */
+export const INTEGRATION = 'Uuli';
 
 export interface Counts {
   requests: number;
@@ -50,6 +56,8 @@ export interface WorkflowGroup {
   outputReports?: number;
   cacheReadReports?: number;
   cacheWriteReports?: number;
+  /** Left out by an older report. */
+  efficiency?: Efficiency;
 }
 
 export interface UsageView {
@@ -73,10 +81,14 @@ export interface UsageView {
 }
 
 export interface UsageReport {
-  period: Period;
+  period: PagePeriod | 'custom';
+  /** The calendar days covered, both included. None for 24h, which is elapsed hours. */
+  days?: DayRange | null;
   until: number;
   /** Complete when the ledger reaches back past the whole earlier period. */
   comparison?: { from: number; until: number; complete: boolean };
+  /** Requests before `limit` are deleted. `first` is the oldest one still kept, if any. */
+  coverage?: { limit: number; first: number | null };
   /** All providers first, then one for each. */
   views: UsageView[];
   workflowUsage: { 'By Workflow': WorkflowGroup[]; 'By Agent': WorkflowGroup[] };
@@ -259,16 +271,42 @@ export function sortRows(rows: Row[], key: SortKey, down: boolean) {
   });
 }
 
-const SPAN = { '24h': '24 hours', '7d': '7 days', '30d': '30 days' } as const;
-export const spanWords = (period: Period) => SPAN[period];
+/** The span a report answers. */
+export const spanOf = (r: Pick<UsageReport, 'period' | 'days'>): Span | undefined =>
+  r.period === 'custom' ? (r.days ?? undefined) : r.period;
+/** One column for each hour: the last 24 hours, or a single chosen day. */
+export const hourly = (r: Pick<UsageReport, 'period' | 'days'>) =>
+  r.period === '24h' || (!!r.days && r.days.from === r.days.to);
+
+/** Before this, no request is kept, so an empty hour or day says nothing about what was used. */
+export const knownFrom = ({ coverage: c }: Pick<UsageReport, 'coverage'>) =>
+  c ? Math.max(c.limit, c.first ?? 0) : 0;
+/** What the report cannot answer for, when the ledger does not reach back to its first day. */
+export function coverageNote(report: Pick<UsageReport, 'coverage' | 'views'>) {
+  const start = report.views[0]?.buckets[0]?.at;
+  const c = report.coverage;
+  if (start === undefined || !c) return;
+  if (start < c.limit)
+    return `Uuli keeps ${KEEP_DAYS} days of requests. Usage before ${dateWords(new Date(c.limit))} is no longer here.`;
+  if (c.first !== null && dayOf(c.first) > dayOf(start))
+    return `The oldest request Uuli has kept is from ${dateWords(dayOf(c.first))}. Usage before then is unknown.`;
+}
 
 /** How this period compares with the one before it. Nothing when the report has no earlier period. */
 export function change(report: UsageReport, view: UsageView) {
   const before = view.previous;
   if (!before || !view.totals.reported) return;
-  const than = 'the previous ' + SPAN[report.period];
+  const span = spanOf(report);
+  if (!span) return;
+  const than = previousWords(span);
+  const { comparison, coverage } = report;
+  if (comparison && coverage && comparison.from < coverage.limit)
+    return {
+      way: 'none',
+      text: `Uuli keeps ${KEEP_DAYS} days, so it can’t compare with ${than}`
+    } as const;
   // The ledger starts partway through, so the earlier total may be short. Claim no change.
-  if (report.comparison && !report.comparison.complete)
+  if (comparison && !comparison.complete)
     return { way: 'none', text: 'Not enough history to compare with ' + than } as const;
   if (!before.reported) return { way: 'none', text: 'No counts from ' + than } as const;
   const diff = view.totals.tokens - before.tokens;
@@ -303,9 +341,63 @@ const STYLE: Record<string, { mark?: ProviderMarkId; color: string }> = {
   [AI_NAME.codex]: { mark: 'codex', color: 'var(--color-provider-codex)' },
   [AI_NAME.grok]: { mark: 'grok', color: 'var(--color-content-muted)' },
   [AI_NAME.agy]: { mark: 'agy', color: 'var(--color-band-1)' },
-  [AI_NAME.acp]: { color: 'var(--color-accent)' },
+  [UNKNOWN_ACP]: { color: 'var(--color-border-strong)' },
   [AI_NAME.lmstudio]: { mark: 'lmstudio', color: 'var(--color-band-2)' },
   [AI_NAME.ollama]: { mark: 'ollama', color: 'var(--color-band-3)' }
 };
-export const providerStyle = (name: string) =>
-  STYLE[name] ?? { mark: undefined, color: 'var(--color-border-strong)' };
+// ACP agents have no colour of their own. They get these, in the order of ACP_PRESET_UI.
+// Mixed so none looks like another, or like an AI above, in light or dark.
+const mix = (token: string, share: number, other: string) =>
+  `color-mix(in oklab, var(--color-${token}) ${share}%, var(--color-${other}))`;
+const SHADES = [
+  'var(--color-status-success)',
+  mix('band-3', 70, 'surface-card'),
+  mix('accent', 60, 'content-primary'),
+  mix('status-caution', 70, 'surface-card'),
+  mix('accent', 70, 'surface-card'),
+  mix('accent', 70, 'band-3'),
+  mix('status-success', 60, 'content-primary'),
+  mix('status-success', 70, 'surface-card'),
+  mix('band-1', 40, 'content-primary'),
+  mix('band-2', 60, 'content-primary'),
+  mix('status-success', 60, 'provider-claude'),
+  mix('band-3', 50, 'content-muted')
+];
+/** The name is unique in a report. One that is not built in is an ACP agent's, with no set colour. */
+export const providerStyle = (name: string): { mark?: ProviderMarkId; color?: string } =>
+  Object.hasOwn(STYLE, name) ? STYLE[name] : { mark: acpMark(name) };
+
+/**
+ * A colour for every provider in the chart. A preset always keeps its own shade. A custom agent
+ * starts from one its name picks and takes the next that is free, so two share a shade only when
+ * there are more agents than shades. Made from the whole report, so narrowing the page to one
+ * provider never changes its colour.
+ */
+export function chartColors(report: UsageReport): Map<string, string> {
+  const colors = new Map<string, string>();
+  const uses = SHADES.map(() => 0);
+  const custom: string[] = [];
+  for (const { name, totals } of report.views.slice(1)) {
+    if (!totals.tokens) continue;
+    const set = providerStyle(name).color;
+    const preset = ACP_PRESET_UI.findIndex((p) => p.label === name || p.label + ' ACP' === name);
+    if (set) colors.set(name, set);
+    else if (preset < 0) custom.push(name);
+    else {
+      const at = preset % SHADES.length;
+      uses[at]++;
+      colors.set(name, SHADES[at]);
+    }
+  }
+  // Sorted by code unit, so the same agents get the same colours whatever order they came in.
+  for (const name of custom.sort()) {
+    let at = 0;
+    for (const c of name) at = (at * 31 + c.codePointAt(0)!) % 9973;
+    at %= SHADES.length;
+    const least = Math.min(...uses);
+    while (uses[at] > least) at = (at + 1) % SHADES.length;
+    uses[at]++;
+    colors.set(name, SHADES[at]);
+  }
+  return colors;
+}

@@ -702,3 +702,47 @@ test(
     assert.equal(moved.length, 1);
   }
 );
+
+test(
+  'shared retention waits for the last archive and removes every owner link',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { pruneWorktrees, worktreeList } = await import('#lib/server/live/worktree-tools.ts');
+    const { archiveChats, unarchiveChats } = await import('#lib/server/chat-folders.ts');
+    const { chat, project, mem, folder } = await fixture('SharedRetention');
+    const peer = (await createChat({ folder: folder.id })).id;
+    const made = await beginWork(chat, project, 'local');
+    assert.ok(made.ok, made.ok ? undefined : made.message);
+    const tree = made.session.worktree!;
+    stopSession(chat);
+    await mem.setSetting('chat-worktree:' + peer, tree);
+    const expiry = async () =>
+      (await worktreeList()).find((row) => row.name === tree.folder.split('/').at(-1))?.expires;
+    await archiveChats([chat]);
+    assert.equal(await expiry(), undefined);
+    await archiveChats([peer]);
+    const latest = Date.now() + 86400000;
+    await mem.db.query('update chats set archived_at=$1 where id=$2', [
+      new Date(latest).toISOString(),
+      chat
+    ]);
+    const expires = latest + 7 * 86400000;
+    assert.equal(await expiry(), expires);
+    await unarchiveChats([peer]);
+    assert.equal(await expiry(), undefined);
+    await archiveChats([peer]);
+    const moved: string[] = [];
+    const trash = async (paths: string[]) => {
+      assert.deepEqual(paths, [tree.folder]);
+      const dest = join(home, 'SharedTrash');
+      renameSync(tree.folder, dest);
+      moved.push(dest);
+      return [dest];
+    };
+    await pruneWorktrees(expires - 1, trash);
+    assert.equal(moved.length, 0);
+    await pruneWorktrees(expires, trash);
+    assert.equal(moved.length, 1);
+    for (const id of [chat, peer]) assert.ok(!(await mem.getSetting('chat-worktree:' + id)));
+  }
+);

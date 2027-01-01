@@ -37,7 +37,7 @@ const { team, access, mem, db, provider, plan, parentTurn } = await import('./wo
 const { revokeWorkerPermissions, workerPermissionsCurrent } =
   await import('#lib/server/live/worker-grants.ts');
 const { workers } = await import('#lib/server/workflows/active.ts');
-const { coordinationPacket, parentIdle, wakesIdle } =
+const { coordinationPacket, enqueueNotice, parentIdle, wakesIdle } =
   await import('#lib/server/workflows/wakeups.ts');
 const { canRenewRunning, resume, settle } = await import('#lib/server/workflows/runner.ts');
 const { WorkflowError } = await import('#lib/server/workflows/errors.ts');
@@ -229,36 +229,63 @@ test('the desktop review restores the original Auto scope only for the same trus
   assert.deepEqual(await a.tasks(), a.rows);
 });
 
-for (const failure of ['failed', 'stopped', 'throw']) {
-  test('a ' + failure + ' parent wake can resume with completed receipts', async (t) => {
+const idle = async () => {
+  for (let n = 0; n < 300 && !wakesIdle(); n++) await delay(10);
+  assert.ok(wakesIdle());
+};
+
+test('a blocked parent wake leaves unfinished assignments running', async (t) => {
+  const a = await team(t, ['completed', 'running']);
+  await mem.setSetting('access', { ...access, privateMode: true });
+  try {
+    enqueueNotice(a.parent, a.id, a.rows[0].id, 'Garden checked.', 0);
+    await idle();
+    assert.equal((await a.current()).status, 'running');
+    assert.ok(!sent.some((packet) => packet.parent === a.parent));
+  } finally {
+    await mem.setSetting('access', access);
+  }
+});
+
+for (const failure of [
+  'failed',
+  'stopped',
+  'throw',
+  'privateMode',
+  'liveReads',
+  'aiReadsText',
+  'expired'
+]) {
+  test('parent wake recovery preserves completed receipts (' + failure + ')', async (t) => {
     const a = await team(t, ['completed']);
     const task = a.rows[0];
     await db.query('update workflow_tasks set receipt=$2 where id=$1', [
       task.id,
       JSON.stringify(receipt('Garden checked.'))
     ]);
-    const { enqueueNotice } = await import('#lib/server/workflows/wakeups.ts');
+    const blocked = ['privateMode', 'liveReads', 'aiReadsText'].includes(failure);
+    const expired = failure === 'expired';
+    if (blocked)
+      await mem.setSetting('access', { ...access, [failure]: failure === 'privateMode' });
+    if (expired) revokeWorkerPermissions([a.parent]);
     outcome = failure;
     t.after(() => {
       outcome = 'success';
     });
-    const idle = async () => {
-      for (let n = 0; n < 300 && !wakesIdle(); n++) await delay(10);
-      assert.ok(wakesIdle());
-    };
     enqueueNotice(a.parent, a.id, task.id, 'Garden checked.', 0);
     await idle();
+    if (blocked) await mem.setSetting('access', access);
     const paused = await a.current();
     assert.equal(paused.status, 'interrupted');
     outcome = 'success';
-    assert.ok(await resume(a.id, paused.version, ''));
+    assert.ok(expired ? await renew(a.id, paused.version) : await resume(a.id, paused.version, ''));
     await idle();
     // The mock answers but never signs off, even on the reminder.
     assert.equal((await a.current()).status, 'interrupted');
     const packets = sent.filter((packet) => packet.parent === a.parent);
-    assert.equal(packets.length, 3);
-    assert.equal(JSON.parse(packets[1].entries[0]).workers[0].summary, 'Garden checked.');
-    assert.deepEqual(packets[2].entries, ['All assignments have settled.']);
+    assert.equal(packets.length, blocked || expired ? 2 : 3);
+    assert.equal(JSON.parse(packets.at(-2)!.entries[0]).workers[0].summary, 'Garden checked.');
+    assert.deepEqual(packets.at(-1)!.entries, ['All assignments have settled.']);
     assert.equal((await a.tasks())[0].stage_attempt, 1);
   });
 }

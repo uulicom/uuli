@@ -1,6 +1,7 @@
 // What the sidebar's Usage popup shows and remembers. No Svelte here, so the tests read it directly.
 import type { AgentCli } from '@uuli/contract';
 import type { PlanUsage } from '../chats/models.ts';
+import { SPAN_KEY } from './preferences.ts';
 
 export const PERIODS = ['24h', '7d', '30d'] as const;
 export type UsagePeriod = (typeof PERIODS)[number];
@@ -29,7 +30,11 @@ export function savedTab(store?: Store): UsageTab {
 /** Without storage the choice lasts until the window closes. */
 export function savePreference(key: string, value: string, store?: Store) {
   try {
-    (store ?? localStorage).setItem(key, value);
+    const disk = store ?? localStorage;
+    disk.setItem(key, value);
+    // A period picked here replaces 90 days or chosen days on the page, open or closed. The period
+    // goes first, so a page in another window that hears this reads the new one.
+    if (key === PERIOD_KEY) disk.setItem(SPAN_KEY, 'null');
   } catch {
     return;
   }
@@ -212,7 +217,12 @@ export const partial = (count: TokenCount, requests: number) =>
   count.sum !== null && count.from < requests;
 
 /** Each AI with requests in the period, most tokens first, and the All row. */
-export function tokenRows(report: UsageReport): { rows: TokenRow[]; all?: TokenRow } {
+export function tokenRows<T extends Pick<UsageReport, 'views'>>(
+  report: T
+): {
+  rows: TokenRow[];
+  all?: TokenRow;
+} {
   const [all, ...providers] = report.views;
   const rows = providers
     .filter((v) => v.totals.requests)

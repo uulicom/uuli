@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dayOf } from '@uuli/contract';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -20,21 +21,24 @@
   import {
     followPeriod,
     linkedTab,
-    savedPeriod,
+    savedSpan,
     savedTab,
-    savePeriod,
+    saveSpan,
     saveTab,
     type Tab
   } from '#lib/usage/preferences.ts';
+  import { ALL, spanOf, type Lens, type UsageReport } from '#lib/usage/report.ts';
   import {
-    ALL,
-    PERIODS,
+    PAGE_PERIODS,
+    spanDays,
+    spanKey,
+    spanQuery,
     spanWords,
-    type Lens,
-    type Period,
-    type UsageReport
-  } from '#lib/usage/report.ts';
+    type Span
+  } from '#lib/usage/span.ts';
   import TokensView from '#lib/usage/TokensView.svelte';
+  import WorkloadEfficiency from '#lib/usage/WorkloadEfficiency.svelte';
+  import UsageDates from '#lib/usage/UsageDates.svelte';
 
   // A link names its tab (/usage?tab=limits). Without one, open the tab chosen here last.
   let chosen = $state<Tab>(savedTab());
@@ -45,7 +49,7 @@
     void goto('/usage?tab=' + next, { replace: true, reset: false });
   }
 
-  let period = $state<Period>(savedPeriod());
+  let span = $state.raw<Span>(savedSpan());
   // Held here so they outlast the reload a new period brings.
   let provider = $state(ALL);
   let lens = $state<Lens>('Providers');
@@ -53,7 +57,18 @@
   let limits = $state<LimitsReport>();
   let failed = $state<Tab | null>(null);
   let now = $state(Date.now());
-  const report = $derived(tokens?.period === period ? tokens : undefined);
+  const today = $derived(dayOf(now));
+  const report = $derived.by(() => {
+    const answered = tokens && spanOf(tokens);
+    return answered && spanKey(answered) === spanKey(span) ? tokens : undefined;
+  });
+  function pick(next: Span) {
+    span = next;
+    saveSpan(next);
+  }
+  // Custom opens on the days already shown, or on a week after 24h, which has no days of its own.
+  const pickKind = (kind: (typeof PAGE_PERIODS)[number] | 'custom') =>
+    pick(kind === 'custom' ? (spanDays(span, Date.now()) ?? spanDays('7d', Date.now())!) : kind);
 
   const request = latest();
   function loaded() {
@@ -71,7 +86,7 @@
         },
         () => (failed = 'limits')
       );
-    const path = '/api/usage?period=' + period;
+    const path = '/api/usage?' + spanQuery(span);
     return request.run(
       (signal) => get<NonNullable<typeof tokens>>(path, signal),
       (next) => {
@@ -87,7 +102,7 @@
     failed = null;
     void refresh();
   });
-  onMount(() => followPeriod((next) => (period = next)));
+  onMount(() => followPeriod((next) => (span = next)));
   onMount(() => {
     const check = () => {
       if (!document.hidden) void refresh();
@@ -117,28 +132,28 @@
     }
     const totals = report?.views[0].totals;
     if (!totals) return 'How much your AI reads and writes for each part of Uuli.';
-    const span = 'the last ' + spanWords(period);
-    if (!totals.requests) return 'Your AI had no requests in ' + span + '.';
-    if (!totals.reported) return 'Your AI reported no token counts in ' + span + '.';
-    return 'Your AI used ' + totals.tokens.toLocaleString() + ' tokens in ' + span + '.';
+    const when = spanWords(span, new Date(now));
+    if (!totals.requests) return 'Uuli has no AI requests saved ' + when + '.';
+    if (!totals.reported) return 'Your AI reported no token counts ' + when + '.';
+    return 'Your AI used ' + totals.tokens.toLocaleString() + ' tokens ' + when + '.';
   });
 </script>
 
 <Page title="Usage" width="wide" {lede}>
   {#snippet actions()}
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex min-w-0 flex-wrap items-center gap-2">
       {#if tab === 'tokens'}
-        <Segmented
-          label="Time period"
-          options={PERIODS.map((id) => ({ id, label: id }))}
-          bind:value={
-            () => period,
-            (next) => {
-              period = next;
-              savePeriod(next);
-            }
-          }
-        />
+        <!-- The inset leaves room for the whole focus ring, which a scrolling box would clip. -->
+        <div class="-m-1 max-w-[calc(100%+0.5rem)] scroll-px-1 overflow-x-auto p-1">
+          <Segmented
+            label="Time period"
+            options={[
+              ...PAGE_PERIODS.map((id) => ({ id, label: id })),
+              { id: 'custom' as const, label: 'Custom' }
+            ]}
+            bind:value={() => (typeof span === 'string' ? span : 'custom'), pickKind}
+          />
+        </div>
       {/if}
       <Segmented
         label="Usage view"
@@ -150,6 +165,9 @@
       />
     </div>
   {/snippet}
+  {#if tab === 'tokens' && typeof span !== 'string'}
+    <UsageDates range={span} {today} onpick={pick} />
+  {/if}
   {#if failed === tab}
     <p role="alert" class="text-body">
       Couldn’t load {tab === 'limits' ? 'your limits' : 'token usage'}.
@@ -163,6 +181,7 @@
   {:else if tab === 'tokens' && report}
     <TokensView {report} bind:provider bind:lens />
     {#if report.workflowUsage['By Workflow'].length && provider === ALL}
+      <WorkloadEfficiency usage={report.workflowUsage} />
       <WorkflowUsage usage={report.workflowUsage} />
     {/if}
     <p class="text-caption text-content-muted">
