@@ -56,26 +56,31 @@ async function endpoint(id: string, row?: Row) {
   const agent = brief?.split('\n')[0] || 'Uuli';
   const mem = await memory();
   const project = await mem.getSetting<string>('chat-project:' + id);
-  const stamp = createHash('sha256')
-    .update(
-      JSON.stringify([
-        id,
-        c.context,
-        c.folder_id,
-        project,
-        c.purpose,
-        brief?.split('\nAvailable teammates (names and slugs only): ')[0],
-        idOf(target.primary),
-        idOf(target.agent),
-        target.mode,
-        target.model,
-        target.effort,
-        ...(c.discoveryVersion ? [c.discoveryVersion] : [])
-      ])
-    )
-    .digest('hex');
+  const identity = [
+    id,
+    c.context,
+    c.folder_id,
+    project,
+    c.purpose,
+    brief?.split('\nAvailable teammates (names and slugs only): ')[0],
+    idOf(target.primary),
+    idOf(target.agent)
+  ];
+  const hash = (...settings: unknown[]) =>
+    createHash('sha256')
+      .update(
+        JSON.stringify([
+          ...identity,
+          ...settings,
+          ...(c.discoveryVersion ? [c.discoveryVersion] : [])
+        ])
+      )
+      .digest('hex');
+  const stamp = 'v2:' + hash(target.mode === 'plan');
+
   const reads = (await mem.getSetting<string>('coordination-reads:' + id)) === stamp;
   return {
+    legacyStamp: () => hash(target.mode, target.model, target.effort),
     reads,
     accepts: !c.hidden && (target.mode !== 'plan' || reads),
     target,
@@ -243,7 +248,7 @@ async function deliver(x: Exchange, returning: boolean) {
                 signal,
                 live,
                 tools: false,
-                ms: reads ? 300000 : 45000,
+                ms: reads ? 300000 : 180000,
                 schema: {
                   type: 'object',
                   properties: { answer: { type: 'string' } },
@@ -364,6 +369,27 @@ export async function resumeExchanges() {
   if (access?.privateMode || !access?.liveReads || !access.aiReadsText || !access.agent)
     return invalidateAllCoordination();
   const j = await (await memory()).getSetting<import('./chat-exchanges.ts').Journal>(journalKey);
+  // Upgrade only approvals that still match the full former identity.
+  const mem = await memory();
+  const { rows } = await mem.db.query<{ key: string; stamp: string }>(
+    "select key, value #>> '{}' as stamp from settings where key like 'coordination-reads:%' and value #>> '{}' ~ '^[a-f0-9]{64}$'"
+  );
+  const endpoints = j?.rows.flatMap((x) => [x.from, x.to]) ?? [];
+  const ids = new Set(rows.map((r) => r.key.slice('coordination-reads:'.length)));
+  for (const e of endpoints) if (!e.stamp.startsWith('v2:')) ids.add(e.id);
+  for (const id of ids) {
+    const local = await endpoint(id).catch(() => undefined);
+    if (!local) continue;
+    const legacy = local.legacyStamp();
+    const stamp = local.identity.stamp;
+    for (const e of endpoints) if (e.id === id && e.stamp === legacy) e.stamp = stamp;
+    const read = rows.find((r) => r.key === 'coordination-reads:' + id);
+    if (read?.stamp === legacy)
+      await mem.db.query(
+        "update settings set value=to_jsonb($1::text) where key=$2 and value #>> '{}'=$3",
+        [stamp, read.key, legacy]
+      );
+  }
   if (j) {
     exchanges.restore(j);
     await exchanges.flushed;
