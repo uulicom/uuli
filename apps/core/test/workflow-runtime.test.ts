@@ -390,7 +390,30 @@ test('a finished worker can return to its checkout after success or failure unti
     checkout ??= done.workspace.checkout;
     assert.ok(checkout);
     assert.equal(done.workspace.checkout, checkout);
+    for (const evidence of ['file', 'diff']) {
+      const proof = await orchestration(turn, 'check_workers', {
+        runId: a.id,
+        resultFor: workerId,
+        attempt,
+        evidence,
+        paths: ['notes.txt']
+      });
+      assert.match(
+        JSON.stringify(proof),
+        attempt === 2 ? /Partial work/ : new RegExp('Pass ' + attempt)
+      );
+    }
+
     if (attempt === 2) {
+      const proof = await orchestration(turn, 'check_workers', {
+        runId: a.id,
+        resultFor: workerId,
+        attempt,
+        evidence: 'diff',
+        sinceCommit: done.workspace.snapshot!.commit,
+        paths: ['notes.txt']
+      });
+      assert.match(JSON.stringify(proof), /-Pass 1/);
       assert.ok(done.receipt?.changedFiles.some((f) => f.path === 'notes.txt'));
       const { workerNotice } = await import('#lib/server/workflows/wakeups.ts');
       const recovery = JSON.parse(workerNotice(a.run, done)).recovery;

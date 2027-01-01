@@ -190,6 +190,8 @@ export const TOOL_MS = {
   convert_image: 70_000,
   combine_pdf: 60_000,
   offer_work_session: 5_000,
+  archive_chat: null,
+  delete_chat: null,
   work_session: 15_000,
   list_checks: 5_000,
   // These commands end on exit or Stop. Approval waits end only when answered or cancelled.
@@ -464,7 +466,8 @@ async function answer(
       };
   }
   const image =
-    (tool === 'read_attachment' || (tool === 'dev_server' && got.actionOutcome === 'read')) &&
+    (tool === 'read_attachment' ||
+      ((tool === 'dev_server' || tool === 'check_workers') && got.actionOutcome === 'read')) &&
     gate.fullText &&
     numbered.length &&
     !gate.withheld().length &&
@@ -498,6 +501,22 @@ async function answer(
   if (r.ledgerId === null) return { ...text(NOT_RECORDED), isError: true };
   if (tool === 'pull_request') observeDiscovery(turn, read, got.failed || got.refused ? [] : kept);
   if (!got.failed && !got.refused) remember?.(kept, got.notes);
+  if (turn.teamWorker && turn.teamWorker.liveTurn?.deref() === turn) {
+    const activity = (turn.teamWorker.activity ??= []);
+    activity.push({
+      tool,
+      at: Date.now(),
+      outcome: got.failed
+        ? 'failed'
+        : got.refused
+          ? 'refused'
+          : got.waiting
+            ? 'waiting'
+            : 'returned',
+      ...(tool === 'run_command' && !got.refused ? { output: out.slice(-12000) } : {})
+    });
+    if (activity.length > 64) activity.shift();
+  }
   turn.lines.push(...numbered);
   // Someone else's words reached the AI: the chat's tool permits ask again (`ai/permits.ts`).
   if (turn.chat && othersReadIn(numbered)) othersEntered(chatScope(turn.chat));
@@ -529,7 +548,11 @@ async function answer(
     };
   if (tool === 'connection_call' && got.actionOutcome && !got.refused)
     return { ...text(out || 'Nothing to give.'), _meta: { 'uuli/outcome': got.actionOutcome } };
-  if (tool === 'dev_server' && got.actionOutcome === 'read' && got.attachmentPng) {
+  if (
+    (tool === 'dev_server' || tool === 'check_workers') &&
+    got.actionOutcome === 'read' &&
+    got.attachmentPng
+  ) {
     if (!image || turn.closed || turn.signal.aborted)
       return { ...text('Preview withheld.'), isError: true };
     emitImage?.(image);
@@ -740,13 +763,39 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
     description: string,
     schema: z.ZodObject
   ) => {
-    server.registerTool(name, { description, inputSchema: schema }, (args) =>
-      answer(turn, name, async () =>
-        name === 'spawn_worker' && turn.chatOffers?.length
-          ? { ...said('Separate chats are already pending review.'), refused: true }
-          : orchestration(turn, name, args)
-      )
-    );
+    server.registerTool(name, { description, inputSchema: schema }, async (args) => {
+      let png: Uint8Array | undefined;
+      const result = await answer(
+        turn,
+        name,
+        async (gate) =>
+          name === 'check_workers' && 'evidence' in args && !gate.fullText
+            ? { ...said('Full text access required.'), refused: true }
+            : name === 'spawn_worker' && turn.chatOffers?.length
+              ? { ...said('Separate chats are already pending review.'), refused: true }
+              : orchestration(turn, name, args),
+        undefined,
+        (bytes) => {
+          png = bytes;
+        }
+      );
+      if (!png) return result;
+      const content = [
+        ...result.content,
+        { type: 'image' as const, mimeType: 'image/png', data: Buffer.from(png).toString('base64') }
+      ];
+      if (args.show === true)
+        content.push({
+          type: 'text',
+          text:
+            !turn.closed &&
+            !turn.signal.aborted &&
+            turn.showImage?.(Buffer.from(png), 'Worker preview', true)
+              ? 'Preview staged for this reply.'
+              : 'Preview could not be staged.'
+        });
+      return { ...result, content };
+    });
   };
   register(
     'spawn_worker',
@@ -760,7 +809,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
   );
   register(
     'check_workers',
-    'Read current workers, contextLeftPct (null if unknown), consecutiveFailures, approved access, references, questions and errors for this chat. Set resultFor to one worker ID for its full result, checks, changed files and findings. Use the returned offset for more. Do not poll.',
+    'Read current workers, contextLeftPct (null if unknown), consecutiveFailures, approved access, references, questions and errors for this chat. Set resultFor to one worker ID for its full result, checks, changed files and findings. Use evidence artifacts for live files and saved image IDs, file with a relative path or saved PNG ID for inspection, diff with one relative path and optional sinceCommit from worker commits, history for messages and tools, logs for command and preview output, preview with port and optional show, compare with compareWith worker ID and optional path. Use images with paths (relative files or saved image IDs, up to 32) to stage batches inline without copying. Check delivery for saved parent images on later turns. Staging does not confirm display. Pin attempt for revisions. Use the returned offset for more. Do not poll.',
     check
   );
   if (!turn.teamWorker && !turn.guest && turn.chat && !workflowWorkers.has(turn.chat))
@@ -1180,6 +1229,67 @@ function buildServer(
           (await import('./session-action.ts')).sessionAction(turn, action, signal)
         )
     );
+  const chatAction = turn.chatAction;
+  if (
+    chatAction &&
+    turn.chat &&
+    !worker &&
+    !turn.teamRun &&
+    !turn.teamWorker &&
+    !turn.guest &&
+    !turn.handoff &&
+    !turn.handoffProposal &&
+    turn.mode !== 'plan'
+  ) {
+    const chat = turn.chat;
+    for (const tool of ['archive_chat', 'delete_chat'] as const) {
+      const deleting = tool === 'delete_chat';
+      const verb = deleting ? 'Delete' : 'Archive';
+      server.registerTool(
+        tool,
+        {
+          description:
+            verb +
+            ' this chat only on explicit request. Uuli asks for confirmation. If pending, end the reply without claiming completion. Never retry a refusal.',
+          inputSchema: z.strictObject({})
+        },
+        () =>
+          answer(turn, tool, async (_, signal) => {
+            const refused = {
+              ...said('No new action approved. Do not retry.'),
+              refused: true as const
+            };
+            if (chatAction.requested || turn.closed || turn.signal.aborted) return refused;
+            chatAction.requested = true;
+            const { askLocal, openPermitCall, closePermitCall } = await import('../ai/permits.ts');
+            const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+            try {
+              const yes = await withPausedIdle(turn, () =>
+                askLocal(
+                  call,
+                  {
+                    title: verb + ' this chat and its linked worker chats?',
+                    detail:
+                      'After this reply, team work will stop. ' +
+                      (deleting
+                        ? 'Messages will be permanently deleted. This cannot be undone.'
+                        : 'You can find these chats in the archive and bring them back.')
+                  },
+                  {},
+                  AbortSignal.any([signal, turn.signal])
+                )
+              );
+              if (yes !== true || signal.aborted || turn.signal.aborted || turn.closed)
+                return refused;
+              chatAction.approved = tool;
+              return said('Pending until this reply finishes. A new message cancels the action.');
+            } finally {
+              closePermitCall(call);
+            }
+          })
+      );
+    }
+  }
   if (worker && turn.chat) {
     const chat = turn.chat;
     const current = () =>
@@ -2801,7 +2911,13 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     return;
   }
   const workerBox = teammate && workerMode(turn.write.session) === 'auto';
-  if (workerBox && os === 'darwin' && autoWorktree(turn.write.session)) {
+  const standalone =
+    !teammate &&
+    !workerMode(turn.write.session) &&
+    turn.write.session.worktree &&
+    turn.mode !== 'plan' &&
+    turn.native?.reviewMode !== 'plan';
+  if (os === 'darwin' && (standalone || (workerBox && autoWorktree(turn.write.session)))) {
     const inspections = {
       status: 'git status --short --branch --untracked-files=all',
       diff: 'git diff --no-ext-diff --no-textconv HEAD --',
@@ -2811,9 +2927,12 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     server.registerTool(
       'inspect_git' satisfies LiveTool,
       {
-        title: 'Inspect the team checkout',
+        title: 'Inspect the checkout',
         description:
-          'Read status including new files, tracked changes since HEAD, recent commits, or the full HEAD ID. Uuli checkpoints eligible edits when you finish. Leave staging, commits and integration to Uuli.',
+          'Read status including new files, tracked changes since HEAD, recent commits, or the full HEAD ID.' +
+          (workerBox
+            ? ' Uuli checkpoints eligible edits when you finish. Leave staging, commits and integration to Uuli.'
+            : ' Uses work session command permissions. For GitHub use pull_request when available.'),
         inputSchema: { action: z.enum(['status', 'diff', 'log', 'head']) }
       },
       ({ action }) =>

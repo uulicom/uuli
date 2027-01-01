@@ -6,6 +6,7 @@ function viewport() {
   let y = 0;
   return {
     clientHeight: 400,
+    clientWidth: 800,
     scrollHeight: 1000,
     get scrollTop() {
       return Math.min(y, this.scrollHeight - this.clientHeight);
@@ -148,5 +149,47 @@ test('a pending scroll is cancelled when leaving the chat', async () => {
   t.resize();
   t.destroy();
   await Promise.resolve();
+  assert.equal(v.scrollTop, 0);
+});
+
+test('a grid resize can reset the scroll before the resize observer runs', () => {
+  const v = viewport();
+  const tail = tailPosition(v);
+  tail.resize();
+  v.clientWidth = 360;
+  v.scrollHeight = 1800;
+  v.scrollTop = 0;
+  tail.scroll();
+  tail.resize(true);
+  assert.equal(v.scrollTop, 1400);
+
+  v.scrollTop = 0;
+  tail.scroll();
+  v.clientHeight = 300;
+  tail.resize(true);
+  assert.equal(v.scrollTop, 0);
+});
+
+test('showing a hidden tile at the same size keeps it following', () => {
+  const v = viewport();
+  const tail = tailPosition(v);
+  tail.resize();
+  v.clientHeight = 0;
+  tail.resize(true);
+  v.clientHeight = 400;
+  v.scrollTop = 0;
+  tail.scroll();
+  tail.resize(true);
+  assert.equal(v.scrollTop, 600);
+});
+
+test('an explicit move to the top during a grid resize takes priority', () => {
+  const v = viewport();
+  const tail = tailPosition(v);
+  tail.resize();
+  v.clientWidth = 360;
+  v.scrollTop = 0;
+  tail.scroll(false);
+  tail.resize(true);
   assert.equal(v.scrollTop, 0);
 });

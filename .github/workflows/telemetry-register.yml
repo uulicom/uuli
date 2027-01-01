@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   activate:
-    if: vars.UULI_RELEASE_TELEMETRY == 'true' && startsWith(github.event.release.tag_name, 'v')
+    if: github.event.release.prerelease == false && vars.UULI_RELEASE_TELEMETRY == 'true' && startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     environment: telemetry-publish
     timeout-minutes: 5

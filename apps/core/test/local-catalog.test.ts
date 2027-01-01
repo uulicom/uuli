@@ -73,6 +73,11 @@ test('worktrees surface managed previews without adding tools to other chats', a
     for (const name of ['folder_settings', 'dev_server']) {
       assert.equal(tools.find((t) => t.name === name)?.deferLoading, false, name);
     }
+    if (process.platform === 'darwin') {
+      for (const name of ['inspect_git', 'pull_request']) {
+        assert.equal(tools.find((t) => t.name === name)?.deferLoading, false, name);
+      }
+    }
     const coding = (await localCatalog(turn, true))!;
     const compact = coding.spec.tools;
     for (const name of [

@@ -148,6 +148,28 @@ export const check = z.object({
   runId,
   workerIds: ids,
   resultFor: key.optional(),
+  evidence: z
+    .enum([
+      'artifacts',
+      'file',
+      'diff',
+      'history',
+      'preview',
+      'logs',
+      'images',
+      'delivery',
+      'compare'
+    ])
+    .optional(),
+  paths: z.array(z.string().min(1).max(1024)).min(1).max(32).optional(),
+  compareWith: key.optional(),
+  sinceCommit: z
+    .string()
+    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+    .optional(),
+  attempt: z.int().positive().optional(),
+  port: z.int().min(1024).max(65535).optional(),
+  show: z.boolean().optional(),
   offset: z.number().int().nonnegative().max(10000000).optional()
 });
 export const control = z.object({
@@ -212,6 +234,13 @@ function summary(t: Task, run: Run, peers: Task[]) {
     replacesWorkerId: step?.replacesWorkerId,
     refreshWorkerId: step?.refreshWorkerId,
     ...workerProgress(t, !!question),
+    recentTools:
+      t.child_chat_id && t.status === 'running'
+        ? workers
+            .get(t.child_chat_id)
+            ?.activity?.slice(-4)
+            .map(({ tool, at, outcome }) => ({ tool, at, outcome }))
+        : undefined,
     label: step?.name,
     who: [
       step?.workers[0]?.standIn?.name ??
@@ -263,12 +292,12 @@ class AccessReviewRequired extends WorkflowError {
     this.run = run;
   }
 }
-function requireLive(run: Run, parent: string, where: Where) {
+function requireLive(run: Run, parent: string, where: Where, historicalRead = false) {
   const p = run.stages[0]?.permissions;
   const scope = run.stages[0]?.envelope;
   if (scope?.project) requireTeamProject();
   if (
-    !active(run) ||
+    (!historicalRead && !active(run)) ||
     run.parent_chat_id !== parent ||
     !scope ||
     !p ||
@@ -1311,9 +1340,47 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
         requireLive(current, parent, where);
         turn.onTeam?.(current.id);
       }
+      if ('evidence' in input && input.evidence) {
+        if (!current || !input.resultFor) throw deny();
+        const scope = requireLive(current, parent, where, true);
+        const { workerEvidence } = await import('./evidence.ts');
+        const evidence = await workerEvidence(
+          turn,
+          current,
+          tasks,
+          input,
+          scope.project?.path,
+          async () => {
+            if (turn.closed || turn.signal.aborted || !(await visibleRun(db, current)))
+              return false;
+            const latest = await team(db, parent, current.id);
+            if (!latest || latest.status !== current.status) return false;
+            requireLive(latest, parent, where, true);
+            const rows = await tasksFor(db, current.id);
+            return tasks
+              .filter((t) => t.id === input.resultFor || t.id === input.compareWith)
+              .every((t) =>
+                rows.some(
+                  (r) =>
+                    r.id === t.id &&
+                    r.stage_attempt === t.stage_attempt &&
+                    r.child_chat_id === t.child_chat_id &&
+                    r.workspace.checkout === t.workspace.checkout &&
+                    r.workspace.snapshot?.commit === t.workspace.snapshot?.commit &&
+                    r.workspace.supersededBy === t.workspace.supersededBy
+                )
+              );
+          }
+        );
+        record('team.request', {
+          action: 'evidence',
+          outcome: evidence.refused || evidence.failed ? 'failed' : 'completed'
+        });
+        return evidence;
+      }
       if ('resultFor' in input && input.resultFor) {
         const { resultPage } = await import('./team-context.ts');
-        return resultPage(tasks, input.resultFor, input.offset);
+        return resultPage(tasks, input.resultFor, input.offset, true);
       }
       const pendingWorkers = (pendingTeam?.additions ?? []).filter(
         (s) => !tasks.some((t) => t.id === s.id)

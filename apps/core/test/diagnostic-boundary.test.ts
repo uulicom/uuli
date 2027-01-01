@@ -117,6 +117,7 @@ test('every event rejects free text and undeclared properties, including new eve
   const { events, frame } = await import('#lib/server/diagnostic-events.ts');
   const patterns = new Set([
     String.raw`^\d{1,5}\.\d{1,5}\.\d{1,5}$`,
+    String.raw`^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-alpha\.[1-9]\d{0,8})?$`,
     '^[a-f0-9]{12}$',
     '^[A-F0-9]{12}$'
   ]);

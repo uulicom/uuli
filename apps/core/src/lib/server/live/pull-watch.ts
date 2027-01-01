@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { forge } from './forges/index.ts';
 import { forgeName, kindOf } from '../../chats/forge.ts';
 import { githubLogin, withGithubLogin } from './github-profile.ts';
@@ -40,6 +41,21 @@ export const key = (chat: string) => prefix + chat;
 export async function load(chat: string) {
   return (await memory()).getSetting<Job>(key(chat));
 }
+// Wait only for work in this chat. Never queue a permission prompt here.
+const locks = new Map<string, Promise<void>>();
+export async function withWatchLock<T>(chat: string, work: () => Promise<T>) {
+  const pending = locks.get(chat);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  locks.set(chat, promise);
+  try {
+    await pending;
+    return await work();
+  } finally {
+    resolve();
+    if (locks.get(chat) === promise) locks.delete(chat);
+  }
+}
+
 export async function save(chat: string, job: Job) {
   await (await memory()).setSetting(key(chat), job);
   record('chat.pull', { outcome: job.state });
@@ -107,105 +123,115 @@ export async function allowed(chat: string, job: Job) {
   return !!(await mem.db.query('select id from chats where id=$1', [chat])).rows.length;
 }
 // A poll, cancellation and a restarted server can overlap. Only one owns this transition.
-async function change(chat: string, job: Job, state: Job['state'], extra: Partial<Job> = {}) {
-  const { rows } = await (
-    await memory()
-  ).db.query('update settings set value=$3::jsonb where key=$1 and value=$2::jsonb returning key', [
-    key(chat),
-    JSON.stringify(job),
-    JSON.stringify({ ...job, ...extra, state })
-  ]);
-  if (rows.length) record('chat.pull', { outcome: state });
+export async function replaceWatch(chat: string, expected: Job | null, next: Job) {
+  const { db } = await memory();
+  const { rows } = expected
+    ? await db.query(
+        'update settings set value=$3::jsonb where key=$1 and value=$2::jsonb returning key',
+        [key(chat), JSON.stringify(expected), JSON.stringify(next)]
+      )
+    : await db.query(
+        'insert into settings (key,value) values ($1,$2::jsonb) on conflict (key) do nothing returning key',
+        [key(chat), JSON.stringify(next)]
+      );
+  if (rows.length) record('chat.pull', { outcome: next.state });
   return rows.length === 1;
 }
+function change(chat: string, job: Job, state: Job['state'], extra: Partial<Job> = {}) {
+  return replaceWatch(chat, job, { ...job, ...extra, state });
+}
 export async function forgetRequest(chat: string, job: Job) {
-  await change(chat, job, job.state, { request: undefined });
+  await withWatchLock(chat, () => change(chat, job, job.state, { request: undefined }));
 }
 // A board click covers only a previously checked pull and that exact revision.
 export async function approveReviewedPull(
   chat: string,
   expected: { repo: string; number: number; sha: string; base: string }
 ) {
-  const job = await load(chat);
-  if (
-    !job ||
-    job.state !== 'green' ||
-    job.merge ||
-    job.repo !== expected.repo ||
-    job.number !== expected.number ||
-    job.base !== expected.base ||
-    job.sha !== expected.sha ||
-    !reviewsAvailable() ||
-    !(await allowed(chat, job))
-  )
-    return false;
-  const { sessionOf } = await import('./session.ts');
-  const { previewHead, worktreeDirty } = await import('./worktree.ts');
-  const session = sessionOf(chat);
-  if (!session?.worktree || session.worktree.branch !== job.branch) return false;
-  const tree = session.worktree;
-  const current = async () => {
-    const active = sessionOf(chat);
-    if (active?.id !== session.id) return false;
+  const approved = await withWatchLock(chat, async () => {
+    const job = await load(chat);
     if (
-      !macCommandsAvailable() &&
-      (!guestReviews() ||
-        !active.commandsFine ||
-        active.folder !== tree.folder ||
-        active.worktree?.common !== tree.common ||
-        active.worktree.branch !== tree.branch ||
-        (await github.origin(tree.folder, true).catch(() => null)) !== job.repo)
+      !job ||
+      job.state !== 'green' ||
+      job.merge ||
+      job.repo !== expected.repo ||
+      job.number !== expected.number ||
+      job.base !== expected.base ||
+      job.sha !== expected.sha ||
+      !reviewsAvailable() ||
+      !(await allowed(chat, job))
     )
       return false;
-    return (await previewHead(tree)) === job.sha && (await worktreeDirty(tree)) === false;
-  };
-  if (!(await current())) return false;
-  const approved = {
-    ...job,
-    merge: true,
-    step: 'merge' as const,
-    state: 'confirming' as const,
-    until: Date.now() + 120000
-  };
-  const adapter = forge(job.repo);
-  const green = await githubCall(
-    chat,
-    0,
-    async () =>
-      (await adapter.authStatus()) === job.account &&
-      nextState(approved, await adapter.getChecks(job)) === 'merge',
-    job.repo
-  );
-  if (
-    !green ||
-    !(await current()) ||
-    !(await allowed(chat, job)) ||
-    !(await logApproval(chat, 'pull-request:merge', 'allowed', 'once'))
-  )
-    return false;
-  if (!(await change(chat, job, 'confirming', approved))) return false;
+    const { sessionOf } = await import('./session.ts');
+    const { previewHead, worktreeDirty } = await import('./worktree.ts');
+    const session = sessionOf(chat);
+    if (!session?.worktree || session.worktree.branch !== job.branch) return false;
+    const tree = session.worktree;
+    const current = async () => {
+      const active = sessionOf(chat);
+      if (active?.id !== session.id) return false;
+      if (
+        !macCommandsAvailable() &&
+        (!guestReviews() ||
+          !active.commandsFine ||
+          active.folder !== tree.folder ||
+          active.worktree?.common !== tree.common ||
+          active.worktree.branch !== tree.branch ||
+          (await github.origin(tree.folder, true).catch(() => null)) !== job.repo)
+      )
+        return false;
+      return (await previewHead(tree)) === job.sha && (await worktreeDirty(tree)) === false;
+    };
+    if (!(await current())) return false;
+    const approved = {
+      ...job,
+      merge: true,
+      step: 'merge' as const,
+      state: 'confirming' as const,
+      until: Date.now() + 120000
+    };
+    const adapter = forge(job.repo);
+    const green = await githubCall(
+      chat,
+      0,
+      async () =>
+        (await adapter.authStatus()) === job.account &&
+        nextState(approved, await adapter.getChecks(job)) === 'merge',
+      job.repo
+    );
+    if (
+      !green ||
+      !(await current()) ||
+      !(await allowed(chat, job)) ||
+      !(await logApproval(chat, 'pull-request:merge', 'allowed', 'once'))
+    )
+      return false;
+    return (await replaceWatch(chat, job, approved)) ? approved : false;
+  });
+  if (!approved) return false;
   await poll(chat, approved);
   return true;
 }
 
 export async function stopWatch(chat: string, number: number, sha: string, expected: string) {
-  const job = await load(chat);
-  if (!job || job.number !== number || job.sha !== sha) return false;
-  if (!watching(job.state)) {
-    if (expected !== job.state) return false;
-    await (
-      await memory()
-    ).db.query("delete from settings where key=$1 and value->>'sha'=$2 and value->>'state'=$3", [
-      key(chat),
-      sha,
-      expected
-    ]);
+  return withWatchLock(chat, async () => {
+    const job = await load(chat);
+    if (!job || job.number !== number || job.sha !== sha) return false;
+    if (!watching(job.state)) {
+      if (expected !== job.state) return false;
+      const { rows } = await (
+        await memory()
+      ).db.query('delete from settings where key=$1 and value=$2::jsonb returning key', [
+        key(chat),
+        JSON.stringify(job)
+      ]);
+      return rows.length === 1;
+    }
+    if (!watching(expected as Job['state'])) return false;
+    if (!(await change(chat, job, job.mergeSha ? 'ciStopped' : 'stopped'))) return false;
+    await logApproval(chat, 'pull-request', 'revoked');
     return true;
-  }
-  if (!watching(expected as Job['state'])) return false;
-  if (!(await change(chat, job, job.mergeSha ? 'ciStopped' : 'stopped'))) return false;
-  await logApproval(chat, 'pull-request', 'revoked');
-  return true;
+  });
 }
 async function afterMerge(chat: string, job: Job, sha?: string) {
   if (job.step !== 'ci')
@@ -261,7 +287,8 @@ async function monitor(chat: string, job: Job) {
   }
 }
 async function poll(chat: string, job: Job) {
-  if (job.state === 'monitoring' || job.state === 'awaitingDraft') return monitor(chat, job);
+  if (job.state === 'monitoring' || job.state === 'awaitingDraft')
+    return withWatchLock(chat, () => monitor(chat, job));
   let state: Job['state'] = 'paused';
   try {
     if (job.until <= Date.now()) state = 'stopped';
@@ -284,44 +311,47 @@ async function poll(chat: string, job: Job) {
         },
         job.repo
       );
-      if (next === 'merged') return afterMerge(chat, job, mergedSha);
-      if (next === 'merge') {
-        // If the server exits mid-merge, the next process must not retry it.
-        if (!(await change(chat, job, 'uncertain'))) return;
-        job = { ...job, state: 'uncertain' };
-        state = 'uncertain';
-        const ok = await githubCall(
-          chat,
-          0,
-          async () => {
-            if (
-              !(await allowed(chat, job)) ||
-              job.until <= Date.now() ||
-              (await adapter.authStatus()) !== job.account ||
-              nextState({ ...job, state: 'confirming' }, await adapter.getChecks(job)) !== 'merge'
-            )
-              return false;
-            if (job.reviewedBase && (await adapter.tip(job.base)) !== job.reviewedBase)
-              return false;
-            const claimed = await load(chat);
-            if (
-              claimed?.state !== 'uncertain' ||
-              claimed.until !== job.until ||
-              claimed.sha !== job.sha
-            )
-              return false;
-            return adapter.merge(job);
-          },
-          job.repo
-        );
-        if (ok) return afterMerge(chat, job, ok.sha);
-        state = 'review';
-      } else return change(chat, job, next, details);
+      // Reads can be cancelled by Stop. Claim the exact snapshot before any merge.
+      return withWatchLock(chat, async () => {
+        if (next === 'merged') return afterMerge(chat, job, mergedSha);
+        if (next === 'merge') {
+          // If the server exits mid-merge, the next process must not retry it.
+          if (!(await change(chat, job, 'uncertain'))) return;
+          job = { ...job, state: 'uncertain' };
+          try {
+            const ok = await githubCall(
+              chat,
+              0,
+              async () => {
+                if (
+                  !(await allowed(chat, job)) ||
+                  job.until <= Date.now() ||
+                  (await adapter.authStatus()) !== job.account ||
+                  nextState({ ...job, state: 'confirming' }, await adapter.getChecks(job)) !==
+                    'merge'
+                )
+                  return false;
+                if (job.reviewedBase && (await adapter.tip(job.base)) !== job.reviewedBase)
+                  return false;
+                if (!isDeepStrictEqual(await load(chat), job)) return false;
+                return adapter.merge(job);
+              },
+              job.repo
+            );
+            if (ok) return afterMerge(chat, job, ok.sha);
+            return change(chat, job, 'review');
+          } catch {
+            // Leave the claim uncertain. Never retry a merge after a lost response.
+            return;
+          }
+        }
+        return change(chat, job, next, details);
+      });
     }
   } catch {
     /* Keep GitHub output out of history. */
   }
-  if (state !== job.state) await change(chat, job, state);
+  if (state !== job.state) await withWatchLock(chat, () => change(chat, job, state));
 }
 let busy = false;
 export async function pollPulls() {
@@ -333,7 +363,10 @@ export async function pollPulls() {
     ).db.query<{ key: string; value: Job }>(
       "select key,value from settings where key like 'github-watch:%' and value->>'state' in ('waiting','confirming','monitoring','awaitingDraft')"
     );
-    for (const row of rows.rows) await poll(row.key.slice(prefix.length), row.value);
+    for (const row of rows.rows) {
+      const chat = row.key.slice(prefix.length);
+      if (!locks.has(chat)) await poll(chat, row.value);
+    }
   } finally {
     busy = false;
   }

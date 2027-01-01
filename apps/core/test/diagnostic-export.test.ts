@@ -847,15 +847,18 @@ test('GitHub outcomes never record branch or repository details', async (t) => {
   const db = openHistory(join(root, 'pulls'));
   t.after(() => db.close());
   await withHistory(db, () => {
-    const event = { outcome: 'merged' } as const;
-    record('chat.pull', event);
-    record('chat.pull', { ...event, branch: secret, repo: secret } as typeof event);
+    for (const outcome of ['merged', 'replaced'] as const) {
+      const event = { outcome };
+      record('chat.pull', event);
+      record('chat.pull', { ...event, branch: secret, repo: secret } as typeof event);
+    }
   });
-  assert.equal(db.read(0).length, 1);
+  assert.equal(db.read(0).length, 2);
   assert.ok(!JSON.stringify(db.read(0)).includes(secret));
   const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /chat.pull/);
+  assert.match(strFromU8(files['events.jsonl']), /replaced/);
 });
 
 test('Codex startup records only the phase and duration locally and in exports', async (t) => {

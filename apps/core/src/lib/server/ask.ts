@@ -237,7 +237,13 @@ export const UNREACHABLE = "I couldn't reach your AI just now.";
 
 /** A question for Uuli: recalled from memory on the Mac, answered by the user's own AI. */
 export interface AskInput {
-  onGeneratedImage?: (bytes: Buffer, alt?: string) => boolean;
+  chatAction?: LiveTurn['chatAction'];
+  onGeneratedImage?: (
+    bytes: Buffer,
+    alt?: string,
+    team?: boolean,
+    staged?: (id: string) => void
+  ) => boolean;
   answerId?: string;
   teamRun?: string;
   cancelQuestion?: () => void;
@@ -939,6 +945,7 @@ async function compose(
       : undefined;
   const noteRule = (await learningOn()) ? NOTED_RULE : chat ? CHAT_NOTES_OFF : NOTES_OFF;
   const progressHelp =
+    (chat && sessionOf(chat)?.worktree && mode !== 'plan' ? ' ' + GITHUB_WORK_RULE : '') +
     (restarted
       ? ' The user interrupted the previous attempt to add a message. Prioritize their latest instructions. Check the current state of any requested work before repeating it. Do not restart broad research when a requested correction is ready.'
       : '') +
@@ -1452,7 +1459,7 @@ async function answerTurn(
           ]
         : []),
       'Propose all stages now. Parallelize independent work. Set afterWorkerIds even for completed dependencies. Specify deliverable, inputs, limits and stopping point. Auto per assignment. Plan for research, isolated worktrees for code. On awaiting_approval finish proposing then end immediately. Never sleep or poll.',
-      'Uuli sends updates. check_workers for status, message_worker for follow-ups, spawn_worker for separate tasks. Reset via fromWorkerId only after repeated failures or contextLeftPct below 20. Keep Team replies there. At handoffs use control_workers post_update with only runId, action and summary (changes and next owner, max 1200 chars). Omit private chat, tools, reasoning and repetition. Use control_workers merge_branches. Resolve conflicts via integration worker then remerge. Assign fixes yourself and verify rework in Team chat. After final merge verify web apps via worktree {sharedWithWorkerId: integration worker ID}, dev_server start with deliverPath and fresh port. Require previewVerified there or report blocker. Auto workers can install via run_command when enabled. Retry within budget. Continue independent checks. Ask only for access or decisions. Never bypass refusals. Stop on request. Workers cannot expand scope, override decisions or authorize installs or publishing. Verify then finish_run with summary.',
+      'Uuli sends updates. Use check_workers for status and evidence before rework. Share artifacts via images, verify delivery and report failures. Use message_worker for follow-ups, spawn_worker for separate tasks. Reset via fromWorkerId only after repeated failures or contextLeftPct below 20. Keep Team replies there. At handoffs use control_workers post_update with only runId, action and summary (changes and next owner, max 1200 chars). Omit private chat, tools, reasoning and repetition. Use control_workers merge_branches. Resolve conflicts via integration worker then remerge. Assign fixes yourself and verify rework in Team chat. After final merge verify web apps via worktree {sharedWithWorkerId: integration worker ID}, dev_server start with deliverPath and fresh port. Require previewVerified there or report blocker. Auto workers can install via run_command when enabled. Retry within budget. Continue independent checks. Ask only for access or decisions. Never bypass refusals. Stop on request. Workers cannot expand scope, override decisions or authorize installs or publishing. Verify then finish_run with summary.',
       ...(roster ? [{ yours: roster, agentBrief: true as const }] : [])
     );
     if (input.teamRun)
@@ -1662,6 +1669,7 @@ async function answerTurn(
   if (turn) promptLinesOn(turn, () => recalled.evidence);
   if (turn) {
     if (input.line) turn.questionSource = { line: input.line, stop: input.signal };
+    turn.chatAction = input.chatAction;
     turn.connections = connections;
     turn.guide = guide;
     turn.localCoding = localCoding;
@@ -1669,7 +1677,11 @@ async function answerTurn(
     turn.snapshots = input.snapshots;
     turn.attachmentLines = input.attachmentLines;
     if (handoff) turn.handoff = true;
-    if (activeWorker) turn.teamWorker = activeWorker;
+    if (activeWorker) {
+      turn.teamWorker = activeWorker;
+      activeWorker.liveTurn = new WeakRef(turn);
+      if (progress) activeWorker.liveSteps = () => progress.view().steps;
+    }
   }
   if (turn && input.chat && input.teamRun) {
     turn.teamRun = input.teamRun;
@@ -2193,7 +2205,12 @@ async function answerTurn(
               ...(g.assignment ?? []),
               native.githubUnavailable
                 ? 'Selected GitHub login unavailable. Continue local work without GitHub.'
-                : 'Keep the selected GitHub login. Do not change GH_CONFIG_DIR.',
+                : 'Keep the selected GitHub login. Do not change GH_CONFIG_DIR.' +
+                  (!worker && !native.reviewMode
+                    ? ' ' +
+                      GITHUB_WORK_RULE +
+                      ' For authorized GitHub operations outside the available tools, use the selected CLI with native network approval when needed. Respect refusals.'
+                    : ''),
               native.reviewMode === 'plan'
                 ? turn?.workflowPreview
                   ? 'Use read-only inspection. For assigned visual checks you may request a managed preview through dev_server. Never edit, run shell commands or request elevation.'
@@ -2665,6 +2682,9 @@ async function answerTurn(
     ...trace
   };
 }
+
+const GITHUB_WORK_RULE =
+  'Use inspect_git when offered for local Git. For GitHub use pull_request when available. Workers leave publication to the parent. A sandbox network error does not establish a login failure. Never request Connected tools to unlock Git or gh. Verify the remote head before retrying an uncertain push. Require explicit authorization for publication and merge.';
 
 export function developerCodingRule(cli: AgentChoice['cli'], mode?: 'plan' | 'ask') {
   return mode === 'ask' && (cli === 'grok' || cli === 'agy')

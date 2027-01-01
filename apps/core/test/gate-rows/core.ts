@@ -261,6 +261,8 @@ export const BUILDERS = {
   'live:convert_image': viaLive('live:convert_image'),
   'live:combine_pdf': viaLive('live:combine_pdf'),
   'live:offer_work_session': viaLive('live:offer_work_session'),
+  'live:archive_chat': viaLive('live:archive_chat'),
+  'live:delete_chat': viaLive('live:delete_chat'),
   'live:work_session': viaLive('live:work_session'),
   'live:list_checks': viaLive('live:list_checks'),
   'live:run_check': viaLive('live:run_check'),

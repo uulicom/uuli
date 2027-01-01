@@ -1,7 +1,7 @@
 import { preparePreviewScroll } from './web-preview.ts';
 import { atChatTail } from './activity.ts';
 
-type View = Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>;
+type View = Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight' | 'clientWidth'>;
 
 export function tailPosition(view: View, beforeScroll?: () => Promise<boolean> | undefined) {
   let pending = false;
@@ -11,11 +11,19 @@ export function tailPosition(view: View, beforeScroll?: () => Promise<boolean> |
   let last = view.scrollTop;
   let end = view.scrollHeight - view.clientHeight;
   let paintedEnd = end;
+  let width = view.clientWidth;
+  let height = view.clientHeight;
 
   // WebKit can clamp scrollTop while a card is removed and put back in the same
   // frame. Only an intentional move should break the pin during that layout.
-  function scroll(layout = false) {
-    if (!view.clientHeight) return;
+  function scroll(layout?: boolean) {
+    // A tile can report a scroll before ResizeObserver sees the grid reflow.
+    // Remember zero height too, since a hidden tile can return at its old size.
+    const resized = width !== view.clientWidth || height !== view.clientHeight;
+    width = view.clientWidth;
+    height = view.clientHeight;
+    if (!height) return;
+    layout ??= resized;
     const next = view.scrollHeight - view.clientHeight;
     const top = Math.min(view.scrollTop, next);
     // During streaming a wheel event can land on the previous painted bottom
@@ -30,11 +38,10 @@ export function tailPosition(view: View, beforeScroll?: () => Promise<boolean> |
     if (end !== next) paintedEnd = end;
     end = next;
   }
-  function resize(layout = false) {
-    if (!view.clientHeight) return;
+  function resize(layout?: boolean) {
     // A reader can move up between the last scroll event and the next paint.
     scroll(layout);
-    if (!following || last >= end || pending || destroyed) return;
+    if (!height || !following || last >= end || pending || destroyed) return;
     const ready = beforeScroll?.();
     if (!ready) return follow();
     pending = true;
@@ -50,7 +57,7 @@ export function tailPosition(view: View, beforeScroll?: () => Promise<boolean> |
       pending = false;
       // The reader may have scrolled away while WebKit was responding.
       scroll();
-      if (following && last < end) follow();
+      if (height && following && last < end) follow();
     });
   }
   function follow() {
@@ -111,7 +118,7 @@ export function followTail(view: HTMLElement, content: HTMLElement) {
   function drag(event: PointerEvent) {
     if (event.buttons) navigate();
   }
-  const scroll = () => tail.scroll(changed && !moving);
+  const scroll = () => tail.scroll(moving ? false : changed || undefined);
   // ResizeObserver misses replacements with the same final size. Include the
   // composer, whose textarea briefly shrinks when measuring the next draft.
   const mutations = new MutationObserver(() => {
@@ -132,7 +139,7 @@ export function followTail(view: HTMLElement, content: HTMLElement) {
   window.addEventListener('keydown', key);
   view.addEventListener('pointermove', drag);
   return {
-    jumped: () => tail.scroll(),
+    jumped: () => tail.scroll(false),
     resume: () => tail.resume(),
     destroy() {
       tail.destroy();

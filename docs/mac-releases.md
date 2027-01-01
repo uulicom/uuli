@@ -1,6 +1,6 @@
 # Release Uuli for Mac
 
-A push to `main` starts **Mac installer draft** unless it only changes `README.md`, the README banner or Markdown under `docs/`. Manual runs on main are always available. It runs in four steps, each a job of its own (`docs/decisions/2026-12-12_a-release-is-built-and-signed-in-separate-jobs.md`):
+A push to `main` starts **Desktop installer draft** unless it only changes `README.md`, the README banner or Markdown under `docs/`. Manual runs on main are always available. It runs in four steps, each a job of its own (`docs/decisions/2026-12-12_a-release-is-built-and-signed-in-separate-jobs.md`):
 
 1. **build** stages the server and compiles the shell for Apple silicon. It holds no signing secret.
 2. **sign** automatically signs, bundles, notarizes and packages the successful build on main.
@@ -22,6 +22,14 @@ The build reuses Cargo dependencies for the same lockfile, release profile, comp
 The installer uses LZFSE compression so checks can read a mounted image quickly. After verifying the artifact checksums, the verification job checks the updater and mounted installer in parallel. A failure in either blocks the draft. For timing comparisons, separate time waiting for a previous build from the time between the start of the plan job and the end of the draft job. Compare the combined build and verification steps and the two Apple submission times separately.
 
 If GitHub returns incomplete release notes, the draft job retries the preview up to twice before uploading anything. If only the draft job failed, rerun that job while its verified installer artifact is available. Check the commit and all six assets before publishing.
+
+## Prepare an Alpha draft
+
+After 0.0.24 ships, open **Actions → Desktop installer draft → Run workflow**, select main and choose **alpha**. Pushes and default manual runs still prepare Stable. The first Alpha after 0.0.24 is `v0.0.25-alpha.1`. Another Alpha run refreshes that draft until it is published. The next number then advances. Stable has its own draft and notes. Rebuild Stable from the desired commit before release. Never rename an Alpha build to Stable.
+
+Check that **Set as a pre-release** is selected, the tag matches the signed version and the usual checks below pass. A human maintainer publishes it as a public prerelease. Alpha builds use Mac signing and notarization. They omit Windows and Linux previews and remote diagnostics registration, which require numeric versions.
+
+On two disposable installed Macs, leave one on Stable and select Alpha under **Settings → Software updates** on the other. Check that only the latter offers Alpha. Download it, switch back and confirm the offer clears. Rejoin Alpha, install and verify the setting survives restart. Check a second Alpha and then the matching Stable on both Macs. Returning to Stable never downgrades an installed Alpha. Both channels share the same data, so test migrations before offering them.
 
 ## Give the build access to the models
 

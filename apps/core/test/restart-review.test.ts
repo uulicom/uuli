@@ -25,6 +25,29 @@ async function post(body: object, shell = false) {
   return response.json();
 }
 
+test(
+  'only an explicit Mac opt-in accepts alpha reports and stale offers are discarded',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const prefs = { action: 'preferences', auto: true, hour: 2 };
+    const report = { phase: 'available', version: '0.0.25-alpha.1', alpha: true };
+    assert.equal((await post(prefs)).channel, 'stable');
+    await assert.rejects(post({ ...prefs, channel: 'beta' }), { status: 400 });
+    await assert.rejects(post({ ...report, alpha: false }, true), { status: 400 });
+    assert.equal((await post({ ...prefs, channel: 'alpha' })).channel, 'alpha');
+    assert.deepEqual(await post({ phase: 'idle', version: null }, true), { resetAlpha: true });
+    assert.deepEqual(await post({ phase: 'idle', version: null, alpha: true }, true), {
+      check: true
+    });
+    await post(report, true);
+    assert.equal((await post(prefs)).version, report.version);
+    assert.equal((await post({ ...prefs, channel: 'stable' })).version, null);
+    assert.deepEqual(await post(report, true), { resetAlpha: false });
+    await assert.rejects(post({ action: 'download', version: report.version }), { status: 409 });
+    await post({ phase: 'idle', version: null }, true);
+  }
+);
+
 test('Install only opens review while busy and a close reply cannot also authorize installation', async () => {
   const tab = { chat: 'chat-a', kind: 'terminal', number: 1, key: 'tab-a' };
   const ready = { phase: 'ready', terminals: 1, tabs: [tab] };

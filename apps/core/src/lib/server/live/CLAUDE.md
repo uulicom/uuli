@@ -60,6 +60,7 @@ A chat's read and write tools: what the user's AI may read and change on this co
 
 - `git-action.ts` handles single Git requests outside a work session. See `docs/decisions/2026-12-20_project-git-actions.md`.
 - `mac-command.ts` supplies `request_mac_command` in installed Uuli for Mac and daily Dev work sessions with Claude or Codex. See `docs/decisions/2026-12-18_one-mac-command.md`.
+- For blocked Auto checks see `docs/decisions/2026-12-31_blocked-checks.md`.
 
 File tools default to Apply. Direct request shortcuts use `autoCreateFiles` and `autoEditFiles`. For per-folder automatic saving see `file-saving.ts` and `docs/decisions/2026-12-17_automatic-saving-in-approved-folders.md`. Check both the turn and current choice. Moves, deletes and calendar removals always wait for the card. Sandbox checks and commands require `commandsFine` for this exact active session, separate from package downloads. A command may itself modify files. See `docs/decisions/2026-12-12_action-permissions.md`.
 

@@ -15,15 +15,18 @@ import { revealBusy } from '#lib/server/pipeline.ts';
 import { commandsRunning } from '#lib/server/live/guard.ts';
 
 const setting = process.platform === 'darwin' ? 'mac-updates' : 'desktop-updates';
+let saving = false;
 let controller: Promise<DesktopUpdates> | undefined;
 function updates() {
   const version = process.env.UULI_UPDATER ?? '';
-  return (controller ??= (async () =>
-    new DesktopUpdates(
+  return (controller ??= (async () => {
+    const prefs = version ? await (await memory()).getSetting<Preferences>(setting) : null;
+    return new DesktopUpdates(
       version,
-      version ? await (await memory()).getSetting<Preferences>(setting) : null,
+      process.platform === 'darwin' || !prefs ? prefs : { ...prefs, channel: 'stable' },
       process.platform === 'linux'
-    ))().catch((e) => {
+    );
+  })().catch((e) => {
     controller = undefined;
     throw e;
   }));
@@ -61,16 +64,21 @@ export const POST: RequestHandler = async ({ request }) => {
   if (!u.view.current) error(404);
   const body = await request.json();
   if (!body || typeof body !== 'object') error(400);
+  if (saving) error(409);
   const { phase, version, action, auto, hour } = body;
   if (request.headers.has('x-uuli-shell') || phase !== undefined) {
     if (!fromShell(request)) error(403);
+    const alpha = u.view.channel === 'alpha';
+    if ((body.alpha === true) !== alpha) return json({ resetAlpha: alpha });
     if (
       !['idle', 'current', 'failed', 'available', 'ready', 'confirm', 'downloading'].includes(phase)
     )
       error(400);
     if (
       ['available', 'ready', 'confirm', 'downloading'].includes(phase)
-        ? typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)
+        ? typeof version !== 'string' ||
+          !/^\d+\.\d+\.\d+(?:-alpha\.[1-9]\d*)?$/.test(version) ||
+          (!alpha && version.includes('-'))
         : version !== null
     )
       error(400);
@@ -131,8 +139,23 @@ export const POST: RequestHandler = async ({ request }) => {
   }
   if (action === 'preferences') {
     if (typeof auto !== 'boolean' || !Number.isInteger(hour) || hour < 0 || hour > 23) error(400);
-    await (await memory()).setSetting(setting, { auto, hour });
-    Object.assign(u.view, { auto, hour });
+    const channel = body.channel === undefined ? u.view.channel : body.channel;
+    if (channel !== 'stable' && !(channel === 'alpha' && process.platform === 'darwin')) error(400);
+    const changed = channel !== u.view.channel;
+    if (changed && ['installing', 'downloading'].includes(u.view.phase)) error(409);
+    saving = true;
+    try {
+      const prefs = { auto, hour, channel };
+      await (await memory()).setSetting(setting, prefs);
+      if (changed) review.report(null);
+      u.setPreferences(prefs);
+      if (changed) record('update.channel', { channel, ok: true });
+    } catch (e) {
+      if (changed) record('update.channel', { channel, ok: false }, 'error');
+      throw e;
+    } finally {
+      saving = false;
+    }
   } else if (!u.choose(action === 'wait' ? 'now' : action, version)) error(409);
   if (action === 'later') review.cancel();
   return json(u.view);

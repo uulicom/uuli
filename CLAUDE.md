@@ -13,7 +13,7 @@ This file carries the hard rules, the layout, the commands and the context files
    - A checked managed preview report and screenshot to the chat's AI, with full text on and nothing withheld (`docs/decisions/2026-12-22_managed-preview-visual-inspection.md`).
    - Approved MCP accounts and their service requests in installed Uuli and daily Dev, including setup and folder permissions (`docs/decisions/2026-12-22_mcp-accounts.md`).
    - A launched workflow can summarize its final receipts once in the parent chat through the chat gate (`docs/decisions/2026-12-22_workflow-receipts-in-the-parent-chat.md`).
-   - In Agents, a requested name, portrait or workflow suggestion uses the selected AI through the chat gate (`docs/decisions/2026-12-21_agent-design-and-handoffs.md`).
+   - In Agents, a requested name, portrait (including an optional reference preview) or workflow suggestion uses the selected AI through the chat gate (`docs/decisions/2026-12-21_agent-design-and-handoffs.md`).
    - In installed Uuli for Mac and daily Dev, a trusted installed skill script with separate user approval for the exact invocation can act as the Mac user, including launching apps. Record its invocation first and gate its output (`docs/decisions/2026-12-17_skill-commands.md`).
    - In installed Uuli for Mac and daily Dev, installed skill instructions with approval for a request or profile, and Mac window access with app-specific read and navigation approval and separate approval for each press or fill (`docs/decisions/2026-12-17_skills-and-mac-controls-in-dev.md`).
    - In installed Uuli for Mac and daily Dev, one checked chat attachment to Linear for an issue comment, with separate upload approval once or for that issue (`docs/decisions/2026-12-16_linear-chat-uploads.md`).

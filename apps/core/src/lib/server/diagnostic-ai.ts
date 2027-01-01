@@ -375,6 +375,7 @@ export const aiEvents = {
   'chat.pull': z.strictObject({
     outcome: z.enum([
       'created',
+      'replaced',
       'monitoring',
       'awaitingDraft',
       'ciPassed',
@@ -426,6 +427,7 @@ export const aiEvents = {
       'consult',
       'summary',
       'worker-limit',
+      'evidence',
       'mode',
       'rework'
     ]),

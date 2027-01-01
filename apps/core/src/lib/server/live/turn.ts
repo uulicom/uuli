@@ -30,6 +30,11 @@ export const TURN_LINES = 2_000;
 /** Said to a call whose turn has ended. */
 export const ENDED = 'This question has ended.';
 
+export interface ChatAction {
+  requested?: boolean;
+  approved?: 'archive_chat' | 'delete_chat';
+}
+
 /** Which tools a turn offers: each follows its own switch. */
 export interface TurnTools {
   /** list_folder, read_file, search_files, repo_history: a home to read. */
@@ -143,7 +148,12 @@ export interface LiveTurn {
   pauseIdle?: () => () => void;
   decision?: (text: string) => void;
   imageSlots?: number;
-  showImage?: (bytes: Buffer, alt?: string) => boolean;
+  showImage?: (
+    bytes: Buffer,
+    alt?: string,
+    team?: boolean,
+    staged?: (id: string) => void
+  ) => boolean;
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
   // Joined specialists have a separate, closed tool catalog, even in Developer Mode.
   guest?: {
@@ -214,6 +224,7 @@ export interface LiveTurn {
    * (`noRepair` in `ask.ts`).
    */
   made?: string[];
+  chatAction?: ChatAction;
   closeAfterReply?: () => Promise<import('./lines.ts').LiveRead>;
   closed: boolean;
   /**

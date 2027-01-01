@@ -1,10 +1,12 @@
 <script lang="ts" generics="T extends string | number">
+  import type { Snippet } from 'svelte';
   import { Select } from 'bits-ui';
   import Icon from './Icon.svelte';
 
   let {
     label,
     options,
+    leading,
     value = $bindable(),
     onchange,
     portal,
@@ -13,6 +15,7 @@
     class: className = ''
   }: {
     label: string;
+    leading?: Snippet<[T]>;
     options: readonly { value: T; label: string; disabled?: boolean }[];
     value: T;
     portal?: HTMLElement;
@@ -55,6 +58,7 @@
       ? 'h-7 px-2'
       : 'h-8 px-2.5'} {className}"
   >
+    {#if leading && index >= 0}{@render leading(value)}{/if}
     <span class="truncate">{selected ?? label}</span>
     <Icon name="chevron-down" size={14} class="text-content-muted shrink-0" />
   </Select.Trigger>
@@ -75,6 +79,7 @@
             class="text-small rounded-8 data-highlighted:bg-surface-inset data-disabled:opacity-45 data-selected:text-accent-label flex cursor-default items-center gap-3 px-2.5 py-1.5"
           >
             {#snippet children({ selected: checked })}
+              {@render leading?.(options[Number(item.value)].value)}
               <span class="min-w-0 flex-1 wrap-anywhere">{item.label}</span>
               {#if checked}<Icon name="check" size={15} class="shrink-0" />{/if}
             {/snippet}

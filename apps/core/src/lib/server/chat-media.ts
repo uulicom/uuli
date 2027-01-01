@@ -7,6 +7,7 @@ import { memory, uuliHome } from '@uuli/memory';
 import type { GeneratedImage } from '../chats/progress.ts';
 
 export const MAX_IMAGES = 8;
+export const TEAM_IMAGES = 32;
 const MAX_BYTES = 20 * 1024 * 1024;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const png = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -33,18 +34,23 @@ function identify(bytes: Buffer): Omit<GeneratedImage, 'id'> | undefined {
 }
 
 // A screenshot stays on this Mac. Open only the checked regular file and pin its identity.
-export async function localChatImage(folder: string, path: string) {
+export async function localChatImage(folder: string, path: string, strict = false) {
   const requested = resolve(folder, path);
   const forbidden = (p: string) =>
     p.split(sep).some((part) => part.startsWith('.') || /^keychains?$/i.test(part));
   if (forbidden(requested) || path.includes('\0')) return;
-  const roots = [folder, tmpdir(), '/private/tmp', '/tmp'];
+  const roots = strict ? [folder] : [folder, tmpdir(), '/private/tmp', '/tmp'];
   const inside = (file: string, root: string) =>
     !!root && root !== sep && file.startsWith(root + sep);
   const canonical = await Promise.all(roots.map((root) => realpath(root).catch(() => '')));
   if (![...roots, ...canonical].some((root) => inside(requested, root))) return;
   const file = await realpath(requested);
-  if (forbidden(file) || !canonical.some((root) => inside(file, root))) return;
+  if (
+    (strict && file !== requested) ||
+    forbidden(file) ||
+    !canonical.some((root) => inside(file, root))
+  )
+    return;
   const info = await lstat(file);
   if (!info.isFile() || info.nlink !== 1 || info.size <= 0 || info.size > MAX_BYTES) return;
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -103,6 +109,7 @@ export function stageImage(chat: string, bytes: Buffer, signal: AbortSignal, alt
   pending.set(image.id, { chat, bytes, image, signal });
   return {
     image,
+    size: bytes.length,
     save: () => persistImage(chat, bytes, image),
     release: () => pending.delete(image.id)
   };
