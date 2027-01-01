@@ -192,6 +192,7 @@ export type HandoffCardMeta = {
 };
 
 export interface GeneratedImage {
+  delivery?: 'pending' | 'rendered' | 'failed';
   position?: { at: number; seq: number };
   alt?: string;
   id: string;

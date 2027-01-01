@@ -6,6 +6,7 @@ import { revokeWorkerPermissions } from './live/worker-grants.ts';
 import { forgetDeveloperThreads } from './ai/developer-thread.ts';
 import { workflowUsage } from './ai/ledger.ts';
 import {
+  recordImageDelivery,
   deleteChatMedia,
   MAX_IMAGES,
   TEAM_IMAGES,
@@ -1636,7 +1637,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                         160 * 1024 * 1024)
                   )
                     return false;
-                  const staged = stageImage(id, bytes, stop.signal, alt);
+                  const staged = stageImage(id, bytes, stop.signal, alt, team);
                   if (!staged) return false;
                   generated.push(staged);
                   receipt?.(staged.image.id);
@@ -1832,6 +1833,11 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         if (l.deleted) return false;
         await db.query(`update chats set updated_at = now() where id = $1`, [id]);
         if (l.deleted) return false;
+        // A live image can finish decoding while the message insert is in flight.
+        for (const image of trail.images ?? []) {
+          if (image.delivery && image.delivery !== 'pending')
+            await recordImageDelivery(id, image.id, image.delivery).catch(() => false);
+        }
         // The debug trace never fails the turn: the answer is kept already.
         if (a?.trace)
           await writeTrace(id, answerId, { ...a.trace, message: answerId }).catch((e: unknown) =>
