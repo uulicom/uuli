@@ -76,11 +76,12 @@ const old = (g: Group): Group => {
 };
 const mix = (g: Group) => workflowCard(g).parts.map((p) => [p.label, p.value]);
 /** The card's words, with what only a screen reader hears left in. */
-const words = (g: Group) =>
-  render(Card, { props: { usage: { 'By Workflow': [g] } } as never })
-    .body.replace(/<!--.*?-->/gs, '')
-    .replace(/<[^>]+>/g, ' ')
+const words = (g: Group) => {
+  const { body } = render(Card, { props: { usage: { 'By Workflow': [g] } } as never });
+  return Array.from(body.matchAll(/>([^<]+)</g), (match) => match[1])
+    .join(' ')
     .replace(/\s+/g, ' ');
+};
 
 test('a workflow that reported nothing shows no zeros', () => {
   const card = workflowCard(none);
