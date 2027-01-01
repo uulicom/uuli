@@ -25,6 +25,7 @@ import {
   restartChats,
   chatListChanged,
   finishDeletedChats,
+  stopChatSessions,
   stopChatWork,
   waiting
 } from './chats.ts';
@@ -264,7 +265,7 @@ export async function archiveChats(ids: unknown): Promise<number> {
     }
     revokeWorkerPermissions(archived.ids);
     (await import('./workflows/wakeups.ts')).cancelParentWakes(archived.ids);
-    await (await import('./live/preview-session.ts')).stopProjectPreviews(archived.ids);
+    await stopChatSessions(archived.ids);
     await stopChatWork(archived.handoffs);
     await (await import('./workflows/input.ts')).restoreWorkflowInputs(db);
   }
