@@ -2652,6 +2652,16 @@
     >
       <Icon name="clock" size={16} />Session details
     </button>
+    <button
+      class={MENU_ITEM + ' w-full hover:bg-surface-inset'}
+      onclick={() => {
+        optionsOpen = workspaceOpen = false;
+        revealChat();
+        void workBar?.endSession();
+      }}
+    >
+      <Icon name="stop" size={16} />End session
+    </button>
   {:else if workBar?.starter()}
     {@const offer = workBar.starter()}
     {#if workBar.canResume()}
