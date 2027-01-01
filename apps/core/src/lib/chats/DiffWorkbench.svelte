@@ -14,7 +14,7 @@
   import type WorkBar from './WorkBar.svelte';
   import DiffCanvas from './DiffCanvas.svelte';
   import { stackConflict } from './stack-conflict.svelte.ts';
-  import type { OpenChanges } from './diff-review.ts';
+  import { turnOptions, type OpenChanges } from './diff-review.ts';
   import type { DiffDetail, DiffFile, DiffPage, DiffScope, RevertPreview } from './diff-types.ts';
 
   let {
@@ -80,6 +80,7 @@
   let recheck = $state(false);
   let focusPath: string | undefined;
   let controller: AbortController | undefined;
+  const turns = $derived(turnOptions(listing?.turns ?? [], turn));
   const manual = $derived(preview?.files.some((f) => f.manual));
   const revertPath = $derived(root + '/checkpoints/' + encodeURIComponent(turn) + '/revert');
   const matched = $derived(
@@ -190,8 +191,8 @@
       }
       listing = more && listing ? { ...page, files: [...listing.files, ...page.files] } : page;
       loading = false;
-      if (!listing.git && scope === 'working' && listing.turns.length) {
-        await refresh('turn', listing.turns[0].turnId, target);
+      if (!listing.git && scope === 'working' && turns.length) {
+        await refresh('turn', turns[0].value, target);
         return;
       }
       const choice = listing.files.find((f) => f.path === target) ?? listing.files[0];
@@ -369,13 +370,10 @@
                 { value: 'working', label: 'Working tree' },
                 { value: 'branch', label: 'Branch' + (listing.base ? ' vs ' + listing.base : '') }
               ]
-            : listing.turns.length
+            : turns.length
               ? []
-              : [{ value: 'working', label: 'No turns yet' }]),
-          ...listing.turns.map((t, i, turns) => ({
-            value: t.turnId,
-            label: 'Turn ' + (turns.length - i) + ' · +' + t.added + ' −' + t.removed
-          }))
+              : [{ value: 'working', label: 'No file changes yet' }]),
+          ...turns
         ]}
         onchange={(choice) => {
           notice = '';
@@ -699,7 +697,7 @@
         ? 'Checking changes…'
         : listing?.git || turn
           ? 'No changes in this view.'
-          : 'Your first saved turn will appear here.'}
+          : 'Turns with file changes will appear here.'}
     </div>
   {/if}
   {#if commit}

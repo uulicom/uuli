@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   alignLines,
+  sortedFiles,
+  turnOptions,
   appendExcerpt,
   changedWords,
   reviewNote,
@@ -72,4 +74,33 @@ test('adding to chat keeps the draft and puts spacing only between excerpts', ()
   assert.equal(appendExcerpt('', message), message);
   for (const draft of ['Note', 'Note\n', 'Note\n\n'])
     assert.equal(appendExcerpt(draft, message), 'Note\n\n' + message);
+});
+
+test('Team files sort by path, name or total edits without changing the receipt', () => {
+  const files = [
+    { path: 'z/a.ts', removed: 9 },
+    { path: 'a/b.ts', added: 6, removed: 4 },
+    { path: 'b/a.ts', added: 9 },
+    { path: 'a/image.png' }
+  ];
+  const [a, b, c, d] = files;
+  assert.deepEqual(sortedFiles(files, 'lines'), [b, c, a, d]);
+  assert.deepEqual(sortedFiles(files, 'path'), [b, d, c, a]);
+  assert.deepEqual(sortedFiles(files, 'name'), [c, a, b, d]);
+  assert.deepEqual(files, [a, b, c, d]);
+});
+
+test('Changes skips empty turns and keeps original numbers and binary edits', () => {
+  const empty = { turnId: 'empty', added: 0, removed: 0, filesChanged: 0, createdAt: '' };
+  const turns = [
+    { ...empty, turnId: 'edit', filesChanged: 2, removed: 8 },
+    empty,
+    { ...empty, turnId: 'image', filesChanged: 1 }
+  ];
+  assert.deepEqual(turnOptions(turns), [
+    { value: 'edit', label: 'Turn 3 · +0 −8' },
+    { value: 'image', label: 'Turn 1 · 1 file' }
+  ]);
+  assert.deepEqual(turnOptions([empty]), []);
+  assert.equal(turnOptions([empty], 'empty')[0].label, 'Turn 1 · No changes');
 });
