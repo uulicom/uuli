@@ -124,7 +124,13 @@ function reduced(e: Event): Event | undefined {
       duration_api_ms,
       num_turns,
       total_cost_usd,
-      usage
+      usage,
+      ...(type === 'turn.completed' && e.cancelledPreview === true
+        ? { cancelledPreview: true }
+        : {}),
+      ...(type === 'turn.completed' && e.cancelledPullRequest === true
+        ? { cancelledPullRequest: true }
+        : {})
     };
   }
   if (type === 'error' || type === 'turn.failed' || e.is_error || e.error) {

@@ -17,7 +17,7 @@ const { memory } = await import('@uuli/memory');
 const { sealedAsk } = await import('./fake-cli.ts');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
 const { callAi } = await import('../src/lib/server/ai/call.ts');
-const { openPermitCall, closePermitCall, answerPermit, permitAsks, decide } =
+const { openPermitCall, closePermitCall, answerPermit, permitAsks, decide, watchPermits } =
   await import('../src/lib/server/ai/permits.ts');
 const {
   chatToolsAvailable,
@@ -26,6 +26,7 @@ const {
   previewKey,
   clearPreviews,
   chatPreview,
+  offerChatSetup,
   reviewTool
 } = await import('../src/lib/server/ai/chat-driver.ts');
 const { codexApp } = await import('../src/lib/server/ai/codex-app.ts');
@@ -990,9 +991,6 @@ test('Claude plugin tools ask for the right connection before running', async (t
   stdout.end();
   child.emit('exit', 0);
 });
-
-const { offerChatSetup } = await import('../src/lib/server/ai/chat-driver.ts');
-const { watchPermits } = await import('../src/lib/server/ai/permits.ts');
 
 test('a setup grant cannot answer another setting, a future tool call, or a stale card', async (t) => {
   const db = await enable(false);
@@ -5275,28 +5273,14 @@ test('Codex failed turns and pending requests leave only closed diagnostic reaso
   assert.doesNotMatch(JSON.stringify(db.read(0)), /fictional-private/);
 });
 
-test('Codex completion cancels only a live preview approval and preserves the answer', async (t) => {
-  const { askLocal } = await import('../src/lib/server/ai/permits.ts');
-  const call = openPermitCall(scope, [], true);
-  t.after(() => closePermitCall(call));
+function codexLocal(call: import('#lib/server/ai/local-catalog.ts').LocalCatalog['call']) {
   const w = wire();
-  const events: unknown[] = [];
-  const decision = Promise.withResolvers<boolean | null>();
+  const events: Record<string, unknown>[] = [];
   const result = codexApp({
     ...base,
     catalog: {
       spec: { type: 'namespace', name: 'uuli_local', description: '', tools: [] },
-      async call(_tool, _args, signal) {
-        decision.resolve(
-          await askLocal(
-            call,
-            { preview: 'dev-server', title: 'Start', detail: 'Preview' },
-            {},
-            signal
-          )
-        );
-        return { content: [] };
-      }
+      call
     }
   })({
     start: w.start,
@@ -5306,28 +5290,160 @@ test('Codex completion cancels only a live preview approval and preserves the an
     emit: (e) => events.push(e)
   });
   w.ready(false);
-  w.receive({
-    id: 52,
-    method: 'item/tool/call',
-    params: {
-      ...ids,
-      callId: 'preview',
-      namespace: 'uuli_local',
-      tool: 'dev_server',
-      arguments: { action: 'start' }
+  function send(id: number, tool: string, action: string) {
+    w.receive({
+      id,
+      method: 'item/tool/call',
+      params: { ...ids, callId: String(id), namespace: 'uuli_local', tool, arguments: { action } }
+    });
+  }
+  return { w, events, result, send };
+}
+
+for (const scenario of ['preview', 'open', 'update', 'preview and open']) {
+  test(`Codex completion cancels unanswered approvals and keeps the answer for ${scenario}`, async (t) => {
+    const { askLocal } = await import('#lib/server/ai/permits.ts');
+    const call = openPermitCall(scope, [], true);
+    t.after(() => closePermitCall(call));
+    const preview = scenario.includes('preview');
+    const pull = scenario !== 'preview';
+    const decisions: Promise<boolean | null>[] = [];
+    const { w, events, result, send } = codexLocal(async (tool, _args, signal) => {
+      const local = { title: 'Review', detail: 'Test' };
+      const decision = askLocal(
+        call,
+        tool === 'dev_server'
+          ? { ...local, preview: 'dev-server' }
+          : scenario === 'update'
+            ? { ...local, preview: 'update-pr' }
+            : { ...local, pullRequest: { suggested: 'create' } },
+        {},
+        AbortSignal.any([signal])
+      );
+      decisions.push(decision);
+      await decision;
+      return { content: [] };
+    });
+    if (preview) send(52, 'dev_server', 'start');
+    if (pull) send(53, 'pull_request', scenario === 'update' ? 'update' : 'open');
+    const cards = await waitForUpload(() => {
+      const asks = permitAsks().filter((c) => c.local?.preview || c.local?.pullRequest);
+      if (asks.length === Number(preview) + Number(pull)) return asks;
+    });
+    w.done();
+    assert.equal(await result, true);
+    assert.deepEqual(
+      await Promise.all(decisions),
+      cards.map(() => null)
+    );
+    for (const card of cards) {
+      const selection = card.local?.pullRequest ? 'create' : undefined;
+      assert.equal(answerPermit(card.id, card.code, true, undefined, undefined, selection), false);
     }
+    assert.equal(
+      w.writes.some((f) => f.id === 52 || f.id === 53),
+      false
+    );
+    assert.ok(events.some((e) => (e.item as { text?: string })?.text === '{"answer":"TEST-1"}'));
+    assert.equal(events.at(-1)?.type, 'turn.completed');
+    assert.equal(events.at(-1)?.cancelledPreview, preview || undefined);
+    assert.equal(events.at(-1)?.cancelledPullRequest, pull || undefined);
   });
-  const card = await waitForUpload(() => permitAsks().find((c) => c.local?.preview));
+}
+
+test('An unanswered PR card cannot cover another active PR call', async (t) => {
+  const { askLocal } = await import('#lib/server/ai/permits.ts');
+  const call = openPermitCall(scope, [], true);
+  t.after(() => closePermitCall(call));
+  const active = Promise.withResolvers<AbortSignal>();
+  const { w, result, send } = codexLocal(async (_tool, args, signal) => {
+    if ((args as { action: string }).action === 'status') {
+      active.resolve(signal);
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+    } else {
+      await askLocal(
+        call,
+        { title: 'Review', detail: 'Test', pullRequest: { suggested: 'create' } },
+        {},
+        signal
+      );
+    }
+    return { content: [] };
+  });
+  send(52, 'pull_request', 'status');
+  send(53, 'pull_request', 'open');
+  const signal = await active.promise;
+  const card = await waitForUpload(() => permitAsks().find((c) => c.local?.pullRequest));
   w.done();
-  assert.equal(await result, true);
-  assert.equal(await decision.promise, null);
+  assert.equal(await result, false);
+  assert.ok(signal.aborted);
+  assert.equal(answerPermit(card.id, card.code, true, undefined, undefined, 'create'), false);
+});
+
+test('Codex fails completion while a preview decision is being saved', async (t) => {
+  const { askLocal, rememberPermit } = await import('#lib/server/ai/permits.ts');
+  const call = openPermitCall(scope, [], true);
+  t.after(() => closePermitCall(call));
+  const save = Promise.withResolvers<boolean>();
+  const { w, result, send } = codexLocal(async (_tool, _args, signal) => {
+    // Give this test card a page permission so we can hold its save open.
+    await askLocal(
+      call,
+      { title: 'Review', detail: 'Test', preview: 'dev-server', pages: true },
+      {},
+      signal,
+      () => save.promise
+    );
+    return { content: [] };
+  });
+  send(52, 'dev_server', 'start');
+  const card = await waitForUpload(() => permitAsks().find((c) => c.local?.preview));
+  const saving = rememberPermit(card.id, card.code);
   assert.equal(answerPermit(card.id, card.code, true), false);
-  assert.equal(
-    w.writes.some((f) => f.id === 52),
-    false
-  );
-  assert.match(JSON.stringify(events), /TEST-1/);
-  assert.match(JSON.stringify(events.at(-1)), /cancelledPreview/);
+  w.done();
+  assert.equal(await result, false);
+  save.resolve(true);
+  assert.equal(await saving, false);
+});
+
+test('Codex fails completion with active PR work even beside an unanswered preview', async (t) => {
+  await memory();
+  const { askLocal } = await import('#lib/server/ai/permits.ts');
+  const call = openPermitCall(scope, [], true);
+  t.after(() => closePermitCall(call));
+  const active = Promise.withResolvers<AbortSignal | null>();
+  const preview = Promise.withResolvers<boolean | null>();
+  const { w, result, send, events } = codexLocal(async (tool, _args, signal) => {
+    const local = { title: 'Review', detail: 'Test' };
+    const approved = await askLocal(
+      call,
+      tool === 'dev_server'
+        ? { ...local, preview: 'dev-server' }
+        : { ...local, pullRequest: { suggested: 'create' } },
+      {},
+      signal
+    );
+    if (tool === 'dev_server') {
+      preview.resolve(approved);
+    } else {
+      active.resolve(approved ? signal : null);
+      if (approved)
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+    }
+    return { content: [] };
+  });
+  send(52, 'dev_server', 'start');
+  send(53, 'pull_request', 'open');
+  const pr = await waitForUpload(() => permitAsks().find((c) => c.local?.pullRequest));
+  assert.ok(answerPermit(pr.id, pr.code, true, undefined, undefined, 'create'));
+  const signal = await active.promise;
+  assert.ok(signal, 'Expected PR approval to succeed and start the work');
+  assert.ok(permitAsks().some((c) => c.local?.preview));
+  w.done();
+  assert.equal(await result, false);
+  assert.ok(signal.aborted);
+  assert.equal(await preview.promise, null);
+  assert.ok(!events.some((e) => e.type === 'turn.completed'));
 });
 
 test('Codex requires confirmed question recovery and never replays a restored card', async () => {
@@ -5355,6 +5471,39 @@ test('Codex requires confirmed question recovery and never replays a restored ca
       w.writes.some((f) => f.method === 'turn/steer'),
       false
     );
+  }
+});
+
+test('Codex cancellation receipts survive reduction and only fill an empty answer', async () => {
+  await enable(false);
+  const { DriverSummary } = await import('#lib/server/ai/driver-summary.ts');
+  for (const scenario of ['PR', 'both', 'answer']) {
+    const summary = new DriverSummary();
+    if (scenario === 'answer')
+      summary.add({
+        type: 'item.completed',
+        item: { type: 'agent_message', text: '{"answer":"Ready for review."}' }
+      });
+    summary.add({
+      type: 'turn.completed',
+      cancelledPullRequest: true,
+      cancelledPreview: scenario === 'both'
+    });
+    useCliRunner(async () => ({ code: 0, stdout: summary.stdout(), stderr: '', timedOut: false }));
+    const result = await callAi<{ answer: string }>({
+      ...(await sealedAsk('chat', 'Help', 'Original request')),
+      agent,
+      permit: scope,
+      tools: false,
+      schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
+      ms: 5000
+    });
+    assert.ok(result.ok);
+    if (scenario === 'answer') assert.equal(result.value.answer, 'Ready for review.');
+    else {
+      assert.match(result.value.answer, /pull request.*without approval/);
+      assert.equal(result.value.answer.includes('preview'), scenario === 'both');
+    }
   }
 });
 
