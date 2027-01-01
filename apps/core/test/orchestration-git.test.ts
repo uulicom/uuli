@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   mkdtempSync,
@@ -17,6 +17,18 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { useThrowawayHome } from './home.ts';
 useThrowawayHome('orchestration-native-git', { scan: true, tmp: true });
+const native = await import('#lib/server/live/worktree.ts');
+let afterCommit: (() => void) | undefined;
+mock.module('#lib/server/live/worktree.ts', {
+  exports: {
+    ...native,
+    workerGit: async (...args: Parameters<typeof native.workerGit>) => {
+      const output = await native.workerGit(...args);
+      if (args[1].action === 'commit' && output !== null) afterCommit?.();
+      return output;
+    }
+  }
+});
 const { memory } = await import('@uuli/memory');
 const { provisionWorker, snapshotWorker, mergeBranches } =
   await import('#lib/server/workflows/git-handoff.ts');
@@ -402,7 +414,14 @@ test('Native Git: a worker checkout stays intact until a fresh cleanup review, e
   await deleteChat(parent);
 });
 
-for (const scenario of ['packed branch', 'caches', 'many paths', 'tracked link']) {
+for (const scenario of [
+  'staged changes',
+  'preview writes',
+  'packed branch',
+  'caches',
+  'many paths',
+  'tracked link'
+]) {
   test('Native Git snapshot with ' + scenario, async (t) => {
     if (worktreeMissing() || process.platform === 'win32') return t.skip('Needs native Git');
     const home = realpathSync(process.env.UULI_SCAN_HOME!);
@@ -444,7 +463,42 @@ for (const scenario of ['packed branch', 'caches', 'many paths', 'tracked link']
     });
     const path = (name: string) => join(session.folder, name);
     writeFileSync(path('a'), 'updated');
-    if (scenario === 'packed branch') {
+    if (scenario === 'staged changes') {
+      writeFileSync(path('new'), 'added');
+      unlinkSync(path('b'));
+      git('-C', session.folder, 'add', '-A');
+      writeFileSync(path('a'), 'latest');
+      const snap = await snapshotWorker(session);
+      assert.deepEqual(snap.diffStats.files, ['a', 'b', 'new']);
+      assert.equal(git('show', snap.commit + ':a'), 'latest');
+      assert.equal(snap.dirty, false);
+      writeFileSync(path('a'), 'discarded');
+      git('-C', session.folder, 'add', 'a');
+      writeFileSync(path('a'), 'latest');
+      assert.equal((await snapshotWorker(session)).commit, snap.commit);
+      writeFileSync(path('private.pem'), 'fixture');
+      git('-C', session.folder, 'add', 'private.pem');
+      await assert.rejects(snapshotWorker(session), { code: 'permission_denied' });
+      assert.equal(git('-C', session.folder, 'rev-parse', 'HEAD'), snap.commit);
+    } else if (scenario === 'preview writes') {
+      writeFileSync(path('bad\nname'), 'ignored');
+      let commits = 0;
+      afterCommit = () => {
+        if (++commits === 1) {
+          writeFileSync(path('stamp'), 'cache');
+          writeFileSync(path('a'), 'final');
+        }
+      };
+      t.after(() => {
+        afterCommit = undefined;
+      });
+      const snap = await snapshotWorker(session);
+      assert.equal(commits, 2);
+      assert.equal(snap.dirty, true);
+      assert.equal(snap.skipped?.length, 2);
+      assert.deepEqual(snap.diffStats.files, ['a']);
+      assert.equal(git('show', snap.commit + ':a'), 'final');
+    } else if (scenario === 'packed branch') {
       git('pack-refs', '--all', '--prune');
       assert.ok(!existsSync(join(source, '.git', 'refs', 'heads', session.worktree.branch)));
       const snap = await snapshotWorker(session);

@@ -277,6 +277,8 @@ export function withSnapshot(result: NonNullable<Task['receipt']>, snapshot: Git
   result.branch = snapshot.branch;
   result.worktreePath = snapshot.worktreePath;
   result.diff = snapshot.diffStats;
+  if (snapshot.skipped?.length)
+    result.guidance = [result.guidance, ...snapshot.skipped].filter(Boolean).join(' ');
   result.changedFiles = snapshot.diffStats.files.map(
     (path) => result.changedFiles.find((f) => f.path === path) ?? { path }
   );
