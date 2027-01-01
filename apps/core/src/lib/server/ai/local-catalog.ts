@@ -57,6 +57,8 @@ const codingDescriptions: Record<string, string> = {
 };
 function codingTool(tool: Tool): Tool[] {
   if (
+    tool.name === 'archive_chat' ||
+    tool.name === 'delete_chat' ||
     tool.name === 'work_session' ||
     tool.name === 'request_permission' ||
     tool.name === 'ask_question' ||
@@ -122,6 +124,8 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
   const allowed = new Set(tools.map((t) => t.name));
   const ready = new Set([
     ...workerTools,
+    'archive_chat',
+    'delete_chat',
     'work_session',
     'request_permission',
     'ask_question',

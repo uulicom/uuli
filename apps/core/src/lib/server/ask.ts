@@ -237,6 +237,7 @@ export const UNREACHABLE = "I couldn't reach your AI just now.";
 
 /** A question for Uuli: recalled from memory on the Mac, answered by the user's own AI. */
 export interface AskInput {
+  chatAction?: LiveTurn['chatAction'];
   onGeneratedImage?: (bytes: Buffer, alt?: string) => boolean;
   answerId?: string;
   teamRun?: string;
@@ -1663,6 +1664,7 @@ async function answerTurn(
   if (turn) promptLinesOn(turn, () => recalled.evidence);
   if (turn) {
     if (input.line) turn.questionSource = { line: input.line, stop: input.signal };
+    turn.chatAction = input.chatAction;
     turn.connections = connections;
     turn.guide = guide;
     turn.localCoding = localCoding;

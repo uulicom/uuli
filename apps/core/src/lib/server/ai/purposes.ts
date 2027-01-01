@@ -246,6 +246,8 @@ export const LIVE_TOOLS = {
   convert_image: { label: 'Your chat changed an image', does: 'change' },
   combine_pdf: { label: 'Your chat made a PDF from pages', does: 'change' },
   offer_work_session: { label: 'Your chat offered a work session', does: 'change' },
+  archive_chat: { label: 'Your chat requested chat archiving', does: 'change' },
+  delete_chat: { label: 'Your chat requested chat deletion', does: 'change' },
   work_session: { label: 'Your chat checked a work session', does: 'change' },
   list_checks: { label: "Your chat listed a repo's checks", does: 'read' },
   run_check: { label: 'Your chat ran a check', does: 'read' },
