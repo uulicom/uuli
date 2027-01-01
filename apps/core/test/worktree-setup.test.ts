@@ -25,7 +25,7 @@ const { validCheckoutSetup, saveDefaults, folderKey, developerIdentity } =
 const { createFolder } = await import('#lib/server/chat-folders.ts');
 const { createChat } = await import('#lib/server/chats.ts');
 const { openTurn, closeTurn } = await import('#lib/server/live/turn.ts');
-const { startSession, stopSession } = await import('#lib/server/live/session.ts');
+const { startSession, stopSession, sessionOf } = await import('#lib/server/live/session.ts');
 const { trustedDocument, writeFile } = await import('#lib/server/live/writes.ts');
 const { preferredBase, beginWork, branchChoices, mergedTrees } =
   await import('#lib/server/live/worktree.ts');
@@ -613,7 +613,6 @@ for (const action of ['folder', 'parent']) {
       const { provisionWorker } = await import('#lib/server/workflows/git-handoff.ts');
       const { deleteChat } = await import('#lib/server/chats.ts');
       const { deleteFolder } = await import('#lib/server/chat-folders.ts');
-      const { sessionOf } = await import('#lib/server/live/session.ts');
       const { chat, folder, project, git } = await fixture('Team-' + action);
       const child = (await createChat({ folder: folder.id, context: 'handoff:' + chat })).id;
       const session = await provisionWorker({
@@ -672,6 +671,13 @@ test(
     const later = Date.now() + 8 * 86400000;
     assert.equal(await retentionDays(), 7);
     await archiveChats([chat]);
+    assert.equal(sessionOf(chat), null);
+    const archived = (await worktreeList()).find((row) => row.name === name);
+    assert.ok(archived?.expires && archived.expires <= later);
+    await pruneWorktrees(archived.expires - 1, trash);
+    assert.equal(moved.length, 0);
+    // Simulate a new session taking the checkout before cleanup runs.
+    assert.ok(startSession(chat, folder, access, Date.now(), made.session.worktree).ok);
     await pruneWorktrees(later, trash);
     assert.equal(moved.length, 0);
     stopSession(chat);
