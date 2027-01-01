@@ -267,6 +267,10 @@ test('ACP loads only the matched session, omits replay and rechecks a native app
       } else if (method === 'session/prompt') {
         promptId = id;
         assert.match(JSON.stringify(params), /follow up/);
+        assert.match(
+          JSON.stringify(params),
+          /Do not launch native background subagents such as invoke_subagent/
+        );
         assert.doesNotMatch(JSON.stringify(params), /What color/);
         const tool = {
           name: 'run_command',
