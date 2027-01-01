@@ -255,6 +255,7 @@ export const LIVE_TOOLS = {
   dev_server: { label: 'Your chat managed a local development server', does: 'change' },
   pull_request: { label: 'Your chat managed a code review', does: 'change' },
   request_mac_command: { label: 'Your chat requested a Mac command', does: 'offer' },
+  inspect_git: { label: 'Your chat inspected Git', does: 'read' },
   run_command: { label: 'Your chat ran a command', does: 'read' },
   commit: { label: 'Your chat made a commit', does: 'change' },
   // docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md

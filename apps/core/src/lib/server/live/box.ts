@@ -27,6 +27,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   watch
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -725,6 +726,7 @@ export function fetchEnv(port: number, scripts = false): NodeJS.ProcessEnv {
  * `signal` fires. Never throws.
  */
 export async function runBoxed(opts: {
+  workerCommon?: string;
   autoWorktree?: boolean;
   delegated?: boolean;
   workerSetup?: boolean;
@@ -811,9 +813,15 @@ export async function runBoxed(opts: {
   const tmp = real(mkdtempSync(join(base, 'run-')));
   mkdirSync(join(tmp, 'npm'), { recursive: true });
   const scratch = isScratchCopy() || !!process.env.UULI_SCAN_HOME;
-  const git =
-    isolated || (opts.autoWorktree && !inspectCheckout(opts.argv))
-      ? undefined
+  // Only offline commands may read the registered repository. Never trust
+  // a checkout marker alone to grant access to an arbitrary external path.
+  const workerGit = opts.autoWorktree && opts.delegated && !opts.preview && !net;
+  const git = isolated
+    ? undefined
+    : opts.autoWorktree
+      ? workerGit && opts.workerCommon && gitFolderOf(folder) === opts.workerCommon
+        ? opts.workerCommon
+        : undefined
       : gitFolderOf(folder);
   const path = process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin';
   const places = pathPlaces(path, login);
@@ -894,8 +902,23 @@ export async function runBoxed(opts: {
     // LOGIN in the sandbox profile pointed at the real home so its denials hold.
     const home = join(tmp, 'home');
     mkdirSync(home, { mode: 0o700 });
+    // The /usr/bin/git shim tries to run xcodebuild inside the sandbox.
+    let commandBins = path;
+    if (workerGit) {
+      const { macGitPath } = await import('./worktree.ts');
+      const executable = await macGitPath();
+      if (executable) {
+        const bin = join(tmp, 'bin');
+        mkdirSync(bin);
+        symlinkSync(executable, join(bin, 'git'));
+        commandBins = bin + ':' + path;
+      }
+    }
     const env: NodeJS.ProcessEnv = {
-      PATH: isolated || opts.preview || net ? path : commandPath(path, folder, opts.cwd ?? folder),
+      PATH:
+        isolated || opts.preview || net
+          ? path
+          : commandPath(commandBins, folder, opts.cwd ?? folder),
       HOME: home,
       XDG_CONFIG_HOME: join(home, '.config'),
       XDG_CACHE_HOME: join(home, '.cache'),

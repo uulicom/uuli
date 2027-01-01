@@ -163,6 +163,7 @@ export const EXITS = {
   'live:work_session': ASKED,
   'live:list_checks': ASKED,
   'live:run_check': ASKED,
+  'live:inspect_git': ASKED,
   'live:run_command': ASKED,
   'live:pull_request': ASKED,
   'live:connection_tools': ASKED,

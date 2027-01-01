@@ -305,6 +305,7 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:work_session': { unitOnly: WRITE_UNIT },
   'live:list_checks': { unitOnly: WRITE_UNIT },
   'live:run_check': { unitOnly: WRITE_UNIT },
+  'live:inspect_git': { unitOnly: WRITE_UNIT },
   'live:run_command': { unitOnly: WRITE_UNIT },
   'live:pull_request': { unitOnly: WRITE_UNIT },
   'live:connection_tools': {

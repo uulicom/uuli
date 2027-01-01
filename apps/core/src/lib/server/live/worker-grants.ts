@@ -324,9 +324,23 @@ export function workerPublishCommand(command: string) {
   );
 }
 
+// A fixture commit is local to one boxed command. Keep the publish check
+// for every other operation in the same shell line.
+export function workerShellBlocked(session: Session, command: string) {
+  const line =
+    process.platform === 'darwin' && autoWorktree(session)
+      ? command.replace(/\bgit[ \t]+-C[ \t]+"\$TMPDIR\/[a-zA-Z0-9_-]+"[ \t]+commit\b/g, 'fixture')
+      : command;
+  return workerPublishCommand(line);
+}
+
 export function workerCommandSignal(session: Session, command: string) {
   const slot = activeWorkerGrant(session);
-  if (!slot || slot.mode === 'plan' || (slot.reviewed.envelope && workerPublishCommand(command)))
+  if (
+    !slot ||
+    slot.mode === 'plan' ||
+    (slot.reviewed.envelope && workerShellBlocked(session, command))
+  )
     return;
   // The caller only passes local sandbox commands. The signal also enforces
   // the delegated checkout and cancels the command on revocation.

@@ -1,6 +1,6 @@
 import { toolOutcome } from './tool-outcome.ts';
 import { spawn, message, check, control, accessReview, orchestration } from '../workflows/tools.ts';
-import { activeWorkerGrant, workerMode } from './worker-grants.ts';
+import { activeWorkerGrant, autoWorktree, workerMode } from './worker-grants.ts';
 import { desktopBoxAvailable } from './desktop-box.ts';
 import { workerRead, workerStatus, type WorkerRead } from '../workflows/telemetry.ts';
 import { registerAgyReceipts } from '../ai/agy-receipts.ts';
@@ -200,6 +200,7 @@ export const TOOL_MS = {
   dev_server: null,
   pull_request: 1_440_000,
   request_mac_command: null,
+  inspect_git: null,
   run_command: null,
   commit: 390_000,
   // Allow setup checks, a local version check and the full install.
@@ -2800,8 +2801,29 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     return;
   }
   const workerBox = teammate && workerMode(turn.write.session) === 'auto';
+  if (workerBox && os === 'darwin' && autoWorktree(turn.write.session)) {
+    const inspections = {
+      status: 'git status --short --branch --untracked-files=all',
+      diff: 'git diff --no-ext-diff --no-textconv HEAD --',
+      log: 'git log -20 --oneline --no-decorate',
+      head: 'git rev-parse --verify HEAD'
+    };
+    server.registerTool(
+      'inspect_git' satisfies LiveTool,
+      {
+        title: 'Inspect the team checkout',
+        description:
+          'Read status including new files, tracked changes since HEAD, recent commits, or the full HEAD ID. Uuli checkpoints eligible edits when you finish. Leave staging, commits and integration to Uuli.',
+        inputSchema: { action: z.enum(['status', 'diff', 'log', 'head']) }
+      },
+      ({ action }) =>
+        answer(turn, 'inspect_git', () =>
+          runCommand(turn, inspections[action], undefined, undefined)
+        )
+    );
+  }
   const box = workerBox
-    ? 'Run local shell commands in the writable isolated checkout. Use relative paths. Use dev_server for browser checks. Run project installs as separate commands when enabled. Package scripts run in the same sandbox. Do not install global tools, use credentials, commit or publish.'
+    ? 'Run local shell commands in the writable isolated checkout. Use relative paths. Use dev_server for browser checks. Run project installs as separate commands when enabled. Package scripts run in the same sandbox. Use inspect_git when offered. Git tests can create disposable repositories under TMPDIR on Mac. For a fixture commit use git -C "$TMPDIR/fixture" commit in the same command as setup. Uuli automatically checkpoints eligible edits. Do not install global tools, use credentials, stage or commit checkout files, or publish.'
     : guest
       ? 'Commands run offline in a temporary copy of the work session. Output is returned but changes are discarded. Use file tools to save edits. Named package scripts run directly without pre/post hooks. Downloads, credentials, and host commands are unavailable.'
       : `The sandbox finds project tools on PATH and has a fresh temporary HOME for each run. Shell commands never inherit Keychain values. Use folder_settings verify_cli to check a saved account. Use working-directory paths for project files. Writes stay in ${turn.write.session.shown} (never its .git) and temporary storage. Localhost only. Cannot open apps. ${FETCH_NOTE} Uuli keeps the folder as it was first, so Undo puts it back. The output comes back fenced.`;

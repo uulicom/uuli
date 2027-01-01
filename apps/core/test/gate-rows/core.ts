@@ -264,6 +264,7 @@ export const BUILDERS = {
   'live:work_session': viaLive('live:work_session'),
   'live:list_checks': viaLive('live:list_checks'),
   'live:run_check': viaLive('live:run_check'),
+  'live:inspect_git': viaLive('live:inspect_git'),
   'live:run_command': viaLive('live:run_command'),
   'live:pull_request': viaLive('live:pull_request'),
   'live:connection_tools': viaLive('live:connection_tools'),

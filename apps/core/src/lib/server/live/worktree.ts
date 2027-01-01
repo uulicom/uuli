@@ -262,7 +262,7 @@ export function worktreeMissing() {
   return os === 'linux' ? !linuxWorktreeAvailable() : !!boxMissing();
 }
 
-async function macGitPath() {
+export async function macGitPath() {
   const tool = await run('/usr/bin/xcrun', ['--find', 'git'], {
     timeoutMs: 5000,
     env: { PATH: '/usr/bin:/bin' }

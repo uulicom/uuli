@@ -250,6 +250,7 @@ describe('a change that waits for Apply', () => {
       'live:move_file',
       'live:list_checks',
       'live:run_check',
+      'live:inspect_git',
       'live:run_command',
       'live:pull_request',
       'live:read_service',

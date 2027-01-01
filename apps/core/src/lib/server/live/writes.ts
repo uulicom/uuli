@@ -77,7 +77,7 @@ import {
   workerCommandSignal,
   onWorkerGrant,
   workerMode,
-  workerPublishCommand
+  workerShellBlocked
 } from './worker-grants.ts';
 import { deferGrant, offer, sessionOf, sessionDeadline, recheckSession } from './session.ts';
 import { changedSince, takeSnapshot } from './snapshot.ts';
@@ -1592,6 +1592,7 @@ async function boxed(
         cwd: c.cwd,
         ms: writable ? Math.min(c.ms ?? 600000, 3600000) : c.ms,
         autoWorktree: writable,
+        workerCommon: writable ? session.worktree?.common : undefined,
         delegated: !!delegated,
         workerSetup: !!c.setup,
         signal: AbortSignal.any([
@@ -1677,6 +1678,14 @@ async function boxed(
       }
     ],
     notes: [
+      ...(writable &&
+      r.code !== 0 &&
+      /(?:index\.lock|\.git\/|gitdir:|cannot lock ref)/i.test(r.out) &&
+      /operation not permitted|permission denied/i.test(r.out)
+        ? [
+            'Git metadata access was denied. Uuli checkpoints checkout edits automatically. For test repositories use the temporary directory for this command. Report blocked checks to the coordinator.'
+          ]
+        : []),
       ...(approved
         ? [
             'Undo covers only tracked project files. Other effects may remain.',
@@ -1737,8 +1746,10 @@ export async function runCommand(
   if (typeof w === 'string') return said(w);
   const s = w.session;
   if (!s) return said(NO_SESSION);
-  if (workerMode(s) && workerPublishCommand(command))
-    return denied('Workers cannot publish or commit with a command. Use the reviewed Git actions.');
+  if (workerMode(s) && workerShellBlocked(s, command))
+    return denied(
+      'Uuli checkpoints eligible edits when the worker finishes. Leave commits and integration to Uuli. Only the parent can request publication.'
+    );
   if (
     !(await ensureCommands(turn, w, macReason === undefined && !credential ? command : undefined))
   )
