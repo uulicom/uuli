@@ -1713,6 +1713,8 @@ export async function reviewRemoval(
   }
 }
 
+const removals = new Map<string, Promise<void>>();
+
 export async function removeWorktree(
   session: Checkout,
   mode: 'trash' | 'permanent',
@@ -1735,7 +1737,13 @@ export async function removeWorktree(
   for (const chat of chats) starting.add(chat);
   let outcome: 'trashed' | 'deleted' | 'cleanupFailed' = 'cleanupFailed';
   let release: (() => void) | null = null;
+  // Git scans sibling registrations during removal. Wait before reviewing so
+  // each cleanup sees the previous one finished, including Trash unregister.
+  const previous = removals.get(tree.common);
+  const turn = Promise.withResolvers<void>();
+  removals.set(tree.common, turn.promise);
   try {
+    await previous;
     const locks = checkoutLocks(tree.folder, chats);
     const check = await reviewRemoval(session, group);
     if ('reason' in check) return failure(check.reason);
@@ -1863,6 +1871,8 @@ export async function removeWorktree(
   } catch {
     return failure('Uuli couldn’t finish cleanup. Check the worktree folder and Git status.');
   } finally {
+    turn.resolve();
+    if (removals.get(tree.common) === turn.promise) removals.delete(tree.common);
     release?.();
     for (const chat of chats) starting.delete(chat);
     record('chat.worktree', { outcome });
