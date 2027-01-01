@@ -169,7 +169,8 @@
                 alt={label}
                 loading={image.delivery ? 'eager' : 'lazy'}
                 onload={(event) => {
-                  if (image.delivery) void rendered(event.currentTarget, url);
+                  if (image.delivery && event.currentTarget instanceof HTMLImageElement)
+                    void rendered(event.currentTarget, url);
                 }}
                 onerror={() => {
                   missing.add(image.id);
