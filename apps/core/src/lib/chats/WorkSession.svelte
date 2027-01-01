@@ -1,12 +1,11 @@
 <script lang="ts">
   import { scopeLabels } from '#lib/permits/scope-labels.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
-  import { getContext } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import { reviewKey, type OpenChanges } from './diff-review.ts';
   const openReview = getContext<OpenChanges | undefined>(reviewKey);
   import { platform } from '#lib/platform.svelte.ts';
   import CommandApproval from './CommandApproval.svelte';
-  import { tick } from 'svelte';
   import { clock } from '@uuli/contract';
   import Icon from '#lib/ui/Icon.svelte';
   import Drawer from '#lib/ui/Drawer.svelte';
@@ -14,8 +13,18 @@
   import Button from '#lib/ui/Button.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
-  import { buildEndSessionPayload, endSessionCopy, summarizeEndReview } from './end-session.ts';
-  import type { EndChoiceId, WorkSession } from './work.svelte.ts';
+  import {
+    activeReviewedSession,
+    applyEndingReview,
+    buildEndSessionPayload,
+    endSessionCopy,
+    initialEndReviewState,
+    reconcileSessionUpdate,
+    summarizeEndReview,
+    type EndReviewState
+  } from './end-session.ts';
+  import { captureReturnFocus } from '#lib/ui/confirm-focus.ts';
+  import type { WorkSession, WorkView } from './work.svelte.ts';
 
   let {
     chat,
@@ -32,7 +41,7 @@
     post: (body: Record<string, unknown>) => Promise<boolean>;
     busy: boolean;
     answering: boolean;
-    read: (ending?: boolean) => Promise<void>;
+    read: (ending?: boolean) => Promise<WorkView | null>;
   } = $props();
 
   const uid = $props.id();
@@ -87,13 +96,17 @@
     };
   });
 
-  let confirming = $state(false);
-  let choice = $state<EndChoiceId>('keep');
+  let reviewState = $state<EndReviewState>(initialEndReviewState());
   let checking = $state(false);
+  let returnFocus = $state<HTMLElement | null>(null);
+  let reviewSeq = 0;
 
-  const summary = $derived(summarizeEndReview(session, answering));
-  const copy = $derived(endSessionCopy(choice, session.isolated, platform.words.trash));
-  const payload = $derived(buildEndSessionPayload(session, choice, answering));
+  const reviewedSession = $derived(activeReviewedSession(reviewState, session));
+  const summary = $derived(summarizeEndReview(reviewedSession ?? session, answering));
+  const copy = $derived(endSessionCopy(reviewState.choice, session.isolated, platform.words.trash));
+  const payload = $derived(
+    reviewedSession ? buildEndSessionPayload(reviewedSession, reviewState.choice, answering) : null
+  );
   const cleanupOptions = $derived([
     { id: 'keep' as const, label: 'Keep', available: true },
     {
@@ -108,19 +121,35 @@
     }
   ]);
 
+  // Preserve the reviewed snapshot across background refreshes, invalidate on session change,
+  // and reset destructive choices whenever the review snapshot changes.
+  $effect(() => {
+    const current = session;
+    const prev = untrack(() => reviewState);
+    const next = reconcileSessionUpdate(prev, current);
+    if (next !== prev) reviewState = next;
+  });
+
   // Never change a pending cleanup confirmation into a different action.
   $effect(() => {
-    if (answering && confirming && choice !== 'keep' && !busy) confirming = false;
+    if (answering && reviewState.open && reviewState.choice !== 'keep' && !busy) {
+      reviewState = initialEndReviewState();
+    }
   });
 
   async function checkBeforeEnding() {
     if (checking) return;
+    const trigger = captureReturnFocus(document.activeElement);
+    const expectedSessionId = session.id;
+    const seq = ++reviewSeq;
     checking = true;
     try {
-      choice = 'keep';
-      await read(true);
+      const view = await read(true);
       await tick();
-      confirming = true;
+      if (seq !== reviewSeq || session.id !== expectedSessionId) return;
+      const result = applyEndingReview(reviewState, expectedSessionId, view, true);
+      reviewState = result.state;
+      if (result.ok) returnFocus = trigger;
     } finally {
       checking = false;
     }
@@ -128,24 +157,33 @@
 
   async function refreshReview() {
     if (checking || busy) return;
+    const expectedSessionId = session.id;
+    const seq = ++reviewSeq;
     checking = true;
     try {
-      await read(true);
+      const view = await read(true);
       await tick();
-      const next = summarizeEndReview(session, answering);
-      if (
-        (choice === 'trash' && !next.canTrash) ||
-        (choice === 'permanent' && !next.canDeletePermanently)
-      ) {
-        choice = 'keep';
+      if (seq !== reviewSeq || session.id !== expectedSessionId) return;
+      const result = applyEndingReview(reviewState, expectedSessionId, view, false);
+      let nextState = result.state;
+      if (result.ok && nextState.snapshot) {
+        const next = summarizeEndReview(nextState.snapshot, answering);
+        if (
+          (nextState.choice === 'trash' && !next.canTrash) ||
+          (nextState.choice === 'permanent' && !next.canDeletePermanently)
+        ) {
+          nextState = { ...nextState, choice: 'keep' };
+        }
       }
+      reviewState = nextState;
     } finally {
       checking = false;
     }
   }
 
   function openChanges() {
-    confirming = false;
+    reviewState = initialEndReviewState();
+    returnFocus = null;
     panel = null;
     openReview?.();
   }
@@ -164,21 +202,28 @@
   }
 </script>
 
-{#if confirming}
+{#if reviewState.open && reviewedSession}
   <Confirm
     wide={session.isolated}
     title={copy.title}
     confirm={copy.confirm}
     danger={copy.danger}
     {busy}
+    {returnFocus}
     disabled={checking || !payload}
     oncancel={() => {
-      if (!busy) confirming = false;
+      if (!busy) {
+        reviewState = initialEndReviewState();
+        returnFocus = null;
+      }
     }}
     onconfirm={async () => {
       if (busy || checking || !payload) return;
-      const removing = choice !== 'keep';
-      if ((await post(payload)) || removing) confirming = false;
+      const removing = reviewState.choice !== 'keep';
+      if ((await post(payload)) || removing) {
+        reviewState = initialEndReviewState();
+        returnFocus = null;
+      }
     }}
   >
     <div class="bg-surface-inset border-border-subtle flex flex-col gap-1.5 rounded-10 border p-3">
@@ -250,16 +295,16 @@
           {#each cleanupOptions as option}
             <button
               type="button"
-              aria-pressed={choice === option.id}
+              aria-pressed={reviewState.choice === option.id}
               disabled={busy || checking || !option.available}
-              class="pressable text-small flex min-h-8 items-center justify-center gap-1 rounded-6 px-2 py-1 font-medium disabled:cursor-not-allowed disabled:opacity-45 {choice ===
+              class="pressable text-small flex min-h-8 items-center justify-center gap-1 rounded-6 px-2 py-1 font-medium disabled:cursor-not-allowed disabled:opacity-45 {reviewState.choice ===
               option.id
                 ? option.id === 'permanent'
                   ? 'bg-status-danger-surface text-status-danger-label ring-status-danger-label/40 ring-1 ring-inset'
                   : 'bg-accent-surface text-accent-label ring-accent/40 ring-1 ring-inset'
                 : 'hover:bg-surface-card-hover text-content-secondary hover:text-content-primary'}"
               onclick={() => {
-                if (option.available) choice = option.id;
+                if (option.available) reviewState = { ...reviewState, choice: option.id };
               }}
             >
               {#if !option.available}
@@ -301,13 +346,13 @@
       {/if}
 
       <div aria-live="polite" class="flex flex-col gap-1">
-        {#if choice === 'permanent'}
+        {#if reviewState.choice === 'permanent'}
           <p role="alert" class="text-status-danger-label font-medium">
             This ends the session and permanently deletes the folder, including uncommitted and
             ignored files. You can’t undo this.
           </p>
           <p class="text-small">Your branch and commits stay in Git.</p>
-        {:else if choice === 'trash'}
+        {:else if reviewState.choice === 'trash'}
           <p class="text-small">
             This ends the session and moves the whole folder to {platform.words.trash}, including
             uncommitted and ignored files. Your branch and commits stay in Git.

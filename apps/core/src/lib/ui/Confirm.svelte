@@ -1,6 +1,12 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
   import Button from './Button.svelte';
+  import {
+    FOCUSABLE_SELECTOR,
+    handleConfirmKey,
+    resolveReturnFocus,
+    shouldRestoreFocus
+  } from './confirm-focus.ts';
 
   /**
    * The question before something that cannot be undone. The title says exactly what will
@@ -16,6 +22,7 @@
     busy = false,
     disabled = false,
     danger = true,
+    returnFocus = null,
     onconfirm,
     oncancel,
     children
@@ -30,6 +37,8 @@
     busy?: boolean;
     disabled?: boolean;
     danger?: boolean;
+    /** Optional element to restore focus to when the dialog closes. */
+    returnFocus?: HTMLElement | null;
     onconfirm: () => void | Promise<void>;
     oncancel: () => void;
     /** What else the person should know before saying yes. */
@@ -44,17 +53,16 @@
   onMount(() => {
     const node = dialog;
     if (!node) return;
-    const before = document.activeElement as HTMLElement | null;
+    const before = resolveReturnFocus(
+      returnFocus instanceof HTMLElement ? returnFocus : null,
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    );
     if (!node.open) node.showModal();
     (cancel?.querySelector('button') ?? node)?.focus({ preventScroll: true });
     return () => {
+      const restore = shouldRestoreFocus(node, document.activeElement, document.body);
       if (node.open) node.close();
-      if (
-        before instanceof HTMLElement &&
-        before.isConnected &&
-        (document.activeElement === document.body || document.activeElement === node)
-      )
-        before.focus({ preventScroll: true });
+      if (restore && before?.isConnected) before.focus({ preventScroll: true });
     };
   });
 
@@ -70,30 +78,13 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!busy) oncancel();
-      return;
-    }
-    if (e.key !== 'Tab' || !dialog) return;
-    // Keep keyboard focus inside the dialog, never out to the page behind it.
-    const stops = [
-      ...dialog.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), a[href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])'
-      )
-    ];
-    if (!stops.length) return;
-    const first = stops[0];
-    const last = stops[stops.length - 1];
-    const at = document.activeElement;
-    if (e.shiftKey && (at === first || at === dialog)) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && at === last) {
-      e.preventDefault();
-      first.focus();
-    }
+    handleConfirmKey(e, {
+      busy,
+      oncancel,
+      dialog,
+      activeElement: document.activeElement,
+      stops: () => (dialog ? [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)] : [])
+    });
   }
 </script>
 
@@ -131,7 +122,7 @@
   {/if}
   <div class="mt-2 flex shrink-0 flex-wrap justify-end gap-2">
     <span bind:this={cancel} class="contents">
-      <Button variant="secondary" onclick={oncancel}>Cancel</Button>
+      <Button variant="secondary" disabled={busy} onclick={oncancel}>Cancel</Button>
     </span>
     <Button
       variant={danger ? 'danger' : 'primary'}

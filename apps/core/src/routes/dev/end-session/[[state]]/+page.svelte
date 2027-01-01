@@ -253,6 +253,7 @@
         read={async () => {
           checkCount += 1;
           lastAction = 'Checked worktree status (' + checkCount + ').';
+          return { session, offers: [], project: null };
         }}
         post={async (body) => {
           lastAction = 'Submitted: ' + JSON.stringify(body);
