@@ -3346,12 +3346,17 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       git('-C', s.folder, 'add', 'scratch.md');
       const staged = await reviewRemoval(s);
       assert.ok('reason' in staged && staged.reason.includes('staged'));
+      assert.deepEqual(staged.counts, { staged: 1, unstaged: 0 });
       git('-C', s.folder, 'restore', '--staged', '--', 'scratch.md');
       const url = new URL('http://localhost/api/chats/' + chat + '/work?ending=1');
       const response = await (
         await GET({ params: { id: chat }, url } as Parameters<typeof GET>[0])
       ).json();
       assert.ok(response.session.cleanup.dirty);
+      assert.deepEqual(response.session.endReview, {
+        counts: { staged: 0, unstaged: 1 },
+        choices: ['keep', 'trash', 'permanent']
+      });
       const result = await removeWorktree(
         s,
         'trash',
@@ -3374,6 +3379,90 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       stopSession(other);
       stopSession(chat);
       if (existsSync(s.folder)) git('worktree', 'remove', '--force', s.folder);
+    }
+  });
+
+  test('ending with files kept preserves the index and working copy separately', async () => {
+    const { beginWork, reviewRemoval } = await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { GET, POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { id } = await createChat({});
+    await (await memory()).setSetting('access', ACCESS);
+    const made = await beginWork(id, repo, 'head');
+    assert.ok(made.ok);
+    const { folder, id: session } = made.session;
+    const initial = await reviewRemoval(made.session);
+    assert.ok('token' in initial);
+    const path = join(folder, 'draft.md');
+    writeFileSync(path, 'index only');
+    git('-C', folder, 'add', 'draft.md');
+    writeFileSync(path, 'working copy');
+    const url = new URL('http://localhost/api/chats/' + id + '/work?ending=1');
+    const params = { id };
+    const response = await (await GET({ params, url } as Parameters<typeof GET>[0])).json();
+    assert.deepEqual(response.session.endReview, {
+      counts: { staged: 1, unstaged: 1 },
+      choices: ['keep']
+    });
+    assert.match(response.session.cleanup.reason, /staged/);
+    assert.ok(!('token' in response.session.cleanup));
+    const stop = async (choice: object) => {
+      const request = new Request(url, {
+        method: 'POST',
+        body: JSON.stringify({ stop: true, session, ...choice })
+      });
+      return (await POST({ params, request } as Parameters<typeof POST>[0])).json();
+    };
+    assert.equal((await stop({ trash: initial.token })).ok, false);
+    assert.equal((await stop({ deletePermanently: initial.deleteToken })).ok, false);
+    assert.equal(sessionOf(id)?.id, session);
+    assert.equal((await stop({})).ok, true);
+    assert.ok(!sessionOf(id));
+    assert.equal(git('-C', folder, 'show', ':draft.md'), 'index only');
+    assert.equal(readFileSync(path, 'utf8'), 'working copy');
+  });
+
+  test('forced cleanup preserves an index-only version staged during the workflow check', async (t) => {
+    const { beginWork, reviewRemoval, removeWorktree } =
+      await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { id } = await createChat({});
+    const mem = await memory();
+    await mem.setSetting('access', ACCESS);
+    const made = await beginWork(id, repo, 'head');
+    assert.ok(made.ok, JSON.stringify(made));
+    const { folder } = made.session;
+    try {
+      const path = join(folder, 'draft.md');
+      writeFileSync(path, 'index only');
+      const blob = git('-C', folder, 'hash-object', '-w', 'draft.md').trim();
+      writeFileSync(path, 'working copy');
+      const review = await reviewRemoval(made.session);
+      assert.ok('deleteToken' in review && review.dirty);
+      let checks = 0;
+      const query = mem.db.query.bind(mem.db);
+      t.mock.method(mem.db, 'query', (...args: Parameters<typeof query>) => {
+        const pending = query(...args);
+        // The first query belongs to reviewRemoval. The second follows its snapshot.
+        if (String(args[0]).includes('from workflow_tasks t join workflow_runs') && ++checks === 2)
+          git('-C', folder, 'update-index', '--add', '--cacheinfo', '100644', blob, 'draft.md');
+        return pending;
+      });
+      const result = await removeWorktree(
+        made.session,
+        'permanent',
+        review.deleteToken,
+        () => false
+      );
+      assert.equal(result.ok, false);
+      assert.ok(checks >= 2);
+      assert.equal(git('-C', folder, 'show', ':draft.md'), 'index only');
+      assert.equal(readFileSync(path, 'utf8'), 'working copy');
+      assert.equal(sessionOf(id)?.id, made.session.id);
+    } finally {
+      t.mock.restoreAll();
+      stopSession(id);
+      if (existsSync(folder)) git('worktree', 'remove', '--force', folder);
     }
   });
 

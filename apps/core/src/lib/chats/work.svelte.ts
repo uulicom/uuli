@@ -4,6 +4,8 @@
 // `/api/chats/<id>/work`. Tiles for the same chat share one session.
 // docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
 import { chats } from './store.svelte.ts';
+import { mergeEndingSnapshot, mergeWorkView } from './end-session.ts';
+import type { EndReview, Removal } from '../end-review.ts';
 
 export interface WorkDiffLine {
   op: ' ' | '+' | '-' | '…';
@@ -64,6 +66,8 @@ export interface WorkSet {
   items: WorkItem[];
 }
 
+export type EndChoiceId = 'keep' | 'trash' | 'permanent';
+
 export interface WorkSession {
   base?: string;
   absolutePath?: string;
@@ -71,7 +75,8 @@ export interface WorkSession {
   services?: { name: string; status: string }[];
   id: string;
   isolated: boolean;
-  cleanup?: { token: string; deleteToken: string; dirty: boolean } | { reason: string };
+  cleanup?: Removal;
+  endReview?: EndReview;
   requestId?: string;
   grant?: { kind: 'commandsFine' | 'fetchesFine' | 'commitsFine'; answerId: string };
   connectors?: boolean;
@@ -124,36 +129,58 @@ class Work {
   /** The chat whose last read of its work failed: its bar says so, with Try again. */
   failed = $state<string | null>(null);
   #asked = 0;
+  #endingAsked = 0;
 
   /**
    * Reads the chat's work session and offers again. Only the last read asked for lands, so an older
    * answer that arrives late never replaces a newer one. A failed read keeps what it had and says so
-   * (`failed`).
+   * (`failed`). Ending reviews (`ending=true`) return the landed view and preserve their snapshot
+   * across background refreshes for the same session.
    */
-  async load(chat: string, ending = false): Promise<void> {
+  async load(chat: string, ending = false): Promise<WorkView | null> {
     const n = ++this.#asked;
+    const e = ending ? ++this.#endingAsked : 0;
     let v: WorkView | null = null;
     try {
       const r = await fetch(
         `/api/chats/${encodeURIComponent(chat)}/work${ending ? '?ending=1' : ''}`
       );
       if (r.ok) v = (await r.json()) as WorkView;
-    } catch (e) {
-      console.error('uuli: could not read what this chat changed', e);
+    } catch (err) {
+      console.error('uuli: could not read what this chat changed', err);
     }
-    if (n !== this.#asked) return;
     if (!v) {
-      this.failed = chat;
-      return;
+      if (n === this.#asked) this.failed = chat;
+      return null;
     }
-    this.take(chat, v);
+    if (ending) {
+      if (e !== this.#endingAsked) return null;
+      if (n === this.#asked) {
+        this.take(chat, v, true);
+        return this.view;
+      }
+      if (this.chat !== chat) return null;
+      const merged = mergeEndingSnapshot(this.view, v);
+      if (!merged) return null;
+      this.view = merged;
+      this.failed = null;
+      return this.view;
+    }
+    if (n !== this.#asked) return null;
+    this.take(chat, v, false);
+    return this.view;
   }
 
   /** The work view a change gave back: no second read. */
-  take(chat: string, v: WorkView): void {
+  take(chat: string, v: WorkView, ending = false): void {
     ++this.#asked;
+    const sessionChanged =
+      (this.chat !== '' && this.chat !== chat) ||
+      (this.view?.session?.id !== undefined && this.view.session.id !== v.session?.id);
+    if (!ending && sessionChanged) ++this.#endingAsked;
+    const next = mergeWorkView(this.chat, this.view, chat, v, ending);
     this.chat = chat;
-    this.view = v;
+    this.view = next;
     this.failed = null;
   }
 

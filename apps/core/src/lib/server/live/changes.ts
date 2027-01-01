@@ -1,3 +1,4 @@
+import { changeCounts } from '../../end-review.ts';
 import { workers } from '../workflows/active.ts';
 import { matchesCheckoutIdentity } from './checkout-identity.ts';
 // A turn's changes as one change set: in ask mode each change waits, with its new text, until the
@@ -798,7 +799,11 @@ export function commandVersion(path: string) {
 }
 
 /** Undo keeps all effects, including partial checkouts. A commit needs current, attributable changes. */
-export async function sessionFiles(session: Session, purpose: 'tool' | 'review' = 'tool') {
+export async function sessionFiles(
+  session: Session,
+  purpose: 'tool' | 'review' = 'tool',
+  includeCounts = false
+) {
   const native = purpose === 'review' && session.preset?.native;
   const { chat, folder } = session;
   // Match Git's POSIX status paths without treating a literal backslash on Unix as a separator.
@@ -893,7 +898,7 @@ export async function sessionFiles(session: Session, purpose: 'tool' | 'review' 
     checkout(folder),
     !checkedRoot()
       ? null
-      : native || versions.size || skipped.size
+      : includeCounts || native || versions.size || skipped.size
         ? gitStatus(folder)
         : new Map<string, string>()
   ]);
@@ -1030,6 +1035,7 @@ export async function sessionFiles(session: Session, purpose: 'tool' | 'review' 
     blocked,
     review,
     stillCurrent,
+    counts: includeCounts && status && isRepo(folder) ? changeCounts(status.values()) : undefined,
     unavailable: !status || !isRepo(folder) || (!branch && !parent),
     select,
     reviewOnly: !!native || files.some((f) => manual.has(f)),

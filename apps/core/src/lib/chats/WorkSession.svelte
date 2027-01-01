@@ -1,12 +1,11 @@
 <script lang="ts">
   import { scopeLabels } from '#lib/permits/scope-labels.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
-  import { getContext } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import { reviewKey, type OpenChanges } from './diff-review.ts';
   const openReview = getContext<OpenChanges | undefined>(reviewKey);
   import { platform } from '#lib/platform.svelte.ts';
   import CommandApproval from './CommandApproval.svelte';
-  import { tick } from 'svelte';
   import { clock } from '@uuli/contract';
   import Icon from '#lib/ui/Icon.svelte';
   import Drawer from '#lib/ui/Drawer.svelte';
@@ -14,7 +13,18 @@
   import Button from '#lib/ui/Button.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
-  import type { WorkSession } from './work.svelte.ts';
+  import {
+    activeReviewedSession,
+    applyEndingReview,
+    buildEndSessionPayload,
+    endSessionCopy,
+    initialEndReviewState,
+    reconcileSessionUpdate,
+    summarizeEndReview,
+    type EndReviewState
+  } from './end-session.ts';
+  import { captureReturnFocus } from '#lib/ui/confirm-focus.ts';
+  import type { WorkSession, WorkView } from './work.svelte.ts';
 
   let {
     chat,
@@ -31,7 +41,7 @@
     post: (body: Record<string, unknown>) => Promise<boolean>;
     busy: boolean;
     answering: boolean;
-    read: (ending?: boolean) => Promise<void>;
+    read: (ending?: boolean) => Promise<WorkView | null>;
   } = $props();
 
   const uid = $props.id();
@@ -73,8 +83,6 @@
     !!grant || (!!session.requestId && session.commands && !session.commandsFine)
   );
 
-  const count = $derived(session.files.length);
-  const total = $derived(count + session.excluded);
   let panel = $state<'details' | null>(null);
   const native = $derived(session.native === 'Native tools');
   $effect(() => {
@@ -88,41 +96,103 @@
     };
   });
 
-  let confirming = $state(false);
-  let cleanup = $state<WorkSession['cleanup']>();
-  let cleanupEnabled = $state(false);
-  let method = $state<'trash' | 'permanent'>('trash');
-  const permanent = $derived(cleanupEnabled && method === 'permanent');
-  const removeToken = $derived(
-    cleanupEnabled && cleanup && 'token' in cleanup && !answering
-      ? permanent
-        ? cleanup.deleteToken
-        : cleanup.token
-      : undefined
-  );
+  let reviewState = $state<EndReviewState>(initialEndReviewState());
   let checking = $state(false);
+  let returnFocus = $state<HTMLElement | null>(null);
+  let reviewSeq = 0;
+
+  const reviewedSession = $derived(activeReviewedSession(reviewState, session));
+  const summary = $derived(summarizeEndReview(reviewedSession ?? session, answering));
+  const copy = $derived(endSessionCopy(reviewState.choice, session.isolated, platform.words.trash));
+  const payload = $derived(
+    reviewedSession ? buildEndSessionPayload(reviewedSession, reviewState.choice, answering) : null
+  );
+  const cleanupOptions = $derived([
+    { id: 'keep' as const, label: 'Keep', available: true },
+    {
+      id: 'trash' as const,
+      label: 'Move to ' + platform.words.trash,
+      available: summary.canTrash
+    },
+    {
+      id: 'permanent' as const,
+      label: 'Delete Permanently',
+      available: summary.canDeletePermanently
+    }
+  ]);
+
+  // Preserve the reviewed snapshot across background refreshes, invalidate on session change,
+  // and reset destructive choices whenever the review snapshot changes.
+  $effect(() => {
+    const current = session;
+    const prev = untrack(() => reviewState);
+    const next = reconcileSessionUpdate(prev, current);
+    if (next !== prev) reviewState = next;
+  });
 
   // Never change a pending cleanup confirmation into a different action.
   $effect(() => {
-    if (answering && confirming && cleanupEnabled && !busy) confirming = false;
+    if (answering && reviewState.open && reviewState.choice !== 'keep' && !busy) {
+      reviewState = initialEndReviewState();
+    }
   });
 
   async function checkBeforeEnding() {
+    if (checking) return;
+    const trigger = captureReturnFocus(document.activeElement);
+    const expectedSessionId = session.id;
+    const seq = ++reviewSeq;
     checking = true;
     try {
-      cleanupEnabled = false;
-      method = 'trash';
-      await read(session.isolated);
+      const view = await read(true);
       await tick();
-      cleanup = session.cleanup;
-      confirming = true;
+      if (seq !== reviewSeq || session.id !== expectedSessionId) return;
+      const result = applyEndingReview(reviewState, expectedSessionId, view, true);
+      reviewState = result.state;
+      if (result.ok) returnFocus = trigger;
     } finally {
       checking = false;
     }
   }
 
+  async function refreshReview() {
+    if (checking || busy) return;
+    const expectedSessionId = session.id;
+    const seq = ++reviewSeq;
+    checking = true;
+    try {
+      const view = await read(true);
+      await tick();
+      if (seq !== reviewSeq || session.id !== expectedSessionId) return;
+      const result = applyEndingReview(reviewState, expectedSessionId, view, false);
+      let nextState = result.state;
+      if (result.ok && nextState.snapshot) {
+        const next = summarizeEndReview(nextState.snapshot, answering);
+        if (
+          (nextState.choice === 'trash' && !next.canTrash) ||
+          (nextState.choice === 'permanent' && !next.canDeletePermanently)
+        ) {
+          nextState = { ...nextState, choice: 'keep' };
+        }
+      }
+      reviewState = nextState;
+    } finally {
+      checking = false;
+    }
+  }
+
+  function openChanges() {
+    reviewState = initialEndReviewState();
+    returnFocus = null;
+    panel = null;
+    openReview?.();
+  }
+
   export function showDetails() {
     panel = 'details';
+  }
+  export function endSession() {
+    return checkBeforeEnding();
   }
   export function expiresSoon() {
     return soon;
@@ -132,139 +202,187 @@
   }
 </script>
 
-{#if confirming}
+{#if reviewState.open && reviewedSession}
   <Confirm
-    title={permanent ? 'Permanently delete this worktree?' : 'End this work session?'}
-    confirm={permanent ? 'Delete Permanently' : removeToken ? 'Move to Trash' : 'End session'}
-    danger={permanent}
+    wide={session.isolated}
+    title={copy.title}
+    confirm={copy.confirm}
+    danger={copy.danger}
     {busy}
+    {returnFocus}
+    disabled={checking || !payload}
     oncancel={() => {
-      if (!busy) confirming = false;
+      if (!busy) {
+        reviewState = initialEndReviewState();
+        returnFocus = null;
+      }
     }}
     onconfirm={async () => {
-      if (busy || (cleanupEnabled && !removeToken)) return;
-      if (
-        (await post({
-          stop: true,
-          session: session.id,
-          ...(removeToken
-            ? permanent
-              ? { deletePermanently: removeToken }
-              : { trash: removeToken }
-            : {})
-        })) ||
-        removeToken
-      )
-        confirming = false;
+      if (busy || checking || !payload) return;
+      const removing = reviewState.choice !== 'keep';
+      if ((await post(payload)) || removing) {
+        reviewState = initialEndReviewState();
+        returnFocus = null;
+      }
     }}
   >
-    {#if session.unavailable}
-      <p>Uuli couldn’t check Git for uncommitted changes.</p>
-    {:else if total}
-      <p class="font-medium text-content-primary">
-        {total.toLocaleString()}
-        {total === 1 ? 'file has' : 'files have'} uncommitted changes.
-      </p>
-    {/if}
-    {#if session.excluded > session.exclusions
-        .filter((group) => group.selectable)
-        .flatMap((group) => group.paths).length}
-      <p>Some files need separate review in Git.</p>
-    {/if}
-    {#if session.isolated}
-      {#if !total && cleanup && 'dirty' in cleanup && cleanup.dirty}
-        <p class="text-content-primary font-medium">This worktree has uncommitted changes.</p>
-      {/if}
-      <p class="text-caption break-all font-mono">{session.folder}</p>
-      {#if answering}
-        <p>Finish or stop the answer before cleaning up this worktree.</p>
-      {:else if cleanup && 'token' in cleanup}
-        <div class="flex flex-wrap items-center justify-between gap-2 py-1">
-          <label
-            class="text-content-primary text-small flex cursor-pointer items-center gap-2 font-medium"
-          >
-            <input
-              type="checkbox"
-              disabled={busy}
-              class="accent-(--color-accent) size-4 shrink-0"
-              bind:checked={cleanupEnabled}
-              onchange={() => (method = 'trash')}
-            />
-            Cleanup worktree
-          </label>
-          <fieldset
-            aria-label="Cleanup method"
-            disabled={busy || !cleanupEnabled}
-            class="border-border-subtle bg-surface-sunken text-caption flex min-w-0 rounded-10 border p-0.5 font-medium disabled:opacity-60"
-          >
-            {#each ['trash', 'permanent'] as option}
-              <label class="flex min-w-0 cursor-pointer has-disabled:cursor-default">
-                <input
-                  type="radio"
-                  class="peer sr-only"
-                  name="{uid}-cleanup"
-                  value={option}
-                  bind:group={method}
-                />
-                <span
-                  class="grid place-content-center rounded-8 px-2 py-1.5 text-center peer-focus-visible:outline-2 peer-focus-visible:outline-accent
-                  {option === 'permanent'
-                    ? 'peer-checked:bg-status-danger-surface peer-checked:text-status-danger-label peer-checked:inset-ring-1 peer-checked:inset-ring-status-danger'
-                    : 'peer-checked:bg-surface-page peer-checked:text-accent-label peer-checked:shadow-1'}"
-                >
-                  {option === 'trash' ? 'Move to Trash' : 'Delete Permanently'}
-                </span>
-              </label>
-            {/each}
-          </fieldset>
+    <div class="bg-surface-inset border-border-subtle flex flex-col gap-1.5 rounded-10 border p-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        {#if summary.unavailable}
+          <span class="text-status-caution-label text-small flex items-center gap-1.5 font-medium">
+            <Icon name="alert" size={15} />
+            Couldn’t check Git for uncommitted changes
+          </span>
+        {:else if summary.staged > 0 || summary.unstaged > 0 || summary.dirty}
+          <span class="text-content-primary text-small flex items-center gap-1.5 font-medium">
+            <Icon name="alert" size={15} class="text-status-caution-label" />
+            Uncommitted changes in this {session.isolated ? 'worktree' : 'folder'}
+          </span>
+        {:else}
+          <span class="text-status-success-label text-small flex items-center gap-1.5 font-medium">
+            <Icon name="check" size={15} />
+            Clean working copy
+          </span>
+        {/if}
+        {#if openReview && summary.needsReview}
+          <Button variant="secondary" size="sm" disabled={busy} onclick={openChanges}>
+            Review changes
+          </Button>
+        {/if}
+      </div>
+      {#if summary.unavailable}
+        <p class="text-caption text-content-secondary">
+          Change counts are unknown. Check Git or keep your files in place.
+        </p>
+      {:else if summary.staged > 0 || summary.unstaged > 0}
+        <div class="text-small flex flex-wrap gap-x-4 gap-y-1">
+          {#if summary.staged > 0}
+            <span class="text-status-caution-label font-medium">
+              {summary.staged.toLocaleString()} staged
+              {summary.staged === 1 ? 'file' : 'files'}
+            </span>
+          {/if}
+          {#if summary.unstaged > 0}
+            <span class="text-content-primary">
+              {summary.unstaged.toLocaleString()} unstaged
+              {summary.unstaged === 1 ? 'file' : 'files'}
+            </span>
+          {/if}
         </div>
-      {:else}
-        <p>{cleanup?.reason ?? 'Uuli couldn’t verify this worktree for cleanup.'}</p>
+      {:else if !summary.dirty}
+        <p class="text-caption text-content-secondary">No uncommitted changes found.</p>
       {/if}
-      {#if permanent}
-        <p role="alert" class="text-status-danger-label font-medium">
-          This ends the session and permanently deletes the folder, including uncommitted and
-          ignored files. You can’t undo this.
+      {#if summary.staged > 0 && session.isolated}
+        <p class="text-caption text-status-caution-label">
+          Staged changes are protected from cleanup. Keep this worktree, or save the staged versions
+          in a commit and review again.
         </p>
-        <p>Your branch and commits stay in Git.</p>
-      {:else if removeToken}
-        <p>
-          This ends the session and moves the whole folder to Trash, including uncommitted and
-          ignored files. Your branch and commits stay in Git.
-        </p>
-      {:else}
-        <p>Your worktree, branch and edits stay on this {platform.words.computer}.</p>
       {/if}
+      {#if summary.separateGitReview}
+        <p class="text-caption text-content-secondary">Some files need separate review in Git.</p>
+      {/if}
+    </div>
+
+    {#if session.isolated}
+      <p class="text-caption copyable text-content-muted break-all font-mono">{session.folder}</p>
+      <fieldset aria-label="Worktree cleanup" disabled={busy || checking} class="min-w-0">
+        <legend class="text-small text-content-primary mb-1.5 font-medium">
+          Worktree files after ending
+        </legend>
+        <div
+          class="bg-surface-window border-border-subtle grid grid-cols-[1fr_1.4fr_1.7fr] gap-1 rounded-10 border p-1 max-[420px]:grid-cols-1"
+        >
+          {#each cleanupOptions as option}
+            <button
+              type="button"
+              aria-pressed={reviewState.choice === option.id}
+              disabled={busy || checking || !option.available}
+              class="pressable text-small flex min-h-8 items-center justify-center gap-1 rounded-6 px-2 py-1 font-medium disabled:cursor-not-allowed disabled:opacity-45 {reviewState.choice ===
+              option.id
+                ? option.id === 'permanent'
+                  ? 'bg-status-danger-surface text-status-danger-label ring-status-danger-label/40 ring-1 ring-inset'
+                  : 'bg-accent-surface text-accent-label ring-accent/40 ring-1 ring-inset'
+                : 'hover:bg-surface-card-hover text-content-secondary hover:text-content-primary'}"
+              onclick={() => {
+                if (option.available) reviewState = { ...reviewState, choice: option.id };
+              }}
+            >
+              {#if !option.available}
+                <Icon name="lock" size={13} />
+              {/if}
+              {option.label}
+            </button>
+          {/each}
+        </div>
+      </fieldset>
+
+      {#if summary.cleanupLocked}
+        <div
+          role="status"
+          class="bg-surface-inset border-border-subtle flex flex-col gap-2 rounded-10 border p-3"
+        >
+          <p class="text-small text-content-primary flex items-start gap-2">
+            <Icon name="lock" size={15} class="text-content-muted mt-0.5 shrink-0" />
+            <span>{summary.lockReason}</span>
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            {#if summary.lockKind === 'staged' && openReview}
+              <Button variant="secondary" size="sm" disabled={busy} onclick={openChanges}>
+                Review changes
+              </Button>
+            {/if}
+            <Button
+              variant="quiet"
+              size="sm"
+              disabled={busy}
+              busy={checking}
+              onclick={refreshReview}
+            >
+              <Icon name="refresh" size={14} />
+              Check again
+            </Button>
+          </div>
+        </div>
+      {/if}
+
+      <div aria-live="polite" class="flex flex-col gap-1">
+        {#if reviewState.choice === 'permanent'}
+          <p role="alert" class="text-status-danger-label font-medium">
+            This ends the session and permanently deletes the folder, including uncommitted and
+            ignored files. You can’t undo this.
+          </p>
+          <p class="text-small">Your branch and commits stay in Git.</p>
+        {:else if reviewState.choice === 'trash'}
+          <p class="text-small">
+            This ends the session and moves the whole folder to {platform.words.trash}, including
+            uncommitted and ignored files. Your branch and commits stay in Git.
+          </p>
+        {:else}
+          <p class="text-small">
+            Ends session permissions. Your worktree, branch and edits stay on this {platform.words
+              .computer}.
+          </p>
+        {/if}
+      </div>
     {:else}
-      <p>Session permissions end. Your files stay in this folder.</p>
-      {#if answering}<p>To interrupt the current answer, use Stop answering.</p>{/if}
-    {/if}
-    {#if count || session.excluded || session.unavailable}
-      <button
-        type="button"
-        disabled={busy}
-        class="text-accent-label self-start font-medium hover:underline"
-        onclick={() => {
-          confirming = false;
-          panel = null;
-          openReview?.();
-        }}
-      >
-        Review changes first
-      </button>
+      <p class="text-small">Session permissions end. Your files stay in this folder.</p>
+      {#if answering}<p class="text-small">
+          To interrupt the current answer, use Stop answering.
+        </p>{/if}
     {/if}
   </Confirm>
 {/if}
 
-{#snippet endSession()}
+{#snippet endSessionButton()}
   <Button
-    variant="quiet"
-    size="sm"
+    variant="secondary"
+    size="md"
     disabled={busy}
-    title={session.isolated ? 'Choose whether to keep this worktree' : undefined}
+    title={session.isolated ? 'Review changes and choose whether to keep this worktree' : undefined}
     busy={checking}
     onclick={checkBeforeEnding}
   >
+    <Icon name="stop" size={15} />
     End session
   </Button>
 {/snippet}
@@ -480,10 +598,18 @@
       </div>
     </div>
     {#snippet footer()}
-      {#if session.isolated}<p class="text-muted text-caption me-auto">
-          End session keeps your worktree unless you choose cleanup.
-        </p>{/if}
-      {@render endSession()}
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        {#if session.isolated}
+          <p class="text-content-secondary text-caption min-w-0 flex-1">
+            End session keeps your worktree unless you choose cleanup.
+          </p>
+        {:else}
+          <p class="text-content-secondary text-caption min-w-0 flex-1">
+            End session revokes access and keeps your files in place.
+          </p>
+        {/if}
+        {@render endSessionButton()}
+      </div>
     {/snippet}
   </Drawer>
 {/if}
