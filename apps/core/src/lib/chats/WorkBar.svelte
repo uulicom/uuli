@@ -147,7 +147,16 @@
   });
 
   export function commitProps() {
-    return session && work.failed !== chat ? { session, busy, read, post } : undefined;
+    return session && work.failed !== chat
+      ? {
+          session,
+          busy,
+          read: async () => {
+            await read();
+          },
+          post
+        }
+      : undefined;
   }
 
   async function post(body: Record<string, unknown>, offer?: WorkOffer) {
