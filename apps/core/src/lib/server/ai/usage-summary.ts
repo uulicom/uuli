@@ -4,7 +4,8 @@ import { AI_NAME } from '../../chats/progress.ts';
 import { profiles } from '../chat-models.ts';
 import { providerHealth } from './health.ts';
 import { planUsage, workerLimited } from './plan-usage.ts';
-import { tokenSummary, type Period } from './usage.ts';
+import type { Span } from '../../usage/span.ts';
+import { tokenSummary } from './usage.ts';
 
 // The AIs that can report a plan limit. Local models and ACP agents have none to show.
 const planned = new Set(['claude', 'codex', 'grok', 'agy']);
@@ -32,8 +33,8 @@ export async function planLimits(now = Date.now()) {
     });
 }
 
-export async function usageSummary(period: Period, now = new Date()) {
-  const [tokens, plans] = await Promise.all([tokenSummary(period, now), planLimits(+now)]);
+export async function usageSummary(span: Span, now = new Date()) {
+  const [tokens, plans] = await Promise.all([tokenSummary(span, now), planLimits(+now)]);
   return { ...tokens, plans };
 }
 export type UsageSummary = Awaited<ReturnType<typeof usageSummary>>;

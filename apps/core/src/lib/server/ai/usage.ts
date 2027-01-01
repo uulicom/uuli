@@ -1,8 +1,9 @@
 import { starterFaces, starterNames } from '../workflows/builtins.ts';
 import { AI_NAME as providers } from '../../chats/progress.ts';
 import { measure } from '../../usage/efficiency.ts';
-import { addDays, dayOf, HOUR_MS, startOfDay } from '@uuli/contract';
-import { memory } from '@uuli/memory';
+import { addDays, dayBounds, dayOf, HOUR_MS, startOfDay } from '@uuli/contract';
+import { EGRESS_KEEP_DAYS, memory } from '@uuli/memory';
+import { dayCount, spanDays, type Span } from '../../usage/span.ts';
 import type { AiPurpose } from './purposes.ts';
 
 const features = {
@@ -27,7 +28,6 @@ const features = {
   'reply-check': 'Checking commitments'
 } satisfies Record<AiPurpose | 'reply' | 'reply-check', string>;
 
-export type Period = '24h' | '7d' | '30d';
 type UsageRow = {
   workflow_id?: string | null;
   stage_id?: string | null;
@@ -102,32 +102,56 @@ function add(group: Counts, row: UsageRow) {
   group.unsplit += row.tokens - (row.input ?? 0) - (row.output ?? 0);
 }
 
-// Exactly 24 elapsed hours, or calendar days including today in the Mac's zone.
-// A day may be shorter or longer than 24 hours when the clocks change.
-export function bucketStarts(period: Period, now: Date) {
-  const n = period === '24h' ? 24 : period === '7d' ? 7 : 30;
-  const today = dayOf(now);
-  return Array.from({ length: n }, (_, i) =>
-    period === '24h' ? +now - (n - i) * HOUR_MS : +startOfDay(addDays(today, 1 - n + i))
-  );
+// Exactly 24 elapsed hours, or calendar days in the Mac's zone. A day may be shorter or longer than
+// 24 hours when the clocks change. A single chosen day is split into its own hours, 23 to 25 of
+// them, and today's stop at now.
+export function bucketStarts(span: Span, now: Date) {
+  const days = spanDays(span, now);
+  if (!days) return Array.from({ length: 24 }, (_, i) => +now - (24 - i) * HOUR_MS);
+  if (days.from !== days.to)
+    return Array.from({ length: dayCount(days) }, (_, i) => +startOfDay(addDays(days.from, i)));
+  const starts: number[] = [];
+  const end = spanEnd(span, now);
+  for (let at = +dayBounds(days.from).from; at < end; at += HOUR_MS) starts.push(at);
+  return starts;
 }
 
-// The same stretch one period earlier: the 24 hours before, or the calendar days before up to
-// this time of day, so a part day is compared with a part day. `until` is not included.
-export function previousRange(period: Period, now: Date) {
-  const [start] = bucketStarts(period, now);
-  if (period === '24h') return { from: start - 24 * HOUR_MS, until: start };
-  const n = period === '7d' ? 7 : 30;
+// The first instant after the span. One that reaches today ends now, with this millisecond included.
+export function spanEnd(span: Span, now: Date) {
+  const days = spanDays(span, now);
+  const live = +now + 1;
+  return days ? Math.min(live, +dayBounds(days.to).to) : live;
+}
+
+// The same stretch one period earlier: the 24 hours before, or the calendar days before. When the
+// span reaches today, the earlier one stops at this time of day, so a part day is compared with a
+// part day. `until` is not included.
+export function previousRange(span: Span, now: Date) {
+  const [start] = bucketStarts(span, now);
+  const days = spanDays(span, now);
+  if (!days) return { from: start - 24 * HOUR_MS, until: start };
+  const n = dayCount(days);
+  const from = +startOfDay(addDays(days.from, -n));
+  if (days.to !== dayOf(now)) return { from, until: start };
   const until = new Date(now);
   until.setDate(until.getDate() - n);
-  return { from: +startOfDay(addDays(dayOf(now), 1 - 2 * n)), until: +until };
+  return { from, until: +until };
+}
+
+// The ledger deletes older rows as it writes. Until then they may still be there, and no read shows
+// them. Calendar days on this clock, as the ledger counts them.
+export function keptSince(now: Date) {
+  const at = new Date(now);
+  at.setDate(at.getDate() - EGRESS_KEEP_DAYS);
+  return +at;
 }
 
 type Group = Counts & Pick<UsageRow, 'provider' | 'purpose' | 'model'> & { current: boolean };
 
 // Counts for this period and the one before, added up by the database. Each request is one row.
-async function grouped(period: Period, now: Date) {
-  const range = previousRange(period, now);
+async function grouped(span: Span, now: Date) {
+  const range = previousRange(span, now);
+  const limit = keptSince(now);
   const mem = await memory();
   const sum = (column: string) =>
     `coalesce(sum(${column}) filter (where tokens is not null),0)::float8`;
@@ -145,28 +169,33 @@ async function grouped(period: Period, now: Date) {
        ${reports('cache_write_tokens')} as "cacheWriteReports",
        ${sum('tokens-coalesce(input_tokens,0)-coalesce(output_tokens,0)')} as unsplit
      from egress
-     where ((at >= $1 and at < $2) or (at >= $3 and at <= $4)) and ok is not null
+     where ((at >= $1 and at < $2) or (at >= $3 and at < $4)) and at >= $7 and ok is not null
        and to_ai = any($5::text[]) and purpose = any($6::text[])
      group by 1, 2, 3, 4`,
     [
       new Date(range.from).toISOString(),
       new Date(range.until).toISOString(),
-      new Date(bucketStarts(period, now)[0]).toISOString(),
-      now.toISOString(),
+      new Date(bucketStarts(span, now)[0]).toISOString(),
+      new Date(spanEnd(span, now)).toISOString(),
       Object.keys(providers),
-      Object.keys(features)
+      Object.keys(features),
+      new Date(limit).toISOString()
     ]
   );
   // Old rows are pruned and a new ledger starts empty. Without a row from before the earlier
   // period, its total may be short, so no change can be claimed.
-  const { rows: first } = await mem.db.query<{ kept: boolean }>(
-    'select exists(select 1 from egress where at <= $1) as kept',
-    [new Date(range.from).toISOString()]
+  const { rows: ledger } = await mem.db.query<{ kept: boolean; first: Date | null }>(
+    `select exists(select 1 from egress where at <= $1) as kept,
+       (select min(at) from egress where at >= $2) as first`,
+    [new Date(range.from).toISOString(), new Date(limit).toISOString()]
   );
+  const [{ kept, first }] = ledger;
   return {
     now: rows.filter((r) => r.current),
     before: rows.filter((r) => !r.current),
-    comparison: { ...range, complete: first[0].kept }
+    comparison: { ...range, complete: kept && range.from >= limit },
+    // What the ledger can answer for: nothing before `limit`, and nothing known before `first`.
+    coverage: { limit, first: first && +first }
   };
 }
 
@@ -337,8 +366,15 @@ export function byWorkflow(rows: UsageRow[]) {
   };
 }
 
-export async function tokenReport(period: Period, now = new Date()) {
-  const starts = bucketStarts(period, now);
+// How a report names its span. The days are this Mac's, so the page never works them out again.
+const named = (span: Span, now: Date) => ({
+  period: typeof span === 'string' ? span : ('custom' as const),
+  days: spanDays(span, now),
+  until: Math.min(+now, spanEnd(span, now))
+});
+
+export async function tokenReport(span: Span, now = new Date()) {
+  const starts = bucketStarts(span, now);
   // Exclude MCP, local tools, voice, installs and sign-ins even when they name the same provider.
   const mem = await memory();
   const { rows } = await mem.db.query<UsageRow>(
@@ -355,17 +391,17 @@ export async function tokenReport(period: Period, now = new Date()) {
          case when s->'workers'->0->>'id'=e.agent_id and e.agent_id like 'standin-%'
            then s->'workers'->0->'standIn' end as guest
          from jsonb_array_elements(r.stages) s where s->>'id'=e.stage_id limit 1) step on true
-      where at >= $1 and at <= $2 and ok is not null
+      where at >= $1 and at < $2 and ok is not null
         and to_ai = any($3::text[]) and purpose = any($4::text[])
       order by at desc, seq desc`,
     [
-      new Date(starts[0]).toISOString(),
-      now.toISOString(),
+      new Date(Math.max(starts[0], keptSince(now))).toISOString(),
+      new Date(spanEnd(span, now)).toISOString(),
       Object.keys(providers),
       Object.keys(features)
     ]
   );
-  const { before, comparison } = await grouped(period, now);
+  const { before, comparison, coverage } = await grouped(span, now);
   // From the rows above, so a request that ends between the two reads cannot make models and
   // totals disagree.
   const current = rows.map((row) => {
@@ -382,17 +418,17 @@ export async function tokenReport(period: Period, now = new Date()) {
       ...summarize(rows.filter(own), starts, current.filter(own), before.filter(own))
     });
   }
-  return { period, until: +now, comparison, views, workflowUsage: byWorkflow(rows) };
+  return { ...named(span, now), comparison, coverage, views, workflowUsage: byWorkflow(rows) };
 }
 export type TokenReport = Awaited<ReturnType<typeof tokenReport>>;
 
 // The same totals as the report, without reading each request.
-export async function tokenSummary(period: Period, now = new Date()) {
-  const { now: current, before, comparison } = await grouped(period, now);
+export async function tokenSummary(span: Span, now = new Date()) {
+  const { now: current, before, comparison, coverage } = await grouped(span, now);
   return {
-    period,
-    until: +now,
+    ...named(span, now),
     comparison,
+    coverage,
     totals: total(current),
     previous: total(before),
     models: byModel(current, before).slice(0, 3)

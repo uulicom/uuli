@@ -5,7 +5,7 @@
   import { formatShare } from '#lib/ui/format.ts';
   import UsageBreakdown from './UsageBreakdown.svelte';
   import UsageChart from './UsageChart.svelte';
-  import { ALL, change, type Counts, type Lens, type UsageReport } from './report.ts';
+  import { ALL, change, coverageNote, type Counts, type Lens, type UsageReport } from './report.ts';
 
   /** The Tokens tab: the total, the chart, who used it, and the largest requests. */
   let {
@@ -21,6 +21,7 @@
     report.views.filter((v, i) => !i || v.totals.requests || v.name === provider)
   );
   const delta = $derived(change(report, view));
+  const note = $derived(coverageNote(report));
 
   const fmt = (n: number) => n.toLocaleString();
   const requests = (n: number) => fmt(n) + (n === 1 ? ' request' : ' requests');
@@ -95,11 +96,16 @@
     {:else}
       <p class="text-body text-content-secondary py-10 text-center">
         {!totals.requests
-          ? 'No AI requests in this period. Usage will appear here after your next request.'
+          ? report.period === 'custom'
+            ? 'No AI requests are saved for these days.'
+            : 'No AI requests in this period. Usage will appear here after your next request.'
           : totals.reported
             ? 'Your AI reported zero tokens in this period.'
             : 'No token counts were saved for these requests.'}
       </p>
+    {/if}
+    {#if note}
+      <p class="text-caption text-content-secondary">{note}</p>
     {/if}
     {#if totals.unsplit}
       <p class="text-caption text-content-secondary">
