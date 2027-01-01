@@ -5,6 +5,7 @@ import { macCommandsAvailable } from '#lib/server/live/mac-command.ts';
 import { isSelection } from '#lib/server/live/checkout-review.ts';
 import { compatibleCheckout } from '#lib/chats/checkout.ts';
 import { previewRows, stopPreview, workerPreviewPort } from '#lib/server/live/dev-server.ts';
+import { endReview } from '#lib/end-review.ts';
 import { effectiveSession } from '#lib/server/live/mode.ts';
 import { chatChoiceKey } from '#lib/server/chat-models.ts';
 import { faster, type ChatChoice } from '#lib/chats/models.ts';
@@ -141,8 +142,18 @@ async function viewOf(chat: string, ending = false, latest?: string) {
   const ready =
     session &&
     (!session.preset?.native || (access?.liveReads && access.liveWrites && !access.privateMode))
-      ? await sessionFiles(session, 'review')
+      ? await sessionFiles(
+          session,
+          'review',
+          !!(ending && !session.worktree && access?.liveReads && access.liveWrites && !access.privateMode)
+        )
       : null;
+  const cleanup =
+    ending && session?.worktree
+      ? waiting(chat).thinking
+        ? { reason: 'Finish or stop the answer before cleaning up this worktree.' }
+        : await reviewRemoval(session)
+      : undefined;
   return {
     session: session && {
       requestId: workRequest(chat, 'commands', session.id),
@@ -175,7 +186,8 @@ async function viewOf(chat: string, ending = false, latest?: string) {
           ? session.folder
           : undefined,
       isolated: !!session.worktree,
-      cleanup: ending && session.worktree ? await reviewRemoval(session) : undefined,
+      cleanup,
+      endReview: ending ? endReview(cleanup, ready?.counts) : undefined,
       ends: session.ends,
       developerSession: !!session.developerSession,
       checks: session.checks.map((c) => c.name),
@@ -677,6 +689,8 @@ async function change(
     if (!session || body.session !== session.id)
       return { ok: false, message: 'This work session already ended.' };
     await stopPreview(session.id);
+    if (sessionOf(chat)?.id !== session.id)
+      return { ok: false, message: 'This work session already ended.' };
     if (body.trash !== undefined || body.deletePermanently !== undefined) {
       const permanent = body.deletePermanently !== undefined;
       if (permanent && body.trash !== undefined) error(400, 'Choose one cleanup option.');
