@@ -1,6 +1,9 @@
 import type { HandoffReceipt } from '@uuli/contract';
 import type { Task, Run } from './store-types.ts';
 export interface Worker {
+  liveSteps?: () => import('../../chats/progress.ts').Step[];
+  liveTurn?: WeakRef<import('../live/turn.ts').LiveTurn>;
+  activity?: { tool: string; at: number; outcome: string; output?: string }[];
   teamUpdate?: boolean;
   previewProof?: import('../live/preview-delivery.ts').PreviewProof;
   steer?: import('../ai/steering.ts').Steer;

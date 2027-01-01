@@ -5,7 +5,13 @@ import { deleteFamily } from './workflows/cascade.ts';
 import { revokeWorkerPermissions } from './live/worker-grants.ts';
 import { forgetDeveloperThreads } from './ai/developer-thread.ts';
 import { workflowUsage } from './ai/ledger.ts';
-import { deleteChatMedia, MAX_IMAGES, removeImages, stageImage } from './chat-media.ts';
+import {
+  deleteChatMedia,
+  MAX_IMAGES,
+  TEAM_IMAGES,
+  removeImages,
+  stageImage
+} from './chat-media.ts';
 import { continuationPrompt } from './chat-continuation.ts';
 import { summarize } from './compact.ts';
 import { carried, contextLines } from '../chats/context.ts';
@@ -1542,12 +1548,20 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               answerQuestion({
                 teamRun,
                 answerId,
-                onGeneratedImage: (bytes, alt) => {
-                  if (stop.signal.aborted || l.deleted || generated.length >= MAX_IMAGES)
+                onGeneratedImage: (bytes, alt, team, receipt) => {
+                  if (
+                    stop.signal.aborted ||
+                    l.deleted ||
+                    generated.length >= (team ? TEAM_IMAGES : MAX_IMAGES) ||
+                    (team &&
+                      generated.reduce((total, g) => total + g.size, bytes.length) >
+                        160 * 1024 * 1024)
+                  )
                     return false;
                   const staged = stageImage(id, bytes, stop.signal, alt);
                   if (!staged) return false;
                   generated.push(staged);
+                  receipt?.(staged.image.id);
                   progress.addImage(staged.image);
                   return true;
                 },

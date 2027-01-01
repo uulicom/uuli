@@ -426,6 +426,7 @@ export const aiEvents = {
       'consult',
       'summary',
       'worker-limit',
+      'evidence',
       'mode',
       'rework'
     ]),

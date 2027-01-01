@@ -22,11 +22,13 @@ export async function teamPosts(tx: Tx, run: Run, offset = 0, postId?: string) {
   ).rows;
 }
 
-function result(t: Task) {
+function result(t: Task, parent = false) {
   const r = t.receipt;
   return workerJson({
     workerId: t.id,
     label: t.title,
+    attempt: t.stage_attempt,
+    finishedAt: t.finished_at,
     status: t.status,
     selection: t.workspace.selection,
     supersededBy: t.workspace.supersededBy,
@@ -43,7 +45,13 @@ function result(t: Task) {
       findings: r.findings,
       checks: r.checks,
       changedFiles: r.changedFiles,
-      branch: r.branch
+      branch: r.branch,
+      ...(parent && {
+        commits: r.commits,
+        previewUrls: r.previewUrls,
+        pullRequest: r.pullRequest,
+        diff: r.diff
+      })
     })
   });
 }
@@ -106,13 +114,13 @@ export async function teamStatus(
   return output;
 }
 
-export function resultPage(tasks: Task[], workerId: string, offset = 0): LiveRead {
+export function resultPage(tasks: Task[], workerId: string, offset = 0, parent = false): LiveRead {
   const task = tasks.find((t) => t.id === workerId);
   if (!task) return { ...said('This team result is unavailable.'), refused: true };
-  return page(result(task), offset);
+  return page(result(task, parent), offset);
 }
 
-function page(text: string, offset: number) {
+export function page(text: string, offset: number) {
   let end = Math.min(offset + 8000, text.length);
   if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
   return evidence(

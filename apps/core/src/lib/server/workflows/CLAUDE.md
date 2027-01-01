@@ -9,3 +9,4 @@
 - `modes.ts` and `../live/worker-grants.ts` manage temporary access. See `docs/decisions/2026-12-22_changing-workflow-modes.md`.
 - `stand-in.ts` prepares temporary specialists. See `docs/decisions/2026-12-28_on-demand-teammates.md`.
 - `posted.ts`, `summary.ts` and `results.ts` connect parent receipts to deliverables. See `docs/decisions/2026-12-22_workflow-receipts-in-the-parent-chat.md`.
+- `evidence.ts` resolves parent reads of worker outputs, activity and previews. See `docs/decisions/2027-01-01_parent-inspection-of-worker-results.md`.

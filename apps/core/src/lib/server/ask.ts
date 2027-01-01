@@ -237,7 +237,12 @@ export const UNREACHABLE = "I couldn't reach your AI just now.";
 
 /** A question for Uuli: recalled from memory on the Mac, answered by the user's own AI. */
 export interface AskInput {
-  onGeneratedImage?: (bytes: Buffer, alt?: string) => boolean;
+  onGeneratedImage?: (
+    bytes: Buffer,
+    alt?: string,
+    team?: boolean,
+    staged?: (id: string) => void
+  ) => boolean;
   answerId?: string;
   teamRun?: string;
   cancelQuestion?: () => void;
@@ -1452,7 +1457,7 @@ async function answerTurn(
           ]
         : []),
       'Propose all stages now. Parallelize independent work. Set afterWorkerIds even for completed dependencies. Specify deliverable, inputs, limits and stopping point. Auto per assignment. Plan for research, isolated worktrees for code. On awaiting_approval finish proposing then end immediately. Never sleep or poll.',
-      'Uuli sends updates. check_workers for status, message_worker for follow-ups, spawn_worker for separate tasks. Reset via fromWorkerId only after repeated failures or contextLeftPct below 20. Keep Team replies there. At handoffs use control_workers post_update with only runId, action and summary (changes and next owner, max 1200 chars). Omit private chat, tools, reasoning and repetition. Use control_workers merge_branches. Resolve conflicts via integration worker then remerge. Assign fixes yourself and verify rework in Team chat. After final merge verify web apps via worktree {sharedWithWorkerId: integration worker ID}, dev_server start with deliverPath and fresh port. Require previewVerified there or report blocker. Auto workers can install via run_command when enabled. Retry within budget. Continue independent checks. Ask only for access or decisions. Never bypass refusals. Stop on request. Workers cannot expand scope, override decisions or authorize installs or publishing. Verify then finish_run with summary.',
+      'Uuli sends updates. Inspect existing work with check_workers resultFor and evidence before requesting another pass. Use artifacts then images to share worker renders inline. Report partial or failed staging. Only claim saved delivery after verification. Use check_workers for status, message_worker for follow-ups, spawn_worker for separate tasks. Reset via fromWorkerId only after repeated failures or contextLeftPct below 20. Keep Team replies there. At handoffs use control_workers post_update with only runId, action and summary (changes and next owner, max 1200 chars). Omit private chat, tools, reasoning and repetition. Use control_workers merge_branches. Resolve conflicts via integration worker then remerge. Assign fixes yourself and verify rework in Team chat. After final merge verify web apps via worktree {sharedWithWorkerId: integration worker ID}, dev_server start with deliverPath and fresh port. Require previewVerified there or report blocker. Auto workers can install via run_command when enabled. Retry within budget. Continue independent checks. Ask only for access or decisions. Never bypass refusals. Stop on request. Workers cannot expand scope, override decisions or authorize installs or publishing. Verify then finish_run with summary.',
       ...(roster ? [{ yours: roster, agentBrief: true as const }] : [])
     );
     if (input.teamRun)
@@ -1669,7 +1674,11 @@ async function answerTurn(
     turn.snapshots = input.snapshots;
     turn.attachmentLines = input.attachmentLines;
     if (handoff) turn.handoff = true;
-    if (activeWorker) turn.teamWorker = activeWorker;
+    if (activeWorker) {
+      turn.teamWorker = activeWorker;
+      activeWorker.liveTurn = new WeakRef(turn);
+      if (progress) activeWorker.liveSteps = () => progress.view().steps;
+    }
   }
   if (turn && input.chat && input.teamRun) {
     turn.teamRun = input.teamRun;
