@@ -133,7 +133,7 @@
   import { refreshWatch, watch } from '#lib/shell/watch.svelte.ts';
   import { followTail } from '#lib/chats/follow-tail.ts';
   import { unseenPosts, atChatTail } from '#lib/chats/activity.ts';
-  import ChatOfferCard from '#lib/chats/ChatOfferCard.svelte';
+  import ChatOffers from '#lib/chats/ChatOffers.svelte';
   import { startChat, newestChatPath, noteCard, updateReads } from '#lib/chats/store.svelte.ts';
   import PermissionCard from '#lib/chats/PermissionCard.svelte';
   import { permissionsIn, postTurn } from '#lib/chats/permissions.ts';
@@ -3938,17 +3938,17 @@
                     {@const scamOffer = scamStepsIn(l.trail)!}
                     <ScamSteps chat={id} line={l.id} offer={scamOffer} />
                   {/if}
-                  <!-- A folder this answer could not read, with one press to add it (2026-12-10). -->
-                  {#if chat && !chat.private && !chat.archived_at}
-                    {#each l.trail?.chatOffers ?? [] as offer, i (l.id + ':' + i)}
-                      <ChatOfferCard
-                        {offer}
-                        line={l.id + ':' + i}
+                  {#if chat && !chat.private && !chat.archived_at && l.trail?.chatOffers?.length}
+                    {#key l.id}
+                      <ChatOffers
+                        offers={l.trail.chatOffers}
+                        line={l.id}
                         folder={chat.folder_id ?? undefined}
                         options={modelPicker?.chatProfiles()}
                       />
-                    {/each}
+                    {/key}
                   {/if}
+                  <!-- A folder this answer could not read, with one press to add it (2026-12-10). -->
                   {#if readAsksIn(l.trail).length}
                     <ReadAskCard
                       latest={l === lastLine && cards.canContinue}
