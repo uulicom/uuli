@@ -85,7 +85,8 @@ export interface ModelOption {
   efforts: string[];
   defaultEffort: string;
 }
-export type PlanWindow = { left: number; resetsAt?: number; expires: number };
+/** `asOf` is when the provider reported this window. The two can arrive at different times. */
+export type PlanWindow = { left: number; asOf: number; resetsAt?: number; expires: number };
 export type PlanUsage = { week?: PlanWindow; fiveHours?: PlanWindow; asOf: number };
 export interface ChatProfile {
   chatOnly?: boolean;

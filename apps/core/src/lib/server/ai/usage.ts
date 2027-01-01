@@ -63,10 +63,15 @@ function counts() {
     output: 0,
     inputReports: 0,
     outputReports: 0,
+    // Already inside input. Never add them to tokens. No reports means unknown, not zero.
+    cacheRead: 0,
+    cacheWrite: 0,
+    cacheReadReports: 0,
+    cacheWriteReports: 0,
     unsplit: 0
   };
 }
-type Counts = ReturnType<typeof counts>;
+export type Counts = ReturnType<typeof counts>;
 
 function add(group: Counts, row: UsageRow) {
   group.requests++;
@@ -85,6 +90,14 @@ function add(group: Counts, row: UsageRow) {
     group.output += row.output;
     group.outputReports++;
   }
+  if (row.cached !== null) {
+    group.cacheRead += row.cached;
+    group.cacheReadReports++;
+  }
+  if (row.written !== null) {
+    group.cacheWrite += row.written;
+    group.cacheWriteReports++;
+  }
   group.unsplit += row.tokens - (row.input ?? 0) - (row.output ?? 0);
 }
 
@@ -98,7 +111,87 @@ export function bucketStarts(period: Period, now: Date) {
   );
 }
 
-function summarize(rows: UsageRow[], starts: number[]) {
+// The same stretch one period earlier: the 24 hours before, or the calendar days before up to
+// this time of day, so a part day is compared with a part day. `until` is not included.
+export function previousRange(period: Period, now: Date) {
+  const [start] = bucketStarts(period, now);
+  if (period === '24h') return { from: start - 24 * HOUR_MS, until: start };
+  const n = period === '7d' ? 7 : 30;
+  const until = new Date(now);
+  until.setDate(until.getDate() - n);
+  return { from: +startOfDay(addDays(dayOf(now), 1 - 2 * n)), until: +until };
+}
+
+type Group = Counts & Pick<UsageRow, 'provider' | 'purpose' | 'model'> & { current: boolean };
+
+// Counts for this period and the one before, added up by the database. Each request is one row.
+async function grouped(period: Period, now: Date) {
+  const range = previousRange(period, now);
+  const mem = await memory();
+  const sum = (column: string) =>
+    `coalesce(sum(${column}) filter (where tokens is not null),0)::float8`;
+  const reports = (column: string) => `(count(${column}) filter (where tokens is not null))::int`;
+  const { rows } = await mem.db.query<Group>(
+    `select at >= $3 as current, to_ai as provider, purpose, model,
+       count(*)::int as requests, count(tokens)::int as reported,
+       (count(*) filter (where tokens is null and not ok))::int as "failedWithoutCount",
+       ${sum('tokens')} as tokens,
+       ${sum('input_tokens')} as input, ${reports('input_tokens')} as "inputReports",
+       ${sum('output_tokens')} as output, ${reports('output_tokens')} as "outputReports",
+       ${sum('cache_read_tokens')} as "cacheRead",
+       ${reports('cache_read_tokens')} as "cacheReadReports",
+       ${sum('cache_write_tokens')} as "cacheWrite",
+       ${reports('cache_write_tokens')} as "cacheWriteReports",
+       ${sum('tokens-coalesce(input_tokens,0)-coalesce(output_tokens,0)')} as unsplit
+     from egress
+     where ((at >= $1 and at < $2) or (at >= $3 and at <= $4)) and ok is not null
+       and to_ai = any($5::text[]) and purpose = any($6::text[])
+     group by 1, 2, 3, 4`,
+    [
+      new Date(range.from).toISOString(),
+      new Date(range.until).toISOString(),
+      new Date(bucketStarts(period, now)[0]).toISOString(),
+      now.toISOString(),
+      Object.keys(providers),
+      Object.keys(features)
+    ]
+  );
+  // Old rows are pruned and a new ledger starts empty. Without a row from before the earlier
+  // period, its total may be short, so no change can be claimed.
+  const { rows: first } = await mem.db.query<{ kept: boolean }>(
+    'select exists(select 1 from egress where at <= $1) as kept',
+    [new Date(range.from).toISOString()]
+  );
+  return {
+    now: rows.filter((r) => r.current),
+    before: rows.filter((r) => !r.current),
+    comparison: { ...range, complete: first[0].kept }
+  };
+}
+
+const fields = Object.keys(counts()) as (keyof Counts)[];
+function total(groups: Counts[]) {
+  const sum = counts();
+  for (const group of groups) for (const field of fields) sum[field] += group[field];
+  return sum;
+}
+
+const modelKey = (r: Pick<UsageRow, 'provider' | 'model'>) => JSON.stringify([r.provider, r.model]);
+const byTokens = (a: Counts, b: Counts) => b.tokens - a.tokens || b.requests - a.requests;
+
+// One entry for each provider and model used in this period. A null model was not recorded.
+function byModel(rows: Group[], before: Group[]) {
+  return [...Map.groupBy(rows, modelKey)]
+    .map(([key, lines]) => ({
+      provider: providers[lines[0].provider],
+      model: lines[0].model,
+      ...total(lines),
+      previous: total(before.filter((r) => modelKey(r) === key))
+    }))
+    .sort(byTokens);
+}
+
+function summarize(rows: UsageRow[], starts: number[], current: Group[], before: Group[]) {
   const buckets = starts.map((at) => ({ at, ...counts() }));
   const totals = counts();
   const activities = new Map<string, Counts>();
@@ -138,11 +231,17 @@ function summarize(rows: UsageRow[], starts: number[]) {
   }
   return {
     totals,
+    previous: total(before),
     buckets,
     largest,
+    models: byModel(current, before),
     features: [...activities]
-      .map(([name, c]) => ({ name, ...c }))
-      .sort((a, b) => b.tokens - a.tokens || b.requests - a.requests)
+      .map(([name, c]) => ({
+        name,
+        ...c,
+        previous: total(before.filter((r) => features[r.purpose] === name))
+      }))
+      .sort(byTokens)
   };
 }
 
@@ -179,7 +278,9 @@ export function byWorkflow(rows: UsageRow[]) {
         const name = label(lines[0]);
         const sum = (read: (row: UsageRow) => number | null) =>
           lines.reduce((s, x) => s + (read(x) ?? 0), 0);
-        const tokens = sum((r) => r.tokens);
+        // Counted as the totals are, so totals minus these groups is what ran outside them.
+        const counted = counts();
+        for (const line of lines) add(counted, line);
         const rework = sum((r) => ((r.attempt ?? 1) > 1 ? r.tokens : 0));
         const runs = new Set(lines.map((r) => r.run)).size;
         const tasks = new Set(lines.map((r) => r.task).filter(Boolean)).size;
@@ -193,17 +294,12 @@ export function byWorkflow(rows: UsageRow[]) {
           name,
           key,
           face: lines[0].face,
-          tokens,
+          ...counted,
           rework,
           runs,
           tasks,
           taskTokens: sum((r) => (r.task ? r.tokens : 0)),
-          requests: lines.length,
           models: [...new Set(lines.map((r) => [r.provider, r.model].filter(Boolean).join(' · ')))],
-          input: sum((r) => r.input),
-          output: sum((r) => r.output),
-          cacheRead: sum((r) => r.cached),
-          cacheWrite: sum((r) => r.written),
           duration: sum((r) => r.ms),
           reworkMs: sum((r) => ((r.attempt ?? 1) > 1 ? r.ms : 0)),
           top:
@@ -267,11 +363,36 @@ export async function tokenReport(period: Period, now = new Date()) {
       Object.keys(features)
     ]
   );
-  const views = [{ name: 'All providers', ...summarize(rows, starts) }];
+  const { before, comparison } = await grouped(period, now);
+  // From the rows above, so a request that ends between the two reads cannot make models and
+  // totals disagree.
+  const current = rows.map((row) => {
+    const { provider, purpose, model } = row;
+    const group: Group = { ...counts(), provider, purpose, model, current: true };
+    add(group, row);
+    return group;
+  });
+  const views = [{ name: 'All providers', ...summarize(rows, starts, current, before) }];
   for (const [id, name] of Object.entries(providers)) {
-    const group = rows.filter((r) => r.provider === id);
-    views.push({ name, ...summarize(group, starts) });
+    const own = (r: { provider: string }) => r.provider === id;
+    views.push({
+      name,
+      ...summarize(rows.filter(own), starts, current.filter(own), before.filter(own))
+    });
   }
-  return { period, until: +now, views, workflowUsage: byWorkflow(rows) };
+  return { period, until: +now, comparison, views, workflowUsage: byWorkflow(rows) };
 }
 export type TokenReport = Awaited<ReturnType<typeof tokenReport>>;
+
+// The same totals as the report, without reading each request.
+export async function tokenSummary(period: Period, now = new Date()) {
+  const { now: current, before, comparison } = await grouped(period, now);
+  return {
+    period,
+    until: +now,
+    comparison,
+    totals: total(current),
+    previous: total(before),
+    models: byModel(current, before).slice(0, 3)
+  };
+}

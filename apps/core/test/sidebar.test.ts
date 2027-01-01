@@ -38,3 +38,10 @@ test('a notification on any Mac page counts toward its group', () => {
 test('the retired Make screen is absent from navigation and jump results', () => {
   assert.ok(!PLACES.some((p) => p.href === '/make'));
 });
+
+test('the Usage page is found by its name, its old name and its limits', () => {
+  const usage = PLACES.find((p) => p.href === '/usage')!;
+  assert.equal(usage.label, 'Usage');
+  for (const q of ['token usage', 'tokens', 'limits', 'remaining'])
+    assert.ok(usage.words.includes(q), q);
+});
