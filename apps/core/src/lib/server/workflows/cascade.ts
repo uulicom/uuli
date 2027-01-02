@@ -123,7 +123,8 @@ export async function deleteFamily(
       previousTreesKey(id),
       treeKey(id),
       'github-watch:' + id,
-      'linked-pulls:' + id
+      'linked-pulls:' + id,
+      'pull-plan:' + id
     ])
   ]);
   await tx.query('delete from chats where id=any($1::text[])', [ids]);

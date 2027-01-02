@@ -388,6 +388,8 @@ export const aiEvents = {
       ])
       .optional(),
     outcome: z.enum([
+      'planned',
+      'planFailed',
       'created',
       'replaced',
       'monitoring',

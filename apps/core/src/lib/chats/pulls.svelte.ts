@@ -15,6 +15,7 @@ export async function refresh() {
   if (id === version) {
     pulls.rows = result.rows;
     resources.links = result.links;
+    resources.plans = result.plans;
     resources.servers = result.servers;
     resources.previewRequests = result.previewRequests;
     resources.notices = result.notices;

@@ -1391,6 +1391,13 @@ function liveWords(
         done: 'checked the local preview'
       };
     case 'pull_request':
+      if (input.action === 'plan')
+        return {
+          kind,
+          verb: 'use',
+          text: 'Updating the pull request plan',
+          done: 'updated the pull request plan'
+        };
       if (input.action === 'fetch')
         return {
           kind,

@@ -21,6 +21,9 @@
     WORKER_MOVE
   } from '#lib/chats/chat-move.ts';
   import RunInbox from './RunInbox.svelte';
+  import PullStack from './PullStack.svelte';
+  import { pullSummary, pullTone, pullIcon } from '../chats/pull-summary.ts';
+  import { pullLabels } from '../chats/pull-status.ts';
   import RunStack from './RunStack.svelte';
   import BuildLabel from './BuildLabel.svelte';
   import {
@@ -195,6 +198,16 @@
   const inside = (id: string) => current.filter((c) => c.folder_id === id);
   // Folder deletion also includes empty chats hidden from the sidebar.
   const affected = (id: string) => chats.list.filter((c) => c.folder_id === id && !c.archived_at);
+  const summaries = $derived(
+    new Map(
+      current
+        .filter((c) => !c.private && !c.archived_at)
+        .map((c) => [
+          c.id,
+          pullSummary(c.id, resourceChildren(c.id)?.keys() ?? [], resources, pulls.rows)
+        ])
+    )
+  );
   const statuses = $derived.by(() => {
     const approvals = new Set(permits.asks.map((a) => a.chat));
     const questions = new Set(permits.asks.filter((a) => a.questions).map((a) => a.chat));
@@ -208,7 +221,11 @@
           chats.lines[id],
           chats.active[id]?.review,
           chats.active[id]?.blocked,
-          pulls.rows[id]?.state,
+          summaries.get(id)?.failed
+            ? 'failed'
+            : (summaries.get(id)?.total ?? 0) > 1
+              ? undefined
+              : pulls.rows[id]?.state,
           runForChat(id)?.child === id ? runForChat(id) : undefined
         )
       ])
@@ -1065,6 +1082,14 @@
 {/snippet}
 
 {#snippet row(c: ChatRow, stack?: { runs: SidebarRun[]; children: ChatRow[] })}
+  {@const summary = summaries.get(c.id)}
+  {@const badges =
+    summary &&
+    (summary.total > 1 ||
+      summary.rows[0]?.state === 'queued' ||
+      summary.rows[0]?.state === 'building') &&
+    !selecting &&
+    !runsTab}
   {@const detail = !layout.compact || runsTab}
   {@const on = grid.active ? grid.selected === c.id : page.url.pathname === `/chats/${c.id}`}
   {@const unread =
@@ -1082,6 +1107,8 @@
       ? 'Running'
       : undefined}
   {@const status = statuses.get(c.id)}
+  {@const pullState = pulls.rows[c.id]?.state}
+  {@const shownPull = pullState && status?.label === pullLabels[pullState] ? pullState : undefined}
   {@const children = resourceChildren(c.id)}
   {@const terminals = terminalActivity.rows.filter(
     (t) => t.chat === c.id || children?.has(t.chat)
@@ -1099,7 +1126,7 @@
     <div
       use:sequence={{ kind: 'chats', id: c.id, parent: c.folder_id }}
       draggable={(canArrange || (grid.active && !selecting)) && !c.archived_at}
-      class="chat-row group/row relative isolate flex {said || (status && detail)
+      class="chat-row group/row relative isolate flex {badges || said || (status && detail)
         ? 'min-h-8.5 py-1'
         : 'h-8.5'} items-center rounded-8 {highlighted
         ? 'text-accent-label font-semibold'
@@ -1185,11 +1212,14 @@
           {#if said}<span class="text-content-muted text-caption line-clamp-2 font-normal">
               {said}
             </span>{/if}
-          {#if status && detail}
+          {#if summary && badges}<PullStack {summary} compact />{/if}
+          {#if status && detail && !(badges && status.label === pullLabels.failed)}
             {@const label = activityLabel(status, active, now, updateReads[c.id])}
             {@const duration = active ? now - active.started : status.duration}
             <span
-              class="text-caption flex min-w-0 items-center gap-1 font-medium {tone(status.group)}"
+              class="text-caption flex min-w-0 items-center gap-1 font-medium {shownPull
+                ? pullTone(shownPull)
+                : tone(status.group)}"
               title={active
                 ? (active.provider ? AI_NAME[active.provider] + ' · ' : '') +
                   'Last activity ' +
@@ -1197,7 +1227,7 @@
                   ' ago'
                 : label}
             >
-              <Icon name={status.icon} size={13} />
+              <Icon name={shownPull ? pullIcon(shownPull) : status.icon} size={13} />
               <span class="truncate">{label}</span>
               {#if duration != null}
                 <span class="ms-auto shrink-0 tabular-nums">{elapsed(duration)}</span>
@@ -1220,8 +1250,11 @@
       </button>
       {#if stack}
         {@const n = stack.runs.length + stack.children.length}
-        {@const label =
-          stack.children.length === 0
+        {@const label = !n
+          ? summary?.total === 1
+            ? 'PR'
+            : 'PRs'
+          : stack.children.length === 0
             ? n === 1
               ? 'run'
               : 'runs'
@@ -1233,14 +1266,14 @@
         <button
           type="button"
           aria-expanded={expanded.has(c.id)}
-          aria-label="{n} {label} for {titleOf(c)}"
+          aria-label="{n || summary?.total} {label} for {titleOf(c)}"
           onclick={() => toggleStack(c.id)}
           class="me-1.25 flex h-6 shrink-0 items-center gap-1 rounded-6 px-1.5 text-caption font-medium text-content-secondary hover:bg-surface-card-hover aria-expanded:bg-surface-inset"
         >
           {#if group && status?.group !== 'Needs you' && !expanded.has(c.id)}{@render signal(
               group,
               group
-            )}{:else}{n} {label}{/if}
+            )}{:else}{n || summary?.total} {label}{/if}
           <Icon name="chevron-right" size={11} class={expanded.has(c.id) ? 'rotate-90' : ''} />
         </button>
       {/if}
@@ -1531,7 +1564,9 @@
       {@const children = rows.filter(
         (r) => r.context === 'handoff:' + c.id && (selecting || !runForChat(r.id))
       )}
-      {@const stack = !!(runs.length || children.length) && !q && !filter}
+      {@const summary = summaries.get(c.id)}
+      {@const stack =
+        !!(runs.length || children.length || (!selecting && summary?.total)) && !q && !filter}
       {@render row(c, stack && !selecting ? { runs, children } : undefined)}
       {#if stack && (selecting || expanded.has(c.id))}
         <div class="relative ms-4 border-s border-border-subtle ps-2">
@@ -1573,6 +1608,7 @@
             {/each}
             {#each children as child (child.id)}<li>{@render nested(child, rows)}</li>{/each}
           </ul>
+          {#if !selecting && summary?.total}<PullStack {summary} />{/if}
         </div>
       {/if}
     {/snippet}
