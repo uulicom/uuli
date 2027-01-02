@@ -187,7 +187,8 @@ test('a persisted watch merges once, respects stop and never follows a new head 
   const agent = { cli: 'codex' as const };
   await mem.setSetting('access', { agent, liveReads: true, liveWrites: true, aiReadsText: true });
   const { id } = await createChat({});
-  const start = () => save(id, { ...job, profile: idOf(agent), until: Date.now() + 60000 });
+  const start = () =>
+    save(id, { ...job, step: 'merge', profile: idOf(agent), until: Date.now() + 60000 });
   await start();
   await pollPulls();
   assert.equal((await load(id))?.state, 'confirming');
@@ -231,6 +232,7 @@ test('a persisted watch merges once, respects stop and never follows a new head 
   await pollPulls();
   assert.equal(merges, 1);
   assert.equal((await load(id))?.state, 'merged');
+  assert.equal((await load(id))?.notice?.state, 'merged');
 });
 
 test('monitoring uses the merged revision and cannot grant another merge', async () => {
@@ -266,13 +268,16 @@ test('monitoring uses the merged revision and cannot grant another merge', async
   await start();
   await pollPulls();
   const post = (await load(id))!;
+  assert.equal(post.notice, undefined);
   runs = [run];
   await save(id, { ...post, mergedAt: Date.now() - 120000 });
   await pollPulls();
   assert.equal((await load(id))?.state, 'ciPassed');
+  assert.equal((await load(id))?.notice?.state, 'ciPassed');
   await save(id, { ...post, mergedAt: Date.now() - 120000, repo: 'uulicom/uuli' });
   await pollPulls();
   assert.equal((await load(id))?.state, 'draftReady');
+  assert.equal((await load(id))?.notice?.state, 'draftReady');
   runs = [{ ...run, conclusion: 'cancelled' }];
   draftId = undefined;
   await save(id, { ...post, mergedAt: Date.now() - 120000, repo: 'uulicom/uuli' });
@@ -626,6 +631,7 @@ test('an existing draft or conflict follows an external merge without adopting i
   const { id } = await createChat({});
   const review: Job = {
     ...job,
+    step: 'merge',
     state: 'review',
     profile: idOf({ cli: 'codex' }),
     until: Date.now() + 900000,
@@ -656,6 +662,7 @@ test('an existing draft or conflict follows an external merge without adopting i
   assert.equal(result.mergeSha, merged);
   assert.equal(result.sha, sha);
   assert.equal(result.threadCount, undefined);
+  assert.equal(result.notice, undefined);
   assert.equal(result.merge, false);
   assert.equal(result.afterReview, undefined);
   assert.equal(merges, count);

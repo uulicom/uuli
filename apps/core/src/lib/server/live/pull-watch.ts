@@ -44,7 +44,7 @@ export type Job = PullStatus & {
   notified?: string[];
   accepting?: string;
   notice?: {
-    state: 'review' | 'ciFailed' | 'failed';
+    state: 'review' | 'ciFailed' | 'failed' | 'merged' | 'ciPassed' | 'draftReady';
     status: 'pending' | 'sent' | 'blocked';
     attempts: number;
   };
@@ -255,7 +255,13 @@ export async function replaceWatch(
   }
   return rows.length === 1;
 }
-function change(chat: string, job: Job, state: Job['state'], extra: Partial<Job> = {}) {
+function change(
+  chat: string,
+  job: Job,
+  state: Job['state'],
+  extra: Partial<Job> = {},
+  observedSha = job.sha
+) {
   const next = { ...job, ...extra, state };
   if (!['waiting', 'confirming', 'failed'].includes(state)) {
     next.merge = false;
@@ -265,7 +271,11 @@ function change(chat: string, job: Job, state: Job['state'], extra: Partial<Job>
     // A failed check with an existing repair claim has exactly one owner.
     const key = JSON.stringify([state, next.mergeSha ?? next.sha, next.runId]);
     if (
-      (state === 'ciFailed' || ((state === 'review' || state === 'failed') && !next.repair)) &&
+      ((state === 'merged' && job.step === 'merge' && observedSha === job.sha) ||
+        state === 'ciPassed' ||
+        state === 'draftReady' ||
+        state === 'ciFailed' ||
+        ((state === 'review' || state === 'failed') && !next.repair)) &&
       !next.notified?.includes(key)
     ) {
       next.notice = { state, status: 'pending', attempts: 0 };
@@ -486,19 +496,25 @@ async function refreshOutcome(chat: string, job: Job) {
     return withWatchLock(chat, async () => {
       if (!(await allowed(chat, job))) return;
       if (!advanced && state === 'merged' && job.step === 'ci') return afterMerge(chat, job, oid);
-      return change(chat, job, result, {
-        merge: false,
-        afterFailure: !terminal && afterFailure ? true : undefined,
-        afterReview: !terminal && !afterFailure ? true : undefined,
-        ...(job.repair === 'pending' &&
-          ((result !== 'failed' && result !== 'review') || !failedChecks(view)) && {
-            repair: undefined
-          }),
-        retryAt: terminal ? undefined : retryAt,
-        failedCount: terminal || advanced ? undefined : failedChecks(view),
-        threadCount: terminal || advanced ? undefined : job.threadCount,
-        mergeSha: state === 'merged' && oid && /^[a-f0-9]{40}$/.test(oid) ? oid : undefined
-      });
+      return change(
+        chat,
+        job,
+        result,
+        {
+          merge: false,
+          afterFailure: !terminal && afterFailure ? true : undefined,
+          afterReview: !terminal && !afterFailure ? true : undefined,
+          ...(job.repair === 'pending' &&
+            ((result !== 'failed' && result !== 'review') || !failedChecks(view)) && {
+              repair: undefined
+            }),
+          retryAt: terminal ? undefined : retryAt,
+          failedCount: terminal || advanced ? undefined : failedChecks(view),
+          threadCount: terminal || advanced ? undefined : job.threadCount,
+          mergeSha: state === 'merged' && oid && /^[a-f0-9]{40}$/.test(oid) ? oid : undefined
+        },
+        view.headRefOid
+      );
     });
   } catch {
     // A transient host error is not evidence that the PR changed.
@@ -667,12 +683,23 @@ async function deliverNotice(chat: string, job: Job) {
       return;
     }
     if (chatOccupied(chat)) return;
+    const completion =
+      notice.state === 'merged'
+        ? 'The pull request merged.'
+        : notice.state === 'ciPassed'
+          ? 'The pull request merged and post-merge CI passed.'
+          : notice.state === 'draftReady'
+            ? 'The pull request merged and an installer draft includes it. The draft is not a published release.'
+            : undefined;
     const claimed: Job = { ...job, notice: { ...notice, status: 'sent' } };
     const delivery = acceptance(chat, job, claimed);
     const started = await continueTurn(
       chat,
       last.id,
-      'A watched pull request needs attention. Check the original request and later instructions. Explain the current status and decide the next step within scope. This notice grants no permission to change code, publish, retry CI or merge.',
+      completion
+        ? completion +
+            ' Briefly confirm the PR number and target branch and summarize what landed from this conversation. Report only the confirmed outcome. Do not use tools or take further action. This notice grants no permission to change code, publish, retry CI or merge.'
+        : 'A watched pull request needs attention. Check the original request and later instructions. Explain the current status and decide the next step within scope. This notice grants no permission to change code, publish, retry CI or merge.',
       {
         line: source.line,
         profile: job.profile,
@@ -681,6 +708,8 @@ async function deliverNotice(chat: string, job: Job) {
         body: JSON.stringify({
           state: job.state,
           repo: job.repo,
+          base: job.base,
+          draftId: job.draftId,
           number: job.number,
           sha: job.sha,
           mergeSha: job.mergeSha,
