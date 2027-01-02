@@ -5,7 +5,7 @@
   import MediaPreview from './MediaPreview.svelte';
   import CreationCard from './CreationCard.svelte';
   import { restoredVersion } from './creations.ts';
-  import { answerParts } from '#lib/ui/markdown.ts';
+  import { displayParts } from '#lib/ui/markdown.ts';
   import { choicesFor, type Target } from './passages.ts';
 
   let {
@@ -23,7 +23,7 @@
     open: (target: Target) => void;
     edited?: boolean;
   } = $props();
-  const parts = $derived(edited ? [] : answerParts(text));
+  const parts = $derived(edited ? [] : displayParts(text));
   let preview = $state<{ line: string; index: number; source: string }>();
   let body: HTMLElement;
   let handle: HTMLButtonElement;
@@ -114,7 +114,8 @@
     class:whitespace-pre-wrap={edited}
   >
     {#if edited}{text}{:else}
-      {#each parts as part, index}
+      {#each parts as { part, index }, position}
+        {@const page = 'page' in part ? part.page : 'html' in part ? part.fragment : undefined}
         {#if chat && !('html' in part)}
           {#key line + '-' + index}
             <CreationCard
@@ -140,16 +141,17 @@
               <pre class="max-h-80 overflow-auto"><code>{part.drawing}</code></pre>
             </details>
           </div>
-        {:else if 'page' in part}
+        {:else if page}
           {@const showing =
-            preview?.line === line && preview.index === index && preview.source === part.page}
+            preview?.line === line && preview.index === position && preview.source === page}
           <div class="my-3 min-w-0">
             <div class="mb-2 flex items-center gap-2">
               <Button
                 size="sm"
                 variant="secondary"
                 aria-expanded={showing}
-                onclick={() => (preview = showing ? undefined : { line, index, source: part.page })}
+                onclick={() =>
+                  (preview = showing ? undefined : { line, index: position, source: page })}
               >
                 {showing ? 'Show code' : 'Preview HTML'}
               </Button>
@@ -161,13 +163,13 @@
                 itemId=""
                 name="HTML preview"
                 media={{ type: 'html', revision: line + '-' + index }}
-                documentSource={part.page}
+                documentSource={page}
               />
             {:else}
-              {@html part.code}
+              {@html 'page' in part ? part.code : part.html}
             {/if}
           </div>
-        {:else}{@html part.html}{/if}
+        {:else if 'html' in part}{@html part.html}{/if}
       {/each}
     {/if}
   </div>

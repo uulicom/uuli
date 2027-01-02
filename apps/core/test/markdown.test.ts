@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   answerParts,
+  displayParts,
   plainText,
   renderFilePreview,
   renderMarkdown
@@ -277,5 +278,36 @@ test('HTML previews need a closed document in a finished answer block and keep c
     '~~~html\n<button>Start</button>\n~~~'
   ]) {
     assert.ok(answerParts(s).every((p) => 'html' in p && !p.html.includes('<script>')));
+  }
+});
+
+test('a finished, styled HTML card offers an offline preview without becoming a saved draft', () => {
+  const card = `<div style="padding:20px">
+<label><input type="radio" checked onchange="updateMode(this)">Build it for me</label>
+<button id="action">Build with Auto →</button>
+</div>
+<script>
+function updateMode(el){document.getElementById('action').textContent=el.value}
+</script>`;
+  const block = '~~~html\n' + card + '\n~~~';
+  const [part] = answerParts(block);
+  assert.ok('html' in part && part.fragment?.includes('<body>' + card + '</body></html>'));
+  assert.ok(!part.html.includes('<script>'));
+  assert.ok(!renderMarkdown(block).includes('<script>'));
+  const mixed = 'Before\n' + block + '\nAfter\n~~~html\n<html>Saved</html>\n~~~';
+  assert.equal(displayParts(mixed).at(-1)?.index, 1);
+  assert.ok('page' in answerParts(mixed, false)[1]);
+  for (const text of [
+    card,
+    block.slice(0, -3),
+    block + 'junk',
+    block.replace('html', 'js'),
+    block.replace('html', ''),
+    block.replace('</script>', ''),
+    block.replace(card, '<button>Start</button>'),
+    block.replace(card, '<html>' + card),
+    block.replace(card, card + ' '.repeat(2097153))
+  ]) {
+    assert.ok(answerParts(text).every((p) => 'html' in p && !p.fragment));
   }
 });
