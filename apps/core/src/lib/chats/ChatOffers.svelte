@@ -16,6 +16,7 @@
     standaloneChoice,
     supportsAuto,
     type ChatMode,
+    type ModeScope,
     prettyModelLabel,
     withPin,
     type ChatProfile,
@@ -47,7 +48,8 @@
           key,
           index: i,
           checked: true,
-          review: undefined as { profile: string; mode: ChatMode } | undefined,
+          review: undefined as
+            { profile: string; mode: ChatMode; folder?: string; scope?: ModeScope } | undefined,
           profileId: '',
           model: undefined as string | undefined,
           result:
@@ -78,7 +80,9 @@
   const pending = $derived(rows.filter((row) => !resultFor(row)));
   const selected = $derived(pending.filter((row) => row.checked));
   function modeFor(row: Row, profile: ChatProfile) {
-    return row.review?.profile === profile.id ? row.review.mode : 'plan';
+    return row.review?.profile === profile.id && row.review.folder === folder
+      ? row.review.mode
+      : 'plan';
   }
   const eligible = $derived(
     pending.flatMap((row) => {
@@ -108,20 +112,23 @@
   }
   async function start() {
     if (busy || blocked) return;
+    const destination = folder;
     const batch = selected.map((row) => {
       const profile = profileFor(row)!;
       const choice = standaloneChoice(profile, overrideFor(row, profile));
       if (choice.mode) choice.mode = modeFor(row, profile);
-      return { row, choice };
+      const reviewed = destination && choice.mode === 'auto' ? row.review?.scope : undefined;
+      return { row, choice, reviewed };
     });
     busy = true;
     try {
-      for (const { row, choice } of batch) {
+      for (const { row, choice, reviewed } of batch) {
         const id = await startChat(
           row.prompt.trim(),
           undefined,
           {
-            folder,
+            folder: destination,
+            reviewed,
             title: row.title.trim(),
             inSlot: true,
             offer: { chat, line, index: row.index }
@@ -129,7 +136,11 @@
           choice
         );
         if (id) row.result = id;
-        else row.failed = true;
+        else {
+          row.failed = true;
+          // A stale scope must be reviewable again, including via Set all to Auto.
+          if (reviewed) row.review = undefined;
+        }
       }
     } finally {
       busy = false;
@@ -158,9 +169,10 @@
   >
     {#snippet headerEnd()}
       {#if platform.can('live-commands') && eligible.length > 1}
-        {#key JSON.stringify(eligible.map(({ row, profile }) => [row.key, profile.id]))}
+        {#key JSON.stringify([folder, eligible.map(({ row, profile }) => [row.key, profile.id])])}
           <div class="ms-auto">
             <ModePicker
+              {folder}
               offerCount={eligible.length}
               profile=""
               provider={eligible
@@ -170,8 +182,9 @@
                 eligible.every(({ row, profile }) => modeFor(row, profile) === 'auto')}
               value="plan"
               style=""
-              onchange={(mode) => {
-                for (const { row, profile } of eligible) row.review = { profile: profile.id, mode };
+              onchange={(mode, scope) => {
+                for (const { row, profile } of eligible)
+                  row.review = { profile: profile.id, mode, folder, scope };
               }}
             />
             {#if eligible.length < pending.length}<p class="text-caption text-content-secondary">
@@ -242,8 +255,9 @@
               />
             {/if}
             {#if standaloneChoice(profile).mode}
-              {#key profile.id}
+              {#key JSON.stringify([folder, profile.id])}
                 <ModePicker
+                  {folder}
                   offerCount={1}
                   managedOnly={profile.cli === 'acp'}
                   profile={profile.id}
@@ -251,7 +265,8 @@
                   locked={busy}
                   value={modeFor(row, profile)}
                   style=""
-                  onchange={(mode) => (row.review = { profile: profile.id, mode })}
+                  onchange={(mode, scope) =>
+                    (row.review = { profile: profile.id, mode, folder, scope })}
                 />
               {/key}
             {/if}
@@ -276,7 +291,9 @@
             class="field mt-2 w-full resize-y p-2"
             bind:value={row.prompt}></textarea>
         </details>
-        {#if row.failed}<p role="alert">Couldn’t start this chat. Try again.</p>{/if}
+        {#if row.failed}<p role="alert">
+            Couldn’t start this chat. Check the mode and try again.
+          </p>{/if}
       </fieldset>
     {/each}
     <div class="action-footer border-t border-border-subtle pt-3">
