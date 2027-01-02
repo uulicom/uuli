@@ -29,6 +29,23 @@ export function reworkNotes(stages: StageDefinition[]) {
 export const interruptionNotice =
   'Work was interrupted. The team needs you to decide whether to resume.';
 
+export function teamNotice(state: string) {
+  switch (state) {
+    case 'interrupted':
+      return interruptionNotice;
+    case 'waiting_alignment':
+      return 'Review the team’s plan before work begins.';
+    case 'waiting_gate':
+      return 'The team has finished a step. Review the work and decide what happens next.';
+    case 'needs_user':
+      return 'The team needs your guidance to continue.';
+    case 'paused_quota':
+      return 'Work paused at a usage limit. Check when it resets or switch providers.';
+    default:
+      return '';
+  }
+}
+
 export function reviewLabel(state: string) {
   switch (state) {
     case 'waiting_alignment':

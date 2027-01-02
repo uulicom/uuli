@@ -41,10 +41,10 @@
   import {
     groupHandoffs,
     handoffId,
-    interruptedReviews,
+    teamReviews,
     runActivityLink
   } from '#lib/chats/sidebar-runs.ts';
-  import { interruptionNotice, reviewLabel } from '#lib/chats/workflow-ui.ts';
+  import { teamNotice } from '#lib/chats/workflow-ui.ts';
   import RunAlerts from '#lib/chats/RunAlerts.svelte';
   import {
     refreshRuns,
@@ -538,7 +538,16 @@
       ? delegatedRuns.length
       : 0
   );
-  const interruptedTeams = $derived(teamCount ? interruptedReviews(delegatedRuns) : []);
+  const teamDecisions = $derived(
+    teamCount
+      ? teamReviews(
+          delegatedRuns,
+          new Set(
+            permits.asks.flatMap((ask) => (ask.chat && !ask.local?.workflowInput ? [ask.chat] : []))
+          )
+        )
+      : []
+  );
   let teamButton = $state<HTMLButtonElement>();
 
   $effect.pre(() => {
@@ -2911,11 +2920,7 @@
             </button>
           {:else}
             {#if teamCount}
-              {@const needs = delegatedRuns.some((r) =>
-                ['needs_user', 'waiting_gate', 'waiting_alignment', 'interrupted'].includes(
-                  r.runstate
-                )
-              )}
+              {@const needs = teamDecisions.length > 0}
               {@const running = delegatedRuns.filter((r) => r.runstate === 'running').length}
               <button
                 class="bench-tab"
@@ -4295,7 +4300,7 @@
               </div>
             </div>
           {/each}
-          {#if workerRun && ['needs_user', 'waiting_gate', 'waiting_alignment', 'interrupted', 'paused_quota'].includes(workerRun.runstate)}
+          {#if workerRun && teamNotice(workerRun.runstate)}
             <div class="card text-small p-3">
               <MissionControl parent={workerRun.parent} workerRun={workerRun.id} />
             </div>
@@ -4308,19 +4313,19 @@
             </p>{/if}
         </div>
       </div>
-      {#if interruptedTeams.length}
+      {#if teamDecisions.length}
         <div
           class="mx-auto grid w-full max-w-[44rem] gap-2 px-4 py-2 text-small max-h-40 overflow-y-auto"
           role="status"
         >
-          {#each interruptedTeams as run (run.id)}
+          {#each teamDecisions as run (run.id)}
             <div class="rounded-12 bg-status-caution-surface p-3 flex flex-wrap items-center gap-2">
               <div class="min-w-0 flex-1 basis-64 wrap-anywhere">
                 <p class="font-semibold">{run.title}</p>
-                <p>{interruptionNotice}</p>
+                <p>{run.notice}</p>
               </div>
               <a class="font-semibold text-content-link hover:underline" href={run.href}>
-                {reviewLabel(run.runstate)}<span class="sr-only"> for {run.title}</span>
+                {run.label}<span class="sr-only"> for {run.title}</span>
               </a>
             </div>
           {/each}
