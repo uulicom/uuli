@@ -23,6 +23,7 @@ import { said, actionResult, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 import * as github from './github.ts';
 import {
+  clearSettledWatch,
   githubCall,
   guestReviews,
   load,
@@ -33,6 +34,7 @@ import {
 } from './pull-watch.ts';
 import { directRequest, matchesReview } from './pull-policy.ts';
 import {
+  settledPull,
   watching,
   pullLabels,
   pullProgress,
@@ -160,7 +162,10 @@ export async function publish(
     const previous = await load(chat);
     if (previous?.state === 'uncertain')
       return said('Verify the previous merge on the code host before dismissing it in chat.');
-    const saved = previous?.branch === branch ? previous : undefined;
+    const saved =
+      previous?.branch === branch && (update === undefined || previous.number === update)
+        ? previous
+        : undefined;
     const replacing = previous && watching(previous.state) ? previous : undefined;
     const alreadyWatching = () =>
       said(
@@ -168,7 +173,7 @@ export async function publish(
           reviewNumber(previous!.repo, previous!.number) +
           '. Stop that watch in chat before changing its scope.'
       );
-    if (previous && (!saved || (update !== undefined && update !== previous.number)))
+    if (previous && !saved && !settledPull(previous.state))
       return said(
         'Already watching ' +
           reviewNumber(previous.repo, previous.number) +
@@ -241,6 +246,7 @@ export async function publish(
     }
     if (
       previous &&
+      !settledPull(previous.state) &&
       update !== undefined &&
       (replacing || previous.number !== update || previous.repo !== repo || previous.suspendedSha)
     )
@@ -252,7 +258,7 @@ export async function publish(
     if (update !== undefined) {
       if (step !== 'create' || !Number.isSafeInteger(update) || update < 1)
         return said('Supply the checked-out PR number. An update only pushes commits.');
-      return await updateCheckedOut(turn, {
+      const result = await updateCheckedOut(turn, {
         chat,
         repo,
         number: update,
@@ -265,6 +271,14 @@ export async function publish(
         valid: async () => isDeepStrictEqual(await load(chat), previous) && (await valid()),
         signal
       });
+      if (
+        result.actionOutcome === 'changed' &&
+        previous &&
+        settledPull(previous.state) &&
+        (previous.repo !== repo || previous.number !== update)
+      )
+        await clearSettledWatch(chat, previous.branch, previous).catch(() => {});
+      return result;
     }
     if (saved && (saved.repo !== repo || saved.profile !== profile)) return said(stopped);
     // A fix may already have landed on the branch after checks failed.

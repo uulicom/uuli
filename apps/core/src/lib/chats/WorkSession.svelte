@@ -191,6 +191,12 @@
   export function showDetails() {
     panel = 'details';
   }
+  let fresh = $state<WorkSession['freshBase']>();
+  export function requestNewWorktree() {
+    if (busy || answering || !session.isolated || !session.freshBase) return;
+    panel = null;
+    fresh = session.freshBase;
+  }
   export function endSession() {
     return checkBeforeEnding();
   }
@@ -201,6 +207,31 @@
     panel = null;
   }
 </script>
+
+{#if fresh}
+  <Confirm
+    title="Switch to a fresh worktree?"
+    confirm="New worktree"
+    {busy}
+    disabled={answering}
+    oncancel={() => (fresh = undefined)}
+    onconfirm={async () => {
+      if (busy || answering || !fresh) return;
+      if (await post({ switchWorktree: true, session: session.id, checkout: fresh }))
+        fresh = undefined;
+    }}
+  >
+    <p>
+      This chat will start a new isolated worktree from <bdi>
+        {fresh === 'main' ? 'origin/main' : fresh === 'local' ? 'main' : 'HEAD'}
+      </bdi>.
+    </p>
+    <p>
+      Your current worktree, branch and edits stay untouched in ~/Uuli Worktrees. The new session
+      clears native tool, CLI and commit permissions.
+    </p>
+  </Confirm>
+{/if}
 
 {#if reviewState.open && reviewedSession}
   <Confirm
@@ -607,6 +638,16 @@
           <p class="text-content-secondary text-caption min-w-0 flex-1">
             End session revokes access and keeps your files in place.
           </p>
+        {/if}
+        {#if session.isolated}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy || answering || !session.freshBase}
+            onclick={requestNewWorktree}
+          >
+            Switch to a fresh worktree
+          </Button>
         {/if}
         {@render endSessionButton()}
       </div>

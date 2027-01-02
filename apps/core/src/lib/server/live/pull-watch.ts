@@ -18,7 +18,7 @@ import { worktreeDesktop } from '../homes.ts';
 import { macCommandsAvailable } from './mac-command.ts';
 import { failedChecks, matchesReview, nextState, installer, pushResult } from './pull-policy.ts';
 import * as github from './github.ts';
-import { watching, suspendedWatch, type PullStatus } from '../../chats/pull-status.ts';
+import { settledPull, watching, suspendedWatch, type PullStatus } from '../../chats/pull-status.ts';
 import type { ChatChoice } from '../../chats/models.ts';
 
 export function guestReviews() {
@@ -156,6 +156,40 @@ export async function allowed(chat: string, job: Job) {
   }
   return !!(await mem.db.query('select id from chats where id=$1', [chat])).rows.length;
 }
+async function snapshotPull(
+  tx: Pick<Awaited<ReturnType<typeof memory>>['db'], 'query'>,
+  chat: string,
+  snapshot: Job
+) {
+  await tx.query(
+    `update settings set value=jsonb_set(value, array[$2::text,'state'],to_jsonb($3::text))
+ where key=$1 and value->$2::text->>'sha'=$4`,
+    ['linked-pulls:' + chat, snapshot.repo + '#' + snapshot.number, snapshot.state, snapshot.sha]
+  );
+}
+
+export async function clearSettledWatch(chat: string, branch: string, expected?: Job) {
+  return withWatchLock(chat, async () => {
+    const job = await load(chat);
+    if (
+      !job ||
+      job.branch !== branch ||
+      !settledPull(job.state) ||
+      (expected && !isDeepStrictEqual(job, expected))
+    )
+      return false;
+    return (await memory()).db.transaction(async (tx) => {
+      const change = await tx.query(
+        'delete from settings where key=$1 and value=$2::jsonb returning key',
+        [key(chat), JSON.stringify(job)]
+      );
+      if (!change.rows.length) return false;
+      await snapshotPull(tx, chat, job);
+      return true;
+    });
+  });
+}
+
 // A poll, cancellation and a restarted server can overlap. Only one owns this transition.
 export async function replaceWatch(
   chat: string,
@@ -199,17 +233,7 @@ export async function replaceWatch(
       ? await db.transaction(async (tx) => {
           const change = await write(tx);
           // A snapshot is display-only. Never copy a merge grant onto a link.
-          if (snapshot && change.rows.length)
-            await tx.query(
-              `update settings set value=jsonb_set(value, array[$2::text,'state'],to_jsonb($3::text))
- where key=$1 and value->$2::text->>'sha'=$4`,
-              [
-                'linked-pulls:' + chat,
-                snapshot.repo + '#' + snapshot.number,
-                snapshot.state,
-                snapshot.sha
-              ]
-            );
+          if (snapshot && change.rows.length) await snapshotPull(tx, chat, snapshot);
           if (receipt && change.rows.length)
             await tx.query(
               `with active as (update chats set updated_at=now() where id=$2 and archived_at is null returning id)

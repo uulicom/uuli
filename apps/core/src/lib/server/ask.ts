@@ -1419,13 +1419,14 @@ async function answerTurn(
       await import('./live/mode.ts')
     ).prepareAutoProject(input.chat, g.q, agent, target?.autoProject, signal, reviewMode);
     if (started) {
+      await (await import('./live/checkpoints.ts')).startCheckpoint();
       const tree = started.worktree;
       const base = tree?.base === 'main' ? 'origin/main' : tree?.base === 'local' ? 'main' : 'HEAD';
       progress.decision(
         (tree ? 'Started an isolated worktree in ' : 'Started work directly in ') +
           started.shown +
           (tree?.initial ? ' from ' + base + ' ' + tree.initial.slice(0, 10) : '') +
-          '.'
+          ('previousBranch' in started ? '. Kept ' + started.previousBranch + ' intact.' : '.')
       );
     }
     if (signal.aborted) return nothing();
@@ -1677,6 +1678,10 @@ async function answerTurn(
   if (turn) promptLinesOn(turn, () => recalled.evidence);
   if (turn) {
     if (input.line) turn.questionSource = { line: input.line, stop: input.signal };
+    if (turn.write && input.chat)
+      turn.rebindCheckpoint = (await import('./live/checkpoints.ts')).checkpointRebinder(
+        input.chat
+      );
     turn.chatAction = input.chatAction;
     turn.connections = connections;
     turn.guide = guide;

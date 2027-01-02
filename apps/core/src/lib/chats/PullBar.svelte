@@ -6,8 +6,12 @@
   import { send, chats } from './store.svelte.ts';
 
   import { pulls, stopPull } from './pulls.svelte.ts';
-  import { watching, suspendedWatch } from './pull-status.ts';
-  let { chat }: { chat: string } = $props();
+  import { settledPull, watching, suspendedWatch } from './pull-status.ts';
+  let {
+    chat,
+    branch,
+    requestNewWorktree
+  }: { chat: string; branch?: string; requestNewWorktree: () => void } = $props();
   const titleId = $props.id();
   import { send as post } from '../api.ts';
   import type { ReviewPick, ReviewExcerpt } from './pull-status.ts';
@@ -135,6 +139,15 @@
         onclick={() => void chooseFeedback('comments')}
       >
         Address review comments{job.threadCount ? ' (' + job.threadCount + ')' : ''}
+      </button>
+    {/if}
+    {#if settledPull(job.state) && branch && branch === job.branch && !chats.thinking[chat]}
+      <button
+        class="text-accent-label hover:underline"
+        disabled={busy}
+        onclick={requestNewWorktree}
+      >
+        New worktree
       </button>
     {/if}
     <button

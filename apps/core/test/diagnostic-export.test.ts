@@ -1102,3 +1102,19 @@ test('Multi Chat records only grid outcomes in history and exports', async (t) =
   assert.match(strFromU8(files['events.jsonl']), /"screen":"multi-chat"/);
   for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
 });
+
+test('worktree switches keep project and pull request details out of history and exports', async (t) => {
+  const db = openHistory(join(root, 'switch-worktree'));
+  t.after(() => db.close());
+  withHistory(db, () => {
+    const event = { trigger: 'checkout-pr', outcome: 'switched' } as const;
+    record('chat.worktreeSwitch', event);
+    for (const key of ['repo', 'folder', 'branch', 'title'])
+      record('chat.worktreeSwitch', { ...event, [key]: secret });
+  });
+  assert.equal(db.read(0).length, 1);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /chat.worktreeSwitch/);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+});

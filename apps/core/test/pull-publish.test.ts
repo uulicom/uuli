@@ -1180,3 +1180,62 @@ test('failed checks wake only the originating idle chat once with vetted log con
   assert.equal(wakes.length, 5);
   reviewed = {};
 });
+
+test('only completed watches yield to another PR and keep the final status on its link', async () => {
+  const { pullLabels } = await import('#lib/chats/pull-status.ts');
+  const { linkPull } = await import('#lib/server/live/resources.ts');
+  for (const state of Object.keys(pullLabels) as (keyof typeof pullLabels)[]) {
+    const settled = [
+      'merged',
+      'closed',
+      'ciPassed',
+      'ciSkipped',
+      'ciStopped',
+      'draftReady',
+      'noCI'
+    ].includes(state);
+    for (const updating of [true, false]) {
+      const { chat, turn, mem, update } = await fixture();
+      const repo = 'orchard/maps';
+      const old = {
+        repo,
+        number: 652,
+        sha: parent,
+        branch: 'uuli/old',
+        base: 'main',
+        state,
+        merge: false,
+        until: Date.now() + 60000,
+        account: '7',
+        profile: idOf(turn.agent),
+        auto: true
+      };
+      await linkPull(chat, {
+        repo,
+        number: 652,
+        sha: parent,
+        kind: 'published',
+        state: 'waiting'
+      });
+      await save(chat, old);
+      delete turn.write!.directPush;
+      turn.questionSource = { line: 'new-request' };
+      turn.write!.typed = 'Open a PR';
+      if (updating) turn.write!.directPush = 'Push my changes to PR #7';
+      const result = await (updating ? update() : publish(turn, 'Map labels', 'create'));
+      assert.equal(
+        result.actionOutcome === 'changed',
+        settled,
+        state + ' ' + result.notes.join(' ')
+      );
+      assert.equal(calls.length, settled ? (updating ? 1 : 2) : 0);
+      assert.equal((await load(chat))?.number, settled ? (updating ? undefined : 42) : 652);
+      if (settled) {
+        const links = await mem.getSetting<Record<string, { state: string }>>(
+          'linked-pulls:' + chat
+        );
+        assert.equal(links?.[repo + '#652'].state, state);
+      }
+    }
+  }
+});
