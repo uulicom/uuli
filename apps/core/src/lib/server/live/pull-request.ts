@@ -951,7 +951,7 @@ export async function pullStatus(chat: string) {
           '. ' +
           pullLabels[job.state] +
           '. ' +
-          pullProgress(job) +
+          pullProgress({ ...job, retryAt: job.errors ? job.retryAt : undefined }) +
           (job.failedCount && job.repair === 'blocked' ? ' ' + repairMessage(job) : '')
       : 'No pull request tracked for this chat.'
   );

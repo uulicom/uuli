@@ -405,6 +405,21 @@ async function waitingReview() {
   return { ...f, job, publishAgain };
 }
 
+for (const errors of [0, 1]) {
+  test(`PR status reports ${errors ? 'a read retry' : 'merge progress'} during a polling delay`, async () => {
+    const { pullStatus } = await import('../src/lib/server/live/pull-request.ts');
+    const { visiblePulls } = await import('../src/lib/server/live/pull-watch.ts');
+    const { pullProgress } = await import('../src/lib/chats/pull-status.ts');
+    const { chat, job } = await waitingReview();
+    await save(chat, { ...job, errors, retryAt: Date.now() + 60_000 });
+    const expected = errors ? 'Could not read status. Retrying shortly.' : 'Merge when green.';
+    assert.equal(pullProgress((await visiblePulls())[chat]), expected);
+    const status = (await pullStatus(chat)).notes[0];
+    assert.ok(status.endsWith(expected), status);
+    assert.ok(await stopWatch(chat, job.number, job.sha, job.state));
+  });
+}
+
 async function publicationCard() {
   for (let i = 0; i < 100 && !permitAsks().length; i++) await new Promise((r) => setTimeout(r, 10));
   const card = permitAsks()[0];
