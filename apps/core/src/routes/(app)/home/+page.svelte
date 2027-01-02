@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { messageSpelling } from '#lib/settings/spelling.svelte.ts';
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import { palette } from '#lib/shell/palette.svelte.ts';
   import Attachments from '#lib/chats/Attachments.svelte';
@@ -462,6 +463,7 @@
             <Attachments {composer} {box} toolbar disabled={starting}>
               <div class="flex min-w-0 flex-1 items-start gap-2">
                 <textarea
+                  {...messageSpelling()}
                   bind:this={box}
                   bind:value={composer.text}
                   rows="1"

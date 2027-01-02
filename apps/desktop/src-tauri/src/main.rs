@@ -48,6 +48,8 @@ mod renderer;
 #[cfg(all(target_os = "macos", debug_assertions))]
 mod runtime;
 mod server;
+#[cfg(target_os = "macos")]
+mod spelling;
 mod startup;
 mod telemetry;
 mod tray_lifecycle;
@@ -224,6 +226,10 @@ fn main() {
             #[cfg(target_os = "macos")]
             appearance::restore(&handle);
             #[cfg(target_os = "macos")]
+            if let Err(e) = spelling::install(&handle) {
+                say(&format!("could not add spelling controls: {e}"));
+            }
+            #[cfg(target_os = "macos")]
             if let Err(e) = page_zoom::install(&handle) {
                 say(&format!("could not add zoom controls: {e}"));
             }
@@ -378,6 +384,7 @@ fn main() {
         pill::audio::pill_launch,
         pill::audio::pill_window,
         pill::audio::voice_inputs,
+        spelling::sync_spelling,
         pill::pill_ready,
         pill::pill_spoken,
         pill::pill_size,

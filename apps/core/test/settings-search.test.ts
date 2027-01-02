@@ -272,3 +272,10 @@ test('desktop HUD has a searchable control outside the Mac pill settings', () =>
   }
   assert.equal(availableSetting('floating-hud', false, 'darwin'), false);
 });
+
+test('Mac typing preferences are separate from dictation', () => {
+  for (const query of ['autocorrect', 'spellcheck', 'check spelling while typing']) {
+    assert.equal(findSettings(query, false, 'darwin')[0]?.id, 'spelling');
+  }
+  for (const os of ['win32', 'linux']) assert.equal(availableSetting('spelling', false, os), false);
+});
