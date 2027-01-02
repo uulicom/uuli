@@ -3,6 +3,24 @@ import { test } from 'node:test';
 import { streamingParts } from '../src/lib/chats/streaming.ts';
 import { answerParts, renderMarkdown, streamingMarkdown } from '../src/lib/ui/markdown.ts';
 
+test('a ChatGPT preview never exposes its local path while streaming or after reload', () => {
+  const tag =
+    '\uE200visualize\uE202{"path":"/Users/example/demo.html","title":"https://example.org"}\uE201';
+  const stream = streamingMarkdown();
+  for (let i = 1; i <= tag.length; i++) {
+    assert.doesNotMatch(
+      JSON.stringify(stream(tag.slice(0, i))),
+      /[\uE200-\uE202]|visualize|Users|example/
+    );
+  }
+  const reply = 'Before\n\n' + tag + '\n\nAfter';
+  for (const parts of [stream(reply, true), answerParts(reply)]) {
+    assert.match(JSON.stringify(parts), /Before.*Preview unavailable.*After/);
+    assert.doesNotMatch(JSON.stringify(parts), /Users|example|href|visualize/);
+  }
+  assert.match(JSON.stringify(answerParts('```text\n' + tag + '\n```')), /visualize/);
+});
+
 test('every snapshot keeps the packing list source out of the live message, including after the closing fence', () => {
   const page =
     '<!doctype html>\r\n<html><title>Lake weekend</title><body><script>test()</script></body></html>';

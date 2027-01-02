@@ -258,9 +258,22 @@ export function streamingMarkdown() {
   };
 }
 
+// A ChatGPT preview reference is opaque text here. Never load its path or link its payload.
+const previewStart = '\uE200visualize\uE202';
+function previewFallback(line: string, streaming: boolean) {
+  const start = line.lastIndexOf('\uE200');
+  if (start < 0) return line;
+  if (streaming && previewStart.startsWith(line.slice(start))) line = line.slice(0, start);
+  return line.replace(/\uE200visualize\uE202[^\uE201\n]*(\uE201|$)/gm, (_, end) =>
+    !end && streaming ? '' : 'Preview unavailable. Ask for a self-contained HTML preview.'
+  );
+}
+
 function render(md: string, parts?: Part[], highlight = true, live?: LiveRender): string {
   const inline = live?.inline ?? renderInline;
   const lines = md.replace(/\r/g, '').split('\n');
+  const proseLine = (raw: string) =>
+    parts || live ? previewFallback(raw, !!live && !live.complete) : raw;
   const out: string[] = [];
   // Only split at top level. Lists can span blank lines and contain paragraphs.
   const emit = () => {
@@ -305,7 +318,7 @@ function render(md: string, parts?: Part[], highlight = true, live?: LiveRender)
 
   for (let i = 0; i < lines.length; i++) {
     if (!lists.length && !para.length) emit();
-    const line = lines[i].trimEnd();
+    const line = proseLine(lines[i].trimEnd());
     const wasBlank = afterBlank;
     afterBlank = false;
     // A fenced code block runs to its closing fence, kept exactly. Indented under a list item, it
@@ -375,7 +388,7 @@ function render(md: string, parts?: Part[], highlight = true, live?: LiveRender)
       const header = head.map((c) => `<th>${inline(c)}</th>`).join('');
       const rows: string[] = [];
       for (i += 2; i < lines.length && lines[i].includes('|'); i++) {
-        const row = cells(lines[i]);
+        const row = cells(proseLine(lines[i]));
         // Progress trims trailing newlines. A final pipe can also finish a full row.
         if (
           live &&
@@ -479,7 +492,7 @@ function render(md: string, parts?: Part[], highlight = true, live?: LiveRender)
 
 /** The same text with its marks taken out, for speaking it aloud or keeping it on the list. */
 export function plainText(md: string): string {
-  return md
+  return previewFallback(md, false)
     .replace(/\r/g, '')
     .replace(/^[ \t]*(```|~~~).*$/gm, '')
     .replace(/^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$/gm, '')

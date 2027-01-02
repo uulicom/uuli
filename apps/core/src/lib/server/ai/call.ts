@@ -660,6 +660,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     segments.fill('', 1);
   // Both regular and sealed Developer Mode prompts need the active question transport.
   // Local drivers add the same instruction after checking the selected model's tools.
+  if (asked.purpose === 'chat' && asked.agent.cli === 'codex')
+    segments.push(
+      'Uuli cannot display ChatGPT visualize tags or local file references as previews. For interactive mockups in chat, return a complete self-contained HTML document in a fenced html block with inline styles and scripts. Use native controls without ChatGPT widgets. For running apps follow the managed preview instructions.'
+    );
   if (live?.projectPreview)
     segments.push(
       'For this preview use folder_settings inspect and dev_server directly in the linked project. Match saved configurations by name. Never request a work session, install dependencies, or use a shell to start the server.'
