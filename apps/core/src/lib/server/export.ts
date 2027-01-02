@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { BUILTIN_GUARDRAILS } from '@uuli/funnel';
 import { memory, uuliHome } from '@uuli/memory';
 import { embed } from '@uuli/models';
+import { FEES, restoreFees } from './ai/subscription-value.ts';
 import { isScratchCopy, readHome } from './homes.ts';
 import { EXPORTED_TRUTH } from './truth/sweep.ts';
 import { logYou } from './you.ts';
@@ -38,7 +39,7 @@ const TABLES: { table: string; where: string }[] = [
   { table: 'guardrails', where: 'true' }
 ];
 /** The settings the user chose. */
-const SETTINGS = ['access', 'people', 'voice', 'writing-choice', 'ai-thoughts'];
+const SETTINGS = ['access', 'people', 'voice', 'writing-choice', 'ai-thoughts', FEES];
 
 interface Envelope {
   format: typeof EXPORT_FORMAT;
@@ -210,7 +211,8 @@ export async function restoreExport(
       await (
         await import('./coordination.ts')
       ).coordinationAccessChanged(previous, await mem.getSetting<AccessChoice>('access'));
-    } else await mem.setSetting(k, v);
+    } else if (k === FEES) await restoreFees(v);
+    else await mem.setSetting(k, v);
   }
   // Restored claims and rules get their vectors again, made on this Mac.
   for (const table of ['claims', 'guardrails']) {
