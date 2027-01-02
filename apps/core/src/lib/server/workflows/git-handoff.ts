@@ -47,6 +47,7 @@ type Start = {
   project: { path: string; baseBranch: string };
   from?: GitSnapshot;
   revision?: BoundRevision;
+  expectedCheckout?: string;
   previous?: GitSnapshot;
   sharedChat?: string;
   integrated?: boolean;
@@ -193,6 +194,7 @@ export async function provisionWorker({
   project,
   revision,
   previous,
+  expectedCheckout,
   from,
   sharedChat,
   integrated,
@@ -220,6 +222,11 @@ export async function provisionWorker({
     if (sharedChat && (!owner || (saved && saved.folder !== owner.folder)))
       throw new WorkflowError('worker_not_found');
     const tree = saved ?? owner;
+    if (expectedCheckout && (!saved || saved.folder !== expectedCheckout || !linked(saved)))
+      throw new WorkflowError(
+        'worktree_create_failed',
+        'The saved worker checkout is missing or no longer linked.'
+      );
     if (revision) {
       if (!tree && previous) throw staleRevision();
       await bindRevision(source, common, revision.selection, revision);
@@ -561,6 +568,17 @@ async function saveChanges(
   if (merging) await (await memory()).setSetting(conflictKey(tree), null);
 }
 
+export function inspectSavedWork(session: Session, previous?: GitSnapshot, signal?: AbortSignal) {
+  return exclusive(session, signal, async (tree) => {
+    const head = await previewHead(tree);
+    if (!head) throw new WorkflowError('worktree_create_failed');
+    return {
+      dirty: !!(await execute(session, { action: 'status' }, signal)),
+      headChanged: head !== (previous?.commit ?? tree.initial)
+    };
+  });
+}
+
 export function mergeBranches(session: Session, inputs: GitSnapshot[], signal?: AbortSignal) {
   return exclusive(session, signal, async (tree, access) => {
     if (!tree.branch.endsWith('/integrated') || !inputs.length)
@@ -583,6 +601,13 @@ export function mergeBranches(session: Session, inputs: GitSnapshot[], signal?: 
         'The integration copy has edits. Finish them before merging other branches.'
       );
     }
+    // A clean index can still be midway through a merge. Preserve the saved state.
+    const registration = checkoutRegistration(tree.folder, tree.common);
+    if (!registration || lstatSync(join(registration, 'MERGE_HEAD'), { throwIfNoEntry: false }))
+      throw new WorkflowError(
+        'worker_busy',
+        'Check the interrupted integration before merging again.'
+      );
     const root = tree.branch.slice(0, -'integrated'.length);
     for (const input of inputs) {
       if (!input.branch.startsWith(root) || input.branch === tree.branch)

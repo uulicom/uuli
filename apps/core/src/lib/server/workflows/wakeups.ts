@@ -305,6 +305,7 @@ export function workerNotice(run: Run, task: Task) {
     runId: run.id,
     workerId: task.id,
     ...workerProgress(task),
+    recovery: task.workspace.recovery,
     who: stage?.workers[0].standIn?.name ?? stage?.workers[0].label ?? task.agent_id,
     label: stage?.name,
     status: task.status,
