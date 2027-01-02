@@ -10,8 +10,15 @@ const warnings: string[] = [];
 mock.module('#lib/ui/toast.svelte.ts', {
   namedExports: { toast: (text: string) => warnings.push(text) }
 });
-const { cleanup, reviewTrees, setAllChoice, confirmCleanup, enablePermanent, cancelCleanup } =
-  await import('#lib/chats/cleanup.svelte.ts');
+const {
+  checking,
+  cleanup,
+  reviewTrees,
+  setAllChoice,
+  confirmCleanup,
+  enablePermanent,
+  cancelCleanup
+} = await import('#lib/chats/cleanup.svelte.ts');
 
 function tree(name: string, chats = [name], parent?: string) {
   return {
@@ -41,7 +48,9 @@ async function dialog(t: TestContext, trees: ReturnType<typeof tree>[]) {
   });
   const resolved: boolean[] = [];
   const action = reviewTrees(['root'], 'Delete').then((ok) => resolved.push(ok));
+  assert.deepEqual(checking.ids, ['root']);
   await setImmediate();
+  assert.deepEqual(checking.ids, []);
   const review = cleanup.review;
   assert.ok(review && review.trees.every((row) => row.choice === 'keep'));
   setAllChoice('permanent');
@@ -341,4 +350,13 @@ test('changed cleanup method after stopping requires another review', async (t) 
   assert.equal(cleanup.review?.trees[0].choice, 'keep');
   cancelCleanup();
   assert.equal(await result, false);
+});
+
+test('a failed review clears the pending chat row', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  const request = reviewTrees(['a'], 'Archive');
+  assert.deepEqual(checking.ids, ['a']);
+  assert.equal(await request, false);
+  assert.deepEqual(checking.ids, []);
+  assert.equal(cleanup.review, null);
 });

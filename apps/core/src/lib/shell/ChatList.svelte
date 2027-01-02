@@ -46,10 +46,12 @@
   import { page } from '$app/state';
   import { tick, untrack, type Snippet } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { slide } from 'svelte/transition';
+  import { checking, cleanup } from '#lib/chats/cleanup.svelte.ts';
+  import { fade, slide } from 'svelte/transition';
   import { SvelteSet } from 'svelte/reactivity';
   import {
     archiveChats,
+    leaving,
     chatsWord,
     createFolder,
     deleteChats,
@@ -181,11 +183,19 @@
   const known = $derived(new Set(folders.list.map((f) => f.id)));
   // A new row still has count 0 until the first answer finishes. Keep it
   // reachable while sending, between the reply and list refresh, and for drafts.
+  function exiting(id: string) {
+    return leaving.has(id) || (cleanup.review?.automatic && cleanup.review.ids.includes(id));
+  }
+  function depart(node: HTMLElement, id: string) {
+    return fade(node, { duration: exiting(id) ? ms(150) : 0 });
+  }
+
   const hiddenFamilies = $derived(archivedFamilies(chats.list));
   const current = $derived(
     chats.list.filter(
       (c) =>
         !c.archived_at &&
+        !exiting(c.id) &&
         (q || !hiddenFamilies.has(c.id)) &&
         (hasChatActivity(chats, c) ||
           runsByParent(c.id).length ||
@@ -489,7 +499,7 @@
     )
   );
   const loose = $derived(shown.filter((c) => filter || !c.folder_id || !known.has(c.folder_id)));
-  const archived = $derived(chats.list.filter((c) => c.archived_at));
+  const archived = $derived(chats.list.filter((c) => c.archived_at && !leaving.has(c.id)));
   const archivedShown = $derived(filter ? [] : archived.filter(match));
   const tree = $derived(folderTree(folderOrder));
   function revealFolder(id: string) {
@@ -1126,6 +1136,7 @@
   {:else}
     <div
       use:sequence={{ kind: 'chats', id: c.id, parent: c.folder_id }}
+      class:checking={checking.ids.includes(c.id)}
       draggable={(canArrange || (grid.active && !selecting)) && !c.archived_at}
       class="chat-row group/row relative isolate flex {badges || said || (status && detail)
         ? 'min-h-8.5 py-1'
@@ -1607,7 +1618,12 @@
                 {/if}
               </li>
             {/each}
-            {#each children as child (child.id)}<li>{@render nested(child, rows)}</li>{/each}
+            {#each children as child (child.id)}<li
+                animate:flip={FLIP}
+                out:depart|global={child.id}
+              >
+                {@render nested(child, rows)}
+              </li>{/each}
           </ul>
           {#if !selecting && summary?.total}<PullStack {summary} />{/if}
         </div>
@@ -1722,7 +1738,9 @@
               {#if rows.length}
                 <ul class="flex flex-col gap-0.5">
                   {#each rows.filter((r) => q || filter || !rows.some((p) => r.context === 'handoff:' + p.id)) as c (c.id)}
-                    <li animate:flip={FLIP} in:land>{@render nested(c, rows)}</li>
+                    <li animate:flip={FLIP} in:land out:depart|global={c.id}>
+                      {@render nested(c, rows)}
+                    </li>
                   {/each}
                 </ul>
               {/if}
@@ -1760,7 +1778,7 @@
                   {@const id = run?.child ?? chat.id}
                   {@const question = permits.asks.find((a) => !a.recovered && a.chat === id)
                     ?.questions?.[0]?.question}
-                  <li>
+                  <li animate:flip={FLIP} out:depart|global={id}>
                     {#if run && (!child || naming?.id !== child.id)}
                       <RunStack
                         fromFocus
@@ -1796,7 +1814,7 @@
     {:else}
       {@render folderRows(null)}
       {#each loose.filter((r) => q || filter || !loose.some((p) => r.context === 'handoff:' + p.id)) as c (c.id)}
-        <li animate:flip={FLIP} in:land>{@render nested(c, loose)}</li>
+        <li animate:flip={FLIP} in:land out:depart|global={c.id}>{@render nested(c, loose)}</li>
       {/each}
       {#if q && !shown.length && !archivedShown.length}
         <li class="text-content-muted text-small px-2.5 py-1">No chat holds those words.</li>
@@ -1829,7 +1847,7 @@
           {#if showArchive}
             <ul class="border-border-subtle ms-3 mt-0.5 flex flex-col gap-0.5 border-s ps-1">
               {#each archivedShown as c (c.id)}
-                <li animate:flip={FLIP} in:land>{@render row(c)}</li>
+                <li animate:flip={FLIP} in:land out:depart|global={c.id}>{@render row(c)}</li>
               {/each}
             </ul>
           {/if}
@@ -1948,6 +1966,13 @@
 {/if}
 
 <style>
+  .chat-row {
+    transition: opacity var(--motion-fast);
+  }
+  .chat-row.checking {
+    opacity: 0.6;
+  }
+
   .attention {
     background: var(--color-status-caution-surface);
     color: var(--color-status-caution-label);
