@@ -30,6 +30,7 @@ import { defaultProfileDir } from '@uuli/funnel';
 import { history, record, span, framesOf } from '../diagnostics.ts';
 import { parse, stringify, type TomlTable } from 'smol-toml';
 import { nativeEnvironment } from '../developer-env.ts';
+import { AGY_NATIVE_NOTICE, alternateAgyProfile, startAgyFront } from './agy-home.ts';
 import { windowsClaude } from './claude-windows.ts';
 import { linuxClaude } from './claude-linux.ts';
 import { accountDesktop } from '../homes.ts';
@@ -812,6 +813,27 @@ async function verifiedCodex(run: CliRun, path?: string) {
   return pair;
 }
 
+export function applyNativeEnvironment(run: CliRun, env: NodeJS.ProcessEnv) {
+  if (!run.native) return;
+  if (alternateAgyProfile(run.agent)) throw Error(AGY_NATIVE_NOTICE);
+  env.HOME = realpathSync(homedir());
+  env.SHELL = '/bin/zsh';
+  // GUI apps and servers launched by the provider can outlive the turn.
+  env.TMPDIR = tmpdir();
+  delete env.XDG_CACHE_HOME;
+  Object.assign(env, nativeEnvironment);
+  if (run.native.cargoTarget) env.CARGO_TARGET_DIR = run.native.cargoTarget;
+  if (run.native.githubDirectory) {
+    delete env.GH_TOKEN;
+    delete env.GITHUB_TOKEN;
+    env.GH_CONFIG_DIR = run.native.githubDirectory;
+  }
+  if (run.cli === 'grok' && run.native.trusted) {
+    for (const key of ['GROK_MEMORY', 'GROK_SUBAGENTS', 'GROK_WORKFLOWS', 'GROK_WEB_FETCH'])
+      delete env[key];
+  }
+}
+
 function runProcess(
   run: CliRun,
   env: NodeJS.ProcessEnv,
@@ -923,25 +945,8 @@ function runProcess(
         ];
       }
     }
-    if (run.native && run.cli !== 'agy') {
-      env.HOME = realpathSync(homedir());
-      env.SHELL = '/bin/zsh';
-      // GUI apps and servers launched by the provider can outlive the turn.
-      env.TMPDIR = tmpdir();
-      delete env.XDG_CACHE_HOME;
-      Object.assign(env, nativeEnvironment);
-      if (run.native.cargoTarget) env.CARGO_TARGET_DIR = run.native.cargoTarget;
-      if (run.native.githubDirectory) {
-        delete env.GH_TOKEN;
-        delete env.GITHUB_TOKEN;
-        env.GH_CONFIG_DIR = run.native.githubDirectory;
-      }
-      if (run.cli === 'grok' && run.native.trusted) {
-        for (const key of ['GROK_MEMORY', 'GROK_SUBAGENTS', 'GROK_WORKFLOWS', 'GROK_WEB_FETCH'])
-          delete env[key];
-      }
-    }
-    function spawnCli(command: string[]) {
+    applyNativeEnvironment(run, env);
+    function launch(command: string[]) {
       if (run.prewarm && process.platform === 'win32' && !windows?.current())
         throw Error('No verified Windows startup.');
       if (guestClaude && !run.prewarm) {
@@ -952,46 +957,46 @@ function runProcess(
       if (run.native && !run.native.current()) throw Error('Native checkout changed.');
       // A pooled ACP front outlives a turn. Give it a separate empty directory,
       // never a providerTemp with attachments or another turn's bearer files.
-      const front = run.cli === 'agy' && run.driver && !run.native ? providerTemp() : undefined;
-      try {
-        const proc = spawnTool(file, [...prefix, ...command], {
-          cwd:
-            run.native && (run.native.trusted || run.native.provider !== 'codex')
-              ? run.native.folder
-              : (front ?? run.cwd),
-          env,
+      function spawnCli(cwd: string, childEnv: NodeJS.ProcessEnv) {
+        return spawnTool(file, [...prefix, ...command], {
+          cwd,
+          env: childEnv,
           stdio: ['pipe', 'pipe', 'pipe']
         });
-        // Do not interrupt a provider on wake. A child which exited during sleep
-        // can still have final output queued for its normal close handler.
-        const unregister = powerClock.on((event) => {
-          if (event !== 'system:did-wake' || !proc.pid || proc.exitCode !== null || proc.signalCode)
-            return;
-          try {
-            process.kill(proc.pid, 0);
-          } catch (e) {
-            if ((e as NodeJS.ErrnoException).code === 'ESRCH')
-              record('desktop.runtime', { event: 'child-exited' });
-          }
-        });
-        proc.once('close', unregister);
-        if (front) proc.once('close', () => releaseProviderTemp(front));
-        return proc;
-      } catch (error) {
-        if (front) releaseProviderTemp(front);
-        throw error;
       }
+      const cwd =
+        run.native && (run.native.trusted || run.native.provider !== 'codex')
+          ? run.native.folder
+          : run.cwd;
+      const proc =
+        run.cli === 'agy' && run.driver && !run.native
+          ? startAgyFront(run.agent, env, spawnCli)
+          : spawnCli(cwd, env);
+      // Do not interrupt a provider on wake. A child which exited during sleep
+      // can still have final output queued for its normal close handler.
+      const unregister = powerClock.on((event) => {
+        if (event !== 'system:did-wake' || !proc.pid || proc.exitCode !== null || proc.signalCode)
+          return;
+        try {
+          process.kill(proc.pid, 0);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === 'ESRCH')
+            record('desktop.runtime', { event: 'child-exited' });
+        }
+      });
+      proc.once('close', unregister);
+      return proc;
     }
     if (run.driver) {
       void runDriver(
         run,
         run.driver,
         { env, executable, verifyClaude, windowsLoginCurrent: windows?.current },
-        (extra) => spawnCli(extra ?? args) as ReturnType<DriverHost['start']>
+        (extra) => launch(extra ?? args) as ReturnType<DriverHost['start']>
       ).then(resolve, reject);
       return;
     }
-    const child = spawnCli(args);
+    const child = launch(args);
     let stdout = '';
     let stderr = '';
     let pending = '';

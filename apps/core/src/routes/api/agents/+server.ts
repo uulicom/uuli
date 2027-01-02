@@ -784,7 +784,11 @@ export async function POST({ request }) {
       if (stage.targetOverride) {
         const t = stage.targetOverride;
         const profile = profiles.find((p) => p.id === t.profileId && p.cli === t.cli);
-        if (!profile || !validChoice(profile, { model: t.model ?? '', effort: t.effort ?? '' }))
+        if (
+          !profile ||
+          t.effort === 'persistent' ||
+          !validChoice(profile, { model: t.model ?? '', effort: t.effort ?? '' })
+        )
           error(409);
       }
     const id = existing?.id ?? randomUUID();

@@ -13,6 +13,7 @@ import { ACP_PROFILE } from './attribution.ts';
 import { checkedMuse, museProgram, museWorkspace } from './muse.ts';
 import { ACP_PRESET_IDS, ACP_PRESETS, kiroMacArgs, presetCategory } from './presets.ts';
 import { windowsHelper } from './windows.ts';
+import { modelLabel, effortId } from '../../../chats/models.ts';
 import { obj, str, type Row } from './acp-protocol.ts';
 
 export function macKiro(program: AcpLaunch) {
@@ -81,6 +82,17 @@ const connection = z.strictObject({
   stdio: z.boolean().optional(),
   models: z.array(modelName).max(100),
   current: modelName.or(z.literal('')),
+  labels: z
+    .array(z.tuple([modelName, z.string().max(100)]))
+    .max(100)
+    .optional(),
+  reasoning: z
+    .strictObject({
+      id: modelName,
+      values: z.array(z.string().refine((v) => !!effortId(v))).max(32),
+      current: z.string().max(40)
+    })
+    .optional(),
   modelConfig: modelName.optional()
 });
 const entry = launch.extend({ id: z.uuid(), connection });
@@ -114,8 +126,35 @@ export async function detectAcp() {
 export function capabilities(info: Row | undefined, caps: Row, session: Row): AcpConnection {
   const options = Array.isArray(session.configOptions) ? session.configOptions.map(obj) : [];
   const config = options.find(
-    (o) => o.category === 'model' && o.type === 'select' && modelName.safeParse(o.id).success
+    (o) =>
+      (o.category === 'model' || (!o.category && o.id === 'model')) &&
+      o.type === 'select' &&
+      modelName.safeParse(o.id).success
   );
+  const reasoning = options.find(
+    (o) =>
+      o.type === 'select' &&
+      modelName.safeParse(o.id).success &&
+      o.id !== config?.id &&
+      (o.category === 'thought_level' ||
+        o.category === 'reasoning' ||
+        o.category === 'reasoning_effort' ||
+        ((!o.category || o.category === 'other') &&
+          /^(?:thought[_-]?level|(?:reasoning[_-]?)?effort|reasoning[_-]?level)$/i.test(str(o.id))))
+  );
+  const values = [
+    ...new Set(
+      (Array.isArray(reasoning?.options) ? reasoning.options : [])
+        .slice(0, 100)
+        .flatMap((o) =>
+          Array.isArray(obj(o).options) ? (obj(o).options as unknown[]).slice(0, 32) : [o]
+        )
+        .map((o) => effortId(obj(o).value))
+        .filter((v) => v && v !== 'persistent')
+    )
+  ].slice(0, 32);
+  const level = effortId(reasoning?.currentValue);
+  const labels: [string, string][] = [];
   const legacy = obj(session.models);
   const raw = config ? config.options : legacy.availableModels;
   const list = (Array.isArray(raw) ? raw : [])
@@ -126,7 +165,11 @@ export function capabilities(info: Row | undefined, caps: Row, session: Row): Ac
   const models = new Set<string>();
   for (const row of list) {
     const id = modelName.safeParse(config ? obj(row).value : obj(row).modelId);
-    if (id.success && models.size < 100) models.add(id.data);
+    if (id.success && models.size < 100 && !models.has(id.data)) {
+      models.add(id.data);
+      const label = modelLabel(obj(row).name);
+      if (label) labels.push([id.data, label]);
+    }
   }
   const current = str(config?.currentValue ?? legacy.currentModelId);
   const version = str(info?.version);
@@ -136,6 +179,12 @@ export function capabilities(info: Row | undefined, caps: Row, session: Row): Ac
         ? version
         : '',
     models: [...models],
+    ...(labels.length ? { labels } : {}),
+    ...(reasoning && values.length
+      ? {
+          reasoning: { id: str(reasoning.id), values, current: values.includes(level) ? level : '' }
+        }
+      : {}),
     current: models.has(current) ? current : '',
     images: obj(caps.promptCapabilities).image === true,
     http: obj(caps.mcpCapabilities).http === true,
@@ -311,17 +360,33 @@ export async function registration(id?: string) {
 }
 export const managedTools = (connection: AcpConnection, os = process.platform) =>
   os === 'win32' ? connection.stdio === true : connection.http || connection.stdio === true;
+// Only the model fields may drift. Never restore a disconnected agent or change
+// a launch pin, transport, image capability or tool grant from a session update.
+export async function cacheAcpModels(original: Registration, live: AcpConnection) {
+  const { models, labels, reasoning, modelConfig, current } = live;
+  const connection = { ...original.connection, models, labels, reasoning, modelConfig, current };
+  await (
+    await memory()
+  ).db.query(
+    "update settings set value=jsonb_set(value,'{connection}',$2::jsonb) where key=$1 and value=$3::jsonb",
+    [key(original.id), JSON.stringify(connection), JSON.stringify(original)]
+  );
+}
+
 export async function acpModels(id?: string) {
   const data = (await registration(id))?.connection;
+  const labels = new Map(data?.labels);
   const models: ModelOption[] = (data?.models ?? []).map((id) => ({
     id,
-    efforts: [],
-    defaultEffort: ''
+    ...(labels.has(id) ? { label: labels.get(id) } : {}),
+    efforts: data?.reasoning?.values ?? [],
+    defaultEffort: data?.reasoning?.current ?? ''
   }));
   return {
     models,
+    ...(!data?.current && data?.reasoning ? { defaultReasoning: data.reasoning.values } : {}),
     chatOnly: !data || !managedTools(data),
-    inherited: { model: data?.current ?? '', effort: '' }
+    inherited: { model: data?.current ?? '', effort: data?.reasoning?.current ?? '' }
   };
 }
 

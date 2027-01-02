@@ -1,11 +1,12 @@
-import { acpProfiles } from './ai/acp/registry.ts';
+import { refreshOnce } from './ai/model-catalog.ts';
+import { AcpBinaryChangedError, acpProfiles } from './ai/acp/registry.ts';
 import { lstatSync } from 'node:fs';
 import { os } from '@uuli/platform';
 import { isLocalProvider } from './gate/provider.ts';
 import { clearPlan, planUsage } from './ai/plan-usage.ts';
 import { refreshGrokPlanUsage } from './ai/grok.ts';
 import { refreshAgyPlanUsage } from './ai/antigravity.ts';
-import { providerDrivers } from './ai/provider-driver.ts';
+import { hiddenModel, providerDrivers } from './ai/provider-driver.ts';
 import { error } from '@sveltejs/kit';
 import { defaultProfileDir, detectAgents } from '@uuli/funnel';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
@@ -19,6 +20,8 @@ import {
   modes,
   supportsAuto,
   modelOf,
+  modelId,
+  effortId,
   reasoningOf,
   type ChatChoice,
   type ChatProfile,
@@ -114,6 +117,40 @@ async function details(agent: AgentChoice, label: string): Promise<ChatProfile> 
   };
 }
 
+const discoveryIssues = new Map<string, 'cached' | 'verify'>();
+export async function refreshProfile(id: string) {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (!access?.agent || (access.privateMode && !isLocalProvider(access.agent.cli))) error(403);
+  const agent = (await profiles(access.agent)).find((p) => p.id === id)?.agent;
+  if (
+    !agent ||
+    (access.privateMode && !isLocalProvider(agent.cli)) ||
+    providerHealth(agent)?.issue === 'sign-in'
+  )
+    error(409);
+  return refreshOnce(agent, async () => {
+    let ok = false;
+    let changed = false;
+    try {
+      if (agent.cli === 'claude' || agent.cli === 'codex' || agent.cli === 'acp') {
+        const { refreshNative, refreshAcp } = await import('./ai/model-refresh.ts');
+        ok = agent.cli === 'acp' ? await refreshAcp(agent) : await refreshNative(agent);
+      } else {
+        const renewed =
+          agent.cli !== 'grok' ||
+          (await (await import('./ai/model-refresh.ts')).refreshGrok(agent));
+        const result = await providerDrivers[agent.cli].discoverModels(agent, true);
+        ok = renewed && (!result.discovery || result.discovery === 'empty');
+      }
+    } catch (e) {
+      changed = e instanceof AcpBinaryChangedError;
+    }
+    if (ok || isLocalProvider(agent.cli)) discoveryIssues.delete(id);
+    else discoveryIssues.set(id, changed ? 'verify' : 'cached');
+    return ok;
+  });
+}
+
 export async function catalog(chat?: string) {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
@@ -126,6 +163,7 @@ export async function catalog(chat?: string) {
         .filter((p) => !access.privateMode || isLocalProvider(p.agent.cli))
         .map(async (p) => {
           const profile = await details(p.agent, p.label);
+          profile.discovery = discoveryIssues.get(profile.id) ?? profile.discovery;
           // Mirror the gate for this specific login, including any narrower profile limit.
           const limit = await textLimit(access, p.agent);
           if (limit) {
@@ -151,11 +189,36 @@ export async function catalog(chat?: string) {
   };
 }
 
-export function validChoice(p: ChatProfile, raw: unknown): ModelChoice | null {
+export function validChoice(p: ChatProfile, raw: unknown, pinned = false): ModelChoice | null {
   const { model, effort } = object(raw);
   if (typeof model !== 'string' || typeof effort !== 'string') return null;
   const m = modelOf(p, { model, effort });
-  if ((model && !m) || (effort && !m?.efforts.includes(effort))) return null;
+  if (
+    model !== modelId(model) ||
+    effort !== effortId(effort) ||
+    (!pinned && hiddenModel(p.models, model))
+  )
+    return null;
+  if (effort === 'persistent' && (p.cli !== 'codex' || !m?.efforts.includes(effort))) return null;
+  // A registered ACP agent must offer a new choice. Existing pins are checked again
+  // against the live session before any prompt can leave.
+  if (p.cli === 'acp' && !pinned && ((model && !m) || (effort && !m?.efforts.includes(effort))))
+    return null;
+  if (
+    !m &&
+    !pinned &&
+    model &&
+    p.cli === 'claude' &&
+    !/^(?:claude-[a-z0-9]|(?:opus|sonnet|haiku|fable|opusplan|default)(?:\[1m\])?$)/i.test(model)
+  )
+    return null;
+  if (effort && !m?.efforts.includes(effort)) {
+    if (p.cli === 'lmstudio' || (p.cli === 'ollama' && !['low', 'medium', 'high'].includes(effort)))
+      return null;
+    if (p.cli === 'claude' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort))
+      return null;
+    if (!pinned && m && p.cli !== 'claude' && !p.discovery) return null;
+  }
   return { model, effort };
 }
 
@@ -192,8 +255,8 @@ export async function checkedChoice(
     choice.mode = selected.value;
   }
   if (!settings && override === undefined) return choice;
-  const pick = validChoice(p, override);
-  if (!pick || (settings && pick.effort === 'persistent'))
+  const pick = validChoice(p, override, context === 'worker');
+  if (!pick || ((settings || context === 'worker') && pick.effort === 'persistent'))
     error(400, 'Check the model and reasoning level.');
   if (context === 'worker' && !pick.effort) pick.effort = workerEffort(p, pick);
   return { ...choice, override: pick };
@@ -239,8 +302,12 @@ export async function workerTarget(primary: AgentChoice, pick: ChatChoice) {
 
 async function targetFor({ primary, agent, pick }: Awaited<ReturnType<typeof resolveAgent>>) {
   const p = await details(agent, '');
-  const selected = validChoice(p, pick?.override ?? p.saved);
-  if (!selected) error(409, 'Choose another model for this chat.');
+  const selected = validChoice(p, pick?.override ?? p.saved, true);
+  if (!selected)
+    error(
+      409,
+      'Uuli couldn’t validate the saved model or reasoning level. Check your choice before sending.'
+    );
   const model = selected.model || p.inherited.model;
   // Preserve a provider's automatic selection. Only carry a model-specific effort
   // over to a different model when the user chose it there.
@@ -253,8 +320,8 @@ async function targetFor({ primary, agent, pick }: Awaited<ReturnType<typeof res
     primary,
     agent,
     ...(pick?.mode ? { mode: pick.mode, autoProject: pick.autoProject } : {}),
-    model: model || undefined,
-    effort: effort || undefined
+    model: (agent.cli === 'acp' ? selected.model : model) || undefined,
+    effort: (agent.cli === 'acp' ? selected.effort : effort) || undefined
   };
 }
 export type ChatTarget = Awaited<ReturnType<typeof chatTarget>>;

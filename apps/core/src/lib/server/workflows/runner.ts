@@ -3,6 +3,7 @@ import { memory, type Db, type Tx } from '@uuli/memory';
 import type { AccessChoice, WorkflowAttribution, TaskStatus, HandoffReceipt } from '@uuli/contract';
 import { DEFAULT_WORKER_LIMIT } from '../../permits/run-access.ts';
 import { remaining } from '../../chats/context.ts';
+import { claudeMessage } from '../../chats/claude-recovery.ts';
 import { supportsAuto } from '../../chats/models.ts';
 import { activeChats, createChat, say } from '../chats.ts';
 import { chatAgent, chatChoiceKey, checkedChoice, chatTarget, idOf } from '../chat-models.ts';
@@ -747,6 +748,13 @@ async function execute(worker: Worker) {
         answer?.reply.trail?.claudeStop === 'sign-in')
     )
       throw signInFailure(target.agent.cli);
+    const rejection = answer?.reply.trail?.claudeStop;
+    if (state === 'failed' && (rejection === 'claude-model' || rejection === 'claude-effort'))
+      throw new WorkflowError(
+        'provider_failed',
+        claudeMessage(rejection),
+        'Claude rejected this choice. Refresh models and let the user choose a replacement.'
+      );
     if (
       state === 'failed' &&
       result.parentAction &&

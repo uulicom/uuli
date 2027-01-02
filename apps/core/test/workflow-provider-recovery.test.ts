@@ -65,6 +65,29 @@ test('a pending launch can be checked by its assigned IDs without a grant or wor
   assert.equal(await answerHandoff(card.id, card.code, false), 'declined');
 });
 
+test('an explicit Claude wire ID reaches the approval card without opening it to other choices', async (t) => {
+  const { createChat } = await import('#lib/server/chats.ts');
+  const { workerPick, offered } = await import('#lib/permits/run-access.ts');
+  const turn = await parentTurn(t, (await createChat({})).id);
+  const model = 'claude-opus-5-6';
+  info(
+    await orchestration(turn, 'spawn_worker', {
+      ...assignment,
+      who: { provider: 'claude', model, reasoning: 'high' }
+    })
+  );
+  if (turn.handoffProposal) await commitProposal(turn.handoffProposal);
+  closeTurn(turn);
+  const [card] = permitAsks();
+  const batch = card.chats!;
+  const pick = workerPick(batch, batch.tasks[0], 'claude');
+  assert.equal(pick.model, model);
+  assert.equal(pick.effort, 'high');
+  assert.ok(offered(batch.workerProfiles!, pick));
+  assert.equal(offered(batch.workerProfiles!, { ...pick, model: 'claude-other' }), false);
+  assert.equal(await answerHandoff(card.id, card.code, false), 'declined');
+});
+
 test('a new profile and a covered teammate arrive as one stable review', async (t) => {
   const a = await team(t, ['running'], undefined, { ...plan, approvedProviders: [provider] });
   const turn = await parentTurn(t, a.parent);

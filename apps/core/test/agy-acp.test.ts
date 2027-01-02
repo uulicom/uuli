@@ -1,13 +1,23 @@
-import { test, afterEach } from 'node:test';
+import { test, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { useThrowawayHome } from './home.ts';
 import type { DriverHost } from '#lib/server/ai/chat-driver.ts';
 import type { AgyTurn } from '#lib/server/ai/antigravity.ts';
 import type { LiveTurn } from '#lib/server/live/turn.ts';
 
-const home = useThrowawayHome('agy-acp');
+const home = useThrowawayHome('agy-acp', { scan: true });
+// Keep each simulated process under the fixture home and use the real cleanup.
+mock.module('#lib/server/ai/provider-temp.ts', {
+  exports: {
+    ...(await import('#lib/server/ai/provider-temp.ts')),
+    providerTemp: () => mkdtempSync(join(home, 'front-'))
+  }
+});
+const { agyProfileRunner, startAgyFront } = await import('#lib/server/ai/agy-home.ts');
 const { acpDriver, acpSupported, acpArgs, closeAgyPool } =
   await import('#lib/server/ai/agy-acp.ts');
 const { DriverSummary } = await import('#lib/server/ai/driver-summary.ts');
@@ -78,6 +88,86 @@ function harness(onRequest: (frame: Frame, reply: (r: Frame) => void) => void) {
   };
   return { host, transcript, seen, stop, counts: () => [starts, stops] };
 }
+
+test('alternate logins keep separate ACP homes across turns until their fronts close', async () => {
+  let sessions = 0;
+  const h = harness(({ method, id }, send) => {
+    if (method === 'session/new') return send({ id, result: { sessionId: 's' + ++sessions } });
+    if (method === 'session/prompt') {
+      send({
+        method: 'session/update',
+        params: {
+          sessionId: 's' + sessions,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'lime' } }
+        }
+      });
+      return send({ id, result: { stopReason: 'end_turn' } });
+    }
+    send({ id, result: {} });
+  });
+  const fronts = new Map<string, { cwd: string; home: string }>();
+  for (const name of ['one', 'one', 'two', 'one']) {
+    const profileDir = join(process.env.UULI_SCAN_HOME!, '.gemini', 'antigravity-cli-' + name);
+    mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+    const agent = { ...turn.agent, profileDir };
+    const run = agyProfileRunner(agent, async (request) => {
+      let processClose: () => void;
+      const env = { HOME: process.env.HOME, ...request.env };
+      const ok = await request.driver!({
+        ...h.host,
+        env,
+        start() {
+          return startAgyFront(request.agent, env, (cwd, childEnv) => {
+            assert.ok(childEnv.HOME && childEnv.HOME !== env.HOME);
+            fronts.set(name, { cwd, home: childEnv.HOME });
+            const child = h.host.start();
+            processClose = () => child.emit('close');
+            return child;
+          });
+        },
+        detach: () => processClose
+      });
+      return { code: ok ? 0 : 1, stdout: '', stderr: '', timedOut: false };
+    });
+    const result = await run({
+      cli: 'agy',
+      agent,
+      cwd: home,
+      args: acpArgs(turn),
+      input: '',
+      ms: turn.ms,
+      driver: acpDriver({ ...turn, agent })
+    });
+    assert.equal(result.code, 0);
+    const { cwd, home: login } = fronts.get(name)!;
+    assert.deepEqual(readdirSync(cwd), []);
+    assert.equal(realpathSync(join(login, '.gemini', 'antigravity-cli')), realpathSync(profileDir));
+  }
+  assert.equal(sessions, 4);
+  assert.equal(h.counts()[0], 2);
+  assert.notEqual(fronts.get('one')!.home, fronts.get('two')!.home);
+  closeAgyPool();
+  for (const front of fronts.values()) {
+    assert.equal(existsSync(front.home), false);
+    assert.equal(existsSync(front.cwd), false);
+  }
+});
+
+test('failed ACP launch releases the private home without removing the login', () => {
+  const profileDir = join(process.env.UULI_SCAN_HOME!, '.gemini', 'antigravity-cli-failed');
+  mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  let login: string | undefined;
+  assert.throws(
+    () =>
+      startAgyFront({ cli: 'agy', profileDir }, {}, (_, env) => {
+        login = env.HOME;
+        throw Error('launch failed');
+      }),
+    /launch failed/
+  );
+  assert.ok(login && !existsSync(login));
+  assert.ok(existsSync(profileDir));
+});
 
 test('ACP requires all isolation flags, no argv secrets', () => {
   const args = acpArgs(turn);
@@ -427,7 +517,16 @@ for (const [model, effort] of [
   test('ACP selects ' + model + ' independently of thought level', async () => {
     const requests: Frame[] = [];
     const h = harness(({ method, id, params }, send) => {
-      if (method === 'session/new') return send({ id, result: { sessionId: 'choice' } });
+      if (method === 'session/new')
+        return send({
+          id,
+          result: {
+            sessionId: 'choice',
+            configOptions: effort
+              ? [{ id: 'thought_level', type: 'select', options: [{ value: effort }] }]
+              : []
+          }
+        });
       if (method === 'session/prompt') return send({ id, result: { stopReason: 'end_turn' } });
       requests.push({ method, params });
       send({ id, result: {} });

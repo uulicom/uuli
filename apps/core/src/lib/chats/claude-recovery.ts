@@ -17,8 +17,8 @@ export const claudeRecovery = {
     help: 'Remove the injected OAuth token and reopen Uuli.'
   },
   'claude-model': {
-    title: 'The selected Claude model is unavailable',
-    help: 'Choose another model in the message box or update Claude Code, then try again.'
+    title: 'Claude couldn’t use this model with your account',
+    help: 'Refresh models or choose another model in the message box and try again.'
   },
   'claude-effort': {
     title: 'Claude doesn’t support this reasoning level',

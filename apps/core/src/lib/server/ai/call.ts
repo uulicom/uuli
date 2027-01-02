@@ -2,9 +2,11 @@ import { retryDetails } from './driver-summary.ts';
 import { WORKER_SCOPE } from '../workflows/assignment.ts';
 import { storyWatch, STORY_CEILING_MS } from '../reveal/request.ts';
 import { here } from '../words.ts';
+import { nativeModels, rememberModels } from './model-catalog.ts';
 import { registeredTurn } from './acp/turn.ts';
 import { AcpBinaryChangedError } from './acp/registry.ts';
 import { providers } from '../../chats/providers.ts';
+import { isSandboxed } from '@uuli/platform';
 import { isCloudProvider, isLocalProvider } from '../gate/provider.ts';
 import { observePlan, foregroundCall, workerLimited } from './plan-usage.ts';
 import { beginThread } from './continuity.ts';
@@ -1099,6 +1101,17 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       }
     | undefined;
   const why = r.ledgerId === null ? r.why : r.out.ok ? null : r.out.why;
+  if (
+    asked.purpose === 'chat' &&
+    !isSandboxed() &&
+    r.ledgerId &&
+    (why === 'claude-model' || why === 'claude-effort') &&
+    !asked.signal?.aborted
+  ) {
+    void import('../chat-models.ts')
+      .then(({ refreshProfile, idOf }) => refreshProfile(idOf(asked.agent)))
+      .catch(() => {});
+  }
   clock.metrics?.finish(
     r.ledgerId,
     res?.usage,
@@ -1978,6 +1991,8 @@ async function send<T>(
                     : {})
                 },
                 driver: claudeSdk({
+                  onModels: (rows) =>
+                    void rememberModels(req.agent, nativeModels('claude', rows)).catch(() => {}),
                   requestAskMode:
                     req.live?.chat && !req.live.teamWorker && !req.live.teamRun
                       ? () => {
@@ -2262,6 +2277,8 @@ async function send<T>(
       chatInput: app ? { system, schema, model: req.model, effort: req.effort } : undefined,
       driver: app
         ? codexApp({
+            onModels: (rows) =>
+              void rememberModels(req.agent, nativeModels('codex', rows)).catch(() => {}),
             providerTools,
             stopForHandoff: () => {
               if (!req.live?.handoffProposal || req.live.guest) return false;

@@ -252,7 +252,7 @@ async function portrait(id: string, icon: string) {
 
 async function choose(p: PickModel, c: Catalog) {
   const profile = c.profiles.find((x) => x.id === p.profile && !x.signInId);
-  if (!profile) throw Error();
+  if (!profile || (p.model && !profile.models.some((m) => m.id === p.model))) throw Error();
   const selected = await checkedChoice({
     profile: p.profile,
     ...(p.model || p.effort ? { override: { model: p.model, effort: p.effort } } : {})

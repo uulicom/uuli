@@ -100,7 +100,9 @@ export interface ChatProfile {
   /** A limited request omits previous messages and the selected agent's brief. */
   textLimit?: import('../no-ai.ts').TextLimit;
   label: string;
+  discovery?: 'cached' | 'offline' | 'empty' | 'verify' | 'fallback';
   models: ModelOption[];
+  defaultReasoning?: string[];
   inherited: ModelChoice;
   saved: ModelChoice;
 }
@@ -136,13 +138,38 @@ export interface ChatModels {
   choice: ChatChoice | null;
 }
 
+// Wire identifiers are single arguments. Display labels are never used as IDs.
+export const modelId = (value: unknown) =>
+  typeof value === 'string' && /^[a-z0-9][a-z0-9._:/+@-]{0,119}(?:\[1m\])?$/i.test(value)
+    ? value
+    : '';
+export const effortId = (value: unknown) =>
+  typeof value === 'string' && /^[a-z0-9][a-z0-9_.-]{0,39}$/i.test(value) ? value : '';
+export function modelLabel(value: unknown) {
+  return typeof value === 'string' && value.length <= 100 && !/[\p{C}]/u.test(value)
+    ? value.trim() || undefined
+    : undefined;
+}
+export function withPin(
+  options: { value: string; label: string }[],
+  value?: string,
+  offline = false
+) {
+  if (!value || options.some((o) => o.value === value)) return options;
+  return [...options, { value, label: value + (offline ? ' (offline)' : ' (not listed)') }];
+}
+
 // A persistent run must start with a choice for one conversation.
 export function defaultEfforts(model: ModelOption) {
   return model.efforts.filter((effort) => effort !== 'persistent');
 }
 
-export function modelOf(profile: ChatProfile, selection: ModelChoice) {
-  return profile.models.find((m) => m.id === (selection.model || profile.inherited.model));
+export function modelOf(profile: ChatProfile, selection: ModelChoice): ModelOption | undefined {
+  const id = selection.model || profile.inherited.model;
+  // An ACP session may offer reasoning controls without a model selector.
+  if (!id && profile.defaultReasoning?.length)
+    return { id: '', efforts: profile.defaultReasoning, defaultEffort: profile.inherited.effort };
+  return profile.models.find((m) => m.id === id);
 }
 
 export function reasoningOf(profile: ChatProfile, selection: ModelChoice) {

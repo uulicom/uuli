@@ -17,6 +17,7 @@
     supportsAuto,
     type ChatMode,
     prettyModelLabel,
+    withPin,
     type ChatProfile,
     type ModelChoice
   } from './models.ts';
@@ -219,7 +220,8 @@
             }}
           />
           {#if profile}
-            {#if profile.models.length}
+            {@const pin = overrideFor(row, profile)?.model ?? profile.saved.model}
+            {#if profile.models.length || pin}
               <Dropdown
                 size="sm"
                 label="Model"
@@ -227,10 +229,14 @@
                 value={overrideFor(row, profile)?.model ?? profile.saved.model}
                 options={[
                   { value: '', label: 'Default model' },
-                  ...profile.models.map((m) => ({
-                    value: m.id,
-                    label: m.label ?? prettyModelLabel(m.id)
-                  }))
+                  ...withPin(
+                    profile.models.map((m) => ({
+                      value: m.id,
+                      label: m.label ?? prettyModelLabel(m.id)
+                    })),
+                    pin,
+                    profile.discovery === 'offline'
+                  )
                 ]}
                 onchange={(model) => (row.model = model)}
               />

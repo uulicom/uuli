@@ -1110,6 +1110,26 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
       task.workerChoice = { model: worker.target.model ?? '', effort: worker.target.effort ?? '' };
     }
     const options = i === batch.tasks.length - 1 ? choices : prior?.batch.tasks[i]?.profileChoices;
+    // Include an explicit ID in the reviewed list only for the matching login.
+    // Keep offered() strict so an edited approval cannot invent another choice.
+    if (task.workerChoice && batch.workerProfiles) {
+      for (const choice of options ?? [{ ...task.workerChoice, profileId: task.profileId }]) {
+        const profile = batch.workerProfiles.find(
+          (p) => p.profileId === choice.profileId && p.cli === task.cli
+        );
+        if (!profile || !choice.model || choice.effort === 'persistent') continue;
+        const listed = profile.models.find((m) => m.id === choice.model);
+        if (!listed)
+          profile.models.push({
+            id: choice.model,
+            label: choice.model + ' (not listed)',
+            efforts: choice.effort ? [choice.effort] : [],
+            defaultEffort: choice.effort ?? ''
+          });
+        else if (choice.effort && !listed.efforts.includes(choice.effort))
+          listed.efforts.push(choice.effort);
+      }
+    }
     if (options) {
       task.profileChoices = options;
       task.reviewedProfile =

@@ -3,24 +3,37 @@ import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import type { AgentChoice, AgentCli } from '@uuli/contract';
 import { defaultProfileDir } from '@uuli/funnel';
-import { defaultEfforts, type ModelOption, type ModelChoice } from '../../chats/models.ts';
+import { rememberModels, snapshot, ttl } from './model-catalog.ts';
+import {
+  modelId as modelName,
+  effortId as level,
+  modelLabel,
+  defaultEfforts,
+  type ModelOption,
+  type ModelChoice
+} from '../../chats/models.ts';
 import { providers, type ProviderCapabilities } from '../../chats/providers.ts';
 import { ownProfileDir } from '../agent-env.ts';
 import { readHome, NO_HOME } from '../homes.ts';
-import { listAgyModels, normalizeAgyChoice } from './antigravity.ts';
+import { agyStatus, listAgyModels, normalizeAgyChoice } from './antigravity.ts';
 import { discoverLmStudioOptions } from './lmstudio.ts';
 import { discoverOllamaOptions } from './ollama.ts';
 
 export interface ProviderDriver extends ProviderCapabilities {
   discoverModels(
-    profile: Omit<AgentChoice, 'cli'>
-  ): Promise<{ models: ModelOption[]; inherited: ModelChoice }>;
+    profile: Omit<AgentChoice, 'cli'>,
+    fresh?: boolean
+  ): Promise<{
+    models: ModelOption[];
+    inherited: ModelChoice;
+    discovery?: import('../../chats/models.ts').ChatProfile['discovery'];
+  }>;
 }
 
+// Hidden IDs stay on the server even when other model IDs can be entered explicitly.
+const hidden = new WeakMap<ModelOption[], Set<string>>();
+export const hiddenModel = (models: ModelOption[], id: string) => hidden.get(models)?.has(id);
 const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
-const level = (v: unknown) => (typeof v === 'string' && efforts.includes(v) ? v : '');
-const modelName = (v: unknown) =>
-  typeof v === 'string' && /^[a-z0-9][a-z0-9._:/+-]{0,119}(?:\[1m\])?$/i.test(v) ? v : '';
 const object = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 const list = (v: unknown) => (Array.isArray(v) ? v.map(object) : []);
@@ -50,11 +63,11 @@ interface Discovery {
   options(
     model: string,
     cache: unknown,
-    add: (name: unknown, levels: unknown[], fallback?: unknown) => void
+    add: (name: unknown, levels: unknown[], fallback?: unknown, label?: string) => void
   ): void;
 }
 
-function driver(cli: AgentCli, discovery: Discovery): ProviderDriver {
+function driver(cli: AgentCli, source: Discovery): ProviderDriver {
   return {
     ...providers[cli],
     async discoverModels(profile) {
@@ -63,10 +76,12 @@ function driver(cli: AgentCli, discovery: Discovery): ProviderDriver {
       function add(name: unknown, levels: unknown[], fallback?: unknown, label?: string) {
         const id = modelName(name);
         if (!id || models.some((m) => m.id === id) || models.length >= 100) return;
-        const supported = [...new Set(levels.map(level).filter(Boolean))];
+        const supported = [
+          ...new Set(levels.map(level).filter((v) => v && (cli === 'codex' || v !== 'persistent')))
+        ].slice(0, 32);
         const option: ModelOption = {
           id,
-          ...(label ? { label } : {}),
+          ...(modelLabel(label) ? { label: modelLabel(label) } : {}),
           efforts: supported,
           defaultEffort: supported.includes(level(fallback)) ? level(fallback) : ''
         };
@@ -76,24 +91,83 @@ function driver(cli: AgentCli, discovery: Discovery): ProviderDriver {
       }
 
       const owned = ownProfileDir(dir);
-      const config = owned ? await read(dir, discovery.file) : {};
-      const defaults = discovery.defaults(config);
+      const config = owned ? await read(dir, source.file) : {};
+      const defaults = source.defaults(config);
       let model = modelName(profile.model) || modelName(config.model) || modelName(defaults.model);
-      const configured = level(defaults.effort);
+      const requested = level(defaults.effort);
+      const configured = cli !== 'codex' && requested === 'persistent' ? '' : requested;
       const cache =
-        owned && discovery.file === 'config.toml'
+        owned && source.file === 'config.toml'
           ? (await read(dir, 'models_cache.json')).models
           : undefined;
-      discovery.options(model, cache, add);
+      if (cli === 'codex')
+        hidden.set(
+          models,
+          new Set(
+            list(cache)
+              .filter((m) => m.visibility === 'hide')
+              .map((m) => modelName(m.slug))
+              .filter(Boolean)
+          )
+        );
+      const agent = { ...profile, cli };
+      const prior = await snapshot(agent).catch(() => undefined);
+      let discovery: 'cached' | 'fallback' | undefined;
+      const modified =
+        cli === 'codex' && cache
+          ? await lstat(join(dir, 'models_cache.json'))
+              .then((stat) => stat.mtimeMs)
+              .catch(() => 0)
+          : 0;
+      if (prior && cli !== 'grok' && modified <= prior.at) {
+        for (const m of prior.models) add(m.id, m.efforts, m.defaultEffort, m.label);
+        model ||= modelName(prior.current);
+        if (Date.now() - prior.at > ttl) discovery = 'cached';
+      } else {
+        source.options(model, cache, add);
+        if (cli === 'claude') discovery = 'fallback';
+        else if (models.length) {
+          if (!prior || JSON.stringify(prior.models) !== JSON.stringify(models))
+            await rememberModels(agent, { models }).catch(() => {});
+        } else if (prior) {
+          for (const m of prior.models) add(m.id, m.efforts, m.defaultEffort, m.label);
+          discovery = 'cached';
+        } else discovery = 'fallback';
+      }
       if (model) add(model, configured ? [configured] : []);
       if (cli === 'grok' && !model && models.length) model = models[0].id;
       const current = models.find((m) => m.id === model);
       let effort = current && !current.efforts.includes(configured) ? '' : configured;
-      if (cli === 'grok' && !effort) effort = current?.defaultEffort ?? '';
+      if (!effort) effort = current?.defaultEffort ?? '';
       if (cli === 'codex' && configured === 'persistent')
         effort = current?.defaultEffort || standardEffort(current);
-      return { models, inherited: { model, effort } };
+      return { models, inherited: { model, effort }, ...(discovery ? { discovery } : {}) };
     }
+  };
+}
+
+async function localOptions(agent: AgentChoice, list: () => Promise<ModelOption[]>) {
+  let discovery: 'offline' | 'empty' | undefined;
+  let models: ModelOption[];
+  try {
+    models = (await list())
+      .filter((m) => modelName(m.id))
+      .slice(0, 100)
+      .map((m) => ({ ...m, label: modelLabel(m.label) }));
+    if (!models.length) discovery = 'empty';
+    else {
+      const prior = await snapshot(agent).catch(() => undefined);
+      if (JSON.stringify(prior?.models) !== JSON.stringify(models))
+        await rememberModels(agent, { models }).catch(() => {});
+    }
+  } catch {
+    discovery = 'offline';
+    models = (await snapshot(agent).catch(() => undefined))?.models ?? [];
+  }
+  return {
+    models,
+    inherited: { model: modelName(agent.model) || models[0]?.id || '', effort: '' },
+    ...(discovery ? { discovery } : {})
   };
 }
 
@@ -107,17 +181,11 @@ export const providerDrivers = {
         effort: config.effortLevel ?? env.CLAUDE_CODE_EFFORT_LEVEL
       };
     },
-    options(model, _cache, add) {
-      for (const alias of ['fable', 'opus', 'sonnet', 'haiku', model]) {
-        add(
-          alias,
-          /haiku/i.test(alias)
-            ? []
-            : /sonnet/i.test(alias)
-              ? ['low', 'medium', 'high']
-              : ['low', 'medium', 'high', 'xhigh', 'max']
-        );
-      }
+    options(_model, _cache, add) {
+      // Cold-start aliases only. An SDK list replaces this seed in full.
+      for (const alias of ['fable', 'opus']) add(alias, ['low', 'medium', 'high', 'xhigh', 'max']);
+      add('sonnet', ['low', 'medium', 'high']);
+      add('haiku', []);
     }
   }),
   codex: driver('codex', {
@@ -129,7 +197,8 @@ export const providerDrivers = {
           add(
             m.slug,
             list(m.supported_reasoning_levels).map((x) => x.effort),
-            m.default_reasoning_level
+            m.default_reasoning_level,
+            modelLabel(m.display_name)
           );
     }
   }),
@@ -144,21 +213,27 @@ export const providerDrivers = {
         const levels = options.map((x) => x.value);
         add(
           m.id,
-          ['low', 'medium', 'high', 'xhigh'].filter((value) => levels.includes(value)),
-          m.reasoning_effort ?? options.find((x) => x.default === true)?.value
+          [
+            ...efforts.filter((value) => levels.includes(value)),
+            ...levels.filter((v) => !efforts.includes(level(v)))
+          ],
+          m.reasoning_effort ?? options.find((x) => x.default === true)?.value,
+          modelLabel(m.display_name ?? m.name)
         );
       }
     }
   }),
   agy: {
     ...providers.agy,
-    async discoverModels(profile) {
+    async discoverModels(profile, fresh = false) {
       const dir = profile.profileDir ?? defaultProfileDir(readHome() ?? NO_HOME, 'agy');
       const owned = ownProfileDir(dir);
       const config = owned ? await read(dir, 'settings.json') : {};
       const rawModel = modelName(profile.model) || modelName(config.model);
-      const rawEffort = level(config.effort ?? config.reasoningEffort);
-      const listed = await listAgyModels();
+      const requested = level(config.effort ?? config.reasoningEffort);
+      const rawEffort = requested === 'persistent' ? '' : requested;
+      const agent = { ...profile, cli: 'agy' as const };
+      const listed = await listAgyModels(agent, fresh);
       const models: ModelOption[] = listed.map((m) => ({
         ...m,
         efforts: [...m.efforts]
@@ -173,11 +248,8 @@ export const providerDrivers = {
       }
       const effectiveModel = model || models[0]?.id || '';
       const current = models.find((m) => m.id === effectiveModel);
-      const effort =
-        current && configured && current.efforts.includes(configured)
-          ? configured
-          : (current?.defaultEffort ?? '');
-      return { models, inherited: { model: effectiveModel, effort } };
+      const effort = configured || current?.defaultEffort || '';
+      return { models, inherited: { model: effectiveModel, effort }, discovery: agyStatus(agent) };
     }
   },
   acp: {
@@ -190,22 +262,13 @@ export const providerDrivers = {
   lmstudio: {
     ...providers.lmstudio,
     async discoverModels(profile) {
-      const models = await discoverLmStudioOptions();
-      const model = modelName(profile.model) || models[0]?.id || '';
-      return { models, inherited: { model, effort: '' } };
+      return localOptions({ ...profile, cli: 'lmstudio' }, () => discoverLmStudioOptions(true));
     }
   },
   ollama: {
     ...providers.ollama,
-    async discoverModels(profile) {
-      const models = await discoverOllamaOptions();
-      const chosen = modelName(profile.model);
-      const fallback = models[0]?.id ?? '';
-      const model = chosen || fallback;
-      if (model && !models.some((m) => m.id === model) && models.length < 100) {
-        models.push({ id: model, efforts: [], defaultEffort: '' });
-      }
-      return { models, inherited: { model, effort: '' } };
+    async discoverModels(profile, fresh = false) {
+      return localOptions({ ...profile, cli: 'ollama' }, () => discoverOllamaOptions(fresh, true));
     }
   }
 } satisfies Record<AgentCli, ProviderDriver>;

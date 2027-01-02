@@ -226,6 +226,7 @@ export function codexTurnUsage(counts: Frame, prior: Frame | undefined, resumed:
 }
 
 interface Turn {
+  onModels?: (models: unknown) => void;
   onGeneratedImage?: (bytes: Buffer) => void;
   linearList?: { server: string; receive: (value: unknown) => void };
   providerTools?: boolean;
@@ -284,8 +285,15 @@ export function codexApp(turn: Turn): ChatDriver {
     const write = (frame: Frame) => {
       if (!signal.aborted && child.stdin.writable) child.stdin.write(JSON.stringify(frame) + '\n');
     };
-    const readConfig = () =>
+    const readConfig = () => {
+      if (turn.onModels)
+        write({
+          id: 'uuli-models',
+          method: 'model/list',
+          params: { limit: 100, includeHidden: false }
+        });
       write({ id: 1, method: 'config/read', params: { cwd: turn.cwd, includeLayers: false } });
+    };
     let checkingSignIn = false;
     let thread = old?.thread ?? '',
       active = '',
@@ -822,6 +830,10 @@ export function codexApp(turn: Turn): ChatDriver {
           continue;
         }
         if (!method) {
+          if (id === 'uuli-models') {
+            if (!frame.error) turn.onModels?.(obj(frame.result).data);
+            continue;
+          }
           if (checkingSignIn) {
             if (id !== 'uuli-sign-in') return fail();
             checkingSignIn = false;

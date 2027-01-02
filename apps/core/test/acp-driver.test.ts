@@ -88,7 +88,8 @@ const turn: AgyTurn = {
 function mockServer(
   receive: (frame: Frame, reply: (r: Frame) => void, crash: () => void) => void,
   stallNew = false,
-  failure?: { method: string; code: number }
+  failure?: { method: string; code: number },
+  onSet?: (frame: Frame, reply: (r: Frame) => void) => void
 ) {
   const summary = new DriverSummary(),
     frames: Frame[] = [],
@@ -145,9 +146,10 @@ function mockServer(
                   ]
                 }
               });
-            else if (frame.method === 'session/set_config_option')
-              reply({ id: frame.id, result: {} });
-            else receive(frame, reply, () => stdout.end());
+            else if (frame.method === 'session/set_config_option') {
+              if (onSet) onSet(frame, reply);
+              else reply({ id: frame.id, result: {} });
+            } else receive(frame, reply, () => stdout.end());
           });
           done();
         }
@@ -177,6 +179,57 @@ function success(frame: Frame, send: (r: Frame) => void) {
     result: { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2 } }
   });
 }
+
+test('ACP selects the live reasoning option after a model change and caches later session updates', async () => {
+  const options = (level: string) => [
+    {
+      type: 'select',
+      id: 'which',
+      category: 'model',
+      currentValue: 'two',
+      options: [{ value: 'one' }, { value: 'two', name: 'Second' }]
+    },
+    {
+      type: 'select',
+      id: 'depth',
+      category: 'thought_level',
+      currentValue: level,
+      options: [{ value: 'low' }, { value: 'deep' }]
+    }
+  ];
+  const h = mockServer(
+    (f, reply) => {
+      const configOptions = options('deep');
+      configOptions[0].options.push({ value: 'three', name: 'Third' });
+      reply(update({ sessionUpdate: 'config_option_update', configOptions }));
+      success(f, reply);
+    },
+    false,
+    undefined,
+    (f, reply) => {
+      const value = (f.params as Frame).value;
+      reply({ id: f.id, result: { configOptions: options(value === 'two' ? 'low' : 'deep') } });
+    }
+  );
+  let saved: string[] = [];
+  assert.equal(
+    await acpDriver(turn, 'two', 'deep', undefined, undefined, undefined, async (data) => {
+      saved = data.models;
+    })(h.host),
+    true
+  );
+  assert.deepEqual(
+    h.frames.filter((f) => f.method === 'session/set_config_option').map((f) => f.params),
+    [
+      { sessionId: 's', configId: 'which', value: 'two' },
+      { sessionId: 's', configId: 'depth', value: 'deep' }
+    ]
+  );
+  assert.deepEqual(saved, ['one', 'two', 'three']);
+  const blocked = mockServer(() => assert.fail());
+  assert.equal(await acpDriver(turn, 'one', 'deep')(blocked.host), false);
+  assert.ok(!blocked.frames.some((f) => f.method === 'session/prompt'));
+});
 
 test('registered ACP agents get single-turn guidance and a conditional Teams alternative', async () => {
   const h = mockServer(success);
