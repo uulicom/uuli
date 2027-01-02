@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module';
 import { mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { compile } from 'svelte/compiler';
+import { createRawSnippet } from 'svelte';
 import { render } from 'svelte/server';
 import type { ChatProfile } from '#lib/chats/models.ts';
 
@@ -67,14 +68,20 @@ test('model refresh distinguishes empty, offline, stale and changed agents witho
     models: []
   };
   for (const [discovery, message] of [
+    ['fallback', 'Showing default choices'],
     ['empty', 'No chat models installed'],
     ['offline', 'Ollama is offline'],
     ['cached', 'Showing cached models'],
     ['verify', 'Test this agent again']
   ] as const) {
-    const { body } = render(RefreshModels, { props: { profile: { ...profile, discovery } } });
+    const children = createRawSnippet(() => ({
+      render: () => '<select aria-label="Model"></select>'
+    }));
+    const { body } = render(RefreshModels, {
+      props: { profile: { ...profile, discovery }, children }
+    });
     assert.ok(body.includes(message), body);
-    assert.match(body, /Refresh models/);
+    assert.match(body, /aria-label="Model".*aria-label="Refresh models".*role="status"/s);
     assert.doesNotMatch(body, /private/);
   }
   assert.match(

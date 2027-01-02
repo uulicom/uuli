@@ -453,28 +453,32 @@
       {#if chat}<span class="text-content-secondary font-medium -mb-1.5">
           Model
         </span>{:else if defaults}<span class="text-small text-content-muted">Model</span>{/if}
-      <Dropdown
-        size="sm"
-        label="Model"
-        class={defaults ? '' : style}
-        disabled={locked || (!selected.model && !active.models.length)}
-        value={selected.model}
-        options={[
-          {
-            value: '',
-            label: automatic(
-              active.models.find((m) => m.id === active.inherited.model)?.label ??
-                active.inherited.model
-            )
-          },
-          ...withPin(
-            active.models.map((m) => ({ value: m.id, label: m.label ?? pretty(m.id) })),
-            selected.model,
-            active.discovery === 'offline'
-          )
-        ]}
-        onchange={(model) => change({ model, effort: '' })}
-      />
+      {#key active.id}
+        <RefreshModels profile={active} disabled={locked} automatic={!!chat}>
+          <Dropdown
+            size="sm"
+            label="Model"
+            class={defaults ? '' : style}
+            disabled={locked || (!selected.model && !active.models.length)}
+            value={selected.model}
+            options={[
+              {
+                value: '',
+                label: automatic(
+                  active.models.find((m) => m.id === active.inherited.model)?.label ??
+                    active.inherited.model
+                )
+              },
+              ...withPin(
+                active.models.map((m) => ({ value: m.id, label: m.label ?? pretty(m.id) })),
+                selected.model,
+                active.discovery === 'offline'
+              )
+            ]}
+            onchange={(model) => change({ model, effort: '' })}
+          />
+        </RefreshModels>
+      {/key}
     {/if}
     {#if (model?.efforts.length || selected.effort) && visible('Reasoning')}
       {#if chat}<span class="text-content-secondary font-medium -mb-1.5">
@@ -502,10 +506,6 @@
         onchange={(effort) => change({ model: selected.model, effort })}
       />
     {/if}
-    {#if chat || defaults || visible('Model')}<RefreshModels
-        profile={active}
-        disabled={locked}
-      />{/if}
     {#if !defaults && canPickMode(active)}
       {@const profile = active}
       {#if visible('Mode')}
