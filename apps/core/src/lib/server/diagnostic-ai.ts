@@ -373,6 +373,20 @@ export const aiEvents = {
     outcome: z.enum(['saved', 'failed'])
   }),
   'chat.pull': z.strictObject({
+    repair: z
+      .enum([
+        'missing',
+        'team',
+        'cancelled',
+        'session',
+        'log',
+        'access',
+        'chat',
+        'limit',
+        'unavailable',
+        'sent'
+      ])
+      .optional(),
     outcome: z.enum([
       'created',
       'replaced',

@@ -883,6 +883,8 @@ test('failed checks wake only the originating idle chat once with vetted log con
   const job = (await load(chat))!;
   let busy = true;
   let line = 'orchard-request';
+  let followup = '';
+  let interrupt = false;
   const wakes: unknown[][] = [];
   const chats = await import('../src/lib/server/chats.ts');
   t.mock.module('../src/lib/server/chats.ts', {
@@ -893,10 +895,21 @@ test('failed checks wake only the originating idle chat once with vetted log con
         chat: {},
         messages: [
           { role: 'you', id: line },
-          { role: 'uuli', id: 'reply' }
+          { role: 'uuli', id: 'reply' },
+          ...(followup
+            ? [
+                { role: 'you', id: 'later', text: followup },
+                { role: 'uuli', id: 'later-answer' }
+              ]
+            : [])
         ]
       }),
       continueTurn: async (...args: unknown[]) => {
+        if (interrupt) {
+          interrupt = false;
+          busy = true;
+          return false;
+        }
         wakes.push(args);
         return true;
       }
@@ -939,6 +952,22 @@ test('failed checks wake only the originating idle chat once with vetted log con
   );
   assert.equal((await load(chat))?.repair, 'blocked');
   await watch();
+  interrupt = true;
+  await pollPulls();
+  assert.equal((await load(chat))?.repair, 'pending');
+  assert.equal((await load(chat))?.repairSource?.attempts, 0);
+  busy = false;
+  followup = 'I don’t know if I missed it. Can one teammate have multiple assignments?';
+  await pollPulls();
+  assert.equal((await load(chat))?.repair, 'sent');
+  assert.equal(wakes[1]?.[1], 'later-answer');
+  assert.deepEqual(wakes[1]?.[3], wakes[0]?.[3]);
+  await watch();
+  followup = 'Please stop working on this PR.';
+  await pollPulls();
+  assert.equal((await load(chat))?.repairReason, 'cancelled');
+  followup = '';
+  await watch();
   line = 'newer';
   await pollPulls();
   assert.equal((await load(chat))?.repair, 'blocked');
@@ -947,6 +976,6 @@ test('failed checks wake only the originating idle chat once with vetted log con
   session = { ...session, id: 'changed' };
   await pollPulls();
   assert.equal((await load(chat))?.repair, 'blocked');
-  assert.equal(wakes.length, 1);
+  assert.equal(wakes.length, 2);
   reviewed = {};
 });

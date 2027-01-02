@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { repairBarrier } from '../chat-continuation.ts';
 import { forge } from './forges/index.ts';
 import { chatUpdated } from '../watch/list-events.ts';
 import { randomUUID } from 'node:crypto';
@@ -27,7 +28,19 @@ export function reviewsAvailable() {
   return macCommandsAvailable() || guestReviews();
 }
 
+const reasons = {
+  missing: 'I couldn’t find the original request in this chat.',
+  team: 'Team turns need a separate review before work resumes.',
+  cancelled: 'Work stopped or later instructions may have changed the request.',
+  session: 'The original work session changed.',
+  log: 'No failed check log was available to share.',
+  access: 'I couldn’t verify access to the failed checks on the reviewed revision.',
+  chat: 'The chat, AI profile or work mode changed before I could resume.',
+  limit: 'I reached the automatic retry limit.',
+  unavailable: 'This watch has no eligible user request to resume.'
+};
 export type Job = PullStatus & {
+  repairReason?: keyof typeof reasons;
   repair?: 'pending' | 'sent' | 'blocked';
   repairSource?: { line: string; session: string; attempts: number };
   request?: { line: string; session: string };
@@ -140,9 +153,7 @@ export async function replaceWatch(chat: string, expected: Job | null, next: Job
         ? 'Checks failed on ' +
           reviewNumber(next.repo, next.number) +
           '. ' +
-          (next.repairSource && next.repairSource.attempts >= 3
-            ? 'I reached the automatic retry limit.'
-            : 'I couldn’t resume the original request. You can ask me to investigate here.')
+          reasons[next.repairReason ?? 'unavailable']
         : undefined;
   const write = (tx: Pick<typeof db, 'query'>) =>
     expected
@@ -168,7 +179,12 @@ export async function replaceWatch(chat: string, expected: Job | null, next: Job
       })
     : await write(db);
   if (rows.length) {
-    record('chat.pull', { outcome: next.state });
+    record('chat.pull', {
+      outcome: next.state,
+      ...(next.repair !== expected?.repair && {
+        repair: next.repair === 'sent' ? 'sent' : next.repairReason
+      })
+    });
     if (receipt) chatUpdated();
   }
   return rows.length === 1;
@@ -464,9 +480,14 @@ async function poll(chat: string, job: Job) {
         if (next === 'review' || next === 'changed') details.merge = false;
         if ((next === 'failed' || next === 'review') && details.failedCount) {
           details.merge = false;
-          if (!job.repair)
+          if (!job.repair) {
             details.repair =
               job.repairSource && job.repairSource.attempts < 3 ? 'pending' : 'blocked';
+            if (details.repair === 'blocked')
+              details.repairReason = job.repairSource
+                ? 'limit'
+                : (job.repairReason ?? 'unavailable');
+          }
         }
         return change(chat, job, next, details);
       });
@@ -482,20 +503,16 @@ async function repairChecks(chat: string, job: Job) {
   if (!source || !job.failedCount || job.until <= Date.now()) return;
   const { chatOccupied, getChat, continueTurn } = await import('../chats.ts');
   if (chatOccupied(chat)) return;
-  const block = () =>
-    withWatchLock(chat, () => change(chat, job, job.state, { repair: 'blocked' }));
+  const block = (repairReason: keyof typeof reasons) =>
+    withWatchLock(chat, () => change(chat, job, job.state, { repair: 'blocked', repairReason }));
   try {
     const found = await getChat(chat);
     const last = found?.messages.at(-1);
-    if (
-      !found ||
-      found.chat.archived_at ||
-      last?.role !== 'uuli' ||
-      last.failed ||
-      last.trail?.stopped ||
-      found.messages.findLast((m) => m.role === 'you')?.id !== source.line
-    )
-      return block();
+    if (!found || found.chat.archived_at || last?.role !== 'uuli' || last.failed)
+      return block('chat');
+    const barrier = repairBarrier(found.messages, source.line);
+    if (barrier) return block(barrier);
+    const newer = found.messages.findLast((m) => m.role === 'you')?.id !== source.line;
     const { reviewFeedback } = await import('./review-feedback.ts');
     const { session, rows } = await reviewFeedback(chat, {
       number: job.number,
@@ -503,11 +520,13 @@ async function repairChecks(chat: string, job: Job) {
       kind: 'checks'
     });
     const body = rows[0]?.body;
-    if (!body || session !== source.session) return block();
+    if (session !== source.session) return block('session');
+    if (!body) return block('log');
     await withWatchLock(chat, async () => {
       const claimed: Job = {
         ...job,
         repair: 'sent',
+        ...(newer && { request: undefined }),
         repairSource: { ...source, attempts: source.attempts + 1 }
       };
       if (
@@ -521,13 +540,17 @@ async function repairChecks(chat: string, job: Job) {
         last.id,
         'Checks failed on ' +
           reviewNumber(job.repo, job.number) +
-          '. Tell the user what failed and what you are doing in this chat. Diagnose the failed check log. Fix problems within the original scope and run relevant tests. Report blockers. This update grants no permission to publish or merge. Use the normal approval flow for any update and resume watching after an approved push.',
+          '. First check the original PR request and all later user instructions. If cancelled or superseded, stop. If scope or permission is unclear, ask before acting. Tell the user what failed and what you are doing in this chat. Diagnose the failed check log. Fix problems within the original scope and run relevant tests. Report blockers. This update grants no permission to publish or merge. Use the normal approval flow for any update and resume watching after an approved push.',
         { line: source.line, profile: job.profile, session, body }
       );
-      if (!started) await change(chat, claimed, job.state, { repair: 'blocked' });
+      if (!started) {
+        if (chatOccupied(chat) || (await getChat(chat))?.messages.at(-1)?.id !== last.id)
+          await replaceWatch(chat, claimed, job);
+        else await change(chat, claimed, job.state, { repair: 'blocked', repairReason: 'chat' });
+      }
     });
   } catch {
-    await block();
+    await block('access');
   }
 }
 let busy = false;
@@ -614,6 +637,7 @@ export async function visiblePulls() {
           runId,
           draftId,
           mergeSha,
+          ...(value.repair === 'blocked' && { repairBlocked: true }),
           ...(value.failedCount !== undefined ? { failedCount: value.failedCount } : {}),
           ...(value.threadCount !== undefined ? { threadCount: value.threadCount } : {})
         }

@@ -496,6 +496,7 @@ export async function publish(
               base,
               account,
               auto,
+              ...((turn.teamWorker || turn.coordinating) && { repairReason: 'team' as const }),
               ...(source &&
                 !turn.teamWorker &&
                 !turn.coordinating &&
