@@ -26,6 +26,7 @@
   import { page } from '$app/state';
   import { offerChatDraft } from '#lib/unfinished.svelte.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
+  import { pullTone, pullIcon } from './pull-summary.ts';
   import { pullLabels } from './pull-status.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { chats } from './store.svelte.ts';
@@ -1071,7 +1072,12 @@
           {#if details.pull}
             {@const pull = details.pull}
             <p class="copyable wrap-anywhere">
-              {pull.repo} #{pull.number} · {pullLabels[pull.state]} · {pull.sha.slice(0, 10)} → {pull.base}
+              {pull.repo} #{pull.number} ·
+              <span class={pullTone(pull.state)}>
+                <Icon name={pullIcon(pull.state)} size={14} class="inline" />
+                {pullLabels[pull.state]}
+              </span>
+              · {pull.sha.slice(0, 10)} → {pull.base}
             </p>
             <a
               href={reviewURL(pull.repo, pull.number)}

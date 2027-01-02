@@ -3,6 +3,7 @@
   import Icon from '../ui/Icon.svelte';
   import { getPreviewTabs } from './preview-tabs.svelte.ts';
   import { pulls, resources } from './pulls.svelte.ts';
+  import { pullTone, pullIcon } from './pull-summary.ts';
   import { pullLabels } from './pull-status.ts';
   import { logService } from './resources.ts';
   import ServerLogSession from './ServerLogSession.svelte';
@@ -41,7 +42,7 @@
         onclick={() => previews.showRight('changes')}
         title="Review pull request in Changes"
       >
-        <Icon name="pull" size={16} />
+        <Icon name={pullIcon(pull.state)} class={pullTone(pull.state)} size={16} />
         <span class="truncate">{pull.repo} #{pull.number}</span>
         <span class="ms-auto">{pullLabels[pull.state]}</span>
         <Icon name="chevron-right" size={15} />

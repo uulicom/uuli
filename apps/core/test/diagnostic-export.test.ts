@@ -850,14 +850,14 @@ test('GitHub outcomes never record branch or repository details', async (t) => {
   const db = openHistory(join(root, 'pulls'));
   t.after(() => db.close());
   await withHistory(db, () => {
-    for (const outcome of ['merged', 'replaced'] as const) {
+    for (const outcome of ['merged', 'replaced', 'planned', 'planFailed'] as const) {
       const event = { outcome, repair: 'cancelled' as const };
       record('chat.pull', { ...event, repair: secret } as unknown as typeof event);
       record('chat.pull', event);
       record('chat.pull', { ...event, branch: secret, repo: secret } as typeof event);
     }
   });
-  assert.equal(db.read(0).length, 2);
+  assert.equal(db.read(0).length, 4);
   assert.ok(!JSON.stringify(db.read(0)).includes(secret));
   const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));

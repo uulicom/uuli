@@ -36,7 +36,17 @@ export async function resources(): Promise<ChatResources> {
         "select key,value from settings where key like 'linked-pulls:%'"
       )
     : { rows: [] };
+  const plans = reviews
+    ? (
+        await (
+          await memory()
+        ).db.query<{ key: string; value: import('../../chats/resources.ts').PlannedPull[] }>(
+          "select key,value from settings where key like 'pull-plan:%'"
+        )
+      ).rows
+    : [];
   return {
+    plans: Object.fromEntries(plans.map((r) => [r.key.slice('pull-plan:'.length), r.value])),
     links: Object.fromEntries(
       rows.map((r) => [r.key.slice(prefix.length), Object.values(r.value)])
     ),

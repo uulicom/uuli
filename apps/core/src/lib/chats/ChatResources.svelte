@@ -11,7 +11,8 @@
   import RunningTerminals from './RunningTerminals.svelte';
   import { terminalActivity } from './terminal-activity.svelte.ts';
   import ToolbarMenu from './ToolbarMenu.svelte';
-  import { pullLabels, watching } from './pull-status.ts';
+  import { pullTone, pullIcon } from './pull-summary.ts';
+  import { pullLabels } from './pull-status.ts';
 
   import {
     logId,
@@ -170,21 +171,11 @@
     const job = pulls.rows[chat];
     return job?.repo === link.repo && job.number === link.number && job.sha === link.sha
       ? job.state
-      : undefined;
+      : link.state;
   }
   function status(link: LinkedPull) {
     const state = stateFor(link);
     return state ? pullLabels[state] : link.kind === 'checkout' ? 'Checked out' : 'Published';
-  }
-  function tone(link: LinkedPull) {
-    const state = stateFor(link);
-    if (!state) return 'text-content-secondary';
-    if (state === 'failed' || state === 'ciFailed' || state === 'review')
-      return 'text-status-danger-label';
-    if (watching(state)) return 'text-status-caution-label';
-    if (state === 'green' || state === 'ciPassed' || state === 'draftReady')
-      return 'text-status-success-label';
-    return 'text-accent-label';
   }
   async function act(s: Preview, action: 'stopPreview' | 'openPreview') {
     if (tabs && action === 'openPreview') {
@@ -444,7 +435,11 @@
       ? 'flex items-center gap-2 px-2.5 py-2 hover:bg-surface-inset rounded-8'
       : button}
   >
-    <Icon name="pull" class={tone(link)} size={16} />
+    <Icon
+      name={pullIcon(stateFor(link) ?? link.kind)}
+      class={pullTone(stateFor(link) ?? link.kind)}
+      size={16}
+    />
     {#if detailed}
       <span class="min-w-0">
         <span class="block truncate">{link.repo} #{link.number}</span>

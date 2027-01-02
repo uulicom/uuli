@@ -172,19 +172,39 @@ export async function replaceWatch(chat: string, expected: Job | null, next: Job
           'insert into settings (key,value) values ($1,$2::jsonb) on conflict (key) do nothing returning key',
           [key(chat), JSON.stringify(next)]
         );
-  const { rows } = receipt
-    ? await db.transaction(async (tx) => {
-        const change = await write(tx);
-        if (change.rows.length)
-          await tx.query(
-            `with active as (update chats set updated_at=now() where id=$2 and archived_at is null returning id)
+  const snapshot =
+    expected &&
+    (expected.repo !== next.repo || expected.number !== next.number
+      ? expected
+      : expected.state !== next.state
+        ? next
+        : undefined);
+  const { rows } =
+    receipt || snapshot
+      ? await db.transaction(async (tx) => {
+          const change = await write(tx);
+          // A snapshot is display-only. Never copy a merge grant onto a link.
+          if (snapshot && change.rows.length)
+            await tx.query(
+              `update settings set value=jsonb_set(value, array[$2::text,'state'],to_jsonb($3::text))
+ where key=$1 and value->$2::text->>'sha'=$4`,
+              [
+                'linked-pulls:' + chat,
+                snapshot.repo + '#' + snapshot.number,
+                snapshot.state,
+                snapshot.sha
+              ]
+            );
+          if (receipt && change.rows.length)
+            await tx.query(
+              `with active as (update chats set updated_at=now() where id=$2 and archived_at is null returning id)
        insert into chat_messages(id,chat_id,role,text,inbox_unread)
        select $1,id,'uuli',$3,true from active`,
-            [randomUUID(), chat, receipt]
-          );
-        return change;
-      })
-    : await write(db);
+              [randomUUID(), chat, receipt]
+            );
+          return change;
+        })
+      : await write(db);
   if (rows.length) {
     record('chat.pull', {
       outcome: next.state,

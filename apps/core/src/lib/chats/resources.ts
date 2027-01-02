@@ -1,4 +1,7 @@
+export type PlannedPull = { title: string; state: 'building' | 'queued' };
 export type LinkedPull = {
+  title?: string;
+  state?: import('./pull-status.ts').PullState;
   repo: string;
   number: number;
   sha: string;
@@ -43,6 +46,7 @@ export type ChatResources = {
   previewRequests?: PreviewRequest[];
   activity?: PreviewActivity[];
   notices?: PreviewNotice[];
+  plans?: Record<string, PlannedPull[]>;
   links: Record<string, LinkedPull[]>;
   servers: Preview[];
 };

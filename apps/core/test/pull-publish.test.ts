@@ -119,7 +119,7 @@ mock.module('../src/lib/server/live/github.ts', {
   }
 });
 const { createChat } = await import('../src/lib/server/chats.ts');
-const { publish, directUpdate } = await import('../src/lib/server/live/pull-request.ts');
+const { publish, directUpdate, planPulls } = await import('../src/lib/server/live/pull-request.ts');
 const { load, stopWatch, save, pollPulls } = await import('../src/lib/server/live/pull-watch.ts');
 test('publish only the journaled commit, require review on ambiguity, reject stale heads and avoid duplicate PRs', async () => {
   const mem = await memory();
@@ -325,6 +325,20 @@ async function fixture(ref = branch) {
   const update = (number = 7) => publish(turn, '', 'create', number);
   return { turn, update, receipts, prompts, commit, id, mem, chat };
 }
+
+test('planning replaces only the local queue and cannot grant publication or merge', async () => {
+  const { turn, chat, mem } = await fixture();
+  const key = 'pull-plan:' + chat;
+  const items = [{ title: 'Map labels', state: 'building' as const }];
+  await planPulls(turn, items);
+  assert.deepEqual(await mem.getSetting(key), items);
+  await planPulls(turn, [...items, ...items]);
+  assert.deepEqual(await mem.getSetting(key), items);
+  await planPulls(turn, []);
+  assert.deepEqual(await mem.getSetting(key), []);
+  assert.equal(await load(chat), null);
+  assert.equal(calls.length, 0);
+});
 
 async function review(allow: boolean, change?: () => void) {
   for (let n = 0; n < 150 && !permitAsks().length; n++) await new Promise((r) => setTimeout(r, 20));
