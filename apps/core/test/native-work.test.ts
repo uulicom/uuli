@@ -337,12 +337,13 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
     );
     assert.ok(s.ok);
     assert.ok(setPreset(chat, s.session.id, profile, 'auto'));
-    const review = async (selected: typeof agent | typeof codex = agent) => {
+    const review = async (selected: typeof agent | typeof codex = agent, typed = '') => {
       const signal = AbortSignal.timeout(3000);
       return offerNativeWork(
         {
           chat,
           agent: selected,
+          typed,
           mode: 'auto',
           signal,
           write: { chat, session: sessionOf(chat), macCommand: {} }
@@ -370,6 +371,8 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   );
   assert.equal(saved.developer?.scope, 'folder');
   assert.equal(saved.choice?.mode, 'auto');
+  assert.equal(await first.review(agent, 'Check out #644 and proceed.'), undefined);
+  assert.equal(permitAsks().length, 0);
   const oldChat = (await createChat({ folder })).id;
   const { folderOffer } = await import('../src/lib/server/live/mode.ts');
   const key = 'chat-model:' + oldChat;

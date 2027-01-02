@@ -267,7 +267,7 @@ export async function approvePreview(
     });
     w.macCommand.decision(
       action.kind === 'checkout-pr'
-        ? 'Auto approved checkout of PR #' + action.number + ' in this worktree.'
+        ? 'Auto approved fetching PR #' + action.number + ' for verification.'
         : action.kind === 'dev-server'
           ? action.configuration
             ? 'Auto approved the ' +

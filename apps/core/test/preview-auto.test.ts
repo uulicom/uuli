@@ -7,6 +7,7 @@ import {
   previewIntent,
   wantsExternalBrowser,
   previewCommand,
+  needsManagedCheckout,
   memberCheckoutIntent
 } from '../src/lib/server/live/preview-intent.ts';
 
@@ -743,6 +744,34 @@ test('parent result previews require local review and recheck the checkout after
   assert.equal(running, false);
 });
 
+test('checkout routing does not grant permission for a compound request', () => {
+  const text = 'Check out #644 and proceed.';
+  assert.ok(needsManagedCheckout(text));
+  assert.ok(needsManagedCheckout(prompt, previewIntent(prompt)));
+  assert.equal(memberCheckoutIntent(text), undefined);
+  assert.equal(previewIntent(text), undefined);
+  assert.equal(needsManagedCheckout('Fix the checkout page in #644'), false);
+});
+
+test('an unverified Auto fetch needs review and cannot automatically launch', async () => {
+  const { turn } = await setup('codex');
+  const result = checkoutPull(turn, 829);
+  for (let n = 0; n < 100 && !permitAsks().length; n++) await new Promise((r) => setTimeout(r, 10));
+  const card = permitAsks()[0];
+  assert.equal(card?.local?.preview, 'checkout-pr');
+  assert.ok(JSON.stringify(card.fields).includes('a'.repeat(40)));
+  assert.ok(answerPermit(card.id, card.code, true));
+  assert.equal((await result).actionOutcome, 'changed');
+  assert.equal(turn.write!.previewIntent?.checkedOut, undefined);
+  const refused = checkoutPull((await setup('codex')).turn, 829);
+  await decline(refused, 'checkout-pr');
+  assert.notEqual((await refused).actionOutcome, 'changed');
+  const native = (await setup('codex')).turn;
+  native.native = {} as NonNullable<LiveTurn['native']>;
+  assert.notEqual((await checkoutPull(native, 829)).actionOutcome, 'changed');
+  assert.equal(permitAsks().length, 0);
+});
+
 test('member checkout is scoped to the exact pull and active login, with no authority to launch', async () => {
   for (const text of [
     'Please pull PR #829 and run tests',
@@ -779,6 +808,7 @@ test('member checkout is scoped to the exact pull and active login, with no auth
     assert.notEqual((await checkoutPull(await request(), 829)).actionOutcome, 'changed');
     assert.deepEqual(calls, []);
     login = '42';
+    revision = 'a'.repeat(40);
     const active = await request();
     assert.equal((await checkoutPull(active, 829)).actionOutcome, 'changed');
     assert.deepEqual(calls, ['orchard/maps#829']);
@@ -794,6 +824,7 @@ test('member checkout is scoped to the exact pull and active login, with no auth
       'dev-server'
     );
   } finally {
+    revision = 'b'.repeat(40);
     membership = undefined;
     login = '42';
     calls.length = 0;

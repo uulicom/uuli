@@ -1,3 +1,4 @@
+import { needsManagedCheckout } from '../live/preview-intent.ts';
 import { supportsAuto, type NativeProvider } from '../../chats/models.ts';
 import { AI_NAME } from '../../chats/progress.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -185,7 +186,8 @@ export async function offerNativeWork(
     );
     return;
   }
-  // checkoutPull verifies the exact same-repository revision before changing a native tree.
+  // A running native provider cannot surrender its filesystem access for a reviewed checkout.
+  if (turn.write && needsManagedCheckout(turn.typed, turn.write.previewIntent)) return;
   let grant = session.preset?.native;
   const source = session.worktree?.source ?? folder;
   const readTarget = async () => {
@@ -206,7 +208,7 @@ export async function offerNativeWork(
   }
   if (session.connectors === false && !target?.saved) return;
   if (reviewMode && target?.saved?.scope !== 'folder') return;
-  if (turn.write?.previewIntent?.pr && !target?.saved) return;
+
   const overrides =
     session.connectors !== false && (turn.write?.cliSignal || reviewMode)
       ? await savedOverrides(session)
