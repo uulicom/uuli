@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { localGit } from '../src/actions/git-windows-local.ts';
 import type { GitMode } from '../src/actions/git-windows.ts';
+import { removeReviewed } from './git-windows-review.ts';
 
 function fixture(t: TestContext, empty = false) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'uuli-git-')));
@@ -82,7 +83,10 @@ for (const empty of [true, false])
     'linked Windows checkout works with native Git ' +
       (empty ? 'from an empty commit' : 'from a packed repo'),
     async (t) => {
-      const { source, common, branch, folder, git, sha, run, create, root } = fixture(t, empty);
+      const { source, common, branch, folder, tree, git, sha, run, create, root } = fixture(
+        t,
+        empty
+      );
       if (!empty) git(source, 'gc', '--quiet');
       const trap = join(root, 'ran-hook');
       git(source, 'config', 'core.hooksPath', join(root, 'hooks'));
@@ -117,10 +121,9 @@ for (const empty of [true, false])
         );
       }
       await assert.rejects(run(source, ['worktree', 'remove', '--', folder], 'remove'));
-      assert.equal(
-        await run(source, ['worktree', 'remove', '--force', '--', folder], 'remove'),
-        ''
-      );
+      // Nothing with edits goes without the review that showed them.
+      await assert.rejects(run(source, ['worktree', 'remove', '--force', '--', folder], 'remove'));
+      assert.equal(await removeReviewed(tree), '');
       assert.equal(existsSync(folder), false);
       assert.equal(git(source, 'rev-parse', branch), sha);
       assert.equal(git(source, 'worktree', 'list', '--porcelain').includes(branch), false);
@@ -260,11 +263,11 @@ test('Windows rejects redirected metadata, poisoned paths and unrelated cleanup'
 });
 
 test('Windows cannot discard staged or locked work, a modified link, or files already sent to Trash', async (t) => {
-  const { source, common, folder, root, run, create } = fixture(t);
+  const { source, common, folder, tree, root, run, create } = fixture(t);
   await create();
   const reg = join(common, 'worktrees', 'test-abcde0123456');
   const lock = join(reg, 'locked');
-  const remove = () => run(source, ['worktree', 'remove', '--force', '--', folder], 'remove');
+  const remove = () => removeReviewed(tree);
   writeFileSync(lock, 'keep');
   await assert.rejects(remove());
   rmSync(lock);

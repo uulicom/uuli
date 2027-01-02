@@ -11,7 +11,13 @@ type Tree = {
   choice: Choice;
 } & (
   | { reason: string; retry?: boolean; sharing?: string }
-  | { token: string; deleteToken: string; dirty: boolean }
+  | {
+      token: string;
+      deleteToken: string;
+      dirty: boolean;
+      edited?: string[];
+      edits?: number;
+    }
 );
 
 type Review = {

@@ -16,11 +16,13 @@ Open **Uuli** from Start. First setup needs internet for local search. Uuli down
 
 ## Team handoffs
 
-Ask the parent chat to start a research team in **Plan**, then review the providers and tasks before launching. This works even when the parent chat has a linked project. Workers get no working copy and cannot change the project. Team commits and merges require a Mac or Linux desktop.
+Ask the parent chat to start a research team in **Plan**, then review the providers and tasks before launching. This works even when the parent chat has a linked project. Research workers get no working copy and cannot change the project.
+
+Teams that build are experimental on Windows. Each worker gets an isolated working copy and branch. Uuli saves their work and merges it in a separate integration copy, without changing your own checkout.
 
 For project edits on Windows, use an individual chat with an isolated working copy. Review the changes and use **Manage worktrees** in Settings when finished. Keep the branch if you remove the checkout.
 
-The Windows adapter reads local Git objects without running repository hooks, filters or setup scripts. Use a standard SHA-1 repository with regular files. Sparse or split indexes, unresolved conflicts, submodules and symbolic links are unsupported. Sandboxed shell commands, previews and test runs remain unavailable on Windows.
+The Windows adapter reads local Git objects without running repository hooks, filters or setup scripts. Use a standard SHA-1 repository with regular files. Sparse or split indexes, submodules and symbolic links are unsupported. A team can combine its workers’ branches. If a merge stops, open the team’s **Diff** to choose between versions, resume or undo it. Sandboxed shell commands, previews and test runs remain unavailable on Windows.
 
 ## Test a chat
 

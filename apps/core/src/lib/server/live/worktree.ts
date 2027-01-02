@@ -35,8 +35,13 @@ import {
   linuxWorktreeCommand,
   windowsWorktreeAvailable,
   windowsWorktreeGit,
+  WorktreeIssue,
+  fileIdentity,
+  windowsTreeIdentity,
   os,
-  machine
+  machine,
+  type CheckoutReview,
+  type Expected
 } from '@uuli/platform';
 import { nativeEnvironment } from '../developer-env.ts';
 import { inside, titlesOnlyAt } from './scope.ts';
@@ -64,6 +69,7 @@ import {
 } from './session.ts';
 import { record } from '../diagnostics.ts';
 import { commandsRunning } from './guard.ts';
+import { forgetReplaced } from '../workflows/conflict-file.ts';
 
 export type Worktree = {
   source: string;
@@ -259,7 +265,8 @@ ${
   (regex #"^/Library/Developer/CommandLineTools/usr/(bin|libexec/git-core)/git$"))`;
 
 export function worktreeMissing() {
-  if (os === 'win32') return !windowsWorktreeAvailable();
+  if (windowsWorktreeAvailable()) return false;
+  if (os === 'win32') return true;
   return os === 'linux' ? !linuxWorktreeAvailable() : !!boxMissing();
 }
 
@@ -351,11 +358,13 @@ async function git(
   scratch?: string,
   prefix?: number,
   signal?: AbortSignal,
-  input?: string
+  input?: string,
+  expected?: Expected
 ) {
   const worker = workerBranch.test(tree.branch);
   if (worker && !workerMetadataSafe(tree)) return null;
-  if (os === 'win32') return windowsWorktreeGit(tree, cwd, args, mode, scratch, prefix, signal);
+  if (windowsWorktreeAvailable())
+    return windowsWorktreeGit(tree, cwd, args, mode, scratch, prefix, signal, expected);
   const command =
     os === 'linux'
       ? linuxWorktreeCommand(tree, args, mode, scratch)
@@ -384,7 +393,7 @@ async function git(
       signal,
       ms: 120_000,
       input,
-      keep: worker && mode === 'inspect' ? 16 * 1024 * 1024 : undefined,
+      keep: worker && mode === 'inspect' ? 64 * 1024 * 1024 : undefined,
       observe:
         prefix === undefined
           ? undefined
@@ -435,9 +444,15 @@ export function inspectProjectGit(folder: string, common: string, args: string[]
 // A handoff can update only a registered worker branch. None of these
 // operations accepts a Git subcommand, destination, message or option from a model.
 export type WorkerOperation =
-  | { action: 'status' | 'conflicts' }
+  | { action: 'status' | 'conflicts' | 'stages' }
+  // Only the Windows adapter keeps a journal. Git itself handles the others.
+  | { action: 'recovery' | 'undo' | 'settle' }
+  | { action: 'resume'; expected?: Expected }
   | { action: 'index'; file: string }
-  | { action: 'add' | 'commit'; paths: string[] }
+  | { action: 'add'; paths: string[] }
+  // Git commits what is staged, so the caller checks that first. The Windows
+  // adapter reads the files itself and checks them as it does.
+  | { action: 'commit'; paths: string[]; expected?: Expected }
   | { action: 'merge' | 'changes'; commit: string };
 export async function workerGit(tree: Worktree, operation: WorkerOperation, signal?: AbortSignal) {
   if (!workerBranch.test(tree.branch) || !tree.identity || !linked(tree) || signal?.aborted)
@@ -471,6 +486,25 @@ export async function workerGit(tree: Worktree, operation: WorkerOperation, sign
       input
     );
   switch (operation.action) {
+    case 'recovery':
+    case 'resume':
+    case 'undo':
+    case 'settle':
+      return windowsWorktreeAvailable()
+        ? git(
+            tree,
+            tree.folder,
+            [operation.action],
+            'worker',
+            undefined,
+            undefined,
+            signal,
+            undefined,
+            operation.action === 'resume' ? operation.expected : undefined
+          )
+        : '';
+    case 'stages':
+      return inspect(['ls-files', '--stage', '-z']);
     case 'index':
       return gitFileName(operation.file) &&
         !operation.file.split('/').some((part) => part.toLowerCase() === '.git')
@@ -521,7 +555,7 @@ export async function workerGit(tree: Worktree, operation: WorkerOperation, sign
           )
         : null;
     case 'commit':
-      if (os === 'win32')
+      if (windowsWorktreeAvailable())
         return git(
           tree,
           tree.folder,
@@ -529,7 +563,9 @@ export async function workerGit(tree: Worktree, operation: WorkerOperation, sign
           'worker',
           undefined,
           undefined,
-          signal
+          signal,
+          undefined,
+          operation.expected
         );
       return update([
         'commit',
@@ -540,7 +576,7 @@ export async function workerGit(tree: Worktree, operation: WorkerOperation, sign
         'Save isolated worker changes'
       ]);
     case 'merge':
-      if (os === 'win32')
+      if (windowsWorktreeAvailable())
         return git(
           tree,
           tree.folder,
@@ -1541,10 +1577,20 @@ function blocked(session: Checkout, tree: Worktree, chats: ReadonlySet<string>, 
     return 'Check why Git locked this worktree. When it’s safe, unlock it in Git and review again.';
   if (lstatSync(join(reg, 'modules'), { throwIfNoEntry: false }))
     return 'This worktree has Git submodules. Check them before removing it manually.';
-  for (const name of ['index.lock', 'HEAD.lock']) {
+  if (lstatSync(join(reg, 'uuli-update'), { throwIfNoEntry: false }))
+    return 'A merge stopped before it finished. Open this team’s Diff to resume or undo it first.';
+  // A cleanup that stopped left locks of its own. The next one clears those, and
+  // still refuses any that belong to Git.
+  const stopped = !!lstatSync(join(reg, 'uuli-cleanup'), { throwIfNoEntry: false });
+  for (const name of stopped ? [] : ['index.lock', 'HEAD.lock']) {
     if (lstatSync(join(reg, name), { throwIfNoEntry: false }))
       return `A Git operation holds ${name}. Wait for Git to finish and review again, or keep the files.`;
   }
+  if (
+    !stopped &&
+    lstatSync(join(tree.common, 'refs', 'heads', tree.branch + '.lock'), { throwIfNoEntry: false })
+  )
+    return 'A Git operation is updating this branch. Wait for Git to finish and review again.';
   if (
     [
       'MERGE_HEAD',
@@ -1595,15 +1641,26 @@ export async function workflowUsesCheckout(
   return activeRun.rows.length > 0;
 }
 
+async function chatBusy(tree: Worktree, chats: ReadonlySet<string>) {
+  return (
+    commandsRunning(tree.folder) ||
+    (await Promise.all([...chats].map((chat) => workflowUsesCheckout(chat, tree)))).includes(true)
+  );
+}
+
 export async function reviewRemoval(
   session: Checkout,
-  group: Checkout[] = [session]
+  group: Checkout[] = [session],
+  seen?: (review: CheckoutReview) => void
 ): Promise<Removal> {
   const tree = session.worktree;
   try {
     if (!tree) return { reason: unsafe };
     const chats = selected(group);
     const orphan = orphaned(tree);
+    // Clear our own finished or unused journal. A merge that moved files stays.
+    if (!orphan && workerBranch.test(tree.branch) && !(await chatBusy(tree, chats)))
+      await workerGit(tree, { action: 'settle' }).catch(() => {});
     const reason = blocked(session, tree, chats, orphan);
     if (reason) return { reason };
     const locks = checkoutLocks(tree.folder, chats);
@@ -1644,14 +1701,26 @@ export async function reviewRemoval(
           return { reason: unsafe };
       }
     }
-    function reviewed(snapshot: unknown, dirty: boolean, counts?: ChangeCounts): Removal {
+    function reviewed(
+      snapshot: unknown,
+      dirty: boolean,
+      counts?: ChangeCounts,
+      edited: string[] = []
+    ): Removal {
       const token = createHash('sha256')
         .update(JSON.stringify([[...chats], locks, tree, orphan, snapshot]))
         .digest('hex');
       const deleteToken = createHash('sha256')
         .update('delete:' + token)
         .digest('hex');
-      return { token, deleteToken, dirty, counts, ...(orphan ? { orphan: true } : {}) };
+      return {
+        token,
+        deleteToken,
+        dirty,
+        counts,
+        ...(edited.length ? { edited: edited.slice(0, 3), edits: edited.length } : {}),
+        ...(orphan ? { orphan: true } : {})
+      };
     }
     if (orphan) return reviewed(await orphanSnapshot(tree.folder), true);
     const inspect = (args: string[]) => git(tree, tree.folder, args, 'inspect');
@@ -1684,29 +1753,32 @@ export async function reviewRemoval(
           'Git has staged changes. Keep the files, or save the staged versions in a commit and review again.'
       };
     const dirty = entries.some((e) => e[0] !== '!');
-    const identity = (path: string) => {
-      const s = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-      return s ? `${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}` : null;
-    };
     // Status alone doesn't change when someone edits an already modified file.
-    const changed = entries.map((e) => {
-      const file = e.slice(3).replace(/\/$/, '');
-      if (!gitFileName(file)) throw Error();
-      const path = join(tree.folder, file);
-      if (!inside(tree.folder, path) || !directory(dirname(path))) return null;
-      return identity(path);
-    });
+    // On Windows an ignored folder is one row, so look at everything inside it too.
+    const identity = windowsWorktreeAvailable() ? windowsTreeIdentity : fileIdentity;
+    const named = await Promise.all(
+      entries.map(async (e): Promise<[string, string | null]> => {
+        const file = e.slice(3).replace(/\/$/, '');
+        if (!gitFileName(file)) throw Error();
+        const path = join(tree.folder, file);
+        const there = inside(tree.folder, path) && directory(dirname(path));
+        return [file, there ? await identity(path) : null];
+      })
+    );
+    const identities = Object.fromEntries(named);
+    seen?.({ head: head.trim(), rows: entries, identities });
     return reviewed(
       [
         head,
         status,
-        changed,
-        identity(tree.folder),
-        identity(registration(tree)),
-        identity(join(tree.folder, '.git'))
+        Object.values(identities),
+        fileIdentity(tree.folder),
+        fileIdentity(registration(tree)),
+        fileIdentity(join(tree.folder, '.git'))
       ],
       dirty,
-      counts
+      counts,
+      entries.filter((e) => e[0] !== '!').map((e) => e.slice(3))
     );
   } catch {
     return { reason: unsafe };
@@ -1749,7 +1821,8 @@ export async function removeWorktree(
       return failure(inUse);
     // Workflow and eligibility checks can yield long enough for another app to
     // stage a version absent from disk. Recheck before reserving or ending chats.
-    const latest = await reviewRemoval(session, group);
+    let review: CheckoutReview | undefined;
+    const latest = await reviewRemoval(session, group, (found) => (review = found));
     if ('reason' in latest) return failure(latest.reason);
     if ((permanent ? latest.deleteToken : latest.token) !== token)
       return failure('The worktree changed. Review it again before cleanup.');
@@ -1790,7 +1863,12 @@ export async function removeWorktree(
           tree,
           tree.source,
           ['worktree', 'remove', ...(check.dirty ? ['--force'] : []), '--', tree.folder],
-          'remove'
+          'remove',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { review }
         );
         removed =
           result !== null &&
@@ -1819,6 +1897,11 @@ export async function removeWorktree(
       recordDone(step.id, removed);
     }
     if (chats.size === 1 && locks.length) stopSessions(chats);
+    try {
+      forgetReplaced(tree.folder);
+    } catch {
+      // An app still has one open. It stays beside where the checkout was.
+    }
     const mem = await memory();
     await mem.db.transaction(async (tx) => {
       await tx.query('delete from settings where key=$1', [keptKey(tree.folder)]);
@@ -1860,7 +1943,19 @@ export async function removeWorktree(
       };
     outcome = 'trashed';
     return { ok: true as const };
-  } catch {
+  } catch (error) {
+    if (error instanceof WorktreeIssue)
+      return failure(
+        error.kind === 'stale'
+          ? 'The worktree changed. Review it again before cleanup.'
+          : error.kind === 'moved'
+            ? `The worktree changed during cleanup, and its name is taken. Everything in it is safe in “${error.files[0]}”, next to the worktree’s folder.`
+            : error.kind === 'busy'
+              ? 'A Git operation is using this worktree. Wait for Git to finish and review again.'
+              : error.kind === 'interrupted'
+                ? 'A merge stopped before it finished. Open this team’s Diff to resume or undo it first.'
+                : 'Another app is using a file in this worktree, or its folder can’t be changed. Close the file and try again. Everything not yet deleted is still there.'
+      );
     return failure('Uuli couldn’t finish cleanup. Check the worktree folder and Git status.');
   } finally {
     release?.();

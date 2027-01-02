@@ -78,6 +78,19 @@ export function changedWords(text: string, peer?: string) {
   return result;
 }
 
+/** The longest line in monospace columns. Tabs stop every 4, and wide letters take 2. */
+export function widestLine(lines: ReviewLine[]) {
+  let widest = 0;
+  for (const { op, text } of lines) {
+    if (op === '…') continue;
+    let at = 0;
+    for (const letter of text)
+      at += letter === '\t' ? 4 - (at % 4) : letter.codePointAt(0)! < 0x1100 ? 1 : 2;
+    widest = Math.max(widest, at);
+  }
+  return widest;
+}
+
 export const rowHeight = 24;
 export function visibleRows(top: number, height: number, count: number) {
   const start = Math.min(count, Math.max(0, Math.floor(top / rowHeight) - 8));
@@ -195,6 +208,68 @@ export function sortedFiles(files: TeamFile[], order: FileOrder) {
     }
     return alphabetical.compare(a.path, b.path);
   });
+}
+
+export type FileRow<T extends TeamFile = TeamFile> =
+  | { kind: 'folder'; path: string; label: string; depth: number; count: number; open: boolean }
+  | { kind: 'file'; path: string; label: string; depth: number; file: T };
+
+/**
+ * The rows of a team's file list. Path order reads as folders, with a chain of single folders
+ * on one row. Other orders rank every file together, so they stay flat with whole paths.
+ * A search opens every folder without forgetting which ones were closed.
+ */
+export function fileRows<T extends TeamFile>(
+  files: T[],
+  order: FileOrder,
+  closed: readonly string[] = [],
+  searching = false
+): FileRow<T>[] {
+  if (order !== 'path')
+    return files.map((file) => ({
+      kind: 'file',
+      path: file.path,
+      label: file.path,
+      depth: 0,
+      file
+    }));
+  const rows: FileRow<T>[] = [];
+  function walk(items: T[], base: string, depth: number) {
+    const folders = new Map<string, T[]>();
+    const loose: T[] = [];
+    for (const file of items) {
+      const end = file.path.indexOf('/', base.length);
+      if (end < 0) {
+        loose.push(file);
+        continue;
+      }
+      const folder = file.path.slice(0, end + 1);
+      folders.set(folder, [...(folders.get(folder) ?? []), file]);
+    }
+    for (const [folder, inside] of folders) {
+      let path = folder;
+      for (;;) {
+        const end = inside[0].path.indexOf('/', path.length);
+        const next = inside[0].path.slice(0, end + 1);
+        if (end < 0 || !inside.every((f) => f.path.startsWith(next))) break;
+        path = next;
+      }
+      const open = searching || !closed.includes(path);
+      const label = path.slice(base.length, -1);
+      rows.push({ kind: 'folder', path, label, depth, count: inside.length, open });
+      if (open) walk(inside, path, depth + 1);
+    }
+    for (const file of loose)
+      rows.push({
+        kind: 'file',
+        path: file.path,
+        label: file.path.slice(base.length),
+        depth,
+        file
+      });
+  }
+  walk(files, '', 0);
+  return rows;
 }
 
 export function turnOptions(turns: DiffTurn[], selected = '') {

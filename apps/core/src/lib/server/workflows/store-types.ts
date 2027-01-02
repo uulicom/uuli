@@ -12,7 +12,7 @@ import type {
 } from '@uuli/contract';
 import type { RunEnvelope } from './envelope.ts';
 import type { GitSnapshot } from './git-handoff.ts';
-import { WorkflowError } from './errors.ts';
+import { WorkflowError, type WorkflowCode } from './errors.ts';
 import { queueSummary } from './posted.ts';
 export interface Step extends StageDefinition {
   teamFiles?: import('../chat-files.ts').ChatFile[];
@@ -93,6 +93,7 @@ export interface Task {
     messages?: string[];
     integrated?: boolean;
     conflicts?: string[];
+    mergeIssue?: { code: WorkflowCode; files: string[] };
     checkout?: string;
     resumeFrom?: string;
     pass?: { blockers: HandoffFinding[]; focusLength: number; originalLength: number };

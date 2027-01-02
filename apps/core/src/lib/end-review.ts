@@ -1,7 +1,16 @@
 export type ChangeCounts = { staged: number; unstaged: number };
 
 export type Removal =
-  | { token: string; deleteToken: string; dirty: boolean; orphan?: boolean; counts?: ChangeCounts }
+  | {
+      token: string;
+      deleteToken: string;
+      dirty: boolean;
+      orphan?: boolean;
+      counts?: ChangeCounts;
+      /** The first few uncommitted files, and how many there are. */
+      edited?: string[];
+      edits?: number;
+    }
   | { reason: string; counts?: ChangeCounts };
 
 export type EndReview = {

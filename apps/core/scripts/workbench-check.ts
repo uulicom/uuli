@@ -1867,9 +1867,14 @@ try {
           const diff = panel.getByRole('region', { name: 'Team diff' });
           const fileFilter = diff.getByRole('searchbox', { name: 'Filter files' });
           await fileFilter.fill('garden');
-          assert.equal(await diff.getByText('tools/plan.ts').count(), 0);
+          assert.equal(await diff.getByText('plan.ts').count(), 0);
           await diff.getByRole('button', { name: /garden.ts/ }).click();
           await diff.getByRole('radio', { name: 'Unified', checked: true }).waitFor();
+          await diff.getByRole('button', { name: 'Back to files' }).click();
+          assert.equal(await fileFilter.inputValue(), 'garden');
+          const openFile = diff.getByRole('button', { name: /garden.ts/ });
+          assert.equal(await openFile.getAttribute('aria-current'), 'true');
+          await openFile.click();
           await button('Expand inspector').click();
           await diff.getByRole('radio', { name: 'Split', checked: true }).waitFor();
           await diff.locator('.line.split .removed').first().waitFor();

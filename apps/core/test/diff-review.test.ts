@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   alignLines,
+  fileRows,
   sortedFiles,
   turnOptions,
   appendExcerpt,
   changedWords,
   reviewNote,
-  visibleRows
+  visibleRows,
+  widestLine
 } from '../src/lib/chats/diff-review.ts';
 import { highlightFragment } from '../src/lib/ui/markdown.ts';
 import type { ReviewLine } from '../src/lib/chats/diff-types.ts';
@@ -90,6 +92,76 @@ test('Team files sort by path, name or total edits without changing the receipt'
   assert.deepEqual(files, [a, b, c, d]);
 });
 
+const outline = (rows: ReturnType<typeof fileRows>) =>
+  rows.map((r) => '  '.repeat(r.depth) + (r.kind === 'folder' ? r.label + '/' : r.label));
+const tree = [
+  { path: 'README.md', added: 1 },
+  { path: 'apps/core/src/a.ts', added: 2 },
+  { path: 'apps/core/src/ui/b.ts', added: 9 },
+  { path: 'apps/core/test/a.ts', added: 4 },
+  { path: 'docs/guide/start.md', added: 3 }
+];
+
+test('Team files read as folders, with single folders on one row and loose files last', () => {
+  const rows = fileRows(tree, 'path');
+  assert.deepEqual(outline(rows), [
+    'apps/core/',
+    '  src/',
+    '    ui/',
+    '      b.ts',
+    '    a.ts',
+    '  test/',
+    '    a.ts',
+    'docs/guide/',
+    '  start.md',
+    'README.md'
+  ]);
+  assert.equal(new Set(rows.map((r) => r.path)).size, rows.length);
+  assert.deepEqual(
+    rows.filter((r) => r.kind === 'folder').map((r) => [r.path, r.count]),
+    [
+      ['apps/core/', 3],
+      ['apps/core/src/', 2],
+      ['apps/core/src/ui/', 1],
+      ['apps/core/test/', 1],
+      ['docs/guide/', 1]
+    ]
+  );
+  assert.deepEqual(fileRows([], 'path'), []);
+});
+
+test('A closed folder hides its files, and a search looks inside without opening it for good', () => {
+  const closed = ['apps/core/src/'];
+  const shut = ['apps/core/', '  src/', '  test/', '    a.ts', 'docs/guide/', '  start.md'];
+  assert.deepEqual(outline(fileRows(tree, 'path', closed)), [...shut, 'README.md']);
+  const found = tree.filter((f) => f.path.includes('b.ts'));
+  assert.deepEqual(outline(fileRows(found, 'path', ['apps/core/src/ui/'], true)), [
+    'apps/core/src/ui/',
+    '  b.ts'
+  ]);
+  assert.deepEqual(closed, ['apps/core/src/']);
+});
+
+test('Ranked team files stay in one list with their whole paths', () => {
+  for (const order of ['lines', 'name'] as const) {
+    const ranked = sortedFiles(tree, order);
+    const rows = fileRows(ranked, order, ['apps/core/']);
+    assert.deepEqual(
+      rows.map((r) => r.label),
+      ranked.map((f) => f.path)
+    );
+    assert(rows.every((r) => r.kind === 'file' && !r.depth));
+  }
+});
+
+test('A file replaced by a folder of the same name keeps two separate rows', () => {
+  const rows = fileRows([{ path: 'plan' }, { path: 'plan/week.md' }], 'path');
+  assert.deepEqual(
+    rows.map((r) => r.path),
+    ['plan/', 'plan/week.md', 'plan']
+  );
+});
+
 test('Changes skips empty turns and keeps original numbers and binary edits', () => {
   const empty = { turnId: 'empty', added: 0, removed: 0, filesChanged: 0, createdAt: '' };
   const turns = [
@@ -103,4 +175,12 @@ test('Changes skips empty turns and keeps original numbers and binary edits', ()
   ]);
   assert.deepEqual(turnOptions([empty]), []);
   assert.equal(turnOptions([empty], 'empty')[0].label, 'Turn 1 · No changes');
+});
+
+test('the widest line counts tabs and wide letters the way the diff draws them', () => {
+  const line = (text: string, op: ' ' | '…' = ' ') => ({ op, text, old: 1, new: 1 }) as never;
+  assert.equal(widestLine([]), 0);
+  assert.equal(widestLine([line('abc'), line('\tab'), line('a\tb')]), 6);
+  assert.equal(widestLine([line('日本')]), 4);
+  assert.equal(widestLine([line('a much longer gap', '…'), line('ab')]), 2);
 });

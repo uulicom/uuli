@@ -11,6 +11,7 @@
     reviewNote,
     rowHeight,
     visibleRows,
+    widestLine,
     type Side
   } from './diff-review.ts';
 
@@ -32,7 +33,9 @@
   let viewport: HTMLDivElement;
   let field = $state<HTMLTextAreaElement>();
   let height = $state(0),
-    top = $state(0);
+    top = $state(0),
+    across = $state(0),
+    width = $state(0);
   let selection = $state<{ side: Side; from: number; to: number }>();
   let pointer = $state<number>();
   const first = $derived(selection ? Math.min(selection.from, selection.to) : 0);
@@ -68,6 +71,8 @@
   let note = $state('');
   const data = $derived(alignLines(lines, split));
   const range = $derived(visibleRows(top, height, data.rows.length));
+  // Both columns keep half the view and scroll their code sideways together.
+  const widest = $derived(split ? widestLine(lines) : 0);
   const visible = $derived(data.rows.slice(range.start, range.end));
   const comment = $derived(
     pointer === undefined &&
@@ -92,7 +97,10 @@
     jumped = { index, position: viewport.scrollTop };
   }
   function scrolled() {
+    // A scroll can still be reported just after this view closes.
+    if (!viewport) return;
     top = viewport.scrollTop;
+    across = viewport.scrollLeft;
     if (jumped && top !== jumped.position) jumped = undefined;
   }
   function key(event: KeyboardEvent) {
@@ -205,10 +213,12 @@
       {#if !split || side === 'old'}{@render gutter(line, 'old')}{/if}
       {#if !split || side === 'new'}{@render gutter(line, 'new')}{/if}
       <span class="sign" aria-hidden="true">{line.op}</span>
-      <span class="copyable markdown whitespace-pre">
-        {#each changedWords(line.text, other?.text) as part}<span class:marked={part.changed}>
-            {@html highlightFragment(part.text, file)}
-          </span>{/each}
+      <span class="window">
+        <span class="code copyable markdown whitespace-pre">
+          {#each changedWords(line.text, other?.text) as part}<span class:marked={part.changed}>
+              {@html highlightFragment(part.text, file)}
+            </span>{/each}
+        </span>
       </span>
     {/if}
   </div>
@@ -260,14 +270,25 @@
   bind:this={viewport}
   class:select-none={pointer !== undefined}
   bind:clientHeight={height}
+  bind:clientWidth={width}
   onscroll={scrolled}
   class="min-h-12 flex-1 overflow-auto overscroll-contain font-mono text-small"
+  class:scrollbar-steady={split}
   role="region"
   aria-label="Changed lines"
   dir="ltr"
 >
-  <div style:block-size={data.rows.length * rowHeight + 'px'} class="min-w-full w-max">
-    <div style:padding-block-start={range.start * rowHeight + 'px'}>
+  <div
+    style:block-size={data.rows.length * rowHeight + 'px'}
+    class={split ? 'columns' : 'min-w-full w-max'}
+    style:--widest={widest + 'ch'}
+    style:--across={-across + 'px'}
+  >
+    <div
+      class:pinned={split}
+      style:inline-size={split ? width + 'px' : undefined}
+      style:padding-block-start={range.start * rowHeight + 'px'}
+    >
       {#each visible as row, i (range.start + i)}
         <div
           class="line"
@@ -347,6 +368,27 @@
   }
   .split {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* As wide as the view, plus whatever the longest line needs beyond its column. */
+  .columns {
+    inline-size: calc(100% + max(0px, var(--widest) + 8.5ch + 2rem - 50%));
+  }
+  /* Column names above keep the same gap, so both line up with or without a scroll bar. */
+  .scrollbar-steady {
+    scrollbar-gutter: stable;
+  }
+  .pinned {
+    position: sticky;
+    inset-inline-start: 0;
+  }
+  .split .window {
+    flex: 1;
+    min-inline-size: 0;
+    overflow: clip;
+  }
+  .split .code {
+    display: inline-block;
+    translate: var(--across);
   }
   .cell {
     --color-code-keyword: var(--color-accent-label);

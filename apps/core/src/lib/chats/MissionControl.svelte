@@ -52,7 +52,7 @@
   import IntegrationReview from './IntegrationReview.svelte';
   import TeamActivity from './TeamActivity.svelte';
   import TeamRun from './TeamRun.svelte';
-  import TeamDiff from './TeamDiff.svelte';
+  import TeamMerge from './TeamMerge.svelte';
   import BuildPlan from './BuildPlan.svelte';
   import { normalizeSlices, planIssue, sliceText } from './build-plan.ts';
   import type { BuildSlice } from '@uuli/contract';
@@ -920,7 +920,7 @@
           </ol>
         {/if}
       {:else if panel === 'diff'}
-        <TeamDiff task={selected.task} {details} />
+        <TeamMerge task={selected.task} {details} />
       {:else if details.renewal && details.stages[0]?.envelope}
         <RenewTeamAccess
           scope={details.stages[0].envelope}

@@ -11,6 +11,7 @@
     type Choice
   } from './cleanup.svelte.ts';
   import { chats } from './store.svelte.ts';
+  import { names } from './merge-review.ts';
   const review = $derived(cleanup.review);
   const available = $derived(review?.trees.filter((t) => !('reason' in t)) ?? []);
   const permanent = $derived(available.filter((t) => t.choice === 'permanent').length);
@@ -175,7 +176,8 @@
               {/if}
             </div>
             <p class="text-small text-content-muted font-mono wrap-anywhere">
-              ~/Uuli Worktrees/<wbr />{tree.name}
+              {#if platform.words.system === 'Windows'}%USERPROFILE%\Uuli Worktrees\<wbr
+                />{:else}~/Uuli Worktrees/<wbr />{/if}{tree.name}
             </p>
             {#if tree.chats.length > 1 || tree.active}
               <p class="text-small text-content-muted">
@@ -195,6 +197,9 @@
             {:else}
               {#if tree.orphan}<p class="text-small">
                   The original repository is missing. These files may be your only copy.
+                </p>{/if}
+              {#if tree.edited?.length && !tree.orphan}<p class="text-small wrap-anywhere">
+                  Your edits to {names(tree.edited, tree.edits)} are only in this copy.
                 </p>{/if}
               {@render choices(tree.choice, (choice) => (tree.choice = choice))}
             {/if}

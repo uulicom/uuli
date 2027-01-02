@@ -101,30 +101,38 @@ async function inventory() {
   const saved = new Map(kept.rows.map((r) => [r.key, r.value]));
   const days = await retentionDays();
   const dirs = await readdir(state.root, { withFileTypes: true });
-  return dirs
-    .filter((d) => d.isDirectory())
-    .map(({ name }) => {
-      const folder = join(state.root, name);
-      const owners = links.filter((c) => c.folder === folder);
-      const match = owners[0];
-      const copy = saved.get(keptKey(folder));
-      // Only enroll copies kept under this policy. Restoring the chat suspends cleanup.
-      const eligible =
-        copy?.at &&
-        copy.tree.identity &&
-        (owners.some((c) => c.chat === copy.chat) || !archived.has(copy.chat)) &&
-        owners.every(
-          (c) =>
-            archived.get(c.chat) &&
-            c.worktree?.identity?.folder === copy.tree.identity?.folder &&
-            c.worktree?.identity?.common === copy.tree.identity?.common
-        );
-      const expires =
-        days && eligible
-          ? Math.max(copy.at, ...owners.map((c) => archived.get(c.chat)!)) + days * 86400000
-          : undefined;
-      return { name, folder, owners, copy, expires, chat: match?.chat, session: match?.id };
-    });
+  const names = new Set(dirs.map((d) => d.name));
+  return (
+    dirs
+      .filter((d) => d.isDirectory())
+      // What a conflict choice replaced belongs to the checkout beside it.
+      .filter(
+        ({ name }) =>
+          !name.endsWith('.uuli-replaced') || !names.has(name.slice(0, -'.uuli-replaced'.length))
+      )
+      .map(({ name }) => {
+        const folder = join(state.root, name);
+        const owners = links.filter((c) => c.folder === folder);
+        const match = owners[0];
+        const copy = saved.get(keptKey(folder));
+        // Only enroll copies kept under this policy. Restoring the chat suspends cleanup.
+        const eligible =
+          copy?.at &&
+          copy.tree.identity &&
+          (owners.some((c) => c.chat === copy.chat) || !archived.has(copy.chat)) &&
+          owners.every(
+            (c) =>
+              archived.get(c.chat) &&
+              c.worktree?.identity?.folder === copy.tree.identity?.folder &&
+              c.worktree?.identity?.common === copy.tree.identity?.common
+          );
+        const expires =
+          days && eligible
+            ? Math.max(copy.at, ...owners.map((c) => archived.get(c.chat)!)) + days * 86400000
+            : undefined;
+        return { name, folder, owners, copy, expires, chat: match?.chat, session: match?.id };
+      })
+  );
 }
 
 export async function worktreeList() {

@@ -5,15 +5,20 @@ import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  absent,
   contents,
   folder,
+  indexRows,
   oidOK,
   requireSafe,
   safeName,
   stat,
+  WorktreeIssue,
   type Entries,
   type Store
 } from './git-windows-files.ts';
+import { treeIdentity } from './git-windows-clean.ts';
+import type { CheckoutReview } from './git-windows.ts';
 
 export async function revision(repo: Store, ref = 'HEAD') {
   const name = safeName(ref.replace(/\^\{commit\}$/, ''));
@@ -55,7 +60,8 @@ export async function blob(repo: Store, oid: string) {
   requireSafe(bytes.length <= 64 * 1024 * 1024 && blobId(bytes) === oid);
   return bytes;
 }
-const blobId = (bytes: Buffer) =>
+export const stagingName = /^\.uuli-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const blobId = (bytes: Buffer) =>
   createHash('sha1')
     .update('blob ' + bytes.length + '\0')
     .update(bytes)
@@ -66,14 +72,22 @@ export async function ignored(repo: Store, path: string) {
   return git.isIgnored({ ...repo.options, filepath: path });
 }
 
+// Git's own two letters for each way two branches can disagree about a file.
+function conflictCode(base: boolean, ours: boolean, theirs: boolean) {
+  if (ours && theirs) return base ? 'UU' : 'AA';
+  if (ours) return base ? 'UD' : 'AU';
+  if (theirs) return base ? 'DU' : 'UA';
+  return 'DD';
+}
+
 // Include ignored files on cleanup reviews, and compare against the index
 // separately from HEAD. A staged file must never be considered disposable.
 export async function changes(repo: Store, includeIgnored = false) {
-  const index = await repo.index();
+  const { files: index, unmerged } = await repo.staged();
   const head = await filesAt(repo, await revision(repo));
-  if (head.size && !index.size) await stat(join(repo.reg, 'index'));
+  if (head.size && !index.size && !unmerged.size) await stat(join(repo.reg, 'index'));
   const trackedDirs = new Set<string>();
-  for (const name of index.keys()) {
+  for (const name of [...index.keys(), ...unmerged.keys()]) {
     for (let pos = name.indexOf('/'); pos >= 0; pos = name.indexOf('/', pos + 1))
       trackedDirs.add(name.slice(0, pos));
   }
@@ -85,8 +99,15 @@ export async function changes(repo: Store, includeIgnored = false) {
     const dir = await folder(join(repo.cwd, parent.slice(0, -1)));
     for (const name of await readdir(dir)) {
       if (!parent && name === '.git') continue;
+      // Uuli's own backups of committed files, left while an app holds one open.
+      if (!parent && stagingName.test(name)) {
+        if (includeIgnored) rows.push('!! ' + name + '/');
+        continue;
+      }
       requireSafe(++count <= 200000);
       const file = safeName(parent + name);
+      // Reported below with its conflict stages.
+      if (unmerged.has(file)) continue;
       const path = join(repo.cwd, file);
       const info = await stat(path);
       const entry = index.get(file);
@@ -127,8 +148,51 @@ export async function changes(repo: Store, includeIgnored = false) {
         file
     );
   }
-  for (const file of head.keys()) if (!index.has(file)) rows.push('D  ' + file);
+  for (const [file, [, base, ours, theirs]] of unmerged)
+    rows.push(conflictCode(!!base, !!ours, !!theirs) + ' ' + file);
+  for (const file of head.keys())
+    if (!index.has(file) && !unmerged.has(file)) rows.push('D  ' + file);
   return rows;
+}
+
+/** The index as `git ls-files --stage -z` prints it. */
+export async function stages(repo: Store) {
+  return indexRows(await contents(join(repo.reg, 'index')), true)
+    .map(({ mode, oid, stage, path }) => `${mode} ${oid} ${stage}\t${path}\0`)
+    .join('');
+}
+
+const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+/** Refuse when this checkout is no longer exactly what the person reviewed. */
+export async function checkReview(repo: Store, review: CheckoutReview) {
+  const { head, rows, identities, merge } = review;
+  const now = new Set(await changes(repo, !!identities));
+  const known = new Set(rows);
+  const moved = [...now]
+    .filter((row) => !known.has(row))
+    .concat(rows.filter((row) => !now.has(row)));
+  const files = new Set(moved.map((row) => row.slice(3)));
+  for (const [path, identity] of Object.entries(identities ?? {}))
+    if ((await treeIdentity(join(repo.cwd, safeName(path)))) !== identity) files.add(path);
+  for (const [path, hash] of Object.entries(merge?.files ?? {})) {
+    const at = join(repo.cwd, safeName(path));
+    if (((await absent(at)) ? null : sha256(await contents(at))) !== hash) files.add(path);
+  }
+  const same =
+    (await revision(repo)) === head &&
+    (!merge ||
+      (sha256(await stages(repo)) === merge.index &&
+        (await contents(join(repo.reg, 'MERGE_HEAD'), 128)).toString().trim() === merge.incoming));
+  if (files.size || !same) throw new WorktreeIssue('stale', [...files].sort());
+}
+
+/** After the reviewed index is in place, refuse anything the disk holds beyond it. */
+export async function checkSaved(repo: Store, review: CheckoutReview) {
+  const known = new Set(review.rows);
+  const files = (await changes(repo))
+    .filter((row) => (row.startsWith('?? ') ? !known.has(row) : row[1] !== ' '))
+    .map((row) => row.slice(3));
+  if (files.length) throw new WorktreeIssue('stale', files.sort());
 }
 
 export async function writeTree(repo: Store, files: Entries) {

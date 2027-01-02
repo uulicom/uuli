@@ -51,7 +51,16 @@ export {
   trashFiles
 } from './actions/files.ts';
 export { frontApp, frontWindowTitle, windowsIdleMs } from './actions/front.ts';
-export { windowsWorktreeAvailable, windowsWorktreeGit } from './actions/git-windows.ts';
+export {
+  fileIdentity,
+  windowsTreeIdentity,
+  windowsWorktreeAvailable,
+  windowsWorktreeGit,
+  type CheckoutReview,
+  type Expected
+} from './actions/git-windows.ts';
+export { mergeText } from './actions/git-windows-merge.ts';
+export { WorktreeIssue, type WorktreeProblem } from './actions/worktree-issue.ts';
 export {
   checkoutName,
   checkoutSlug,

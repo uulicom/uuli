@@ -617,7 +617,12 @@ async function execute(worker: Worker) {
           throw new WorkflowError('worker_not_found');
         return peer.workspace.snapshot;
       });
-      const merged = await mergeBranches(session, inputs, writeSignal());
+      const merged = await mergeBranches(session, inputs, writeSignal()).catch((error) => {
+        if (error instanceof WorkflowError && error.code.startsWith('git_'))
+          task.workspace.mergeIssue = { code: error.code, files: (error.files ?? []).slice(0, 20) };
+        throw error;
+      });
+      task.workspace.mergeIssue = undefined;
       task.workspace.snapshot = merged;
       task.workspace.integrated = true;
       task.workspace.conflicts = merged.conflictingFiles;

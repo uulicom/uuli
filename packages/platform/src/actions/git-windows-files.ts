@@ -1,16 +1,41 @@
 // Git sees two virtual roots. File content from the worktree is read only by
 // explicit Uuli operations. Never expose the host fs or local Git configuration.
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { lstat, mkdir, open, readdir, realpath, writeFile, rename } from 'node:fs/promises';
+import {
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  unlink,
+  writeFile
+} from 'node:fs/promises';
 import { registrationName } from './worktree-indexing.ts';
 import { cloudOnly } from '../cloud.ts';
 import { os } from '../os.ts';
+export { WorktreeIssue } from './worktree-issue.ts';
 import type { WindowsTree } from './git-windows.ts';
 import { FileSystem } from 'isomorphic-git/models';
 import { GitIndexManager } from 'isomorphic-git/managers';
 
 export function requireSafe(value: unknown): asserts value {
   if (!value) throw Error('Unsupported Git checkout');
+}
+export const errorCode = (e: unknown) => (e as NodeJS.ErrnoException)?.code;
+export async function absent(path: string) {
+  try {
+    await lstat(path);
+    return false;
+  } catch (e) {
+    if (['ENOENT', 'ENOTDIR'].includes(errorCode(e) ?? '')) return true;
+    throw e;
+  }
 }
 export const forward = (path: string) => path.split(sep).join('/');
 export const oidOK = (sha: string) => /^[0-9a-f]{40}$/.test(sha);
@@ -68,20 +93,29 @@ export async function contents(path: string, max = 64 * 1024 * 1024) {
   }
 }
 
-// Index v4 path compression, conflicts, assume-valid, sparse and split indexes
-// can conceal files from a simple index walk. Refuse them before any review.
-function checkIndex(data: Buffer) {
+// Index v4 path compression, assume-valid, sparse and split indexes can conceal
+// files from a simple index walk. Refuse them before any review. Conflict stages
+// are returned only to callers that handle them.
+export type IndexRow = Entry & { path: string; stage: number };
+export function indexRows(data: Buffer, unmerged = false) {
   requireSafe(data.length >= 32 && data.toString('ascii', 0, 4) === 'DIRC');
   const version = data.readUInt32BE(4),
     count = data.readUInt32BE(8);
   requireSafe((version === 2 || version === 3) && count <= 200000);
+  const rows: IndexRow[] = [];
   let offset = 12;
   const end = data.length - 20;
   for (let i = 0; i < count; i++) {
     const flags = data.readUInt16BE(offset + 60);
-    requireSafe((flags & 0xf000) === 0);
+    requireSafe((flags & (unmerged ? 0xc000 : 0xf000)) === 0);
     const stop = data.indexOf(0, offset + 62);
     requireSafe(stop > offset + 62 && stop < end);
+    rows.push({
+      path: data.toString('utf8', offset + 62, stop),
+      mode: data.readUInt32BE(offset + 24).toString(8),
+      oid: data.toString('hex', offset + 40, offset + 60),
+      stage: (flags >> 12) & 3
+    });
     offset += Math.ceil((stop + 1 - offset) / 8) * 8;
   }
   while (offset < end) {
@@ -90,6 +124,29 @@ function checkIndex(data: Buffer) {
     offset += 8 + data.readUInt32BE(offset + 4);
   }
   requireSafe(offset === end);
+  return rows;
+}
+
+// Zero file stats make Git compare contents instead of trusting a timestamp.
+export function indexBytes(rows: IndexRow[]) {
+  const sorted = rows
+    .map((row) => ({ ...row, name: Buffer.from(row.path) }))
+    .sort((a, b) => Buffer.compare(a.name, b.name) || a.stage - b.stage);
+  const header = Buffer.alloc(12);
+  header.write('DIRC');
+  header.writeUInt32BE(2, 4);
+  header.writeUInt32BE(sorted.length, 8);
+  const parts = [header];
+  for (const { name, mode, oid, stage } of sorted) {
+    const entry = Buffer.alloc(Math.ceil((62 + name.length + 1) / 8) * 8);
+    entry.writeUInt32BE(parseInt(mode, 8), 24);
+    entry.write(oid, 40, 'hex');
+    entry.writeUInt16BE((stage << 12) | Math.min(name.length, 0xfff), 60);
+    name.copy(entry, 62);
+    parts.push(entry);
+  }
+  const body = Buffer.concat(parts);
+  return Buffer.concat([body, createHash('sha1').update(body).digest()]);
 }
 
 export async function fresh(path: string, data: string | Uint8Array) {
@@ -97,6 +154,22 @@ export async function fresh(path: string, data: string | Uint8Array) {
   await writeFile(path, data, { flag: 'wx' });
 }
 
+// Give a finished file its real name without replacing anything already there.
+// Answers whether it is still the same file, and not a copy.
+export async function place(from: string, to: string) {
+  let linked = true;
+  try {
+    await link(from, to);
+  } catch (e) {
+    // FAT and exFAT have no hard links. Windows can report that as EISDIR.
+    if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EISDIR'].includes(errorCode(e) ?? ''))
+      throw e;
+    await copyFile(from, to, constants.COPYFILE_EXCL);
+    linked = false;
+  }
+  await unlink(from);
+  return linked;
+}
 export async function registered(tree: WindowsTree, cwd: string, removed = false) {
   const marker = join(cwd, '.git');
   const { common } = tree;
@@ -156,7 +229,7 @@ export function store(
           path,
           name.startsWith('meta/objects/pack/') ? 512 * 1024 * 1024 : undefined
         );
-        if (name === 'meta/index') checkIndex(data);
+        if (name === 'meta/index') indexRows(data);
         const encoding = typeof opts === 'string' ? (opts as BufferEncoding) : opts?.encoding;
         return encoding ? data.toString(encoding) : data;
       },
@@ -183,15 +256,18 @@ export function store(
         requireSafe((objectsOnly || scratch) && object.test(name));
         const destination = pathOf(name);
         await directories(common, name.slice(5, name.lastIndexOf('/')));
+        // Two handoffs may save identical files at once. The name is the content,
+        // so either complete copy will do. A stop here never leaves half an object,
+        // and Git clears abandoned tmp_obj files.
+        if (!(await absent(destination))) return;
+        const draft = join(common, 'objects', 'tmp_obj_uuli_' + randomUUID());
         try {
-          await fresh(destination, data);
+          await fresh(draft, data);
+          await rename(draft, destination);
         } catch (e) {
-          // Two handoffs may snapshot identical files concurrently.
-          if (
-            (e as NodeJS.ErrnoException).code !== 'EEXIST' ||
-            !(await contents(destination)).equals(data)
-          )
-            throw e;
+          if (await absent(destination)) throw e;
+        } finally {
+          await rm(draft, { force: true });
         }
       }
     }
@@ -231,6 +307,24 @@ export function store(
     );
     return files;
   };
-  return { options, index, cwd, common, reg };
+  // A paused merge keeps each side of a conflict in stages 1 (base), 2 (this
+  // branch) and 3 (the incoming branch).
+  const staged = async () => {
+    const files: Entries = new Map();
+    const unmerged = new Map<string, (Entry | undefined)[]>();
+    if (await absent(indexFile)) return { files, unmerged };
+    for (const { path, mode, oid, stage } of indexRows(await contents(indexFile), true)) {
+      requireSafe((mode === '100644' || mode === '100755') && oidOK(oid));
+      const file = safeName(path);
+      if (!stage) files.set(file, { mode, oid });
+      else {
+        const sides = unmerged.get(file) ?? [];
+        sides[stage] = { mode, oid };
+        unmerged.set(file, sides);
+      }
+    }
+    return { files, unmerged };
+  };
+  return { options, index, staged, cwd, common, reg };
 }
 export type Store = ReturnType<typeof store>;

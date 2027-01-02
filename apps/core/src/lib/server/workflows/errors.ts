@@ -3,6 +3,9 @@ export const errorCodes = [
   'envelope_exceeded',
   'worktree_create_failed',
   'git_merge_conflict',
+  'git_merge_interrupted',
+  'git_file_in_use',
+  'git_access_denied',
   'provider_unavailable',
   'provider_quota',
   'provider_failed',
@@ -30,6 +33,18 @@ const explanations: Record<WorkflowCode, [string, string]> = {
   git_merge_conflict: [
     'Some edits overlap. The integration copy has the conflicting files.',
     'Send an integrator to the shared integration checkout to resolve Git conflicts and check the result.'
+  ],
+  git_merge_interrupted: [
+    'A merge stopped partway, and files have changed since.',
+    'Wait for the person to review their edits in the team’s Diff. Never edit, resume or undo it yourself.'
+  ],
+  git_file_in_use: [
+    'Another app is using a file this merge needs. Nothing was merged.',
+    'Ask the person to close the file, then retry the merge.'
+  ],
+  git_access_denied: [
+    'This computer denied write access to the project. Nothing was merged.',
+    'Ask the person to check the folder permissions. Never work around them.'
   ],
   provider_unavailable: [
     'The selected AI is unavailable.',
@@ -69,6 +84,8 @@ export class WorkflowError extends Error {
   code: WorkflowCode;
   userMessage: string;
   modelHint: string;
+  /** Paths for the person’s own review. Never part of a stored receipt. */
+  files?: string[];
   constructor(
     code: WorkflowCode,
     userMessage = explanations[code][0],

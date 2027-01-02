@@ -41,6 +41,8 @@ jobs:
           apps/core/test/workbench.test.ts
           apps/core/test/forge-adapters.test.ts
           apps/core/test/workspace-group.test.ts
+          apps/core/test/team-merge-review.test.ts
+          apps/core/test/team-merge-races.test.ts
           apps/core/test/projects.test.ts
           apps/core/test/agent-identity.test.ts
           apps/core/test/windows-reveal.test.ts

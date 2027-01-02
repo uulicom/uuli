@@ -44,7 +44,7 @@
     type TeamRow
   } from './team-feed.ts';
   import TeamWork from './TeamWork.svelte';
-  import TeamDiff from './TeamDiff.svelte';
+  import TeamMerge from './TeamMerge.svelte';
   import PlanHistory from './PlanHistory.svelte';
   import { pathLayers } from './workflow-paths.ts';
   import RunAlerts from './RunAlerts.svelte';
@@ -1321,12 +1321,13 @@
       >
         {#if hidden}
           <p role="status" class="text-content-secondary">Couldn’t load this team’s changes.</p>
-        {:else if !problem && !reconnecting}
-          {#if !details || stalePair}
+        {:else if !problem}
+          <!-- While reconnecting, the alert above says so and the open diff keeps its place. -->
+          {#if !details}
             <p role="status" class="text-content-secondary">Loading changes…</p>
           {:else}
-            {#key ticket.task + ':' + ticket.version}
-              <TeamDiff task={ticket.task} {details} docked />
+            {#key ticket.task}
+              <TeamMerge task={ticket.task} {details} version={String(ticket.version)} docked />
             {/key}
           {/if}
         {/if}
