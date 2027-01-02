@@ -184,6 +184,15 @@ async function writeSummary(notice: Notice, runs: Result[], context: string | nu
 }
 
 async function deliver(db: Db, notice: Notice) {
+  if (
+    !(
+      await db.query(
+        "select 1 from workflow_events where id=$1 and payload->>'state' in ('pending','writing')",
+        [notice.id]
+      )
+    ).rows.length
+  )
+    return;
   const parent = await visibleSummary(db, notice);
   if (!parent) return;
   const { rows: runs } = await db.query<Result>(
@@ -261,6 +270,15 @@ async function deliver(db: Db, notice: Notice) {
       [notice.parent, parent.context]
     );
     if (!saved.rows.length || !(await visibleSummary(tx, notice))) return;
+    if (
+      !(
+        await tx.query(
+          "select 1 from workflow_events where id=$1 and payload->>'state' in ('pending','writing') for update",
+          [notice.id]
+        )
+      ).rows.length
+    )
+      return;
     const current = await tx.query(
       `select 1 from workflow_runs r join unnest($1::text[], $2::int[]) as v(id,version)
       on v.id=r.id and v.version=r.version`,

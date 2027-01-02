@@ -8,6 +8,7 @@ import {
 import { SessionSupervisor } from './live/session-supervisor.ts';
 import { nameFirstMessage } from './chat-title.ts';
 import { chatUpdated } from './watch/list-events.ts';
+import { skipSummary } from './workflows/posted.ts';
 import { deleteFamily } from './workflows/cascade.ts';
 import { revokeWorkerPermissions } from './live/worker-grants.ts';
 import { forgetDeveloperThreads } from './ai/developer-thread.ts';
@@ -1748,6 +1749,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         // Send now added more: ask again with all of it, keeping nothing.
         const stopped = stop.signal.reason === STOP_ANSWER;
         if (stop.signal.aborted && !stopped) return true;
+        const stoppedRun = teamRun ?? progress.leadRun;
+        if (stopped && stoppedRun) await skipSummary(db, stoppedRun);
         if (stopped && a) a.failed = true;
         l.stop = null;
         const finished = progress.finish();

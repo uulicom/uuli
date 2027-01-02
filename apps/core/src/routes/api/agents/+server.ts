@@ -51,6 +51,7 @@ import {
   tasksFor,
   resume,
   cancelRun,
+  markDone,
   stopRun,
   requestChanges
 } from '#lib/server/workflows/runner.ts';
@@ -723,27 +724,29 @@ export async function POST({ request }) {
       typeof content !== 'string' ||
       content.length > 40000 ||
       hasToken(content) ||
-      !['align', 'advance', 'refine', 'resume', 'cancel', 'changes'].includes(decision)
+      !['align', 'advance', 'refine', 'resume', 'cancel', 'done', 'changes'].includes(decision)
     )
       error(400);
     const ok =
-      decision === 'cancel'
-        ? await cancelRun(id, version)
-        : decision === 'changes'
-          ? await teamRequest(
-              'rework',
-              async () => (await requestChanges(id, version, content)) || error(409)
-            )
-          : decision === 'resume'
-            ? await resume(
-                id,
-                version,
-                content,
-                body.switchTo,
-                undefined,
-                body.renewAccess === true
+      decision === 'done'
+        ? await markDone(id, version)
+        : decision === 'cancel'
+          ? await cancelRun(id, version)
+          : decision === 'changes'
+            ? await teamRequest(
+                'rework',
+                async () => (await requestChanges(id, version, content)) || error(409)
               )
-            : false;
+            : decision === 'resume'
+              ? await resume(
+                  id,
+                  version,
+                  content,
+                  body.switchTo,
+                  undefined,
+                  body.renewAccess === true
+                )
+              : false;
     if (!ok) error(409);
     void drain();
     return json({ ok });

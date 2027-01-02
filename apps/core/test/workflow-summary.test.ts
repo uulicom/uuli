@@ -164,13 +164,12 @@ test('one host reply after simultaneous mixed results, no replay or transcript',
   assert.equal((await getChat('parent'))!.messages.length, 1);
 });
 
-test('cancellation is reported, and hidden or disabled chats are skipped', async () => {
+test('cancellation is silent, and hidden or disabled chats are skipped', async () => {
   const before = fake.runs.length;
   await run('Cancelled', 'solo');
   assert.ok(await cancelRun('Cancelled', 1));
   await flush();
-  assert.equal(fake.runs.length, before + 1);
-  assert.match(fake.runs.at(-1)!.input, /Cancelled/);
+  assert.equal(fake.runs.length, before);
   for (const kind of ['private', 'worker', 'archived', 'reads', 'sharing']) {
     await mem.setSetting('access', {
       ...access,
@@ -191,7 +190,7 @@ test('cancellation is reported, and hidden or disabled chats are skipped', async
       0
     );
   }
-  assert.equal(fake.runs.length, before + 1);
+  assert.equal(fake.runs.length, before);
 });
 
 test('a restart during a request delivers local statuses without asking again', async () => {
@@ -493,4 +492,16 @@ test('preview multi-file sites and app entry points, keeping single documents in
   assert.ok(app('app/page.tsx'));
   assert.ok(!app('guide.html'));
   assert.ok(!app('index.js', 'package.json'));
+});
+
+test('stop suppresses a previously queued fallback across restart', async () => {
+  await mem.setSetting('access', access);
+  await settle(db, await run('Rose', 'quiet'), receipt('Finished'), 'completed');
+  await db.exec(
+    `update workflow_events set payload=payload||'{"state":"writing"}'::jsonb where run_id='Rose' and kind='parent_summary'`
+  );
+  assert.ok(await cancelRun('Rose', 1));
+  await recover(db, []);
+  await flush();
+  assert.equal((await getChat('quiet'))!.messages.length, 0);
 });

@@ -48,6 +48,7 @@ import { resolveWorker, workerCatalog, workerSpec, workerTargets } from './spec.
 import { event, locked, transition, type Run, type Step, type Task } from './store-types.ts';
 import { appendProposal, saveProposal, waiting } from './proposals.ts';
 import {
+  blocksFinish,
   stopLocked,
   refreshInputs,
   publish,
@@ -60,7 +61,7 @@ import {
   signInFailure
 } from './runner.ts';
 import { assignRework } from './review-return.ts';
-import { activeBlocker } from '../../chats/review-findings.ts';
+
 import { enqueueNotice, clearQuestion, cancelWake, workerProgress } from './wakeups.ts';
 import { selectRevision } from './git-handoff.ts';
 import {
@@ -1463,7 +1464,7 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
     const requestedMode =
       request?.mode ?? (operation?.action === 'set_mode' ? operation.mode : undefined);
     const scope =
-      operation?.action === 'stop'
+      operation?.action === 'stop' || operation?.action === 'finish_run'
         ? current.stages[0].envelope!
         : requireLive(current, parent, where);
     turn.onTeam?.(id);
@@ -1599,7 +1600,8 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
       const run = await locked(tx, id);
       if (!run || turn.signal.aborted || !(await visibleRun(tx, run))) throw deny();
       if (!active(run) || run.parent_chat_id !== parent) throw deny();
-      if (operation?.action !== 'stop') requireLive(run, parent, where);
+      if (operation?.action !== 'stop' && operation?.action !== 'finish_run')
+        requireLive(run, parent, where);
       const all = await tasksFor(tx, id);
       const selected = choose(all, chosen);
       const live = selected.filter((t) => !['cancelled', 'completed', 'failed'].includes(t.status));
@@ -1640,16 +1642,13 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
         for (const t of live) await event(tx, id, 'worker_stopped', {}, t.id);
       } else if (operation?.action === 'finish_run') {
         if (
-          all.some((t) => ['running', 'queued', 'waiting_user'].includes(t.status)) ||
+          all.some((t) => !['completed', 'failed', 'cancelled'].includes(t.status)) ||
           !all.length
         )
           throw new WorkflowError('worker_busy', 'The team still has work or decisions pending.');
         for (const task of all) {
           if (task.workspace.supersededBy) continue;
-          if (
-            task.workspace.returnedTo ||
-            (task.status === 'completed' && task.receipt?.findings?.some(activeBlocker))
-          )
+          if (blocksFinish(run, all, task))
             throw new WorkflowError(
               'worker_busy',
               'A review still has open findings.',
@@ -1663,6 +1662,7 @@ export async function orchestration(turn: LiveTurn, tool: string, raw: unknown):
           if ((reviewStep(stage) || stage.revision) && staleInputs(task, all).length)
             throw staleRevision();
           if (stage.revision) {
+            requireLive(run, parent, where);
             if (!scope.project) throw deny();
             await verifySelection(scope.project.path, stage.revision);
           }

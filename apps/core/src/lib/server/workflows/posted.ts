@@ -37,6 +37,15 @@ export async function supersedeSummary(tx: Tx, run: Run) {
   );
 }
 
+export async function skipSummary(tx: Tx, id: string) {
+  await tx.query(
+    `update workflow_events set payload=payload||'{"state":"skipped"}'::jsonb
+   where kind='parent_summary' and payload->>'state' in ('pending','writing')
+   and run_id in (select r.id ${batchRuns} where seed.id=$1)`,
+    [id]
+  );
+}
+
 // Serialize the last two workers on the parent, without locking each other's run.
 export async function queueSummary(tx: Tx, run: Run, status: RunStatus) {
   if (!['completed', 'failed', 'cancelled', 'needs_user', 'waiting_gate'].includes(status)) return;

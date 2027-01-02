@@ -332,6 +332,16 @@ for (const failure of [
     await idle();
     if (blocked) await mem.setSetting('access', access);
     const paused = await a.current();
+    if (failure === 'stopped') {
+      assert.equal(paused.status, 'running');
+      assert.equal(sent.filter((p) => p.parent === a.parent).length, 1);
+      assert.equal((await a.tasks())[0].receipt?.summary, 'Garden checked.');
+      assert.deepEqual(
+        (await db.query('select status from wake_events where run_id=$1', [a.id])).rows,
+        [{ status: 'cancelled' }]
+      );
+      return;
+    }
     assert.equal(paused.status, 'interrupted');
     outcome = 'success';
     assert.ok(expired ? await renew(a.id, paused.version) : await resume(a.id, paused.version, ''));

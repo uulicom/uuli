@@ -302,7 +302,9 @@
             ? note
             : decision === 'refine'
               ? content + '\n\nFeedback\n' + guidance
-              : content,
+              : decision === 'done'
+                ? ''
+                : content,
         integration:
           decision === 'resume' && approvedFiles && details?.integration
             ? { task: details.integration.task, digest: details.integration.digest }
@@ -1253,6 +1255,11 @@
                 </Button>
               {/if}
 
+              {#if details.stages[0]?.envelope && ['interrupted', 'paused_quota'].includes(s)}
+                <Button variant="secondary" disabled={busy} onclick={() => decide('done')}>
+                  Mark as done
+                </Button>
+              {/if}
               {#if !details.renewal}
                 <a
                   class="text-content-link text-small self-center"
