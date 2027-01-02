@@ -1090,6 +1090,7 @@
       summary.rows[0]?.state === 'building') &&
     !selecting &&
     !runsTab}
+  {@const countedSpinner = badges && summary?.inProgress}
   {@const detail = !layout.compact || runsTab}
   {@const on = grid.active ? grid.selected === c.id : page.url.pathname === `/chats/${c.id}`}
   {@const unread =
@@ -1176,7 +1177,7 @@
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="flex items-center gap-1">
             <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
-            {#if !detail && status && (status.group === 'Needs you' || !group)}
+            {#if !detail && status && (status.group === 'Needs you' || (!group && !countedSpinner))}
               {@render signal(status.group, status.label)}
             {/if}
             {#if terminals}
@@ -1270,7 +1271,7 @@
           onclick={() => toggleStack(c.id)}
           class="me-1.25 flex h-6 shrink-0 items-center gap-1 rounded-6 px-1.5 text-caption font-medium text-content-secondary hover:bg-surface-card-hover aria-expanded:bg-surface-inset"
         >
-          {#if group && status?.group !== 'Needs you' && !expanded.has(c.id)}{@render signal(
+          {#if group && !(countedSpinner && group === 'Running') && status?.group !== 'Needs you' && !expanded.has(c.id)}{@render signal(
               group,
               group
             )}{:else}{n || summary?.total} {label}{/if}
