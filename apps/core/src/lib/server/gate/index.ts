@@ -96,6 +96,7 @@ export const EXITS = {
   telemetry: OWN_WORDS,
   'github-star': OWN_WORDS,
   'provider-login': OWN_WORDS,
+  'provider-models': OWN_WORDS,
   'remote-ssh': OWN_WORDS,
   models: OWN_WORDS,
   'connector-upload': OWN_WORDS,

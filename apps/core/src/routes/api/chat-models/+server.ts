@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { catalog } from '#lib/server/chat-models.ts';
+import { catalog, refreshProfile } from '#lib/server/chat-models.ts';
 import { revokePages } from '#lib/server/live/page-access.ts';
 import { supportsAuto } from '#lib/chats/models.ts';
 import { folderOffer, modeScope } from '#lib/server/live/mode.ts';
@@ -33,5 +33,10 @@ export async function DELETE({ request }) {
 }
 
 export async function POST({ request }) {
-  return json(await saveChatChoice((await request.json().catch(() => null)) ?? {}));
+  const body = await request.json().catch(() => null);
+  if (body?.refresh !== undefined) {
+    if (typeof body.refresh !== 'string' || !/^[a-f0-9]{32}$/.test(body.refresh)) error(400);
+    return json({ ok: await refreshProfile(body.refresh) });
+  }
+  return json(await saveChatChoice(body ?? {}));
 }

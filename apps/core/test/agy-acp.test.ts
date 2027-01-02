@@ -427,7 +427,16 @@ for (const [model, effort] of [
   test('ACP selects ' + model + ' independently of thought level', async () => {
     const requests: Frame[] = [];
     const h = harness(({ method, id, params }, send) => {
-      if (method === 'session/new') return send({ id, result: { sessionId: 'choice' } });
+      if (method === 'session/new')
+        return send({
+          id,
+          result: {
+            sessionId: 'choice',
+            configOptions: effort
+              ? [{ id: 'thought_level', type: 'select', options: [{ value: effort }] }]
+              : []
+          }
+        });
       if (method === 'session/prompt') return send({ id, result: { stopReason: 'end_turn' } });
       requests.push({ method, params });
       send({ id, result: {} });

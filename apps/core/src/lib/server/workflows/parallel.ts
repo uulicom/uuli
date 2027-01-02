@@ -101,7 +101,8 @@ export async function launchParallel(
       !agent ||
       !target ||
       !profile ||
-      !validChoice(profile, { model: target.model ?? '', effort: target.effort ?? '' }) ||
+      target.effort === 'persistent' ||
+      !validChoice(profile, { model: target.model ?? '', effort: target.effort ?? '' }, true) ||
       !allows(envelope, target) ||
       (mode !== 'plan' && ceiling(envelope) === 'plan') ||
       (faster(mode) && (ceiling(envelope) !== 'auto' || !supportsAuto(profile.cli)))

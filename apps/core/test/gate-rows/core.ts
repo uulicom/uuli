@@ -98,6 +98,7 @@ const viaValue =
     exit: Exit,
     to:
       | 'login:claude'
+      | 'claude'
       | 'GitHub'
       | 'ssh:example'
       | 'mcp'
@@ -203,6 +204,7 @@ export const BUILDERS = {
   'remote-push': viaValue('remote-push', 'relay.uuli.com'),
   telemetry: viaValue('telemetry', 'telemetry.uuli.com'),
   'github-star': viaValue('github-star', 'GitHub'),
+  'provider-models': viaValue('provider-models', 'claude'),
   'provider-login': viaValue('provider-login', 'login:claude'),
   install: viaValue('install', 'homebrew'),
   'remote-ssh': viaValue('remote-ssh', 'ssh:example'),

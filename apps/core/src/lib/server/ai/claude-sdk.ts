@@ -30,6 +30,7 @@ interface Conversation {
   email: string;
 }
 interface Turn {
+  onModels?: (models: unknown) => void;
   programs?: LocalTools;
   providerTools?: boolean;
   plan?: import('./plan-usage.ts').PlanObserver;
@@ -510,6 +511,15 @@ export function claudeSdk(turn: Turn): ChatDriver {
           if (old && (!lease?.possible || (await additions.send(lease.question)) !== 'sent'))
             return fail('claude-session');
           if (old) bindSteering();
+        }
+        if (turn.onModels && typeof stream.supportedModels === 'function') {
+          const receive = turn.onModels;
+          void stream
+            .supportedModels()
+            .then((rows) => {
+              if (!signal.aborted) receive(rows);
+            })
+            .catch(() => {});
         }
         // Use the selected login's existing SDK session. Skip transcript
         // analysis and let the answer stream even if plan reporting fails.

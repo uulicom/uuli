@@ -92,7 +92,7 @@ describe('Antigravity detection and model discovery', () => {
       {
         id: 'gemini-pro-orchestrator-neon',
         label: 'Orchestrator (Neon)',
-        efforts: ['low', 'medium', 'high', 'xhigh'],
+        efforts: [],
         defaultEffort: ''
       },
       {

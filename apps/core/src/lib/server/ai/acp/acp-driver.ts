@@ -8,7 +8,7 @@ import { LIVE_SERVER } from '../../agent-tools.ts';
 import type { AgyTurn } from '../antigravity.ts';
 import type { ChatDriver } from '../chat-driver.ts';
 import { isWindowsBridge, type AnyAcpBridge } from './stdio-bridge.ts';
-import { capabilities } from './registry.ts';
+import { capabilities, type AcpConnection } from './registry.ts';
 import { Front, idle, initialize, isAuthError, obj, str, type Row } from './acp-protocol.ts';
 
 import { record } from '../../diagnostics.ts';
@@ -211,11 +211,12 @@ export function acpDriver(
   effort?: string,
   currentSession = () => true,
   bridge?: AnyAcpBridge,
-  stage?: (reason: 'initialize' | 'session' | 'model' | 'prompt' | 'auth' | 'reply') => void
+  stage?: (reason: 'initialize' | 'session' | 'model' | 'prompt' | 'auth' | 'reply') => void,
+  remember?: (live: AcpConnection) => Promise<void>
 ): ChatDriver {
   return async (host) => {
     const { signal, emit } = host;
-    if (t.agent.cli !== 'agy' && (t.agent.cli !== 'acp' || t.native || effort)) return false;
+    if (t.agent.cli !== 'agy' && (t.agent.cli !== 'acp' || t.native)) return false;
     if (signal.aborted || !active(t) || !currentSession()) return false;
     if (t.agent.cli === 'acp' && process.platform === 'win32' && !bridge) return false;
     const key = JSON.stringify([
@@ -231,6 +232,20 @@ export function acpDriver(
     const front = (preset && idle.get(key)) || new Front(host);
     if (preset) idle.delete(key);
     front.unpark();
+    let catalog: AcpConnection | undefined;
+    let initial: AcpConnection | undefined;
+    let early: { sid: string; options: unknown[] } | undefined;
+    function updateOptions(options: unknown) {
+      if (!Array.isArray(options) || !catalog) return;
+      const next = capabilities(undefined, {}, { configOptions: options });
+      // Legacy models can coexist with a reasoning-only config array.
+      if (!catalog.modelConfig && !next.modelConfig) {
+        next.models = catalog.models;
+        next.current = catalog.current;
+        next.labels = catalog.labels;
+      }
+      catalog = next;
+    }
     const permissions = new Map<string, AbortController>();
     const reviewed = new Set<string>();
     const tools = new Map<string, { index: number; tool: Row }>();
@@ -271,6 +286,23 @@ export function acpDriver(
       if (frame.error) {
         if (isAuthError(frame.error)) stage?.('auth');
         return streamError(frame.error);
+      }
+      if (
+        !('id' in frame) &&
+        frame.method === 'session/update' &&
+        active(t) &&
+        currentSession() &&
+        !signal.aborted
+      ) {
+        const update = obj(params.update);
+        if (
+          update.sessionUpdate === 'config_option_update' &&
+          Array.isArray(update.configOptions)
+        ) {
+          if (!sid) early = { sid: str(params.sessionId), options: update.configOptions };
+          else if (params.sessionId === sid) updateOptions(update.configOptions);
+          return;
+        }
       }
       const current =
         prompting &&
@@ -446,23 +478,40 @@ export function acpDriver(
       if (!sid || (resume && session.sessionId && session.sessionId !== sid)) return false;
       stage?.('model');
       const wanted = model;
-      const catalog = !preset ? capabilities(undefined, front.capabilities, session) : undefined;
-      if (catalog && wanted && !catalog.models.includes(wanted)) return false;
-      if (wanted && catalog?.modelConfig) {
-        if (catalog.current !== wanted)
-          await front.request('session/set_config_option', {
-            sessionId: sid,
-            configId: catalog.modelConfig,
-            value: wanted
-          });
-      } else if (wanted && obj(session.models).currentModelId !== wanted)
-        await front.request('session/set_model', { sessionId: sid, modelId: wanted });
-      if (effort)
-        await front.request('session/set_config_option', {
+      catalog = capabilities(undefined, front.capabilities, session);
+      if (early?.sid === sid) updateOptions(early.options);
+      initial = catalog;
+      if (
+        wanted &&
+        (!preset || catalog.modelConfig || session.models) &&
+        !catalog.models.includes(wanted)
+      )
+        return false;
+      async function setOption(configId: string, value: string) {
+        const before = catalog;
+        const result = await front.request('session/set_config_option', {
           sessionId: sid,
-          configId: 'thought_level',
-          value: effort
+          configId,
+          value
         });
+        if (before === catalog) updateOptions(result.configOptions);
+        return before !== catalog;
+      }
+      let confirmed = false;
+      if (wanted && catalog.current !== wanted) {
+        if (catalog.modelConfig) {
+          confirmed = await setOption(catalog.modelConfig, wanted);
+          if (confirmed && catalog.current !== wanted) return false;
+        } else await front.request('session/set_model', { sessionId: sid, modelId: wanted });
+      } else confirmed = !!wanted;
+      let confirmedEffort = false;
+      if (effort) {
+        const reasoning = catalog.reasoning;
+        if (!reasoning?.values.includes(effort)) return false;
+        confirmedEffort = reasoning.current === effort || (await setOption(reasoning.id, effort));
+        if (confirmedEffort && catalog.reasoning?.current !== effort) return false;
+      }
+      if (!active(t) || !currentSession() || signal.aborted) return false;
       const modeId =
         t.native && !t.native.reviewMode
           ? 'auto'
@@ -513,6 +562,9 @@ export function acpDriver(
         prompt.push({ type: 'image', mimeType: 'image/png', data: data.toString('base64') });
       }
       if (signal.aborted || !active(t) || !currentSession()) return false;
+      // Option updates may arrive while switching mode or preparing attachments.
+      if (confirmed && wanted && catalog.current !== wanted) return false;
+      if (confirmedEffort && catalog.reasoning?.current !== effort) return false;
       prompting = true;
       bridge?.session.prompt(true);
       emit({ event: 'init', conversation_id: sid });
@@ -605,6 +657,19 @@ export function acpDriver(
       if (preset && !t.workerSession && success && !signal.aborted && active(t))
         front.park(key, host);
       else front.stop();
+      if (remember && initial && catalog && !signal.aborted && active(t) && currentSession()) {
+        // Selecting a model in one chat must not change the profile default.
+        const current = catalog.models.includes(initial.current) ? initial.current : '';
+        const reasoning = catalog.reasoning;
+        const preferred = initial.reasoning?.current ?? '';
+        await remember({
+          ...catalog,
+          current,
+          reasoning: reasoning
+            ? { ...reasoning, current: reasoning.values.includes(preferred) ? preferred : '' }
+            : undefined
+        }).catch(() => {});
+      }
     }
   };
 }
