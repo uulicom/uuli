@@ -983,3 +983,15 @@ test('phone mode reviews follow the active provider and project and preserve the
   await assert.rejects(get());
   await assert.rejects(change(view.revision, link));
 });
+
+test('forks keep the active profile, model, reasoning and mode without project approval', async () => {
+  const { forkChoice, modes } = await import('#lib/chats/models.ts');
+  const profile = (await catalog()).profiles.find((p) => p.cli === 'codex')!;
+  const override = { model: 'example', effort: 'xhigh' };
+  for (const { value: mode } of modes) {
+    const choice = { profile: profile.id, override, mode };
+    assert.deepEqual(forkChoice(profile, { ...choice, autoProject: 'Science' }), choice);
+  }
+  assert.equal(forkChoice(profile, null).mode, 'ask');
+  assert.equal(forkChoice({ ...profile, cli: 'acp', chatOnly: true }).mode, undefined);
+});
