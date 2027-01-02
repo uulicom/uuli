@@ -525,7 +525,7 @@
         </p>
         {#if items.length > 1}<p class="text-small font-medium">{items.length} tasks</p>{/if}
         {#each items as item, i}
-          {@const first = flow?.stages[item.start]}
+          {const first = $derived(flow?.stages[item.start])}
           <details
             class="group/task border-b border-border-subtle pb-2"
             ontoggle={(e) => {
@@ -634,8 +634,8 @@
         <h3 class="font-semibold">Suggested steps</h3>
         <div class="grid min-w-0 divide-y divide-border-subtle rounded-12 bg-surface-inset">
           {#each flow?.stages ?? [] as s, i (s.id)}
-            {@const assignment = assignments[i]}
-            {@const agent = library.agents.find((a) => a.id === s.agentId)}
+            {const assignment = $derived(assignments[i])}
+            {const agent = $derived(library.agents.find((a) => a.id === s.agentId))}
             <details class="group/step min-w-0">
               <summary
                 class="flex cursor-pointer items-center gap-3 list-none py-2 px-3 rounded-10 hover:bg-surface-sunken"

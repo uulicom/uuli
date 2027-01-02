@@ -44,7 +44,7 @@
   {/key}
 {/if}
 {#if !ready.working[k.id] && ready.said[k.id]}
-  {@const said = ready.said[k.id]}
+  {const said = $derived(ready.said[k.id])}
   <p class="text-content-secondary text-small" role="alert">
     {#if said === NO_AI}<NoAI />{:else if typeof said === 'string'}{said}{:else}<LinkLine
         line={said}

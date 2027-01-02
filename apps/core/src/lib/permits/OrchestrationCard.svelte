@@ -88,8 +88,10 @@
             : ''}
         </h4>
         <ul
-          class="rounded-12 border border-border-subtle divide-y divide-border-subtle max-h-56 overflow-y-auto"
-          class:bg-surface-page={!index}
+          class={[
+            'rounded-12 border border-border-subtle divide-y divide-border-subtle max-h-56 overflow-y-auto',
+            { 'bg-surface-page': !index }
+          ]}
         >
           {#each runs as run}
             <li class="grid gap-0.5 px-3 py-2 text-small">

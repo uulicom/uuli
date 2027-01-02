@@ -100,7 +100,7 @@
   {#if !progress.collapsed}
     <div class="mt-1">
       {#each lessons as item, i (item.id)}
-        {@const checked = progress.completed.includes(item.id)}
+        {const checked = $derived(progress.completed.includes(item.id))}
         <div class="row flex items-center ps-2">
           <Tick
             label={'Mark “' + item.name + '” complete'}
@@ -109,8 +109,10 @@
           />
           <button
             type="button"
-            class="pressable group flex min-w-0 flex-1 items-center gap-2.5 rounded-8 px-2 py-2.5 text-start text-body font-medium"
-            class:text-content-secondary={checked}
+            class={[
+              'pressable group flex min-w-0 flex-1 items-center gap-2.5 rounded-8 px-2 py-2.5 text-start text-body font-medium',
+              { 'text-content-secondary': checked }
+            ]}
             onclick={() => show(i)}
           >
             {item.name}
@@ -189,7 +191,7 @@
               ></span>
               <!-- Reserve the tallest reply so switching speakers never moves the actions below. -->
               {#each agents as face, i}
-                {@const quote = '“' + perspectives[face.id].answer + '”'}
+                {const quote = $derived('“' + perspectives[face.id].answer + '”')}
                 {#if speaker === i}
                   <blockquote class="col-start-1 row-start-1" in:land={{ duration: 150 }}>
                     <span class="sr-only">{face.name} says </span>{quote}
@@ -200,7 +202,7 @@
               {/each}
             </div>
           {:else if lesson.id === 'prompt' || lesson.id === 'context'}
-            {@const asking = lesson.id === 'prompt'}
+            {const asking = $derived(lesson.id === 'prompt')}
             {#if !asking}<p class="font-semibold">What should I bring to the cabin?</p>{/if}
             <div class="flex flex-wrap gap-2">
               <Chip pressed={first} onclick={() => (first = !first)}>
@@ -246,7 +248,7 @@
                         packed[i] = !packed[i];
                       }}
                     />
-                    <span class:line-through={packed[i]} class:text-content-muted={packed[i]}>
+                    <span class={{ 'line-through': packed[i], 'text-content-muted': packed[i] }}>
                       {item}
                     </span>
                   </li>
@@ -289,8 +291,8 @@
       </div>
     {/key}
     {#snippet footer()}
-      {@const current = lesson.id}
-      {@const checked = progress.completed.includes(current)}
+      {const current = $derived(lesson.id)}
+      {const checked = $derived(progress.completed.includes(current))}
       <div class="flex flex-wrap items-center justify-between gap-2">
         {#key current}
           <label class="flex cursor-pointer items-center gap-2 py-1.5 text-body font-medium">

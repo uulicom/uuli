@@ -43,8 +43,7 @@
     {:else if profile && profile.cli !== 'acp'}
       <span
         aria-hidden="true"
-        class="mark size-4 shrink-0"
-        class:claude={profile.cli === 'claude'}
+        class={['mark size-4 shrink-0', { claude: profile.cli === 'claude' }]}
         style:mask-image={'url(/' + profile.cli + '-mark.svg)'}
       ></span>
     {:else}

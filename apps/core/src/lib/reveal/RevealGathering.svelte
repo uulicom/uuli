@@ -25,7 +25,7 @@
   } = $props();
 </script>
 
-<p class="rv-eyebrow tag rv-wait" class:rv-a-fade={cue >= 1}>Your people</p>
+<p class={['rv-eyebrow tag rv-wait', { 'rv-a-fade': cue >= 1 }]}>Your people</p>
 <div class="gathering">
   {#if cue >= 1}
     <Constellation

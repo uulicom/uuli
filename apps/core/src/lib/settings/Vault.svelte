@@ -32,7 +32,7 @@
 </script>
 
 {#if profile}
-  {@const { encrypted, enabled } = profile}
+  {const { encrypted, enabled } = $derived(profile)}
   <div id="vault" tabindex="-1" class="card flex flex-col gap-2 px-4 py-3">
     <div class="text-body font-medium">
       {encrypted ? 'Memory is encrypted' : 'Encrypt your memory'}

@@ -36,7 +36,7 @@
 </script>
 
 {#each asks as a (a.subject + a.slot)}
-  {@const [held, other] = a.sides}
+  {const [held, other] = $derived(a.sides)}
   <div
     class="bg-accent-surface flex flex-col gap-1 rounded-10 px-3 py-2"
     role="group"

@@ -35,7 +35,7 @@
       {feedback === 'copied' ? 'Copied' : 'Copy'}
     </Button>
   </div>
-  <span role="status" class:sr-only={feedback !== 'failed'}>
+  <span role="status" class={{ 'sr-only': feedback !== 'failed' }}>
     {feedback === 'failed'
       ? 'Couldn’t copy. Select the command and copy it manually.'
       : feedback === 'copied'

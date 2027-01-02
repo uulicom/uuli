@@ -63,7 +63,7 @@
 </script>
 
 {#snippet row(id: string, icon: IconName, value = '', cta = false)}
-  {@const item = settingsFor(platform.os).find((r) => r.id === id)!}
+  {const item = $derived(settingsFor(platform.os).find((r) => r.id === id)!)}
   <a
     class="hover:bg-surface-inset/60 flex flex-wrap items-center gap-3 px-4 py-4"
     href="/settings#{id}"

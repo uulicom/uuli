@@ -335,8 +335,10 @@
   aria-label="Review changes"
   bind:clientWidth={width}
   inert={!active}
-  class="absolute inset-0 z-10 bg-surface-page text-body text-content-primary flex flex-col overflow-hidden"
-  class:invisible={!active}
+  class={[
+    'absolute inset-0 z-10 bg-surface-page text-body text-content-primary flex flex-col overflow-hidden',
+    { invisible: !active }
+  ]}
 >
   {#if header}<div class="max-h-[30%] shrink-0 overflow-y-auto">{@render header()}</div>{/if}
   <header
@@ -471,8 +473,10 @@
     <div class="relative flex flex-1 min-h-0">
       {#if showFiles}
         <aside
-          class="relative flex shrink-0 min-w-0 flex-col gap-2 border-e border-border-subtle p-3"
-          class:overlay={narrow}
+          class={[
+            'relative flex shrink-0 min-w-0 flex-col gap-2 border-e border-border-subtle p-3',
+            { overlay: narrow }
+          ]}
           style:inline-size={narrow ? undefined : pane.size + 'px'}
         >
           {#if listing.total > 1 || query}
@@ -551,7 +555,7 @@
             {/snippet}
             {#if listing.members && !listing.remote}
               {#each listing.members as repo (repo.id)}
-                {@const open = member === repo.id && !folded}
+                {const open = $derived(member === repo.id && !folded)}
                 <button
                   type="button"
                   class="pressable hover:bg-surface-card-hover text-small rounded-8 w-full flex gap-2 items-center p-2 font-semibold text-start"

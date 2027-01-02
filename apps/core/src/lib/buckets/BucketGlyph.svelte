@@ -15,8 +15,7 @@
 </script>
 
 <span
-  class="glyph"
-  class:quiet
+  class={['glyph', { quiet: quiet }]}
   style:--tint="var(--color-{k.tint})"
   style:inline-size="{size}px"
   style:block-size="{size}px"

@@ -25,7 +25,7 @@
   const nodes = $derived(profileOrbit(visible.length));
 </script>
 
-<div class="scene" class:lit={!!connections[primaryKey]} aria-hidden="true">
+<div class={['scene', { lit: !!connections[primaryKey] }]} aria-hidden="true">
   <Horizon />
   <div class="system">
     <svg viewBox="0 0 400 400" class="lines">
@@ -58,7 +58,7 @@
           />
         {/if}
         {#each Array(43) as _, i}
-          {@const r = 78 + ((i * 31) % 120)}
+          {const r = $derived(78 + ((i * 31) % 120))}
           <g transform="translate({200 + r * Math.cos(i * 2.4)} {200 + r * Math.sin(i * 2.4)})">
             {#if i % 7 === 0}
               <path
@@ -72,14 +72,11 @@
         {/each}
       </g>
       {#each visible as { key }, i (key)}
-        {@const node = nodes[i]}
+        {const node = $derived(nodes[i])}
         <path
           d={node.path}
           fill="none"
-          class="guide"
-          class:near={highlight === key}
-          class:live={connections[key]}
-          class:draw={zap === key}
+          class={['guide', { near: highlight === key, live: connections[key], draw: zap === key }]}
           stroke={connections[key] ? 'url(#' + id + '-light)' : undefined}
           pathLength="1"
         />
@@ -90,14 +87,18 @@
         {/if}
       {/each}
     </svg>
-    <div class="center" class:bloom={!!zap}><UuliDraw /></div>
+    <div class={['center', { bloom: !!zap }]}><UuliDraw /></div>
     {#each visible as { key, agent }, i (key)}
-      {@const node = nodes[i]}
+      {const node = $derived(nodes[i])}
       <div
-        class="node"
-        class:near={highlight === key}
-        class:waiting={busy === key && !zap}
-        class:primary={connections[key] && primaryKey === key}
+        class={[
+          'node',
+          {
+            near: highlight === key,
+            waiting: busy === key && !zap,
+            primary: connections[key] && primaryKey === key
+          }
+        ]}
         style:left={node.x / 4 + '%'}
         style:top={node.y / 4 + '%'}
       >

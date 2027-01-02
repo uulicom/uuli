@@ -89,7 +89,7 @@
         />
       </div>
       {#if prefs.quiet}
-        {@const hours = prefs.quiet}
+        {const hours = $derived(prefs.quiet)}
         <div class="flex flex-wrap gap-2">
           <label class="flex-1">
             From <input

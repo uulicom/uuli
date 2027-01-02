@@ -11,8 +11,10 @@
 {#if checks.length}
   <details class="group/checks text-caption text-content-secondary">
     <summary
-      class="flex w-fit max-w-full cursor-pointer list-none items-center gap-1 rounded-6 py-0.5 hover:text-accent-label"
-      class:text-status-danger-label={failed > 0}
+      class={[
+        'flex w-fit max-w-full cursor-pointer list-none items-center gap-1 rounded-6 py-0.5 hover:text-accent-label',
+        { 'text-status-danger-label': failed > 0 }
+      ]}
     >
       <Icon name="chevron-right" size={13} class="shrink-0 group-open/checks:rotate-90" />
       <span>
@@ -25,9 +27,8 @@
     <ul class="my-1 space-y-1 ps-4">
       {#each checks as check}
         <li
-          class="copyable wrap-anywhere"
+          class={['copyable wrap-anywhere', { 'text-status-danger-label': !check.passed }]}
           data-find-text
-          class:text-status-danger-label={!check.passed}
         >
           {checkLabel(check, agent)}
         </li>

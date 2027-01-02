@@ -182,7 +182,7 @@
         {matches.length ? index + 1 + ' / ' + matches.length : 'No matches'}
       </span>
       {#each [-1, 1] as d}
-        {@const label = d < 0 ? 'Previous match' : 'Next match'}
+        {const label = $derived(d < 0 ? 'Previous match' : 'Next match')}
         <button
           aria-label={label}
           title={label}

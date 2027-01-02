@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { platform } from '#lib/platform.svelte.ts';
   import { onDestroy, untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -89,22 +91,28 @@
       : 'grid items-start gap-3 ' + (images.length > 1 ? '@lg:grid-cols-2' : '')}
   >
     {#each images as image, i (image.id)}
-      {@const url =
-        '/api/chats/' + encodeURIComponent(chat) + '/media/' + encodeURIComponent(image.id)}
-      {@const label = attached
-        ? image.alt || 'Attached image'
-        : image.alt || (images.length > 1 ? 'Generated image ' + (i + 1) : 'Generated image')}
-      {@const size =
+      {const url = $derived(
+        '/api/chats/' + encodeURIComponent(chat) + '/media/' + encodeURIComponent(image.id)
+      )}
+      {const label = $derived(
+        attached
+          ? image.alt || 'Attached image'
+          : image.alt || (images.length > 1 ? 'Generated image ' + (i + 1) : 'Generated image')
+      )}
+      {const size = $derived(
         image.width && image.height
           ? image.width + ' × ' + image.height
-          : image.mime.slice(6).toUpperCase()}
-      {@const portrait = !!image.width && !!image.height && image.height > image.width}
-      {@const viewport = label.match(/^Local preview · (desktop|mobile|tablet)$/)?.[1]}
-      {@const caption = viewport
-        ? viewport.charAt(0).toUpperCase() + viewport.slice(1)
-        : label.startsWith('Local preview · ')
-          ? 'Preview'
-          : label}
+          : image.mime.slice(6).toUpperCase()
+      )}
+      {const portrait = $derived(!!image.width && !!image.height && image.height > image.width)}
+      {const viewport = $derived(label.match(/^Local preview · (desktop|mobile|tablet)$/)?.[1])}
+      {const caption = $derived(
+        viewport
+          ? viewport.charAt(0).toUpperCase() + viewport.slice(1)
+          : label.startsWith('Local preview · ')
+            ? 'Preview'
+            : label
+      )}
       {#snippet save()}
         <a
           class="pressable grid size-8 shrink-0 place-items-center rounded-8 text-content-secondary hover:bg-surface-card-hover hover:text-content-primary"
@@ -129,13 +137,15 @@
           />
         {/if}
       {/snippet}
-      {@const expand = () =>
-        tabs?.show({ id: image.id, name: label, web: false, image: true, body: full })}
-      {@const split =
+      {const expand = $derived(() =>
+        tabs?.show({ id: image.id, name: label, web: false, image: true, body: full })
+      )}
+      {const split = $derived(
         !attached &&
-        portrait &&
-        label.startsWith('Local preview · ') &&
-        image.height! / image.width! < 3}
+          portrait &&
+          label.startsWith('Local preview · ') &&
+          image.height! / image.width! < 3
+      )}
       <div
         id={image.id}
         class={attached
@@ -146,9 +156,7 @@
           {@render unavailable()}
         {:else}
           <div
-            class:stage={!attached}
-            class:bg-image-horizon={!attached}
-            class:split
+            class={{ stage: !attached, 'bg-image-horizon': !attached, split: split }}
             style:--detail={split ? (positions.get(image.id) ?? 0) + '%' : undefined}
           >
             {#if split}
@@ -175,9 +183,10 @@
             {/if}
             <button
               type="button"
-              class="block cursor-zoom-in focus-visible:outline-offset-[-3px]"
-              class:print={!attached}
-              class:portrait={!attached && portrait}
+              class={[
+                'block cursor-zoom-in focus-visible:outline-offset-[-3px]',
+                { print: !attached, portrait: !attached && portrait }
+              ]}
               style:--limit={image.width && image.height
                 ? ((portrait ? 36 : 32) * image.width) / image.height + 'rem'
                 : undefined}
@@ -193,7 +202,7 @@
                 src={url}
                 alt={label}
                 loading={image.delivery ? 'eager' : 'lazy'}
-                use:monitor={{ image, url }}
+                {@attach fromAction(monitor, () => ({ image, url }))}
               />
             </button>
           </div>

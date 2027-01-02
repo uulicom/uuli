@@ -42,8 +42,10 @@
             class="text-content-secondary"
             >{'@@ -' + hunk.oldStart + ' +' + hunk.newStart + ' @@\n'}</span
           >{#each hunk.lines as line}<span
-              class:text-status-success-label={line.startsWith('+')}
-              class:text-status-danger-label={line.startsWith('-')}>{line + '\n'}</span
+              class={{
+                'text-status-success-label': line.startsWith('+'),
+                'text-status-danger-label': line.startsWith('-')
+              }}>{line + '\n'}</span
             >{/each}{/each}</pre>
     {:else}
       {#if file.before !== null}

@@ -26,10 +26,10 @@
     </p>
     <div class="flex flex-wrap gap-4 border-t border-border-subtle mt-4 pt-4">
       {#each launchers as kind}
-        {@const label = kind === 'terminal' ? 'Terminal' : 'Code editor'}
-        {@const list = launcherOptions(kind)}
-        {@const saved = defaults[kind] || (choices.apps ? 'None found' : 'Checking…')}
-        {@const options = list.map((value) => ({ value, label: value }))}
+        {const label = $derived(kind === 'terminal' ? 'Terminal' : 'Code editor')}
+        {const list = $derived(launcherOptions(kind))}
+        {const saved = $derived(defaults[kind] || (choices.apps ? 'None found' : 'Checking…'))}
+        {const options = $derived(list.map((value) => ({ value, label: value })))}
         <div class="flex flex-1 basis-60 items-center gap-2">
           <Icon name={kind === 'terminal' ? 'terminal' : 'code'} class="text-content-secondary" />
           <span class="me-auto text-small font-medium">{label}</span>

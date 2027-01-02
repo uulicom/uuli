@@ -199,9 +199,9 @@
 
   <ol class="card flex flex-col p-1.5" aria-label="Things to set up">
     {#each steps as s, i (s.id)}
-      {@const done = isDone(s)}
-      {@const skipped = settled[s.id] === 'skipped'}
-      {@const isOpen = openId === s.id}
+      {const done = $derived(isDone(s))}
+      {const skipped = $derived(settled[s.id] === 'skipped')}
+      {const isOpen = $derived(openId === s.id)}
       <li
         id="permission-{s.id}"
         tabindex="-1"

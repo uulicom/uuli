@@ -670,8 +670,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions (Escape is caught here for the whole map, panel included; every control inside is a real button) -->
 <div
-  class="mm"
-  class:embedded={!panel && !list}
+  class={['mm', { embedded: !panel && !list }]}
   bind:this={root}
   data-awake={awake}
   data-focus={selected ?? ''}
@@ -679,9 +678,7 @@
 >
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (the stage is the map's one keyboard stop: arrows walk it, as its label says) -->
   <div
-    class="stage"
-    class:pointing
-    class:dragging
+    class={['stage', { pointing: pointing, dragging: dragging }]}
     bind:this={stage}
     role="application"
     tabindex="0"
@@ -719,7 +716,7 @@
     </p>
   {/if}
 
-  <div class="bar" class:beside={selectedNode !== null} hidden={counts.things === 0}>
+  <div class={['bar', { beside: selectedNode !== null }]} hidden={counts.things === 0}>
     <div class="tools" role="group" aria-label="Map view">
       <button
         type="button"
@@ -781,7 +778,7 @@
   </div>
 
   {#if selectedNode && panel}
-    <div class="side" class:under={!wide}>
+    <div class={['side', { under: !wide }]}>
       {#key selectedNode.id}
         <MapDetail
           node={selectedNode}
@@ -813,11 +810,11 @@
         seen across sources.
       </p>
       {#each ring as at (scene.regions[at].slug)}
-        {@const reg = scene.regions[at]}
+        {const reg = $derived(scene.regions[at])}
         <h3>{reg.name}, {plural(reg.count, 'thing', 'things')}</h3>
         <ul>
           {#each reg.members as i (scene.nodes[i].id)}
-            {@const n = scene.nodes[i]}
+            {const n = $derived(scene.nodes[i])}
             <li>
               <button type="button" tabindex="-1" onclick={() => choose(n.id, true)}>
                 {n.label}{scene.kind[i] === KIND_ENTITY

@@ -196,10 +196,10 @@
       <p role="status">Connect an AI profile for these agents first.</p>
     {:else}
       {#each tasks as task, i (task.id)}
-        {@const agent = agents.find((a) => a.id === task.agentId)}
+        {const agent = $derived(agents.find((a) => a.id === task.agentId))}
         {#if agent}
-          {@const target = agent.target}
-          {@const profile = library.profiles.find((p) => p.id === target.profileId)}
+          {const target = $derived(agent.target)}
+          {const profile = $derived(library.profiles.find((p) => p.id === target.profileId))}
           <div class="grid min-w-0 gap-2 rounded-12 border border-border-control p-3">
             <div class="flex min-w-0 items-center gap-2">
               <AgentFace {agent} size={32} />

@@ -28,10 +28,12 @@
 
 <span
   aria-hidden="true"
-  class="inline-grid shrink-0 place-items-center rounded-full bg-accent-surface text-accent-label overflow-hidden font-semibold select-none {portrait
-    ? 'portrait ' + portrait
-    : ''}"
-  class:gallery={!!crop}
+  class={[
+    `inline-grid shrink-0 place-items-center rounded-full bg-accent-surface text-accent-label overflow-hidden font-semibold select-none ${
+      portrait ? 'portrait ' + portrait : ''
+    }`,
+    { gallery: !!crop }
+  ]}
   style:background-size={crop?.size}
   style:background-position={crop?.position}
   style:inline-size={size + 'px'}

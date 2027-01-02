@@ -153,14 +153,13 @@
 />
 
 {#snippet gutter(line: ReviewLine, side: Side)}
-  {@const n = line[side]}
+  {const n = $derived(line[side])}
   {#if readOnly}
     <span class="number">{n ?? ''}</span>
   {:else if n !== null}
-    {@const selected = includesLine(side, n)}
+    {const selected = $derived(includesLine(side, n))}
     <button
-      class="number"
-      class:selected
+      class={['number', { selected: selected }]}
       aria-pressed={!!selected}
       aria-label={'Comment on ' + (side === 'old' ? 'original' : 'updated') + ' line ' + n}
       title="Click or drag to comment"
@@ -187,26 +186,26 @@
 {/snippet}
 
 {#snippet cell(line: ReviewLine | undefined, side: Side, other?: ReviewLine)}
-  {@const selected =
+  {const selected = $derived(
     !!line &&
-    !!selection &&
-    (!split || selection.side === side) &&
-    includesLine(selection.side, line[selection.side])}
+      !!selection &&
+      (!split || selection.side === side) &&
+      includesLine(selection.side, line[selection.side])
+  )}
   <div
-    class="cell"
-    class:chosen={selected}
+    class={[
+      'cell',
+      { chosen: selected, added: line?.op === '+', removed: line?.op === '-', blank: !line }
+    ]}
     data-old={!split || side === 'old' ? line?.old : undefined}
     data-new={!split || side === 'new' ? line?.new : undefined}
-    class:added={line?.op === '+'}
-    class:removed={line?.op === '-'}
-    class:blank={!line}
   >
     {#if line}
       {#if !split || side === 'old'}{@render gutter(line, 'old')}{/if}
       {#if !split || side === 'new'}{@render gutter(line, 'new')}{/if}
       <span class="sign" aria-hidden="true">{line.op}</span>
       <span class="copyable markdown whitespace-pre">
-        {#each changedWords(line.text, other?.text) as part}<span class:marked={part.changed}>
+        {#each changedWords(line.text, other?.text) as part}<span class={{ marked: part.changed }}>
             {@html highlightFragment(part.text, file)}
           </span>{/each}
       </span>
@@ -258,10 +257,12 @@
 {/if}
 <div
   bind:this={viewport}
-  class:select-none={pointer !== undefined}
   bind:clientHeight={height}
   onscroll={scrolled}
-  class="min-h-12 flex-1 overflow-auto overscroll-contain font-mono text-small"
+  class={[
+    'min-h-12 flex-1 overflow-auto overscroll-contain font-mono text-small',
+    { 'select-none': pointer !== undefined }
+  ]}
   role="region"
   aria-label="Changed lines"
   dir="ltr"
@@ -270,9 +271,10 @@
     <div style:padding-block-start={range.start * rowHeight + 'px'}>
       {#each visible as row, i (range.start + i)}
         <div
-          class="line"
-          class:jump={!selection && jumped && range.start + i === data.hunks[active]}
-          class:split
+          class={[
+            'line',
+            { jump: !selection && jumped && range.start + i === data.hunks[active], split: split }
+          ]}
           style:block-size={rowHeight + 'px'}
         >
           {#if row.gap !== undefined}

@@ -729,7 +729,7 @@
         />
       </div>
       {#if preview}
-        {@const p = preview}
+        {const p = $derived(preview)}
         <div bind:this={previewBox} class="flex max-h-[26rem] flex-col gap-3 overflow-y-auto p-4">
           <div class="flex items-center gap-2">
             <Button variant="quiet" size="sm" onclick={back}>
@@ -761,7 +761,7 @@
           {/if}
           <div data-acts class="flex flex-wrap items-center gap-2">
             {#if p.file}
-              {@const file = p.file}
+              {const file = $derived(p.file)}
               <Button variant="secondary" size="sm" onclick={() => showInFinder(file)}>
                 <Icon name="chat-folder" size={14} />
                 Show in {platform.words.fileManager}

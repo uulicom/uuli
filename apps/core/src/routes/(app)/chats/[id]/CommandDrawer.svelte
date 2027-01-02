@@ -370,12 +370,14 @@
 {#if visible}
   <div
     bind:this={panel}
-    class:full={fullPane}
     popover="manual"
     role="region"
     aria-label="Chat commands"
     transition:drawerMotion
-    class="drawer text-small text-content-primary bg-surface-card border border-border-control rounded-14 shadow-2"
+    class={[
+      'drawer text-small text-content-primary bg-surface-card border border-border-control rounded-14 shadow-2',
+      { full: fullPane }
+    ]}
   >
     {#key page}
       <div class="flex flex-col gap-2 p-3">

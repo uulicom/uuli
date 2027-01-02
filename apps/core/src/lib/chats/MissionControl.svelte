@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { stepNumber, pathOptions } from './workflow-paths.ts';
   import { reviewURL } from './forge.ts';
   import WorkerIdentity from '#lib/chats/WorkerIdentity.svelte';
@@ -500,12 +502,11 @@
     class="flex flex-wrap gap-x-3 gap-y-1 text-small text-content-secondary"
   >
     {#each t.chain as name, i}
-      {@const done = t.pathStates
-        ? t.pathStates[i] === 'completed'
-        : i < t.idx || t.runstate === 'completed'}
+      {const done = $derived(
+        t.pathStates ? t.pathStates[i] === 'completed' : i < t.idx || t.runstate === 'completed'
+      )}
       <li
-        class="min-w-0"
-        class:text-accent-label={!done && i === t.idx}
+        class={['min-w-0', { 'text-accent-label': !done && i === t.idx }]}
         aria-current={!done && i === t.idx ? 'step' : undefined}
       >
         {#if done}<span class="text-status-success-label">✓</span>
@@ -523,7 +524,7 @@
 {#snippet pipeline(rows: Ticket[])}
   <div class="board grid gap-4">
     {#each columns as track (track)}
-      {@const group = rows.filter((t) => column(t) === track)}
+      {const group = $derived(rows.filter((t) => column(t) === track))}
       {#if group.length}
         <div class="grid min-w-0 content-start gap-3">
           <h2 class="font-display text-heading">
@@ -537,25 +538,33 @@
 {/snippet}
 
 {#snippet ticket(t: Ticket)}
-  {@const reviewing = needsReview(t)}
-  {@const notice = teamNotice(t.runstate)}
-  {@const elsewhere =
-    inTimeline(t) || inPill(t) || (selected?.id === t.id && selected.version === t.version)}
-  {@const requests =
+  {const reviewing = $derived(needsReview(t))}
+  {const notice = $derived(teamNotice(t.runstate))}
+  {const elsewhere = $derived(
+    inTimeline(t) || inPill(t) || (selected?.id === t.id && selected.version === t.version)
+  )}
+  {const requests = $derived(
     t.runstate === 'needs_user' && !t.private && !reviewing
       ? tickets.filter((p) => p.id === t.id && p.guidance && !p.private)
-      : []}
-  {@const guidance = !reviewing && (openChat || workerRun) && (requests.length || pausedReview(t))}
-  {@const primary = !reviewing && !t.private && !(openChat && requests.length) && reviewAction(t)}
-  {@const duration = (t.finished ? Date.parse(t.finished) : now) - Date.parse(t.started)}
-  {@const agent = workerFace(library?.agents ?? [], t.agent, t.specialist ?? 'Worker')}
-  {@const badge = runBadge(t, reviewing)}
-  {@const provider = AI_NAME[t.cli as keyof typeof AI_NAME] ?? t.cli}
+      : []
+  )}
+  {const guidance = $derived(
+    !reviewing && (openChat || workerRun) && (requests.length || pausedReview(t))
+  )}
+  {const primary = $derived(
+    !reviewing && !t.private && !(openChat && requests.length) && reviewAction(t)
+  )}
+  {const duration = $derived((t.finished ? Date.parse(t.finished) : now) - Date.parse(t.started))}
+  {const agent = $derived(workerFace(library?.agents ?? [], t.agent, t.specialist ?? 'Worker'))}
+  {const badge = $derived(runBadge(t, reviewing))}
+  {const provider = $derived(AI_NAME[t.cli as keyof typeof AI_NAME] ?? t.cli)}
   <article
-    class:worker-overview={!!workerRun}
-    class="rounded-14 border border-border-control bg-surface-card min-w-0 wrap-anywhere grid gap-2 {parent
-      ? 'p-3 text-small'
-      : 'p-4'}"
+    class={[
+      `rounded-14 border border-border-control bg-surface-card min-w-0 wrap-anywhere grid gap-2 ${
+        parent ? 'p-3 text-small' : 'p-4'
+      }`,
+      { 'worker-overview': !!workerRun }
+    ]}
   >
     {#if openChat}
       <div class="flex items-center gap-2 justify-between">
@@ -675,10 +684,12 @@
 
     {#if primary || !openChat}
       <footer
-        class:actions={!parent}
-        class="flex flex-wrap items-center gap-2 {openChat
-          ? ''
-          : 'border-t border-border-subtle pt-2'}"
+        class={[
+          `flex flex-wrap items-center gap-2 ${
+            openChat ? '' : 'border-t border-border-subtle pt-2'
+          }`,
+          { actions: !parent }
+        ]}
       >
         {#if primary}
           <Button
@@ -820,7 +831,7 @@
   </TeamActivity>
 {:else if tickets.length}
   <section
-    use:hudLinks
+    {@attach fromAction(hudLinks)}
     class="grid min-w-0 gap-3 wrap-anywhere {workerRun ? '' : 'px-3 py-2.5'}"
     aria-label="Mission Control"
   >
@@ -836,10 +847,10 @@
 {/if}
 
 {#if selected}
-  {@const s = selected.status === 'paused_quota' ? 'paused_quota' : selected.runstate}
-  {@const rework = reviewChanges(selected, details)}
-  {@const covered = inTimeline(selected) || inPill(selected)}
-  <div class="contents" use:hudLinks>
+  {const s = $derived(selected.status === 'paused_quota' ? 'paused_quota' : selected.runstate)}
+  {const rework = $derived(reviewChanges(selected, details))}
+  {const covered = $derived(inTimeline(selected) || inPill(selected))}
+  <div class="contents" {@attach fromAction(hudLinks)}>
     <Drawer
       bind:this={drawer}
       bind:element={dialog}
@@ -938,7 +949,7 @@
       {:else if s === 'interrupted' && details.integration?.recovery}
         <IntegrationReview review={details.integration} bind:approved={approvedFiles} />
       {:else}
-        {@const review = latestReview(selected, details)}
+        {const review = $derived(latestReview(selected, details))}
         <div class="overview grid grid-cols-1 gap-4 min-w-0">
           {#if s === 'interrupted' && !details.integration}
             <p>
@@ -1009,7 +1020,7 @@
             </details>
           {/each}
           {#if !covered && !rework && selected.built && (s === 'waiting_gate' || s === 'needs_user')}
-            {@const builder = builderName(selected, details)}
+            {const builder = $derived(builderName(selected, details))}
             <details data-section="changes">
               <summary class="cursor-pointer">Request changes</summary>
               <textarea
@@ -1073,7 +1084,7 @@
               agent={workerFace(library?.agents ?? [], selected.agent, selected.specialist).name}
             />{/if}
           {#if details.pull}
-            {@const pull = details.pull}
+            {const pull = $derived(details.pull)}
             <p class="copyable wrap-anywhere">
               {pull.repo} #{pull.number} ·
               <span class={pullTone(pull.state)}>
@@ -1229,7 +1240,7 @@
                   refresh={() => void drawer?.close()}
                 />
               {:else if s === 'interrupted' && details.integration?.recovery}
-                {@const recovery = details.integration.recovery}
+                {const recovery = $derived(details.integration.recovery)}
                 <Button
                   {busy}
                   disabled={!approvedFiles ||

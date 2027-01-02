@@ -191,8 +191,9 @@
 {/snippet}
 
 {#snippet finding(f: Finding, i: number)}
-  {@const quick =
-    platform.os === 'darwin' && f.id === 'firewall' && f.firewall === 'off' && !failed}
+  {const quick = $derived(
+    platform.os === 'darwin' && f.id === 'firewall' && f.firewall === 'off' && !failed
+  )}
   <article class="card in-turn overflow-hidden" style:--i={Math.min(i, 8)}>
     <button
       type="button"
@@ -328,7 +329,7 @@
     </p>
   {/if}
   {#if comparison}
-    {@const verified = comparison.result === 'on'}
+    {const verified = $derived(comparison.result === 'on')}
     <div class="card flex items-start gap-3 px-4 py-3" role="status">
       <span
         class="grid size-8 shrink-0 place-items-center rounded-full {verified

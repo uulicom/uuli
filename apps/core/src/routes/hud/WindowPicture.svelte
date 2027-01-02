@@ -79,7 +79,7 @@
     </button>
     <button disabled={!marks.length} onclick={() => (marks = [])}>Clear</button>
   {/if}
-  <button class:ms-auto={readonly} onclick={remove}>
+  <button class={{ 'ms-auto': readonly }} onclick={remove}>
     {readonly ? 'Hide picture' : 'Remove picture'}
   </button>
 </div>
@@ -88,8 +88,10 @@
   width={picture.width}
   height={picture.height}
   aria-label="Selected window snapshot"
-  class="min-h-0 w-full flex-1 rounded-xl bg-surface-inset object-contain"
-  class:editable={!readonly}
+  class={[
+    'min-h-0 w-full flex-1 rounded-xl bg-surface-inset object-contain',
+    { editable: !readonly }
+  ]}
   onpointerdown={(e) => {
     if (readonly || e.button !== 0 || pointer !== undefined) return;
     canvas.setPointerCapture(e.pointerId);

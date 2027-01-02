@@ -121,7 +121,7 @@
     </div>
   {/each}
   {#each blockers as row (row.id)}
-    {@const issue = row.blocker}
+    {const issue = $derived(row.blocker)}
     {#if issue}
       <div class="decision">
         {@render source(row.title || 'Requesting chat', row.id, 'review')}

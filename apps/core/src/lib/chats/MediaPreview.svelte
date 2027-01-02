@@ -235,7 +235,9 @@
           </Button>
         {/if}
         {#if original}
-          {@const refresh = mode === 'static' ? 'Retry interactive preview' : 'Refresh preview'}
+          {const refresh = $derived(
+            mode === 'static' ? 'Retry interactive preview' : 'Refresh preview'
+          )}
           {#if large}
             <button
               type="button"
@@ -321,8 +323,10 @@
         <div
           bind:this={inlineHost}
           data-width={cardWidth}
-          class="relative grid aspect-[16/10] w-full place-items-center overflow-hidden"
-          class:compact
+          class={[
+            'relative grid aspect-[16/10] w-full place-items-center overflow-hidden',
+            { compact: compact }
+          ]}
         >
           {#if still && mode !== 'static'}
             <img class="pointer-events-none absolute inset-0 size-full" alt="" src={still} />
@@ -343,8 +347,7 @@
       <!-- svelte-ignore a11y_media_has_caption (This local file may have no caption track.) -->
       <video
         aria-label={'Play ' + name}
-        class="block max-h-[65vh] w-full object-contain"
-        class:compact={compact && !large}
+        class={['block max-h-[65vh] w-full object-contain', { compact: compact && !large }]}
         controls
         playsinline
         preload="metadata"
@@ -367,8 +370,10 @@
           : 'max-h-96 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'}"
       >
         <img
-          class="mx-auto block {large ? 'max-w-none' : 'max-h-96 max-w-full object-contain'}"
-          class:compact={compact && !large}
+          class={[
+            `mx-auto block ${large ? 'max-w-none' : 'max-h-96 max-w-full object-contain'}`,
+            { compact: compact && !large }
+          ]}
           style:inline-size={large ? '100%' : undefined}
           src={url}
           alt={media.type === 'pdf' ? name + ', page ' + page : name}

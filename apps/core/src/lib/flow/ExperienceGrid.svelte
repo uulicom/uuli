@@ -92,7 +92,7 @@
   </header>
   <div class="options" role="group" aria-label="Choose a mode">
     {#each PRIVACY_MODES as item}
-      {@const active = item === selected}
+      {const active = $derived(item === selected)}
       <button
         type="button"
         class="option text-start"

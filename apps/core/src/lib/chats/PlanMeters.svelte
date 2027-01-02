@@ -23,12 +23,14 @@
 </script>
 
 {#snippet meter(period: PlanWindow | undefined, label: string)}
-  {@const current = period && now < period.expires ? period : undefined}
-  {@const info = current
-    ? 'Updated ' +
-      format(current.asOf) +
-      (current.resetsAt ? ' · Resets ' + format(current.resetsAt) : '')
-    : 'No current usage reported by this AI.'}
+  {const current = $derived(period && now < period.expires ? period : undefined)}
+  {const info = $derived(
+    current
+      ? 'Updated ' +
+          format(current.asOf) +
+          (current.resetsAt ? ' · Resets ' + format(current.resetsAt) : '')
+      : 'No current usage reported by this AI.'
+  )}
   <span aria-hidden="true" class="@max-[380px]:hidden">·</span>
   <Popover.Root>
     <Popover.Trigger

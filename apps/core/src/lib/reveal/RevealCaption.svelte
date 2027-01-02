@@ -26,12 +26,7 @@
 
 <p class="caption {size}" aria-live="polite">
   {#each words as word, i (i)}
-    <span
-      class="word"
-      class:on={i < spoken}
-      class:rv-bands={isName(word)}
-      class:name={isName(word)}
-    >
+    <span class={['word', { on: i < spoken, 'rv-bands': isName(word), name: isName(word) }]}>
       {word}
     </span>{' '}
   {/each}

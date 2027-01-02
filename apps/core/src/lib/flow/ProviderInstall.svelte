@@ -69,7 +69,7 @@
 </script>
 
 {#if provider}
-  {@const agent = provider}
+  {const agent = $derived(provider)}
   <Confirm
     title={agent.installing
       ? 'Continue setting up ' + agent.label + '?'

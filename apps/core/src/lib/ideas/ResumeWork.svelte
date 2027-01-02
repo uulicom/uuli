@@ -229,10 +229,11 @@
 {/snippet}
 {#snippet list()}
   {#each results as row (row.key)}
-    {@const style =
-      'group pressable flex min-w-0 w-full items-center gap-2.5 text-start rounded-10 px-2 py-2 hover:bg-surface-inset'}
+    {const style = $derived(
+      'group pressable flex min-w-0 w-full items-center gap-2.5 text-start rounded-10 px-2 py-2 hover:bg-surface-inset'
+    )}
     {#if row.session}
-      {@const item = row.session}
+      {const item = $derived(row.session)}
       <button
         type="button"
         class={style}
@@ -310,13 +311,13 @@
   {@render starters?.(!hidden && sessions.length > 0)}
 {/if}
 {#if selected && changing}
-  {@const item = selected}
+  {const item = $derived(selected)}
   <ProjectPicker
     choose={async (id) => resume(item, 'review', id)}
     close={() => (changing = false)}
   />
 {:else if selected && (!selected.ownerChat || error)}
-  {@const item = selected}
+  {const item = $derived(selected)}
   <WorkflowDialog title={'Continue from ' + item.provider} {close} locked={checking}>
     <div class="grid gap-4 p-5">
       <div class="grid gap-1">

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { watch } from '#lib/shell/watch.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { startChat } from '#lib/chats/store.svelte.ts';
@@ -199,21 +201,27 @@
   });
 </script>
 
-<section class="text-small mt-4" bind:this={workspace} use:taskLinks aria-label="Task workspace">
+<section
+  class="text-small mt-4"
+  bind:this={workspace}
+  {@attach fromAction(taskLinks)}
+  aria-label="Task workspace"
+>
   <div
     class="flex gap-3 flex-wrap border-b border-border-subtle"
     role="group"
     aria-label="Task details"
   >
     {#each sections.filter((name) => name !== 'Messages' || platform.can('send-message') || data?.messages) as name}
-      {@const count =
+      {const count = $derived(
         name === 'Notes'
           ? data?.notes.length
           : name === 'Chats'
             ? data?.chats.length
             : name === 'Work'
               ? data?.work.length
-              : data?.messages}
+              : data?.messages
+      )}
       <button
         type="button"
         class="pressable border-b-2 border-transparent py-2 text-content-secondary font-medium hover:text-content-primary aria-pressed:text-content-primary aria-pressed:border-accent-label"
@@ -364,7 +372,7 @@
             </Button>{/if}
         {/if}
         {#each data?.work ?? [] as entry}
-          {@const link = entry.link}
+          {const link = $derived(entry.link)}
           <div class="flex gap-2 items-center">
             {#if link?.href}<a class="me-auto text-accent-label" href={link.href}>{link.title}</a>
             {:else if link?.file}<button

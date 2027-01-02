@@ -169,7 +169,7 @@
 {/snippet}
 
 {#snippet shortcut(p: Place, popup?: { open: boolean; id: string })}
-  {@const name = p.href === '/usage' ? 'Usage' : p.label}
+  {const name = $derived(p.href === '/usage' ? 'Usage' : p.label)}
   <a
     href={p.href}
     class={rail}

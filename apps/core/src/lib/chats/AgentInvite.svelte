@@ -303,7 +303,7 @@
   }}
 />
 {#if review}
-  {@const suggestion = review}
+  {const suggestion = $derived(review)}
   <button
     type="button"
     class="pressable text-small inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-1 font-medium text-accent-label hover:bg-accent-surface"

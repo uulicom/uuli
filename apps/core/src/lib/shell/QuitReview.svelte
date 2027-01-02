@@ -57,7 +57,7 @@
   }}
 >
   {#if pending}
-    {@const review = pending}
+    {const review = $derived(pending)}
     <h2 id="{uid}-title" class="font-display text-heading font-semibold">
       Quit Uuli and stop work?
     </h2>

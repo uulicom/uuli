@@ -31,13 +31,14 @@
           Parallel paths
         </strong>{/if}
       {#each layer as step (step.id)}
-        {@const agent = agents.find((a) => a.id === step.agentId)}
-        {@const task = progress?.findLast((t) => t.stage === step.id)}
-        {@const style =
+        {const agent = $derived(agents.find((a) => a.id === step.agentId))}
+        {const task = $derived(progress?.findLast((t) => t.stage === step.id))}
+        {const style = $derived(
           'grid gap-1 text-start rounded-10 border p-2.5 wrap-anywhere ' +
-          (selected === step.id || task?.status === 'running'
-            ? 'border-accent-line bg-accent-surface'
-            : 'border-border-subtle bg-surface-card')}
+            (selected === step.id || task?.status === 'running'
+              ? 'border-accent-line bg-accent-surface'
+              : 'border-border-subtle bg-surface-card')
+        )}
         {#snippet node()}
           <span class="flex gap-1.5 items-center text-caption text-content-secondary">
             {#if agent}<AgentFace {agent} size={24} />{agent.name}{:else}{step.targetOverride

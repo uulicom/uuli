@@ -49,7 +49,9 @@
   </span>
   <div class="flex w-full gap-0.5" aria-hidden="true">
     {#each run.stages as stage}
-      {@const latest = stage.attempts.filter((a) => a.attempt === stage.attempts.at(-1)?.attempt)}
+      {const latest = $derived(
+        stage.attempts.filter((a) => a.attempt === stage.attempts.at(-1)?.attempt)
+      )}
       <span
         class="flex-1 h-1 rounded-full {latest.length &&
         latest.every((a) => a.status === 'completed')
@@ -65,12 +67,17 @@
     {/each}
   </div>
 </div>
-<nav aria-label="Agent chats" bind:this={list} class="min-h-0 pb-4" class:overflow-y-auto={!drawer}>
+<nav
+  aria-label="Agent chats"
+  bind:this={list}
+  class={['min-h-0 pb-4', { 'overflow-y-auto': !drawer }]}
+>
   {#each groups as group (group[0].id)}
     <div
-      class="layer relative"
-      class:timed={group[0].observedLevel !== undefined}
-      class:branch={group.length > 1}
+      class={[
+        'layer relative',
+        { timed: group[0].observedLevel !== undefined, branch: group.length > 1 }
+      ]}
     >
       {#if group.length > 1}
         <p
@@ -80,22 +87,24 @@
         </p>
       {/if}
       {#each group as { stage, i }}
-        {@const number = stepNumber(steps, i)}
+        {const number = $derived(stepNumber(steps, i))}
         {#each stage.attempts.length ? stage.attempts : [undefined] as attempt (attempt?.taskId ?? 'upcoming')}
-          {@const href = attempt && attemptLink(attempt, attempts)}
-          {@const current = !!attempt && attempt.taskId === selected}
-          {@const spec = attempt ? attempt.spec : stage.spec}
-          {@const name = attempt?.agent || stage.agent || stage.name}
-          {@const state =
+          {const href = $derived(attempt && attemptLink(attempt, attempts))}
+          {const current = $derived(!!attempt && attempt.taskId === selected)}
+          {const spec = $derived(attempt ? attempt.spec : stage.spec)}
+          {const name = $derived(attempt?.agent || stage.agent || stage.name)}
+          {const state = $derived(
             i === run.idx && attempt === stage.attempts.at(-1) && run.runstate === 'waiting_gate'
               ? 'waiting_gate'
-              : attempt?.status}
-          {@const status = state ? statusLabel(state) : finished ? 'Skipped' : 'Upcoming'}
-          {@const needs =
+              : attempt?.status
+          )}
+          {const status = $derived(state ? statusLabel(state) : finished ? 'Skipped' : 'Upcoming')}
+          {const needs = $derived(
             state &&
-            ['waiting_user', 'waiting_alignment', 'interrupted', 'waiting_gate'].includes(state)}
-          {@const live = state === 'running' || state === 'aligning'}
-          {@const multiple = stage.attempts.some((a) => a.attempt > 1)}
+              ['waiting_user', 'waiting_alignment', 'interrupted', 'waiting_gate'].includes(state)
+          )}
+          {const live = $derived(state === 'running' || state === 'aligning')}
+          {const multiple = $derived(stage.attempts.some((a) => a.attempt > 1))}
           {#snippet identity()}
             <span class="relative shrink-0 flex rounded-full bg-surface-window">
               {#if spec}

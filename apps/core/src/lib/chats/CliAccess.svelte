@@ -262,7 +262,7 @@
             </div>
           </div>
           {#each entries as row (row.id)}
-            {@const own = chat ? row.chat === chat : row.folder === folder.id}
+            {const own = $derived(chat ? row.chat === chat : row.folder === folder.id)}
             <div class="p-4 grid gap-2">
               <div class="flex items-center flex-wrap gap-2">
                 <div class="flex-1 min-w-0">

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { platform } from '#lib/platform.svelte.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { tick, type Snippet } from 'svelte';
@@ -302,16 +304,18 @@
 
 <article
   bind:this={root}
-  class="bucket flex min-w-0 flex-col border {nested
-    ? 'rounded-10 gap-3 p-3'
-    : 'rounded-14 h-full gap-3.5 p-4'} {suggested
-    ? 'border-border-control border-dashed'
-    : nested
-      ? 'bg-surface-inset border-border-subtle'
-      : 'bg-surface-card border-border-subtle'}"
-  class:arrive={fresh}
-  class:target
-  class:leaving
+  class={[
+    `bucket flex min-w-0 flex-col border ${
+      nested ? 'rounded-10 gap-3 p-3' : 'rounded-14 h-full gap-3.5 p-4'
+    } ${
+      suggested
+        ? 'border-border-control border-dashed'
+        : nested
+          ? 'bg-surface-inset border-border-subtle'
+          : 'bg-surface-card border-border-subtle'
+    }`,
+    { arrive: fresh, target: target, leaving: leaving }
+  ]}
   data-bucket={b.id}
   aria-label={b.name}
 >
@@ -320,16 +324,14 @@
       <!-- A whole bucket over this one: where it is let go says what happens. -->
       <div class="zones {nested && folded ? 'flex-row' : 'flex-col'}" aria-hidden="true">
         <div
-          class="zone text-small font-medium"
-          class:lit={lifted.zone === 'nest'}
+          class={['zone text-small font-medium', { lit: lifted.zone === 'nest' }]}
           data-zone="nest"
         >
           <Icon name="layers" size={15} />
           <span>Put inside {b.name}</span>
         </div>
         <div
-          class="zone text-small font-medium"
-          class:lit={lifted.zone === 'merge'}
+          class={['zone text-small font-medium', { lit: lifted.zone === 'merge' }]}
           data-zone="merge"
         >
           <Icon name="arrow-right" size={15} />
@@ -347,7 +349,7 @@
       aria-expanded="false"
       title="Open {b.name}"
       onclick={() => (folded = false)}
-      use:carriable={thisBucket}
+      {@attach fromAction(carriable, () => thisBucket)}
     >
       <BucketGlyph kind={b.kind} size={28} />
       <span class="min-w-0 flex-1">
@@ -366,7 +368,10 @@
       <Icon name="chevron-right" size={15} class="text-content-muted" />
     </button>
   {:else}
-    <header class="flex min-w-0 items-start gap-3" use:carriable={thisBucket}>
+    <header
+      class="flex min-w-0 items-start gap-3"
+      {@attach fromAction(carriable, () => thisBucket)}
+    >
       <button
         type="button"
         class="pressable kind rounded-12 shrink-0"
@@ -392,7 +397,7 @@
               maxlength="60"
               bind:value={draft}
               onkeydown={keys}
-              use:focusNow
+              {@attach fromAction(focusNow)}
             />
             <Button size="sm" variant="secondary" type="submit" busy={saving}>Save</Button>
             <Button size="sm" variant="quiet" onclick={close}>Cancel</Button>
@@ -457,7 +462,7 @@
               rows="2"
               bind:value={draft}
               onkeydown={aboutKeys}
-              use:focusNow></textarea>
+              {@attach fromAction(focusNow)}></textarea>
             <div class="flex items-center gap-2">
               <Button size="sm" variant="secondary" type="submit" busy={saving}>Save</Button>
               <Button size="sm" variant="quiet" onclick={close}>Cancel</Button>
@@ -515,8 +520,10 @@
                 {#each cut('people', held.people) as p (p.label)}
                   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
                   <span
-                    class="thing inline-flex max-w-full min-w-0 items-center gap-1.5"
-                    class:lifted={isLifted(p)}
+                    class={[
+                      'thing inline-flex max-w-full min-w-0 items-center gap-1.5',
+                      { lifted: isLifted(p) }
+                    ]}
                     role="listitem"
                     tabindex="0"
                     aria-label="{p.label}{p.detail
@@ -524,7 +531,7 @@
                       : ''}. Space to move it to another bucket, Delete to take it out"
                     title={p.by ? 'You added this' : undefined}
                     onkeydown={(e) => thingKeys(e, p)}
-                    use:carriable={member(p)}
+                    {@attach fromAction(carriable, () => member(p))}
                   >
                     <Avatar name={p.label} size={18} />
                     <span class="truncate" title={p.label}>{p.label}</span>
@@ -557,14 +564,16 @@
                 {#each cut(l.key, l.items) as item, i (item.member.kind + item.text)}
                   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
                   <span
-                    class="thing inline-flex max-w-full min-w-0 items-center gap-0.5"
-                    class:lifted={isLifted(item.member)}
+                    class={[
+                      'thing inline-flex max-w-full min-w-0 items-center gap-0.5',
+                      { lifted: isLifted(item.member) }
+                    ]}
                     role="listitem"
                     tabindex="0"
                     aria-label="{item.text}. Space to move it to another bucket, Delete to take it out"
                     title={item.member.by ? 'You added this' : undefined}
                     onkeydown={(e) => thingKeys(e, item.member)}
-                    use:carriable={member(item.member)}
+                    {@attach fromAction(carriable, () => member(item.member))}
                   >
                     <span class="truncate" title={item.text}>{item.text}</span>
                     {@render take(
@@ -596,7 +605,7 @@
                   Made from
                   {#each b.sources.slice(0, MADE) as s, i (s.id)}{#if i}{@render dot()}{/if}<span
                       class="source"
-                      use:carriable={source(s)}
+                      {@attach fromAction(carriable, () => source(s))}
                     >
                       {s.name}{#if s.moved}{@render byYou(MOVED[s.moved])}{/if}
                     </span>{/each}{#if b.sources.length > MADE}<span class="text-content-muted">
@@ -630,15 +639,15 @@
     <div class="flex min-w-0 flex-col">
       <ul class="flex min-w-0 flex-wrap gap-1.5" aria-label="What {b.name} uses">
         {#each uses as u (u.field)}
-          {@const value = shown(u.field)}
-          {@const lent = b.inherited.includes(u.field)}
+          {const value = $derived(shown(u.field))}
+          {const lent = $derived(b.inherited.includes(u.field))}
           <li class="max-w-full min-w-0">
             <button
               type="button"
-              class="use pressable text-small rounded-8 inline-flex h-7 max-w-full items-center gap-1.5 border px-2"
-              class:on={open === u.field}
-              class:unset={!value}
-              class:lent
+              class={[
+                'use pressable text-small rounded-8 inline-flex h-7 max-w-full items-center gap-1.5 border px-2',
+                { on: open === u.field, unset: !value, lent: lent }
+              ]}
               aria-expanded={open === u.field}
               aria-label={value
                 ? `${u.label}: ${value}. ${origin(u.field)} Change`
@@ -683,7 +692,7 @@
                 aria-invalid={wrong ? true : undefined}
                 bind:value={draft}
                 onkeydown={keys}
-                use:focusNow
+                {@attach fromAction(focusNow)}
               />
               <Button size="sm" variant="secondary" type="submit" busy={saving}>Save</Button>
               {#if b.set.includes(u.field)}
@@ -830,7 +839,10 @@
           <section class="flex flex-col gap-1" aria-label={s.name || 'How Uuli knows'}>
             {#if b.sources.length && (madeFrom || s.name.toLowerCase() !== b.name.toLowerCase())}
               <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <h3 class="source text-small font-medium" use:carriable={source(s)}>
+                <h3
+                  class="source text-small font-medium"
+                  {@attach fromAction(carriable, () => source(s))}
+                >
                   {s.name}
                   {#if s.moved}{@render byYou(MOVED[s.moved])}{/if}
                 </h3>

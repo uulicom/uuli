@@ -86,9 +86,10 @@
             </span>
             {#if row.href}<Icon name="chevron-right" class="text-content-muted" size={14} />{/if}
           {/snippet}
-          {@const style =
+          {const style = $derived(
             'step grid items-center gap-x-2.5 px-3 py-2.5 text-small ' +
-            (row.live ? 'bg-accent-surface' : '')}
+              (row.live ? 'bg-accent-surface' : '')
+          )}
           {#if row.href}
             <a
               href={row.href}

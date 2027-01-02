@@ -42,7 +42,7 @@
 </script>
 
 {#if muted !== undefined}
-  {@const label = muted ? 'Unmute this run' : 'Mute this run'}
+  {const label = $derived(muted ? 'Unmute this run' : 'Mute this run')}
   <button
     type="button"
     class="pressable flex shrink-0 gap-1 items-center rounded-8 px-2 py-1.5 text-small text-content-secondary hover:bg-surface-card-hover aria-pressed:bg-accent-surface aria-pressed:text-accent-label"

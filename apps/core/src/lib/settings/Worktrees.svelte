@@ -244,7 +244,7 @@
       {:else}
         <ul class="divide-y divide-border-subtle max-h-[55vh] overflow-auto">
           {#each rows as row (row.name)}
-            {@const status = details[row.name]}
+            {const status = $derived(details[row.name])}
             <li class="grid gap-1 py-3 px-1 text-small">
               <div class="flex items-baseline gap-2">
                 <span class="font-medium wrap-anywhere me-auto">{status?.branch || row.name}</span>

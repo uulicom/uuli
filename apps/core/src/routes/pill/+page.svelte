@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { platform } from '#lib/platform.svelte.ts';
   import { holdComposer } from '#lib/voice/composer-dictation.ts';
   import { HUD_CHANNEL, hudCounts, type HudChat } from '#lib/chats/hud.ts';
@@ -2592,9 +2594,11 @@
 >
   {#if showActivity}
     <div
-      use:grow
-      class:compact={!starting && !listening}
-      class="active-mark bg-ink-900 shadow-2 relative z-10 -mb-2 grid size-[68px] place-items-center rounded-full border-2 {border}"
+      {@attach fromAction(grow)}
+      class={[
+        `active-mark bg-ink-900 shadow-2 relative z-10 -mb-2 grid size-[68px] place-items-center rounded-full border-2 ${border}`,
+        { compact: !starting && !listening }
+      ]}
     >
       <MarkCircle size={64} label="Uuli" />
     </div>
@@ -2786,8 +2790,10 @@
           {/if}
           {#if held && !held.released}
             <span
-              class="text-caption ms-auto shrink-0 tabular-nums"
-              class:text-status-caution-label={remaining <= 30}
+              class={[
+                'text-caption ms-auto shrink-0 tabular-nums',
+                { 'text-status-caution-label': remaining <= 30 }
+              ]}
               title="Recording time remaining"
             >
               {timeLeft(remaining)} left
@@ -2890,7 +2896,7 @@
           <p class="text-small text-content-secondary">{result}</p>
           <div class="max-h-64 overflow-y-auto">
             {#each form.labels as label, i}
-              {@const choices = form.options?.[i] ?? []}
+              {const choices = $derived(form.options?.[i] ?? [])}
               <div class="mb-3">
                 <label class="text-small block">
                   {label}
@@ -3308,8 +3314,8 @@
                 {note}
               </p>
               {#if suggestion}
-                {@const prompt = suggestion}
-                {@const best = prompt.candidates[0]}
+                {const prompt = $derived(suggestion)}
+                {const best = $derived(prompt.candidates[0])}
                 {#if choosingApp}
                   <input
                     class="field text-body mt-2 w-full px-3 py-2"
@@ -3344,7 +3350,7 @@
                     {/each}
                   </div>
                 {:else if prompt.saved !== null}
-                  {@const saved = prompt.saved}
+                  {const saved = $derived(prompt.saved)}
                   <div class="mt-2 flex flex-wrap gap-2 max-h-44 overflow-y-auto">
                     <Button size="sm" onclick={() => acceptSuggestion(saved)}>
                       Keep {prompt.apps[saved].name}
@@ -3406,7 +3412,7 @@
                   </Button>
                 </div>
               {:else if retryLook}
-                {@const retry = retryLook.action}
+                {const retry = $derived(retryLook.action)}
                 <div class="mt-2 flex flex-wrap gap-1.5">
                   {#if retryLook.permission}
                     <Button size="sm" onclick={() => openSettings('screen')}>

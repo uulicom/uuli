@@ -142,7 +142,7 @@
   newDate?: { due: Due | null };
 })}
   <!-- While it saves, the picker stays in view, dimmed, and takes no second press. -->
-  <fieldset disabled={busy} class="min-w-0 transition-opacity" class:opacity-45={busy}>
+  <fieldset disabled={busy} class={['min-w-0 transition-opacity', { 'opacity-45': busy }]}>
     <DuePicker item={k} {busy} {...p} />
   </fieldset>
 {/snippet}

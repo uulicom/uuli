@@ -96,7 +96,7 @@
       Turn on file reading and writing and choose an everyday folder in Settings.
     </p>
   {:else}
-    {@const shortcuts = view.create || view.edit}
+    {const shortcuts = $derived(view.create || view.edit)}
     <p class="text-content-secondary mt-1">
       Choose where Uuli can create and edit documents and web pages without asking.
     </p>
@@ -107,7 +107,7 @@
     {/if}
     <ul class="divide-border-subtle my-2 divide-y">
       {#each folders as f (f.path)}
-        {@const allowed = f.mode === 'chat' || f.mode === 'always'}
+        {const allowed = $derived(f.mode === 'chat' || f.mode === 'always')}
         <li class="flex flex-col gap-1.5 py-2">
           <div class="flex min-w-0 flex-col gap-2 @sm:flex-row @sm:items-center">
             <span class="flex min-w-0 flex-1 items-center gap-2 font-medium" title={f.shown}>

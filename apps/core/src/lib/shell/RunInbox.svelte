@@ -66,7 +66,7 @@
         Unread replies · {unread.total}
       </h3>
       {#each unread.replies as reply (reply.chatId)}
-        {@const chat = chats.list.find((c) => c.id === reply.chatId)}
+        {const chat = $derived(chats.list.find((c) => c.id === reply.chatId))}
         <a
           class="row flex gap-2 items-center rounded-8 py-1 px-2 min-w-0"
           onclick={(e) => openInSlot(e, reply.chatId, true)}

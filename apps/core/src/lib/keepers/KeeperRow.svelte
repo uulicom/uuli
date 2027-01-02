@@ -222,7 +222,7 @@
     <p class="text-small text-content-secondary {compact ? '' : 'ps-[3.25rem]'}" role="status">
       {calendarSaid}
       {#if calendarChange}
-        {@const change = calendarChange}
+        {const change = $derived(calendarChange)}
         <button
           type="button"
           class="text-accent-label pressable ms-1 rounded-4 hover:underline"

@@ -43,7 +43,7 @@
   {#if assigned}
     <ul class="flex flex-wrap gap-x-6 gap-y-2">
       {#each actions as key}
-        {@const label = key === 'dictation' ? dictate : agent}
+        {const label = $derived(key === 'dictation' ? dictate : agent)}
         <li class="flex flex-wrap items-center gap-2">
           {#if label}
             Hold <VoiceKeys {label} />

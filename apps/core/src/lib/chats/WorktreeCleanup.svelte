@@ -139,7 +139,7 @@
       </p>
     {/if}
     {#if compact}
-      {@const tree = review.trees[0]}
+      {const tree = $derived(review.trees[0])}
       {#if review.stop || tree.active}<p>
           Uuli will stop all work in this chat, including previews.
         </p>{/if}
@@ -233,9 +233,10 @@
         class="max-h-[min(56vh,34rem)] min-h-0 overflow-y-auto overscroll-contain border-b border-border-subtle divide-y divide-border-subtle"
       >
         {#each review.trees as tree (tree.name)}
-          {@const title =
+          {const title = $derived(
             chats.list.find((c) => c.id === tree.chat)?.title ||
-            (review.workers ? tree.name : 'New chat')}
+              (review.workers ? tree.name : 'New chat')
+          )}
           <fieldset
             class="flex min-w-0 flex-col gap-1.5 py-3"
             disabled={cleanup.busy}
@@ -292,7 +293,7 @@
       </div>
       <div aria-live="polite" class="text-small shrink-0 min-h-10">
         {#if removing}
-          <p class:text-status-danger-label={permanent > 0}>
+          <p class={{ 'text-status-danger-label': permanent > 0 }}>
             {[
               trash ? trash + ' to ' + platform.words.trash : '',
               permanent ? permanent + ' to delete permanently' : ''

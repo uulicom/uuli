@@ -77,7 +77,7 @@
           <Icon name="key" />No credentials saved yet
         </div>{/if}
       {#each rows as row (row.id)}
-        {@const folder = options.find((f) => f.id === row.folder)}
+        {const folder = $derived(options.find((f) => f.id === row.folder))}
         <div class="p-4 grid gap-3">
           <div class="flex flex-wrap items-center gap-2">
             <Icon name="key" size={18} />

@@ -86,12 +86,12 @@
           <li class="rv-a-rise" style:--d="{220 + i * 60}ms">
             <button
               type="button"
-              class:on={i === o}
+              class={{ on: i === o }}
               aria-current={i === o ? 'true' : undefined}
               onclick={() => onpick(c, i)}
             >
               <span class="n" aria-hidden="true">{i + 1}</span>
-              <span class="text" class:fixed={!!fixes.by[item.id]}>{lineText(item)}</span>
+              <span class={['text', { fixed: !!fixes.by[item.id] }]}>{lineText(item)}</span>
             </button>
           </li>
         {/each}
@@ -103,7 +103,7 @@
     {#key observation.id}
       <div class="one" in:fade={{ duration: 220 }}>
         <p class="rv-eyebrow rv-a-fade">{o + 1} of {chapter.observations.length}</p>
-        <h2 class="rv-a-rise" class:fixed={!!fixes.by[observation.id]?.words}>
+        <h2 class={['rv-a-rise', { fixed: !!fixes.by[observation.id]?.words }]}>
           {lineText(observation)}
         </h2>
         <RevealQuestion {observation} />

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { goto } from '$app/navigation';
@@ -158,7 +160,7 @@
 
 <!-- One lesson: its line, its reason, and Not right (Ask again for a rested question). -->
 {#snippet lessonRow(l: Lesson)}
-  {@const gone = l.status === 'undone'}
+  {const gone = $derived(l.status === 'undone')}
   <div class="row flex items-start gap-3 px-2.5 py-2">
     <div class="min-w-0 flex-1">
       <p class="text-body font-medium {gone ? 'text-content-muted line-through' : ''}">
@@ -222,7 +224,7 @@
     </Section>
   {/if}
 
-  <div use:smoothHeight>
+  <div {@attach fromAction(smoothHeight)}>
     <div class="flex flex-col gap-7">
       {#if how.length}
         <Section

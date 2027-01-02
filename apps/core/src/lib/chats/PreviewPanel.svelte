@@ -194,9 +194,9 @@
     {:else}
       <div class="p-3 overflow-y-auto text-small text-content-secondary">
         {#each services as s}
-          {@const name = [owners?.get(s.chat), serviceLabel(s) || 'Local preview']
-            .filter(Boolean)
-            .join(' · ')}
+          {const name = $derived(
+            [owners?.get(s.chat), serviceLabel(s) || 'Local preview'].filter(Boolean).join(' · ')
+          )}
           <button
             class="pressable flex items-center gap-2 w-full min-h-9 px-2 rounded-8 hover:bg-surface-card-hover disabled:opacity-60"
             disabled={!s.ready}

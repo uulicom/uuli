@@ -116,8 +116,8 @@
           {/if}
           {#if revoke}
             {#each grants as grant}
-              {@const from = agents.find((a) => a.id === grant.from)}
-              {@const to = agents.find((a) => a.id === grant.to)}
+              {const from = $derived(agents.find((a) => a.id === grant.from))}
+              {const to = $derived(agents.find((a) => a.id === grant.to))}
               {#if from && to}
                 <button
                   type="button"

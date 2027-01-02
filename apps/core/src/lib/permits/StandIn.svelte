@@ -103,8 +103,9 @@
   </div>
 </details>
 {#if library}
-  {@const profile =
-    library.profiles.find((p) => AI_NAME[p.cli] === agent.provider) ?? library.profiles[0]}
+  {const profile = $derived(
+    library.profiles.find((p) => AI_NAME[p.cli] === agent.provider) ?? library.profiles[0]
+  )}
   <AgentEditor
     agent={{
       id: agent.id,

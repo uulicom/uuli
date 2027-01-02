@@ -284,8 +284,8 @@
 </script>
 
 {#snippet card(b: Bucket, nested: boolean)}
-  {@const kids = inside(b.id)}
-  {@const below = within(b.id)}
+  {const kids = $derived(inside(b.id))}
+  {const below = $derived(within(b.id))}
   {#snippet held()}
     {#each kids as k (k.id)}
       <div animate:flip={FLIP} in:receive={{ key: k.id }} out:send={{ key: k.id }}>
@@ -478,7 +478,7 @@
 <p class="sr-only" aria-live="assertive">{carry.said}</p>
 
 {#if carry.now && !carry.now.keys}
-  {@const c = carry.now}
+  {const c = $derived(carry.now)}
   <!-- What is in hand follows the pointer and says where it would land. -->
   <div class="in-hand text-small" style:translate="{c.x + 14}px {c.y + 16}px" aria-hidden="true">
     {#if c.carried.type === 'member' && c.carried.member.kind === 'person'}

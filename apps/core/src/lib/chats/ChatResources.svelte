@@ -241,13 +241,14 @@
   {/if}
 {/snippet}
 {#snippet previewRow(row: Preview | PreviewActivity)}
-  {@const server = 'ready' in row ? row : undefined}
-  {@const { title, by } = identity(row)}
-  {@const shown = detail === row.token}
-  {@const ended = 'exit' in row && !!row.exit}
-  {@const trusted =
+  {const server = $derived('ready' in row ? row : undefined)}
+  {const { title, by } = $derived(identity(row))}
+  {const shown = $derived(detail === row.token)}
+  {const ended = $derived('exit' in row && !!row.exit)}
+  {const trusted = $derived(
     server?.trusted &&
-    (platform.os === 'linux' ? 'Your account' : platform.words.computer + ' user')}
+      (platform.os === 'linux' ? 'Your account' : platform.words.computer + ' user')
+  )}
   <div class="rounded-10 {shown ? 'bg-surface-inset' : 'hover:bg-surface-card-hover'}">
     <div class="flex items-center gap-2 px-2 py-2.5">
       <span
@@ -356,7 +357,7 @@
           {/if}
         </div>
         {#if server?.endpoints?.length}
-          {@const sites = server.endpoints.filter((p) => p.ready)}
+          {const sites = $derived(server.endpoints.filter((p) => p.ready))}
           {#each sites as port (port.token)}
             <button
               type="button"
@@ -423,8 +424,9 @@
 {/snippet}
 
 {#snippet pull(link: LinkedPull, detailed: boolean)}
-  {@const label =
-    link.repo + ' #' + link.number + ' · ' + status(link) + ' · ' + link.sha.slice(0, 8)}
+  {const label = $derived(
+    link.repo + ' #' + link.number + ' · ' + status(link) + ' · ' + link.sha.slice(0, 8)
+  )}
   <a
     href={reviewURL(link.repo, link.number)}
     target="_blank"
@@ -456,7 +458,7 @@
   {#if attention}
     <div class={active ? 'border-t border-border-subtle mt-1 pt-1' : ''}>
       {#each failures as task (task.token)}
-        {@const { title, by } = identity(task)}
+        {const { title, by } = $derived(identity(task))}
         <StartupLog
           {task}
           name={title}

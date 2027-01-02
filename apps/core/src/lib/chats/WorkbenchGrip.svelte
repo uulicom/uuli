@@ -21,8 +21,7 @@
 
 <button
   type="button"
-  class:vertical
-  class:active={previous !== undefined}
+  class={{ vertical: vertical, active: previous !== undefined }}
   aria-label={label}
   title="Drag or use arrow keys to resize. Double-click to reset."
   onpointerdown={(e) => {

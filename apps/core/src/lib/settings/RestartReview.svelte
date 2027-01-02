@@ -84,8 +84,8 @@
       class="divide-border-subtle border-border-subtle rounded-12 mt-4 max-h-[44vh] divide-y overflow-auto border"
     >
       {#each work as w (w.key)}
-        {@const chat = chats.list.find((c) => c.id === w.chat)}
-        {@const title = chat?.sidebarTitle || chat?.title || 'Open chat'}
+        {const chat = $derived(chats.list.find((c) => c.id === w.chat))}
+        {const title = $derived(chat?.sidebarTitle || chat?.title || 'Open chat')}
         <li class="flex items-center gap-3 py-2 ps-3 pe-2">
           <span class="text-accent-label">
             <Icon

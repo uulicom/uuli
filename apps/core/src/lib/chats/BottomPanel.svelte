@@ -63,8 +63,7 @@
 {/if}
 <section
   aria-label="Servers and logs"
-  class="absolute inset-0 flex min-h-0 min-w-0 flex-col text-small"
-  class:hidden={!servers}
+  class={['absolute inset-0 flex min-h-0 min-w-0 flex-col text-small', { hidden: !servers }]}
 >
   {#if logs.length}
     <div
@@ -80,8 +79,10 @@
       </button>
       {#each logs as tab (tab.id)}
         <div
-          class="flex shrink-0 rounded-8 items-center"
-          class:bg-accent-surface={tab.id === previews.log}
+          class={[
+            'flex shrink-0 rounded-8 items-center',
+            { 'bg-accent-surface': tab.id === previews.log }
+          ]}
         >
           <button
             class="px-2 h-7 max-w-52 truncate aria-pressed:text-accent-label"
@@ -103,7 +104,7 @@
       {/each}
     </div>
   {/if}
-  <div class="min-h-0 flex-1 overflow-y-auto p-2" class:hidden={!!previews.log && local}>
+  <div class={['min-h-0 flex-1 overflow-y-auto p-2', { hidden: !!previews.log && local }]}>
     {@render children?.()}
     {#if !local}<p class="p-2 text-content-secondary">
         Local servers aren’t available for this project.
@@ -111,8 +112,8 @@
   </div>
   {#each logs as tab (tab.id)}
     {#if allowed(tab.id)}
-      {@const active = servers && previews.log === tab.id}
-      <div class="flex min-h-0 flex-1 flex-col" class:hidden={!active}>
+      {const active = $derived(servers && previews.log === tab.id)}
+      <div class={['flex min-h-0 flex-1 flex-col', { hidden: !active }]}>
         <ServerLogSession id={tab.id} {active} />
       </div>
     {/if}

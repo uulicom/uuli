@@ -110,7 +110,7 @@
         <span class="ms-auto tabular-nums">{duration}</span>
       </span>
     {:else if progress}
-      {@const { done, total } = progress}
+      {const { done, total } = $derived(progress)}
       <span
         class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-1 tabular-nums text-content-secondary @min-[11rem]:gap-y-1 @min-[11rem]:pt-1 {spec ||
         icon
@@ -138,13 +138,13 @@
         <span>{duration}</span>
       </span>
     {:else}
-      <span class="flex items-center gap-1" class:ms-7={!!spec || !!icon}>
+      <span class={['flex items-center gap-1', { 'ms-7': !!spec || !!icon }]}>
         {#if spec}
           <span class="truncate text-content-secondary">
             {[spec.model, spec.reasoning, spec.mode].filter(Boolean).join(' · ')}
           </span>
         {:else if badge.label !== 'Running'}
-          {@const stage = layers(run, badge)[0]}
+          {const stage = $derived(layers(run, badge)[0])}
           <span title={stage.title} class="min-w-0 flex items-center gap-0.5 {stage.tone}">
             <span class="sr-only">{stage.title}</span>
             <span aria-hidden="true">{stage.mark}</span>

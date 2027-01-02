@@ -112,11 +112,11 @@
       hidden={!r.open || (member && full)}
       style:inline-size={full ? '100%' : size + 'px'}
     >
-      <div class="flex min-h-0 min-w-0 flex-1" class:flex-col={!horizontal}>
+      <div class={['flex min-h-0 min-w-0 flex-1', { 'flex-col': !horizontal }]}>
         {#each previews.panes as pane, i (pane)}
-          {@const view = previews.view(pane)}
-          {@const secondary = i === 1}
-          {@const controls = horizontal ? secondary : !secondary}
+          {const view = $derived(previews.view(pane))}
+          {const secondary = $derived(i === 1)}
+          {const controls = $derived(horizontal ? secondary : !secondary)}
           {#if secondary && split}
             <WorkbenchGrip
               label="Resize inspector panes"
@@ -142,8 +142,10 @@
             {@attach (node) => onPreviewActivate(node, () => (previews.focused = pane))}
             onpointerdowncapture={() => (previews.focused = pane)}
             onfocusin={() => (previews.focused = pane)}
-            class="relative flex min-h-0 min-w-0 flex-col overflow-hidden"
-            class:flex-1={!split || secondary}
+            class={[
+              'relative flex min-h-0 min-w-0 flex-col overflow-hidden',
+              { 'flex-1': !split || secondary }
+            ]}
             style:flex-basis={split && !secondary
               ? horizontal
                 ? size - second + 'px'
@@ -151,15 +153,17 @@
               : undefined}
           >
             {#if !multi && view}
-              {@const closeLabel = split
-                ? secondary
-                  ? 'Close second pane'
-                  : 'Close first pane'
-                : 'Close workbench'}
+              {const closeLabel = $derived(
+                split ? (secondary ? 'Close second pane' : 'Close first pane') : 'Close workbench'
+              )}
               <div
-                class="tools flex h-10 shrink-0 items-center gap-0.5 border-b px-1.5 text-content-secondary"
-                class:border-border-subtle={!split || previews.active !== pane}
-                class:border-accent-label={split && previews.active === pane}
+                class={[
+                  'tools flex h-10 shrink-0 items-center gap-0.5 border-b px-1.5 text-content-secondary',
+                  {
+                    'border-border-subtle': !split || previews.active !== pane,
+                    'border-accent-label': split && previews.active === pane
+                  }
+                ]}
               >
                 {#if full && !secondary}
                   <button

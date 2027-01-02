@@ -279,7 +279,7 @@
     </div>
   {/if}
   {#if !active && !expanded && conflicts.length}
-    {@const current = conflicts[0]}
+    {const current = $derived(conflicts[0])}
     <section class="flex flex-col gap-3" aria-label="Review Open Brain changes">
       <div>
         <h4 class="text-body font-semibold">

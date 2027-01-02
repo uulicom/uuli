@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { tick, type Snippet } from 'svelte';
   import Button from '../ui/Button.svelte';
 
@@ -158,7 +160,7 @@
   <video
     class="block w-full min-h-0 flex-1 object-contain bg-surface-inset"
     aria-label={'Play ' + name}
-    use:resume
+    {@attach fromAction(resume)}
     controls
     playsinline
     preload="metadata"
@@ -172,9 +174,10 @@
     bind:clientHeight={height}
     role="group"
     aria-label="Image viewer"
-    class="flex min-h-0 flex-1 overflow-auto overscroll-contain bg-image-horizon"
-    class:cursor-grab={canPan && !pan}
-    class:cursor-grabbing={!!pan}
+    class={[
+      'flex min-h-0 flex-1 overflow-auto overscroll-contain bg-image-horizon',
+      { 'cursor-grab': canPan && !pan, 'cursor-grabbing': !!pan }
+    ]}
     onpointerdown={startPan}
     onpointermove={move}
     onlostpointercapture={() => (pan = undefined)}

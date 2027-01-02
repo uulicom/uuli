@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { tick } from 'svelte';
   import ActivitySpinner from '#lib/ui/ActivitySpinner.svelte';
   import { formatDuration } from '#lib/ui/format.ts';
@@ -397,8 +399,7 @@
 
 <div
   inert={!!inspecting}
-  class:docked
-  class="map min-w-0 min-h-0 flex flex-col bg-surface-window"
+  class={['map min-w-0 min-h-0 flex flex-col bg-surface-window', { docked: docked }]}
   role="group"
   aria-label="Team work map"
 >
@@ -419,7 +420,7 @@
   </div>
   <div
     class="canvas overflow-auto flex-1 min-h-0 min-w-0"
-    use:panMap
+    {@attach fromAction(panMap)}
     bind:this={viewport}
     bind:clientWidth={width}
     bind:clientHeight={height}
@@ -439,8 +440,7 @@
         style:block-size={Math.ceil(boardHeight * scale) + 'px'}
       >
         <div
-          class="board absolute"
-          class:dense
+          class={['board absolute', { dense: dense }]}
           bind:this={board}
           bind:offsetWidth={boardWidth}
           bind:offsetHeight={boardHeight}
@@ -458,8 +458,7 @@
             {#each routes as route (route.i)}
               <path
                 data-edge
-                class:lit={route.lit}
-                class:complete={docked && !route.pending}
+                class={{ lit: route.lit, complete: docked && !route.pending }}
                 d={paths[route.i]}
                 stroke-dasharray={route.pending ? '3 4' : undefined}
               />
@@ -468,20 +467,24 @@
           {#each plan.layers as layer (layer[0].key)}
             <div class="rank grid items-start">
               {#each layer as node (node.key)}
-                {@const group = node.ids.length > 1}
-                {@const row = byId.get(node.ids[0])!}
-                {@const label = node.page
-                  ? (node.page === 'previous' ? 'Previous steps' : 'Next steps') +
-                    ' · ' +
-                    node.ids.length +
-                    ' more'
-                  : group
-                    ? 'Expand ' + node.ids.length + ' parallel steps'
-                    : row.number + ' · ' + row.name + ' · ' + row.title + ' · ' + row.status}
+                {const group = $derived(node.ids.length > 1)}
+                {const row = $derived(byId.get(node.ids[0])!)}
+                {const label = $derived(
+                  node.page
+                    ? (node.page === 'previous' ? 'Previous steps' : 'Next steps') +
+                        ' · ' +
+                        node.ids.length +
+                        ' more'
+                    : group
+                      ? 'Expand ' + node.ids.length + ' parallel steps'
+                      : row.number + ' · ' + row.name + ' · ' + row.title + ' · ' + row.status
+                )}
                 <button
                   type="button"
-                  class="node relative min-w-0 flex flex-col items-center rounded-10 text-center"
-                  class:card-node={docked && !group && !node.page}
+                  class={[
+                    'node relative min-w-0 flex flex-col items-center rounded-10 text-center',
+                    { 'card-node': docked && !group && !node.page }
+                  ]}
                   data-node={node.key}
                   style:inset-inline-start={node.x * 100 + '%'}
                   aria-pressed={node.page ? undefined : active === node}
@@ -544,7 +547,7 @@
                       </span>
                     {/if}
                   {:else}
-                    <span class="portrait relative grid rounded-full" class:working={row.live}>
+                    <span class={['portrait relative grid rounded-full', { working: row.live }]}>
                       {@render face(row, dense ? 44 : 60)}
                       {@render badge(row)}
                     </span>

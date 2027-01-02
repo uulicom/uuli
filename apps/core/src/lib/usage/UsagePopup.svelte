@@ -216,9 +216,11 @@
 />
 
 {#snippet count(c: TokenCount, requests: number, style = '')}
-  {@const some = partial(c, requests)
-    ? ', from ' + whole.format(c.from) + ' of ' + whole.format(requests) + ' requests'
-    : ''}
+  {const some = $derived(
+    partial(c, requests)
+      ? ', from ' + whole.format(c.from) + ' of ' + whole.format(requests) + ' requests'
+      : ''
+  )}
   <td
     class="figure py-1.5 text-end align-top font-mono whitespace-nowrap {style}"
     title={c.sum === null ? 'Not reported' : whole.format(c.sum) + some}
@@ -384,7 +386,7 @@
                 </thead>
                 <tbody class="text-content-secondary">
                   {#each tokens.rows as row (row.name)}
-                    {@const mark = acpMark(row.name)}
+                    {const mark = $derived(acpMark(row.name))}
                     <tr>
                       <th
                         scope="row"

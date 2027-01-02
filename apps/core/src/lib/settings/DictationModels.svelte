@@ -76,9 +76,9 @@
     </div>
   {/if}
   {#if status}
-    {@const busy = pending || !!status.progress}
+    {const busy = $derived(pending || !!status.progress)}
     {#each installed as model (model.id)}
-      {@const active = model.id === status.selected}
+      {const active = $derived(model.id === status.selected)}
       <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div class="grid gap-1">
           <div class="flex flex-wrap items-center gap-2">
@@ -165,7 +165,7 @@
               <div class="text-small text-content-muted">{model.detail} · {size(model.bytes)}</div>
             </div>
             {#if status.progress?.id === model.id}
-              {@const percent = Math.floor((status.progress.bytes / model.bytes) * 100)}
+              {const percent = $derived(Math.floor((status.progress.bytes / model.bytes) * 100))}
               <div class="text-small text-content-muted flex items-center gap-2">
                 {percent}%
                 <Button

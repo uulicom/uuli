@@ -195,7 +195,7 @@
 <svelte:document oncopy={copySelection} />
 <QuitReview />
 
-<div class="relative h-full" class:sample-screen={platform.sample && page.url.pathname !== '/'}>
+<div class={['relative h-full', { 'sample-screen': platform.sample && page.url.pathname !== '/' }]}>
   {#if page.route.id === '/' || page.route.id?.startsWith('/(app)/')}
     <Horizon />
   {/if}
@@ -206,7 +206,7 @@
   {#if platform.sample}
     <div class="dev-flag">Garden club sample · Cleared on close</div>
   {:else if devProfile && !['/pill', '/hud'].includes(page.url.pathname)}
-    <div class="dev-flag" class:identified={!!buildId} bind:this={flag}>
+    <div class={['dev-flag', { identified: !!buildId }]} bind:this={flag}>
       {#if buildId}
         <span class="truncate">Uuli Dev · {build}</span>
         <button

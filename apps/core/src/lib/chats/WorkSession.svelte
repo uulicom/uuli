@@ -394,7 +394,7 @@
   class="text-small mx-auto mb-2 w-full max-w-[44rem] {pending || panel ? 'card' : ''}"
 >
   {#if grant}
-    {@const allow = { session: session.id, [grant.kind]: true, answerId: grant.answerId }}
+    {const allow = $derived({ session: session.id, [grant.kind]: true, answerId: grant.answerId })}
     <div class="border-border-subtle flex flex-wrap items-center gap-2 border-b px-3.5 py-3">
       <div class="min-w-0 flex-[1_1_17rem]">
         <h3 class="font-semibold">

@@ -176,7 +176,7 @@
               Choose logins for future teammates. Saved agents keep their own logins.
             </p>
             {#each automatic.groups as group (group.cli)}
-              {@const name = AI_NAME[group.cli as keyof typeof AI_NAME] ?? group.cli}
+              {const name = $derived(AI_NAME[group.cli as keyof typeof AI_NAME] ?? group.cli)}
               <label class="grid grid-cols-2 gap-2 items-center">
                 {name}
                 <Dropdown

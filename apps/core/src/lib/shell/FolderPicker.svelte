@@ -126,8 +126,7 @@
           data-folder={folder.id}
           data-drill={branch ? folder.id : undefined}
           aria-keyshortcuts={branch ? 'ArrowRight' : undefined}
-          class="{action} min-w-0 flex-1"
-          class:match={filter && i === 0}
+          class={[`${action} min-w-0 flex-1`, { match: filter && i === 0 }]}
           title={breadcrumb ? breadcrumb + ' / ' + folder.name : folder.name}
           onclick={() => choose(folder)}
         >

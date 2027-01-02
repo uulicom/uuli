@@ -85,7 +85,7 @@
 {#if rows.length}
   <div class="card flex flex-col p-1.5">
     {#each rows as r (r.id)}
-      {@const mark = toldMark(r)}
+      {const mark = $derived(toldMark(r))}
       <div animate:flip={FLIP}>
         <div class="row group flex items-start gap-3 px-2.5 py-2" aria-busy={busy === r.id}>
           <div class="min-w-0 flex-1">
@@ -118,7 +118,9 @@
                 </Button>
               </form>
             {:else}
-              <p class="copyable text-body font-medium" class:line-through={mark === 'saidWrong'}>
+              <p
+                class={['copyable text-body font-medium', { 'line-through': mark === 'saidWrong' }]}
+              >
                 {r.words}
               </p>
               {#if r.by === 'you' && mark !== 'saidWrong' && r.statement && r.statement !== r.words}
@@ -159,8 +161,10 @@
           <div class="flex shrink-0 items-center gap-2">
             <!-- Remove waits for hover beside the row's other actions; on a held row it is the only one, so it always shows. -->
             <span
-              class="ease-out-soft flex items-center transition-opacity duration-(--motion-fast) group-focus-within:opacity-100 group-hover:opacity-100"
-              class:hide-until-hover={!r.held}
+              class={[
+                'ease-out-soft flex items-center transition-opacity duration-(--motion-fast) group-focus-within:opacity-100 group-hover:opacity-100',
+                { 'hide-until-hover': !r.held }
+              ]}
             >
               {#if !r.held}
                 <button

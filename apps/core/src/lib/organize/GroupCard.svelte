@@ -184,7 +184,7 @@
     {#if step.at === 'choose'}
       <div class="settle-in flex flex-wrap items-center gap-2">
         {#each group.actions as a, i (a.kind)}
-          {@const off = a.kind === 'trash' ? platform.why('organize-trash') : undefined}
+          {const off = $derived(a.kind === 'trash' ? platform.why('organize-trash') : undefined)}
           <Button
             variant={i === 0 ? 'primary' : 'secondary'}
             disabled={picked.length === 0 || !!off}
@@ -206,7 +206,7 @@
         <p class="text-status-danger-label text-small mt-2">{error}</p>
       {/if}
     {:else if step.at === 'confirm' || step.at === 'working'}
-      {@const action = step.action}
+      {const action = $derived(step.action)}
       <p class="settle-in text-body font-semibold">
         Move {filesWord(picked.length)} ({size(pickedBytes)}) to
         <span title={action.dest}>{where(action)}</span>?
@@ -237,7 +237,7 @@
         </Button>
       </div>
     {:else if step.at === 'done'}
-      {@const batchId = step.result.batchId}
+      {const batchId = $derived(step.result.batchId)}
       <div class="settle-in flex flex-wrap items-center gap-3">
         <div class="flex min-w-0 flex-1 basis-64 items-start gap-2.5">
           {#if step.result.done > 0}

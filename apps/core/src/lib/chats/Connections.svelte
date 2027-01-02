@@ -312,8 +312,8 @@
 </script>
 
 {#snippet status(a: Account)}
-  {@const ok = a.status === 'connected'}
-  {@const off = a.status === 'disabled'}
+  {const ok = $derived(a.status === 'connected')}
+  {const off = $derived(a.status === 'disabled')}
   <span
     class="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-caption font-medium {ok
       ? 'bg-status-success-surface text-status-success-label'
@@ -335,13 +335,17 @@
 {/snippet}
 
 {#snippet binding(a: Account, f: Folder, depth = 0)}
-  {@const name = folder ? a.label : f.name}
-  {@const inherited = accessOptions.find((o) => o.value === f.resolved?.[a.id])?.label ?? 'Off'}
-  {@const enabled = inherited !== 'Off'}
+  {const name = $derived(folder ? a.label : f.name)}
+  {const inherited = $derived(
+    accessOptions.find((o) => o.value === f.resolved?.[a.id])?.label ?? 'Off'
+  )}
+  {const enabled = $derived(inherited !== 'Off')}
   <div
-    class="row flex flex-wrap items-center justify-between gap-2 p-2 text-body"
+    class={[
+      'row flex flex-wrap items-center justify-between gap-2 p-2 text-body',
+      { branch: depth > 0 }
+    ]}
     style:margin-inline-start={depth ? Math.min(depth, 5) * 1.15 + 'rem' : undefined}
-    class:branch={depth > 0}
   >
     <span class="min-w-0 flex-1 basis-32">
       {#if folder}
@@ -493,10 +497,10 @@
             </Button>
           </div>{/if}
         {#if review}
-          {@const c = review.config}
-          {@const known = preset && directoryMatch(review)}
-          {@const registered = registeredClient(review.kind)}
-          {@const oauth = 'auth' in c && c.auth === 'oauth'}
+          {const c = $derived(review.config)}
+          {const known = $derived(preset && directoryMatch(review))}
+          {const registered = $derived(registeredClient(review.kind))}
+          {const oauth = $derived('auth' in c && c.auth === 'oauth')}
           {#if known}
             <div class="flex flex-wrap items-center gap-3">
               <span
@@ -825,10 +829,16 @@
         </div>
         <div class="space-y-3">
           {#each matches as a (a.id)}
-            {@const reads = a.tools.filter((t) => (t.accessOverride ?? t.access) === 'read').length}
-            {@const readFolders = data.folders.filter((f) => f.resolved?.[a.id] === 'read')}
-            {@const writeFolders = data.folders.filter((f) => f.resolved?.[a.id] === 'write')}
-            {@const ok = a.status === 'connected'}
+            {const reads = $derived(
+              a.tools.filter((t) => (t.accessOverride ?? t.access) === 'read').length
+            )}
+            {const readFolders = $derived(
+              data.folders.filter((f) => f.resolved?.[a.id] === 'read')
+            )}
+            {const writeFolders = $derived(
+              data.folders.filter((f) => f.resolved?.[a.id] === 'write')
+            )}
+            {const ok = $derived(a.status === 'connected')}
             <section class="card px-4 pt-4 pb-2" aria-label={a.label}>
               <div class="flex flex-wrap items-center gap-3">
                 <div class="flex min-w-0 flex-1 basis-56 items-center gap-3">
@@ -1027,7 +1037,7 @@
 </div>
 
 {#if removing}
-  {@const account = removing}
+  {const account = $derived(removing)}
   <Confirm
     title={`Remove ${account.label} (${account.slug})?`}
     confirm="Remove account"

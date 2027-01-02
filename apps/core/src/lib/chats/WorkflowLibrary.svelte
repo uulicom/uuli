@@ -189,7 +189,7 @@
 </script>
 
 {#if editing}
-  {@const existing = team?.workflows.find((w) => w.id === draft.workflowId)}
+  {const existing = $derived(team?.workflows.find((w) => w.id === draft.workflowId))}
   {#if team}
     <WorkflowEditor
       folder={draft.folder}
@@ -249,7 +249,7 @@
           class="divide-y divide-border-subtle rounded-16 border border-border-subtle bg-surface-card"
         >
           {#each drafts as item (item.slot)}
-            {@const steps = item.draft.steps}
+            {const steps = $derived(item.draft.steps)}
             <article class="flex flex-wrap items-center gap-3 p-4">
               <div class="min-w-0 flex-[1_1_16rem]">
                 <h3 class="line-clamp-2 font-semibold wrap-anywhere">
@@ -318,7 +318,9 @@
               </article>
             {/each}
             {#each group.flows as flow (flow.id)}
-              {@const missing = flow.stages.some((s) => missingAgents(s, library.agents).length)}
+              {const missing = $derived(
+                flow.stages.some((s) => missingAgents(s, library.agents).length)
+              )}
               <article class="flex flex-wrap items-center gap-4 p-5">
                 <div class="min-w-0 flex-[1_1_20rem] wrap-anywhere">
                   <h3 class="font-display text-heading font-semibold" title={'/' + flow.slug}>
@@ -343,12 +345,13 @@
                   {:else}
                     <div class="mt-3 flex flex-wrap items-center gap-2 text-small font-medium">
                       {#each flow.stages as step, i}
-                        {@const ids =
+                        {const ids = $derived(
                           step.targetOverride && !missingAgents(step, library.agents).length
                             ? [undefined]
-                            : (step.agentIds ?? [step.agentId])}
+                            : (step.agentIds ?? [step.agentId])
+                        )}
                         {#each ids as id, j}
-                          {@const agent = library.agents.find((a) => a.id === id)}
+                          {const agent = $derived(library.agents.find((a) => a.id === id))}
                           <span class="inline-flex min-w-0 items-center gap-1.5" title={step.name}>
                             {#if j}+{:else if i}<Icon
                                 name="arrow-right"

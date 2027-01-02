@@ -158,8 +158,10 @@
       <p
         data-find-text
         bind:this={summary}
-        class="mt-2 whitespace-pre-wrap break-words text-content-secondary"
-        class:line-clamp-4={!expanded}
+        class={[
+          'mt-2 whitespace-pre-wrap break-words text-content-secondary',
+          { 'line-clamp-4': !expanded }
+        ]}
       >
         {h.summary}
       </p>
@@ -235,8 +237,9 @@
       </details>
     </footer>
   {:else}
-    {@const receipt =
-      count && !review ? blockers.map((b) => b.summary).join(' · ') : stats || h.summary}
+    {const receipt = $derived(
+      count && !review ? blockers.map((b) => b.summary).join(' · ') : stats || h.summary
+    )}
     <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-content-secondary">
       {#if receipt}<p class="line-clamp-2 min-w-0 flex-1 basis-48 break-words">
           {receipt}

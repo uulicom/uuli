@@ -672,7 +672,7 @@
       </Button>{/if}
   {/if}
   {#if pending}
-    {@const choice = pending}
+    {const choice = $derived(pending)}
     <Button
       size="lg"
       busy={checking}
@@ -685,7 +685,7 @@
 {/snippet}
 {#snippet startDetails()}
   {#if pending}
-    {@const choice = pending}
+    {const choice = $derived(pending)}
     <Button
       variant="quiet"
       size="sm"
@@ -733,12 +733,16 @@
   <RevealScreen {reveal} {position} first={fresh} />
 {:else if checked}
   <main
-    class:steps={!pickingAI && at >= 0}
-    class:review={choosingAI}
-    class:split={choosingAI && mode !== 'private'}
     bind:this={onboarding}
-    class:short-setup={comparing || screen === 'access' || (platform.linuxDesktop && choosingAI)}
-    class="setup relative flex h-full flex-col items-center justify-center-safe overflow-y-auto px-3 sm:px-6"
+    class={[
+      'setup relative flex h-full flex-col items-center justify-center-safe overflow-y-auto px-3 sm:px-6',
+      {
+        steps: !pickingAI && at >= 0,
+        review: choosingAI,
+        split: choosingAI && mode !== 'private',
+        'short-setup': comparing || screen === 'access' || (platform.linuxDesktop && choosingAI)
+      }
+    ]}
   >
     {#if !homeReady && ((at >= 0 && screen !== 'landing') || pickingAI)}
       <nav
@@ -804,9 +808,13 @@
     {/if}
 
     <div
-      class="flex w-full shrink-0 flex-col items-center"
-      class:split-body={choosingAI && mode !== 'private'}
-      class:choosing-sources={screen === 'access' && platform.linuxDesktop}
+      class={[
+        'flex w-full shrink-0 flex-col items-center',
+        {
+          'split-body': choosingAI && mode !== 'private',
+          'choosing-sources': screen === 'access' && platform.linuxDesktop
+        }
+      ]}
     >
       {#if homeReady}
         <section class="flex w-full max-w-lg flex-col items-center text-center" in:fly={arrive}>
@@ -1025,7 +1033,7 @@
           {/if}
         </div>
       {:else if screen === 'run' && interrupted && pending}
-        {@const choice = pending}
+        {const choice = $derived(pending)}
         <div class="mx-auto flex max-w-[32rem] flex-col items-center gap-4 text-center">
           <h1 class="text-level-2 font-bold">Your scan was interrupted</h1>
           <p class="text-body text-content-secondary">

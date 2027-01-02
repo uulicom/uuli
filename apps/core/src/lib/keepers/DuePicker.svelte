@@ -80,9 +80,10 @@
       {#if children}{@render children()}{:else}<Icon name="calendar" size={14} />Pick a date{/if}
     </Popover.Trigger>
     <Popover.Portal>
-      {@const title = label + ' for ' + item.title}
-      {@const panel =
-        'bg-surface-card text-content-primary border-border-control z-50 w-[21rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-16 border shadow-xl'}
+      {const title = $derived(label + ' for ' + item.title)}
+      {const panel = $derived(
+        'bg-surface-card text-content-primary border-border-control z-50 w-[21rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-16 border shadow-xl'
+      )}
       {#if centered}
         <Popover.ContentStatic
           aria-label={title}

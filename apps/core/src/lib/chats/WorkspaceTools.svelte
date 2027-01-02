@@ -145,17 +145,19 @@
     </button>
     <div class="launchers flex items-center gap-1.5">
       {#each launchers as kind}
-        {@const name = defaults[kind]}
-        {@const terminal = kind === 'terminal'}
-        {@const title = terminal
-          ? (name === builtInTerminal ? 'Toggle built-in terminal' : 'Open in ' + name) +
-            ' (' +
-            platform.shortcut.label('J') +
-            ')'
-          : name
-            ? 'Open in ' + name
-            : 'No supported ' + kind + ' found'}
-        {@const list = launcherOptions(kind)}
+        {const name = $derived(defaults[kind])}
+        {const terminal = $derived(kind === 'terminal')}
+        {const title = $derived(
+          terminal
+            ? (name === builtInTerminal ? 'Toggle built-in terminal' : 'Open in ' + name) +
+                ' (' +
+                platform.shortcut.label('J') +
+                ')'
+            : name
+              ? 'Open in ' + name
+              : 'No supported ' + kind + ' found'
+        )}
+        {const list = $derived(launcherOptions(kind))}
         <div class="flex rounded-8 {open[kind] ? 'bg-accent-surface text-accent-label' : ''}">
           <button
             type="button"

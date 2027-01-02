@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import {
     artifactCall,
     savedPages,
@@ -309,9 +311,9 @@
 </script>
 
 {#snippet preview(v?: Creation)}
-  {@const local = !v || here(v)}
-  {@const revision = local && !item ? (marker ?? line + '-' + index) : v!.id}
-  {@const version = savedVersion(v?.id ?? pageId)}
+  {const local = $derived(!v || here(v))}
+  {const revision = $derived(local && !item ? (marker ?? line + '-' + index) : v!.id)}
+  {const version = $derived(savedVersion(v?.id ?? pageId))}
   {#key revision}
     <CreationPreview
       {endpoint}
@@ -354,8 +356,10 @@
       {#if bookable}
         <button
           type="button"
-          class="mark pressable hover:bg-accent-surface text-content-secondary inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-10"
-          class:pinned={!!saved}
+          class={[
+            'mark pressable hover:bg-accent-surface text-content-secondary inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-10',
+            { pinned: !!saved }
+          ]}
           disabled={!pageId || busy}
           aria-pressed={!!saved}
           aria-label={saved ? 'Remove from My Artifacts' : 'Save to My Artifacts'}
@@ -383,7 +387,7 @@
   {#if menu}
     <dialog
       class="bg-surface-card text-content-primary border-border-control shadow-3 m-auto w-96 max-w-full rounded-16 border p-4"
-      use:present
+      {@attach fromAction(present)}
       oncancel={() => (menu = undefined)}
     >
       <div class="mb-3 flex items-center justify-between">
@@ -438,7 +442,7 @@
           <Button variant="danger" disabled={busy} onclick={unpin}>Remove</Button>
         {:else if menu === 'progress'}
           {#if review}
-            {@const choice = review.sources.find((s) => s.id === previous)}
+            {const choice = $derived(review.sources.find((s) => s.id === previous))}
             <div class="font-semibold">Keep earlier progress?</div>
             <div class="text-small text-content-secondary">
               This version gets a copy of every saved entry. Matching items can pick up where you

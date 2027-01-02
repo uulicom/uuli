@@ -205,9 +205,10 @@
     />
   </div>
   {#if firstRun && selected(key) && (key === 'aiPrompts' || key === 'mail')}
-    {@const child = key === 'mail' ? 'mailAttachments' : 'aiTurns'}
-    {@const title =
-      child === 'aiTurns' ? 'Include every prompt you type' : 'Include text from Mail attachments'}
+    {const child = $derived(key === 'mail' ? 'mailAttachments' : 'aiTurns')}
+    {const title = $derived(
+      child === 'aiTurns' ? 'Include every prompt you type' : 'Include text from Mail attachments'
+    )}
     <div class="ms-4 flex min-h-10 justify-between items-center text-small gap-3">
       {title}
       <Toggle
@@ -220,8 +221,10 @@
 {/snippet}
 
 <div
-  class="access mx-auto flex w-full max-w-[54rem] flex-col gap-4"
-  class:bounded={platform.linuxDesktop}
+  class={[
+    'access mx-auto flex w-full max-w-[54rem] flex-col gap-4',
+    { bounded: platform.linuxDesktop }
+  ]}
 >
   <header class="flex flex-col items-center gap-1 text-center">
     <h1 class="text-level-2 font-bold">Choose what Uuli reads</h1>
@@ -311,7 +314,7 @@
               {/if}
               <div class="flex flex-wrap gap-2">
                 {#each data.folders as f (f.path)}
-                  {@const on = choice.folders.includes(f.path)}
+                  {const on = $derived(choice.folders.includes(f.path))}
                   <button
                     type="button"
                     aria-pressed={on}
@@ -378,7 +381,7 @@
             </div>
             <div class="flex flex-wrap gap-1.5 pb-4" title="Mark a topic only if it worries you">
               {#each guards as g (g.id)}
-                {@const marked = guardOn[g.id]}
+                {const marked = $derived(guardOn[g.id])}
                 <button
                   type="button"
                   aria-pressed={marked}

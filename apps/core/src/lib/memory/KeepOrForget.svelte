@@ -312,7 +312,7 @@
 {/if}
 
 {#if asking && seen}
-  {@const site = asking.site || seen.kind === 'site'}
+  {const site = $derived(asking.site || seen.kind === 'site')}
   <Confirm
     title={site ? `Forget everything from ${seen.host}?` : `Forget the page ${short(seen.label)}?`}
     confirm={site ? `Forget ${seen.host}` : 'Forget this page'}

@@ -262,7 +262,7 @@
       </div>
     {/key}
   {:else if !headerStart}
-    {@const offer = view.project}
+    {const offer = $derived(view.project)}
     <div class="mx-auto mb-1 w-full max-w-[44rem] [&:not(:has(>*))]:hidden">
       {#if offer.resume && offer.isolated && offer.mode === 'auto' && !offer.purpose && !offer.requestId}
         <Button

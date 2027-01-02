@@ -244,17 +244,17 @@
     </p>
   {/if}
   {#if report && fees.length}
-    {@const { today } = report}
+    {const { today } = $derived(report)}
     <ul class="divide-border-subtle divide-y">
       {#each fees as fee (fee.id)}
-        {@const every = cadenceOf(fee)}
-        {@const share = feeShare(fee)}
-        {@const gaps = gapLines(fee, today)}
-        {@const note = notice(fee, today)}
-        {@const compared = compare(fee)}
-        {@const lead = fee.coverage.days
-          ? dayCount({ from: fee.from, to: fee.coverage.days.from }) - 1
-          : 0}
+        {const every = $derived(cadenceOf(fee))}
+        {const share = $derived(feeShare(fee))}
+        {const gaps = $derived(gapLines(fee, today))}
+        {const note = $derived(notice(fee, today))}
+        {const compared = $derived(compare(fee))}
+        {const lead = $derived(
+          fee.coverage.days ? dayCount({ from: fee.from, to: fee.coverage.days.from }) - 1 : 0
+        )}
         <li class="grid gap-3.5 py-5 first:pt-0 last:pb-0">
           <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <div class="flex min-w-0 items-center gap-2.5">

@@ -32,8 +32,8 @@
 
 <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
   {#each options as s (s.kind)}
-    {@const on = selected[s.kind]}
-    {@const works = platform.can(s.kind)}
+    {const on = $derived(selected[s.kind])}
+    {const works = $derived(platform.can(s.kind))}
     <button
       id="source-{s.kind}"
       type="button"
@@ -47,7 +47,7 @@
     >
       <Icon name={ICONS[s.kind] ?? 'file'} size={16} class={on ? 'text-content-secondary' : ''} />
       <span class="flex min-w-0 flex-1 flex-col">
-        <span class="text-small font-medium" class:truncate={platform.os !== 'linux'}>
+        <span class={['text-small font-medium', { truncate: platform.os !== 'linux' }]}>
           {s.label}
         </span>
         <Unavailable feature={s.kind} />

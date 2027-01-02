@@ -29,16 +29,19 @@
   const byId = $derived(new Map(rows.map((row) => [row.id, row])));
 </script>
 
-<div role="group" aria-label="Workflow paths" class:docked>
+<div role="group" aria-label="Workflow paths" class={{ docked: docked }}>
   {#each groups as group (group[0].id)}
-    {@const branch = !docked && group.length > 1}
-    {@const label = progressGroup(group[0])}
-    {@const completed = docked && label === 'Completed'}
-    {@const visible = !completed || showCompleted || group.some((row) => row.id === selected)}
+    {const branch = $derived(!docked && group.length > 1)}
+    {const label = $derived(progressGroup(group[0]))}
+    {const completed = $derived(docked && label === 'Completed')}
+    {const visible = $derived(
+      !completed || showCompleted || group.some((row) => row.id === selected)
+    )}
     <div
-      class="layer relative"
-      class:timed={docked || group[0].observedLevel !== undefined}
-      class:branch
+      class={[
+        'layer relative',
+        { timed: docked || group[0].observedLevel !== undefined, branch: branch }
+      ]}
     >
       {#if completed}
         <button
@@ -73,35 +76,43 @@
         </div>
       {/if}
       {#each visible ? group : [] as row (row.id)}
-        {@const open = row.id === selected}
-        {@const link = row.href}
-        {@const inputs = (row.dependsOn ?? [])
-          .map((id) => byId.get(id))
-          .filter((s) => s !== undefined)}
-        {@const brief = row.stage.item?.brief || row.stage.goal}
+        {const open = $derived(row.id === selected)}
+        {const link = $derived(row.href)}
+        {const inputs = $derived(
+          (row.dependsOn ?? []).map((id) => byId.get(id)).filter((s) => s !== undefined)
+        )}
+        {const brief = $derived(row.stage.item?.brief || row.stage.goal)}
         <div
-          class:marked={row.needs || row.live || open}
-          class="node relative scroll-my-3 my-0.5 rounded-10 border {row.needs
-            ? 'border-status-caution/30 bg-status-caution-surface'
-            : row.live && !docked
-              ? 'border-accent-line bg-accent-surface'
-              : open
-                ? 'border-border-subtle bg-surface-card'
-                : 'border-transparent'}"
+          class={[
+            `node relative scroll-my-3 my-0.5 rounded-10 border ${
+              row.needs
+                ? 'border-status-caution/30 bg-status-caution-surface'
+                : row.live && !docked
+                  ? 'border-accent-line bg-accent-surface'
+                  : open
+                    ? 'border-border-subtle bg-surface-card'
+                    : 'border-transparent'
+            }`,
+            { marked: row.needs || row.live || open }
+          ]}
         >
           <div
             class="flex items-center gap-0.5 rounded-10 hover:bg-accent-surface focus-within:bg-accent-surface transition-colors motion-reduce:transition-none"
           >
             {#snippet identity()}
-              {@const model = row.modelSpec}
-              {@const hint = model
-                ? AI_NAME[model.provider] +
-                  ' · ' +
-                  (model.model ? prettyModelLabel(model.model) : 'Default model')
-                : ''}
+              {const model = $derived(row.modelSpec)}
+              {const hint = $derived(
+                model
+                  ? AI_NAME[model.provider] +
+                      ' · ' +
+                      (model.model ? prettyModelLabel(model.model) : 'Default model')
+                  : ''
+              )}
               <span
-                class="shrink-0 flex rounded-full bg-surface-window provider"
-                class:relative={!docked || !row.spec}
+                class={[
+                  'shrink-0 flex rounded-full bg-surface-window provider',
+                  { relative: !docked || !row.spec }
+                ]}
               >
                 {#if row.spec}<WorkerIdentity
                     spec={row.spec}

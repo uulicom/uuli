@@ -125,15 +125,16 @@
         class="mb-4 w-full rounded-12 border border-border-control px-4 py-2"
         bind:value={search}
       />{/if}
-    {@const compact = matches.length === 4 && rosterWidth >= 500 && rosterWidth < 682}
+    {const compact = $derived(matches.length === 4 && rosterWidth >= 500 && rosterWidth < 682)}
     <div
       bind:clientWidth={rosterWidth}
-      class="roster grid gap-3.5"
-      class:compact
-      class:balanced={matches.length === 5 || matches.length === 6}
+      class={[
+        'roster grid gap-3.5',
+        { compact: compact, balanced: matches.length === 5 || matches.length === 6 }
+      ]}
     >
       {#each matches as agent (agent.id)}
-        {@const active = agent.id === selected?.id}
+        {const active = $derived(agent.id === selected?.id)}
         <div class="relative flex min-w-0">
           <button
             id={'agent-' + agent.id}
@@ -226,8 +227,8 @@
           class="grid gap-3.5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))]"
         >
           {#each starters as flow}
-            {@const review = flow.slug === 'pr-review'}
-            {@const missing = flow.stages.some((s) => missingAgents(s, all).length)}
+            {const review = $derived(flow.slug === 'pr-review')}
+            {const missing = $derived(flow.stages.some((s) => missingAgents(s, all).length))}
             <a
               class="flex items-center gap-4 rounded-14 border border-border-subtle p-4 hover:border-accent-line hover:bg-surface-card-hover"
               href={agentsLink(folder, 'workflows', missing ? undefined : flow.id)}

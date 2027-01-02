@@ -11,11 +11,12 @@
 
 <aside
   id="sidebar"
-  class:windows={platform.os === 'win32'}
-  class:linux={platform.os === 'linux'}
-  class="max-sm:bg-surface-window relative z-30 flex h-full w-60 shrink-0 flex-col gap-5 px-3 pt-10 pb-4 max-sm:fixed max-sm:inset-y-0 {open
-    ? 'max-sm:start-0 max-sm:z-50'
-    : 'max-sm:invisible max-sm:end-full'}"
+  class={[
+    `max-sm:bg-surface-window relative z-30 flex h-full w-60 shrink-0 flex-col gap-5 px-3 pt-10 pb-4 max-sm:fixed max-sm:inset-y-0 ${
+      open ? 'max-sm:start-0 max-sm:z-50' : 'max-sm:invisible max-sm:end-full'
+    }`,
+    { windows: platform.os === 'win32', linux: platform.os === 'linux' }
+  ]}
 >
   <div class="flex items-center gap-3 px-2 text-heading font-bold">
     <Logo width={48} label="" />Settings

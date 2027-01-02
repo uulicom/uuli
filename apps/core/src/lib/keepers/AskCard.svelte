@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { dueBucket, dueFrom } from '@uuli/contract';
   import { send } from '#lib/api.ts';
@@ -306,7 +308,7 @@
     {/if}
 
     {#if worked && !dayDoubt}
-      {@const w = worked}
+      {const w = $derived(worked)}
       <div
         class="bg-surface-sunken flex flex-wrap items-center gap-x-3 gap-y-2 rounded-10 px-3 py-2.5"
       >
@@ -395,7 +397,7 @@
             type="button"
             class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small h-7.5 rounded-8 px-2.5 font-medium"
             aria-expanded={c.kind === 'open' ? false : undefined}
-            use:focusIf={c.kind === 'open' ? backToOpener : i === 0}
+            {@attach fromAction(focusIf, () => (c.kind === 'open' ? backToOpener : i === 0))}
             onkeydown={(e) => waving && e.key === 'Escape' && closeReasons()}
             onclick={() => {
               if (c.kind === 'open') {

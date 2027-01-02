@@ -189,8 +189,10 @@
     {/if}
     {#if problem}<p role="alert">{problem}</p>{/if}
     <div
-      class="bg-surface-card border-border-subtle min-h-64 flex-1 overflow-hidden rounded-16 border"
-      class:mb-10={reserveRequests}
+      class={[
+        'bg-surface-card border-border-subtle min-h-64 flex-1 overflow-hidden rounded-16 border',
+        { 'mb-10': reserveRequests }
+      ]}
       data-height="0"
       bind:this={target}
     ></div>
@@ -215,7 +217,7 @@
     {:else}
       <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {#each families as versions (versions[0].id)}
-          {@const item = versions[0]}
+          {const item = $derived(versions[0])}
           <section class="bg-surface-card border-border-subtle rounded-16 border p-4">
             <button class="text-start block w-full" onclick={() => latest(item)}>
               <div class="mb-3">

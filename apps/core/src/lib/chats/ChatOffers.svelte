@@ -139,8 +139,8 @@
 </script>
 
 {#snippet providerIcon(id: string)}
-  {@const profile = profiles.find((p) => p.id === id)}
-  {@const mark = profile?.cli === 'acp' ? acpMark(profile.label) : profile?.cli}
+  {const profile = $derived(profiles.find((p) => p.id === id))}
+  {const mark = $derived(profile?.cli === 'acp' ? acpMark(profile.label) : profile?.cli)}
   <span aria-hidden="true" class="inline-flex shrink-0">
     {#if mark}<ProviderMark id={mark} />{:else}<Icon name="sparkle" size={16} />{/if}
   </span>
@@ -182,7 +182,7 @@
       {/if}
     {/snippet}
     {#each pending as row (row.key)}
-      {@const profile = profileFor(row)}
+      {const profile = $derived(profileFor(row))}
       <fieldset disabled={busy} class="grid min-w-0 gap-1.5 border-t border-border-subtle pt-3">
         <div class="flex min-w-0 items-center">
           <label class="relative grid size-8 shrink-0 cursor-pointer place-items-center -ms-1.5">
@@ -220,7 +220,7 @@
             }}
           />
           {#if profile}
-            {@const pin = overrideFor(row, profile)?.model ?? profile.saved.model}
+            {const pin = $derived(overrideFor(row, profile)?.model ?? profile.saved.model)}
             {#if profile.models.length || pin}
               <Dropdown
                 size="sm"
@@ -290,7 +290,7 @@
   </ActionCard>
 {/if}
 {#each rows as row (row.key)}
-  {@const result = resultFor(row)}
+  {const result = $derived(resultFor(row))}
   {#if result && result !== 'dismissed'}
     <a class="block text-small underline" href={'/chats/' + encodeURIComponent(result)}>
       Open {row.title}
