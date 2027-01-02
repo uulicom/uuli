@@ -15,6 +15,7 @@
   const tabs = getPreviewTabs();
   const positions = new SvelteMap<string, number>();
   import { retryImage } from './image-recovery.ts';
+  const unconfirmed = new SvelteSet<string>();
   function monitor(node: HTMLImageElement, params: { image: GeneratedImage; url: string }) {
     const controller = new AbortController();
     const { signal } = controller;
@@ -35,18 +36,26 @@
       }, signal).then(async (ok) => {
         if (signal.aborted) return;
 
-        await retryImage(
+        if (image.delivery === 'rendered') {
+          if (!ok) fail();
+          return;
+        }
+        const confirmed = await retryImage(
           async () =>
             (
               await fetch(url, {
                 method: 'POST',
                 headers: { 'x-uuli-image': ok ? 'rendered' : 'failed' },
-                keepalive: true
+                keepalive: true,
+                signal: AbortSignal.timeout(5000)
               })
             ).ok,
           signal
         );
-        if (!ok && !signal.aborted) fail();
+        if (signal.aborted) return;
+        if (!confirmed) unconfirmed.add(image.id);
+        else unconfirmed.delete(image.id);
+        if (!ok) fail();
       });
     }
     return {
@@ -208,6 +217,11 @@
               </button>
             </div>
           {/if}
+        {/if}
+        {#if unconfirmed.has(image.id)}
+          <p role="status" class="text-caption text-content-secondary">
+            Uuli couldn’t send the display status. Reopen this chat to retry.
+          </p>
         {/if}
       </div>
     {/each}

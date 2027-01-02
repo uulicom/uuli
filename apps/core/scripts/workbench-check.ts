@@ -149,6 +149,9 @@ try {
       const archived = { ...row, id: 'past', title: 'Old plan', archived_at: row.updated_at };
       const madeFolders: { id: string; name: string; parent_id: string | null }[] = [];
       const madeChats: (typeof row)[] = [];
+      let receipts = false;
+      const attempts = new Map<string, number>();
+      const delivered = new Set<string>();
       let manyFolders = false;
       let refuseChat = false;
       let twoChats = false;
@@ -349,6 +352,20 @@ try {
                 : [])
             ]
           });
+        if (receipts && key.startsWith('/api/chats/chat/media/screen-')) {
+          if (req.method() === 'POST') {
+            const count = (attempts.get(key) ?? 0) + 1;
+            attempts.set(key, count);
+            if (key.endsWith('-0') && count === 1) return route.abort();
+            if (key.endsWith('-1') && count <= 4) return route.fulfill({ status: 503 });
+            if (req.headers()['x-uuli-image'] === 'rendered') delivered.add(key);
+            return route.fulfill({ status: 204 });
+          }
+          return route.fulfill({
+            contentType: 'image/png',
+            path: root + 'static/agent-portraits.png'
+          });
+        }
         if (key === '/api/chats/chat/media/upload-q-0')
           return route.fulfill({
             contentType: 'image/png',
@@ -378,6 +395,18 @@ try {
               {
                 id: 'a',
                 role: 'uuli',
+                trail: receipts
+                  ? {
+                      steps: [],
+                      images: Array.from({ length: 7 }, (_, i) => ({
+                        id: 'screen-' + i,
+                        mime: 'image/png',
+                        delivery: delivered.has('/api/chats/chat/media/screen-' + i)
+                          ? 'rendered'
+                          : 'pending'
+                      }))
+                    }
+                  : undefined,
                 text: liveApp
                   ? '[Open Garden](http://localhost:3201/plants)'
                   : twoChats && key.endsWith('/herbs')
@@ -576,6 +605,26 @@ try {
           await page.screenshot({ path: shots + '/' + os + '-' + scale + '-' + name + '.png' });
       }
       try {
+        if (mac) {
+          receipts = true;
+          await load();
+          const notice = page.getByText(/couldn’t send the display status/);
+          await notice.waitFor({ timeout: 15000 });
+          await notice.scrollIntoViewIfNeeded();
+          await capture('receipt-retry');
+          assert.equal(delivered.size, 6);
+          assert.equal(attempts.get('/api/chats/chat/media/screen-0'), 2);
+          await Promise.all([
+            page.waitForResponse((r) => r.url().endsWith('/screen-1') && r.status() === 204),
+            load()
+          ]);
+          assert.equal(delivered.size, 7);
+          assert.equal(await notice.count(), 0);
+          assert.deepEqual(errors, []);
+          console.log('Seven image receipts passed');
+          receipts = false;
+        }
+        if (process.env.WORKBENCH_RECEIPTS_ONLY) continue;
         for (const path of ['projects', 'projects?id=garden']) {
           await load(path);
           const detail = path.includes('?');

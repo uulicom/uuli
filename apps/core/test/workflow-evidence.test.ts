@@ -104,6 +104,23 @@ test('parent reads history and batches nine worker images without a copy or a ne
     [randomUUID(), a.parent, JSON.stringify({ images: [saved] })]
   );
   assert.match(JSON.stringify(await call('delivery')), new RegExp(saved.id));
+  const { beginImageReview } = await import('#lib/server/image-review.ts');
+  const review = beginImageReview(a.parent);
+  review.track(a.id, 'screens', true);
+  const ids = images.slice(0, 7).map(() => randomUUID());
+  for (const id of ids) review.batch.images.push({ id, mime: 'image/png', delivery: 'rendered' });
+  const report = async (paths: string[]) => {
+    const result = await call('delivery', { paths });
+    return JSON.parse(result.lines[0].passage!.passage).delivery;
+  };
+  assert.equal((await report(ids)).ready, true);
+  assert.equal((await report(ids.slice(1))).ready, false);
+  assert.equal((await report([saved.id])).matches, false);
+  review.batch.images[0].delivery = 'pending';
+  const incomplete = await report(ids);
+  assert.equal(incomplete.pending, 1);
+  assert.equal(incomplete.ready, false);
+  review.close();
   assert.match(JSON.stringify(result), /batch.*2/);
   assert.ok((await call('history', { resultFor: randomUUID() })).refused);
   revokeWorkerPermissions([child]);

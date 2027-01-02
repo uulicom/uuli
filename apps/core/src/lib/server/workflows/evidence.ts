@@ -144,12 +144,27 @@ export async function workerEvidence(
   if (view === 'delivery') {
     const { reviewStatus } = await import('../image-review.ts');
     const status = await reviewStatus(run.parent_chat_id, run.id);
-    return send({
-      ready: false,
+    // Never let a later reply stand in for a different set of requested screens.
+    const ids = new Set(status?.receipts.map((r) => r.imageId));
+    const requested = new Set(input.paths);
+    const matches =
+      !requested.size || (requested.size === ids.size && [...requested].every((id) => ids.has(id)));
+    const delivery = {
       ...status,
-      saved: await images(run.parent_chat_id),
+      ready: matches && !!status?.ready,
+      matches,
+      unknown: [...requested].filter((id) => !ids.has(id))
+    };
+    return send({
+      expected: status?.expected,
+      rendered: status?.rendered,
+      pending: status?.pending,
+      failed: status?.failed,
+      ready: delivery.ready,
+      delivery,
       state:
-        'Check delivery per image. Rendered means decoded and laid out in chat. Missing status is unknown. This does not confirm human review.'
+        'Counts and receipts cover the current review for this run. A mismatch, pending or absent receipt does not mean display failed. Rendered means decoded and laid out, never human approval.',
+      saved: requested.size ? undefined : await images(run.parent_chat_id)
     });
   }
   if (view === 'history' || view === 'logs') {
@@ -325,7 +340,8 @@ export async function workerEvidence(
     }
     return send({
       results,
-      state: 'Check delivery before requesting visual approval. Retry failed items only.'
+      state:
+        'Check delivery with all staged imageIds in paths before requesting visual approval. Retry failed items only.'
     });
   }
   const second = tasks.find((t) => t.id === input.compareWith);

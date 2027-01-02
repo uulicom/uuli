@@ -161,6 +161,8 @@ test('worker image receipts are scoped, live and safe for concurrent loads', asy
   assert.equal(await post(other.id, 0, 'rendered'), 404);
   assert.equal(await post(id, 0, 'invalid'), 400);
   assert.equal(await post(id, 0, 'rendered'), 204);
+  assert.equal(await post(id, 0, 'failed'), 204);
+  assert.equal(staged[0].image.delivery, 'rendered');
   const images = await Promise.all(staged.map((i) => i.save()));
   const { db } = await memory();
   const line = crypto.randomUUID();
@@ -184,6 +186,7 @@ test('worker image receipts are scoped, live and safe for concurrent loads', asy
     ).rows[0].images;
   assert.equal((await read()).filter((i) => i.delivery === 'rendered').length, 20);
   await post(id, 5, 'rendered');
+  assert.equal(await post(id, 5, 'failed'), 204);
   assert.ok((await read()).every((i) => i.delivery === 'rendered'));
   await deleteChat(id);
   await deleteChat(other.id);
