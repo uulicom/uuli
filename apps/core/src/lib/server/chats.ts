@@ -1332,7 +1332,8 @@ export async function continueTurn(
   update: string,
   reason:
     | boolean
-    | { line: string; profile: string; session: string; body: string; parentRun?: string } = false
+    | { line: string; profile: string; session: string; body: string; parentRun?: string } = false,
+  accept?: () => Promise<boolean>
 ): Promise<boolean> {
   const resumeNote = reason === true;
   const repair = typeof reason === 'object' ? reason : undefined;
@@ -1367,6 +1368,8 @@ export async function continueTurn(
     )
       return false;
     await (await import('./ai/recovery.ts')).forgetQuestions(id);
+    // Commit the watch only after validation, under the chat insert lock.
+    if (accept && !(await accept())) return false;
     live.set(id, {
       asking: [
         {
