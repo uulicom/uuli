@@ -669,7 +669,7 @@ export async function startPreset(id: string) {
     [id]
   );
   if (rows.length)
-    enqueueNotice(
+    await enqueueNotice(
       rows[0].parent,
       id,
       'preset',

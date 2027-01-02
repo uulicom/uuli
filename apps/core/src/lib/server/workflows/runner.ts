@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { saveWake } from './wake-store.ts';
 import { memory, type Db, type Tx } from '@uuli/memory';
 import type { AccessChoice, WorkflowAttribution, TaskStatus, HandoffReceipt } from '@uuli/contract';
 import { DEFAULT_WORKER_LIMIT } from '../../permits/run-access.ts';
@@ -65,6 +66,7 @@ import {
 import { provisionWorker, snapshotWorker, mergeBranches, type GitSnapshot } from './git-handoff.ts';
 import {
   notifyParent,
+  scheduleWake,
   clearQuestion,
   cancelWake,
   wakesIdle,
@@ -285,6 +287,30 @@ export function withSnapshot(result: NonNullable<Task['receipt']>, snapshot: Git
   if (!result.commits.some((c) => c.sha === snapshot.commit))
     result.commits.unshift({ sha: snapshot.commit, subject: 'Local team snapshot' });
 }
+export function dependencyUpdates(run: Run, source: Task, peers: Task[]) {
+  const updates = [];
+  for (const downstream of peers) {
+    if (downstream.status !== 'queued') continue;
+    const step = run.stages.find((s) => s.id === downstream.stage_id);
+    if (!step?.dependsOn?.includes(source.stage_id)) continue;
+    const inputs = peers.filter((p) => step.dependsOn!.includes(p.stage_id));
+    const missing = step.dependsOn.filter(
+      (id) => !inputs.some((p) => p.stage_id === id && suppliesInput(step, p))
+    );
+    const blocked = inputs.filter(
+      (p) => missing.includes(p.stage_id) && ['failed', 'cancelled'].includes(p.status)
+    );
+    if (missing.length && !blocked.length) continue;
+    updates.push({
+      kind: blocked.length ? 'dependency_blocked' : 'dependency_ready',
+      workerId: downstream.id,
+      blockedBy: blocked.map((p) => p.id),
+      inputs: inputs.map((p) => ({ workerId: p.id, attempt: p.stage_attempt }))
+    });
+  }
+  return updates;
+}
+
 export async function settle(
   db: Db,
   task: Task,
@@ -292,6 +318,7 @@ export async function settle(
   state: TaskStatus,
   preview?: DeliveredPreview
 ) {
+  const wakes = new Map<string, string>();
   const run = await db.transaction(async (tx) => {
     const current = await locked(tx, task.run_id);
     if (!current || ['cancelled', 'completed', 'failed'].includes(current.status)) return;
@@ -384,12 +411,31 @@ export async function settle(
       task.id
     );
     if (result.error) record('chat.workerError', { code: result.error.code });
+    if (status !== 'queued') {
+      const save = async (slot: string, body: string, key: string) => {
+        const id = await saveWake(tx, current.parent_chat_id, current.id, slot, body, key);
+        if (id) wakes.set(slot, id);
+      };
+      if (status !== 'cancelled')
+        await save(
+          task.id,
+          workerNotice(current, task),
+          JSON.stringify([current.id, task.id, task.stage_attempt, status])
+        );
+      for (const update of dependencyUpdates(current, task, await tasksFor(tx, current.id))) {
+        await save(
+          'dep:' + update.workerId,
+          JSON.stringify(update),
+          JSON.stringify([current.id, update.workerId, update.kind, task.id, task.stage_attempt])
+        );
+      }
+    }
     await publish(tx, current);
     return current;
   });
   if (run) {
+    for (const [slot, id] of wakes) scheduleWake(run.parent_chat_id, run.id, slot, id);
     await restoreWorkflowInputs(db, run.id);
-    if (task.status !== 'queued' && task.status !== 'cancelled') notifyParent(run, task);
   }
 }
 export function signInFailure(cli: Task['target']['cli']) {
@@ -978,6 +1024,10 @@ export async function stopLocked(tx: Tx, run: Run) {
   const { stopCoordination } = await import('../chats.ts');
   const line = stopCoordination(run.parent_chat_id, id);
   cancelWake(id, true);
+  await tx.query(
+    "update wake_events set status='cancelled',body='' where run_id=$1 and status in ('pending','delivering')",
+    [id]
+  );
   stopRunPreviews(id);
   if (line) await tx.query('delete from chat_questions where source=$1', [line]);
   await cancelTasks(tx, [id]);
@@ -1304,7 +1354,7 @@ export async function resume(
         // This update includes every result, including notices held while the
         // parent was busy. Drop those pending copies without cancelling its turn.
         if (current.status === 'running') for (const task of tasks) clearQuestion(id, task.id);
-        enqueueNotice(
+        await enqueueNotice(
           current.parent_chat_id,
           id,
           'resume',
