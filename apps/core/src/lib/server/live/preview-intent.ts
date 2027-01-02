@@ -22,6 +22,16 @@ export type PreviewIntent = {
   used?: Set<'checkout-pr' | 'dev-server' | 'open-preview' | 'close-preview'>;
 };
 
+// Choose the provider before it starts. This hint never authorizes a checkout.
+export function needsManagedCheckout(text: string, intent?: PreviewIntent) {
+  return (
+    !!intent?.pr ||
+    /\b(?:check\s*out|pull(?: down)?|fetch|bring down)\s+(?:the\s+)?(?:pr\s*#?\d+|pull request\s*#?\d+|#\d+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)\b/i.test(
+      text
+    )
+  );
+}
+
 // A request to pull for review does not authorize installation or starting a service.
 export function memberCheckoutIntent(text: string): PreviewIntent | undefined {
   if (text.length > 750) return;

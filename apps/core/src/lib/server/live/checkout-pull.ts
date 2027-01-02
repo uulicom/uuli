@@ -32,7 +32,7 @@ export async function checkoutPull(turn: LiveTurn, number?: number) {
       turn,
       { kind: 'checkout-pr', number, repo, member },
       'Check out PR #' + number + '?',
-      'Fetch from GitHub into this clean worktree. Your original checkout stays as it is. Only run code from authors you trust.',
+      'Fetch from GitHub into this clean worktree. Your original checkout stays as it is. Managed checkout clears saved checkout permissions. Only run code from authors you trust.',
       { Repository: repo, Branch: tree.branch }
     );
     if (!approved) return said('Checkout was not approved or access changed. Do not retry.');
@@ -49,19 +49,35 @@ export async function checkoutPull(turn: LiveTurn, number?: number) {
         throw new Error('Account changed');
       return fetchPull(tree.common, repo, number);
     });
+    let automatic = approved === 'auto';
     if (
-      turn.native &&
+      (turn.native || automatic) &&
       !(await githubCall(turn.chat!, Buffer.byteLength(repo + number), async () =>
         (await import('./github.ts')).verifiedPull(repo, number, sha)
       ).catch(() => false))
-    )
-      return said(
-        'This revision needs a separate review. Ask for checkout in a new managed turn before running its code.'
+    ) {
+      if (turn.native)
+        return said(
+          'Native tools cannot switch to this revision. Ask “Check out PR #' +
+            number +
+            '” in Auto to review it with managed tools.'
+        );
+      // The automatic fetch consumed the request. Review this exact commit separately.
+      const reviewed = await approvePreview(
+        turn,
+        { kind: 'checkout-pr', number, repo },
+        'Review checkout of PR #' + number + '?',
+        'Uuli could not verify this revision as a trusted contribution. Check it out with managed tools and clear saved checkout access? Only run code you trust.',
+        { Repository: repo, Branch: tree.branch, Commit: sha }
       );
+      if (reviewed !== true || !(await allowed()))
+        return said('Checkout was not approved or access changed. Do not retry.');
+      automatic = false;
+    }
     if (!(await checkoutFetched(tree, sha, allowed)))
       return said('Could not verify the checkout. Check Git status before continuing. ' + fresh);
     if (!turn.native) (await import('./session.ts')).clearCheckoutAccess(turn.write!.session!);
-    if (approved === 'auto' && turn.write?.previewIntent) {
+    if (automatic && turn.write?.previewIntent) {
       turn.write.previewIntent.checkedOut = number;
       turn.write.previewIntent.checkoutHead = sha;
     }
