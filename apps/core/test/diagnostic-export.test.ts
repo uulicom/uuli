@@ -199,6 +199,7 @@ test('the same closed schema guards storage, report and clear', async () => {
       'chat.checkpoint',
       'chat.commitSelection',
       'desktop.runtime',
+      'chat.archiveShortcut',
       'chat.worktreeOpen',
       'voice.state',
       'chat.failed',
@@ -231,6 +232,8 @@ test('the same closed schema guards storage, report and clear', async () => {
     record('desktop.runtime', { event: 'wake', alias: secret, path: secret });
     // @ts-expect-error worktree paths stay out of diagnostics
     record('chat.checkpoint', { action: 'revert', outcome: 'done', path: secret });
+    // @ts-expect-error archive choices never log paths
+    record('chat.archiveShortcut', { outcome: 'enabled', path: secret });
     // @ts-expect-error worktree actions never log paths
     record('chat.worktreeOpen', { outcome: 'opened', path: secret });
     // @ts-expect-error commit selections must never log file names

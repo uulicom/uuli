@@ -1,5 +1,6 @@
 <script lang="ts">
   import { longDayWords } from '@uuli/contract';
+  import Toggle from '#lib/ui/Toggle.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { goto } from '$app/navigation';
   import { send } from '#lib/api.ts';
@@ -30,6 +31,21 @@
   let review = $state<Removal>();
   let note = $state('');
   let busy = $state(false);
+  let permanent = $state(false);
+  let shortcut = $state(false);
+  async function saveShortcut(enabled: boolean) {
+    busy = true;
+    shortcut = enabled;
+    try {
+      await request('archive-shortcut', undefined, { scope: 'global', enabled });
+      permanent = false;
+    } catch {
+      shortcut = !enabled;
+      toast('Couldn’t save your archive preference. Try again.');
+    } finally {
+      busy = false;
+    }
+  }
   let days = $state(7);
   async function saveDays(value: number) {
     busy = true;
@@ -54,9 +70,16 @@
     details = {};
     note = '';
     try {
-      const result = await request<{ rows: Tree[]; days: number }>('worktrees');
+      const result = await request<{
+        rows: Tree[];
+        days: number;
+        shortcut: boolean;
+        permanent: boolean;
+      }>('worktrees');
       if (current !== version || !expanded) return;
       days = result.days;
+      shortcut = result.shortcut;
+      permanent = result.permanent;
       rows = result.rows;
       const queue = rows.slice();
       async function worker() {
@@ -165,9 +188,32 @@
         </Button>
       </div>
       {#if rows}
+        <div class="my-3 flex items-start gap-4">
+          <div class="flex-1">
+            <p class="text-small font-medium">Skip archive review globally</p>
+            <p class="mt-1 text-caption text-content-muted leading-relaxed">
+              {#if permanent}<span class="text-status-danger-label">
+                  Archiving anywhere permanently deletes worktree files, including ignored files and
+                  uncommitted edits, without confirmation.
+                </span>
+              {:else}Applies to all folders and chats outside folders. Stop work and move worktree
+                files to {platform.words.trash}, including ignored files and uncommitted edits.
+                Restoring a chat won’t restore its files.{/if}
+              {#if shortcut}
+                Turning this off restores folder preferences, including permanent deletion where
+                enabled.{/if}
+            </p>
+          </div>
+          <Toggle
+            label="Skip archive review globally"
+            checked={shortcut}
+            disabled={busy}
+            onchange={saveShortcut}
+          />
+        </div>
         <div class="my-3 flex flex-wrap items-start gap-4">
           <div class="flex-1 basis-56">
-            <p class="text-small font-medium">Keep files after archive or deletion</p>
+            <p class="text-small font-medium">Keep remaining files after archive or deletion</p>
             <p class="mt-1 text-caption text-content-muted leading-relaxed">
               {#if days}
                 Uuli checks daily and moves clean, unused worktrees to {platform.words.trash} after
@@ -180,7 +226,7 @@
           </div>
           <Dropdown
             class="w-32"
-            label="Keep files after archive or deletion"
+            label="Keep remaining files after archive or deletion"
             disabled={busy}
             value={days}
             options={[1, 7, 14, 30, 90, 0].map((value) => ({

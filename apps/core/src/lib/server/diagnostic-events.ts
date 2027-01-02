@@ -150,6 +150,9 @@ export const events = {
     event: z.enum(['sleep', 'wake', 'checkpoint-failed', 'child-exited'])
   }),
   'chat.terminalEnd': z.strictObject({ outcome: z.enum(['ended', 'failed']) }),
+  'chat.archiveShortcut': z.strictObject({
+    outcome: z.enum(['permanent', 'enabled', 'disabled', 'failed'])
+  }),
   'chat.worktreeOpen': z.strictObject({ outcome: z.enum(['opened', 'failed', 'stale']) }),
   'chat.commitSelection': z.strictObject({ outcome: z.enum(['committed', 'stale', 'refused']) }),
   'chat.card': z.strictObject({ outcome: z.enum(['saved', 'missed']) }),

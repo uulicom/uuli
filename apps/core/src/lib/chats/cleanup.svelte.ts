@@ -15,6 +15,12 @@ type Tree = {
 );
 
 type Review = {
+  archiveFolder?: string;
+  global: boolean;
+  remember: boolean;
+  automatic: boolean;
+  warning: boolean;
+  permanent: boolean;
   action: 'Archive' | 'Delete';
   ids: string[];
   folder?: string;
@@ -43,11 +49,20 @@ async function request(body: unknown) {
   return r.json();
 }
 
+export type ArchivePreference = {
+  remember: boolean;
+  trashed?: boolean;
+  permanent?: boolean;
+  archiveFolder?: string;
+  global?: boolean;
+};
+
 // Hold the original chat action until cleanup succeeds or the user chooses Keep.
 export async function reviewTrees(
   ids: string[],
   action: Review['action'],
-  folder?: string
+  folder?: string,
+  preference?: ArchivePreference
 ): Promise<boolean> {
   if (!ids.length && !folder) return true;
   if (cleanup.review || cleanup.busy) return false;
@@ -60,16 +75,37 @@ export async function reviewTrees(
       count,
       stop,
       activity,
-      days
-    }: Pick<Review, 'trees' | 'workers' | 'count' | 'stop' | 'days' | 'activity'> = await request({
+      days,
+      shortcut,
+      permanent,
+      archiveFolder
+    }: { shortcut?: boolean; permanent?: boolean; archiveFolder?: string } & Pick<
+      Review,
+      'trees' | 'workers' | 'count' | 'stop' | 'days' | 'activity'
+    > = await request({
       action: 'review-trees',
       ids,
       folder,
       operation: action
     });
-    if (!trees.length && !workers) return true;
-    return new Promise((resolve) => {
+    if (!trees.length && !workers && !stop && (action === 'Delete' || shortcut === true))
+      return true;
+    const automatic =
+      action === 'Archive' && shortcut === true && trees.every((t) => eligible(t, stop));
+    const compact =
+      action === 'Archive' &&
+      count === 1 &&
+      !workers &&
+      trees.length === 1 &&
+      eligible(trees[0], stop);
+    const pending = new Promise<boolean>((resolve) => {
       cleanup.review = {
+        automatic,
+        warning: false,
+        permanent: automatic && permanent === true,
+        archiveFolder,
+        global: false,
+        remember: false,
         action,
         ids: [...ids],
         folder,
@@ -79,10 +115,29 @@ export async function reviewTrees(
         count,
         workers,
         completed: 0,
-        trees: trees.map((t) => ({ ...t, choice: 'keep' })),
-        resolve
+        trees: trees.map((t) => ({
+          ...t,
+          choice:
+            automatic && permanent === true ? 'permanent' : automatic || compact ? 'trash' : 'keep'
+        })),
+        resolve(ok) {
+          if (ok && preference && cleanup.review) {
+            preference.remember = cleanup.review.remember && !!cleanup.review.archiveFolder;
+            preference.global = cleanup.review.global;
+            preference.archiveFolder = cleanup.review.archiveFolder;
+            preference.permanent = cleanup.review.permanent;
+            preference.trashed =
+              cleanup.review.completed > 0 && cleanup.review.automatic && !cleanup.review.permanent;
+          }
+          resolve(ok);
+        }
       };
     });
+    if (automatic) {
+      cleanup.busy = false;
+      await confirmCleanup();
+    }
+    return pending;
   } catch {
     toast('Uuli couldn’t check for worktrees. Try again.');
     return false;
@@ -91,8 +146,23 @@ export async function reviewTrees(
   }
 }
 
+function eligible(tree: Tree, stop?: string) {
+  return !tree.orphan && (!('reason' in tree) || (!!stop && tree.retry === true));
+}
+
+export function compactArchive(review: Review) {
+  return (
+    review.action === 'Archive' &&
+    review.count === 1 &&
+    !review.workers &&
+    review.trees.length === 1 &&
+    eligible(review.trees[0], review.stop)
+  );
+}
+
 export function setAllChoice(choice: Choice) {
   if (cleanup.busy || !cleanup.review) return;
+  cleanup.review.remember = false;
   for (const tree of cleanup.review.trees) if (!('reason' in tree)) tree.choice = choice;
 }
 
@@ -113,6 +183,7 @@ export async function refreshCleanup() {
       folder: review.folder,
       operation: review.action
     });
+    review.remember = false;
     review.trees = fresh.trees.map((tree: Tree) => {
       const old = review.trees.find((t) => t.name === tree.name);
       return {
@@ -121,6 +192,8 @@ export async function refreshCleanup() {
           old && 'token' in old && 'token' in tree && old.token === tree.token ? old.choice : 'keep'
       };
     });
+    review.archiveFolder = fresh.archiveFolder;
+    review.global = false;
     review.stop = fresh.stop;
     review.activity = fresh.activity;
     review.days = fresh.days;
@@ -187,11 +260,33 @@ async function cleanChosen(review: Review) {
   return failure;
 }
 
-export async function confirmCleanup() {
+export async function enablePermanent() {
+  const review = cleanup.review;
+  if (!review?.warning || cleanup.busy) return;
+  await confirmCleanup(true);
+}
+
+export async function confirmCleanup(confirmed = false) {
   const review = cleanup.review;
   if (!review || cleanup.busy) return;
   cleanup.busy = true;
   cleanup.error = '';
+  const permanent =
+    review.action === 'Archive' &&
+    review.trees.length > 0 &&
+    review.trees.every((t) => t.choice === 'permanent' && eligible(t, review.stop));
+  if (
+    permanent &&
+    review.remember &&
+    review.archiveFolder &&
+    !(confirmed === true && review.warning)
+  ) {
+    review.warning = true;
+    cleanup.busy = false;
+    return;
+  }
+  review.warning = false;
+  review.permanent = permanent;
   try {
     if (review.stop) {
       const { ids, folder, stop } = review;
@@ -202,21 +297,62 @@ export async function confirmCleanup() {
         stop,
         operation: review.action
       });
-      review.trees = fresh.trees.map((tree: Tree) => ({ ...tree, choice: 'keep' }));
+      const before = review.trees;
+      const combined = review.automatic || compactArchive(review);
+      const unchanged =
+        (!review.automatic ||
+          (fresh.shortcut === true &&
+            (!before.length || (fresh.permanent === true) === permanent))) &&
+        (review.automatic || review.archiveFolder === fresh.archiveFolder) &&
+        fresh.trees.length === before.length &&
+        fresh.trees.every(
+          (tree: Tree) =>
+            eligible(tree) &&
+            before.some(
+              (old) =>
+                old.name === tree.name &&
+                old.chats.length === tree.chats.length &&
+                old.chats.every((id) => tree.chats.includes(id))
+            )
+        );
+      const proceed =
+        combined &&
+        unchanged &&
+        (review.automatic ||
+          (review.remember && confirmed) ||
+          before.every((t) => t.choice !== 'permanent'));
+      review.trees = fresh.trees.map((tree: Tree) => ({
+        ...tree,
+        choice: proceed ? before[0].choice : 'keep'
+      }));
+      review.workers = fresh.workers;
+      review.count = fresh.count;
+      review.archiveFolder = fresh.archiveFolder;
       review.stop = undefined;
       review.days = fresh.days;
-      return;
+      if (!proceed) {
+        review.remember = false;
+        if (combined && !unchanged)
+          cleanup.error =
+            'Folders or worktrees changed, or files are still in use. Review the files again.';
+        return;
+      }
     }
+    if (!permanent && !review.trees.every((t) => t.choice === 'trash' && eligible(t)))
+      review.remember = false;
     const failure = await cleanChosen(review);
     if (failure) {
+      review.remember = false;
       cleanup.error = failure;
       return;
     }
     review.resolve(true);
     cleanup.review = null;
   } catch {
+    review.remember = false;
     cleanup.error = review.stop ? 'Work changed or couldn’t stop. Check again.' : interrupted;
   } finally {
+    review.automatic = false;
     cleanup.busy = false;
   }
 }
