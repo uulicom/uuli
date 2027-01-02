@@ -7,7 +7,7 @@
   import { platform } from '../platform.svelte.ts';
   import PreviewFrame from './PreviewFrame.svelte';
   import PreviewSizes from './PreviewSizes.svelte';
-  import { placePreview } from './web-preview.ts';
+  import { placePreview, whenPreviewVisible } from './web-preview.ts';
 
   let { app }: { app: AppView } = $props();
   let surface = $state<HTMLElement>();
@@ -71,36 +71,40 @@
         unavailable();
       }
     }
-    void current(false)
-      .then((response) => {
-        if (signal.aborted) return;
-        url = response.url;
-        timer = setTimeout(watch, 5000);
-        if (!response.ticket) {
-          phase = 'static';
-          return;
-        }
-        timeout = setTimeout(() => {
-          release?.();
-          phase = 'static';
-        }, 18000);
-        release = placePreview(
-          { ticket: response.ticket },
-          () => node,
-          () => true,
-          () => false,
-          () => {},
-          (next) => {
-            if (signal.aborted) return;
-            if (next !== 'loading') clearTimeout(timeout);
-            phase = next;
-          },
-          undefined,
-          platform.os === 'darwin' ? browser : undefined
-        );
-      })
-      .catch(unavailable);
+    const mac = platform.os === 'darwin';
+    const cancel = whenPreviewVisible(node, mac, () => {
+      void current(false)
+        .then((response) => {
+          if (signal.aborted) return;
+          url = response.url;
+          timer = setTimeout(watch, 5000);
+          if (!response.ticket) {
+            phase = 'static';
+            return;
+          }
+          timeout = setTimeout(() => {
+            release?.();
+            phase = 'static';
+          }, 18000);
+          release = placePreview(
+            { ticket: response.ticket, reopen: () => reload++ },
+            () => node,
+            () => true,
+            () => false,
+            () => {},
+            (next) => {
+              if (signal.aborted) return;
+              if (next !== 'loading') clearTimeout(timeout);
+              phase = next;
+            },
+            undefined,
+            mac ? browser : undefined
+          );
+        })
+        .catch(unavailable);
+    });
     return () => {
+      cancel();
       controller.abort();
       clearTimeout(timer);
       clearTimeout(timeout);

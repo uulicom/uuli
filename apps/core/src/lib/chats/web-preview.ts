@@ -124,6 +124,18 @@ export function previewMotion() {
   };
 }
 
+// A desktop ticket lasts ten seconds. Wait for the same visible surface that
+// placePreview requires before asking the core to authorize the app.
+export function whenPreviewVisible(node: HTMLElement, canMask: boolean, open: () => void) {
+  let frame: number;
+  function check() {
+    if (previewBounds(node, canMask)) open();
+    else frame = requestAnimationFrame(check);
+  }
+  frame = requestAnimationFrame(check);
+  return () => cancelAnimationFrame(frame);
+}
+
 // Only a scroll that would move a visible card waits for native placement.
 // A pointer or keyboard interaction takes precedence over following text.
 type Prepare = (view: HTMLElement) => Promise<boolean> | undefined;
@@ -134,7 +146,7 @@ export function preparePreviewScroll(view: HTMLElement) {
 }
 
 export function placePreview(
-  source: string | { ticket: string },
+  source: string | { ticket: string; reopen: () => void },
   target: () => HTMLElement | undefined,
   pinned: () => boolean,
   streaming: () => boolean,
@@ -317,7 +329,14 @@ export function placePreview(
       }
       if (result < 0) throw Error();
       if (!result) {
-        if (typeof source !== 'string') throw Error();
+        if (typeof source !== 'string') {
+          // The desktop retires unobserved views while the window is asleep.
+          // Only recover a previously loaded app, with a fresh server check.
+          if (state !== 'ready') throw Error();
+          ended = true;
+          source.reopen();
+          return;
+        }
         sent = false;
         last = '';
       }

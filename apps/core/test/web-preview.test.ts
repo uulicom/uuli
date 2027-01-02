@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { previewBounds, previewMotion } from '../src/lib/chats/web-preview.ts';
+import {
+  placePreview,
+  previewBounds,
+  previewMotion,
+  whenPreviewVisible
+} from '../src/lib/chats/web-preview.ts';
 
 test('the Mac resize handle does not obscure a whole tab, but a dialog or another view does', (t) => {
   const node = {
@@ -74,4 +79,94 @@ test('inline previews move with the transcript throughout a stream and the final
   assert.equal(parked(rect(120), false, 2500, false), false);
   assert.equal(parked(rect(100), false, 2520, false), true);
   assert.equal(parked(rect(0), true, 2540, true), false);
+});
+
+test('a hidden app waits for placement before requesting a short-lived ticket', async (t) => {
+  let frame: FrameRequestCallback | undefined;
+  const node = {
+    dataset: { height: '0' },
+    parentElement: null,
+    closest: () => null,
+    contains: (el: unknown) => el === node,
+    getBoundingClientRect: () => ({
+      left: 0,
+      right: 600,
+      top: 0,
+      bottom: 500,
+      width: 600,
+      height: 500
+    })
+  } as unknown as HTMLElement;
+  let covered = true;
+  const doc = {
+    hidden: true,
+    querySelector: () => covered,
+    querySelectorAll: () => [],
+    elementFromPoint: () => node
+  };
+  const calls: unknown[] = [];
+  const globals = {
+    window: Object.assign(new EventTarget(), {
+      __TAURI_INTERNALS__: {
+        async invoke(_name: string, args: { ticket?: string }) {
+          calls.push(args.ticket);
+          return [calls.length === 1 ? 2 : 0, null];
+        }
+      }
+    }),
+    document: doc,
+    innerWidth: 600,
+    innerHeight: 500,
+    requestAnimationFrame(fn: FrameRequestCallback) {
+      frame = fn;
+      return 1;
+    },
+    cancelAnimationFrame() {
+      frame = undefined;
+    }
+  };
+  Object.assign(globalThis, globals);
+  t.after(() => {
+    for (const key of Object.keys(globals)) Reflect.deleteProperty(globalThis, key);
+  });
+  const step = (time: number) => {
+    const run = frame;
+    frame = undefined;
+    run?.(time);
+  };
+  let tickets = 0;
+  whenPreviewVisible(node, true, () => tickets++);
+  step(0);
+  doc.hidden = false;
+  step(19000);
+  assert.equal(tickets, 0);
+  covered = false;
+  step(20000);
+  step(21000);
+  assert.equal(tickets, 1);
+  const cancel = whenPreviewVisible(node, true, () => tickets++);
+  cancel();
+  step(22000);
+  assert.equal(tickets, 1);
+
+  // A suspended window can outlive the native view. Reauthorize instead of replaying its ticket.
+  let reopened = 0;
+  const states: string[] = [];
+  const release = placePreview(
+    { ticket: 'first', reopen: () => reopened++ },
+    () => node,
+    () => true,
+    () => false,
+    () => {},
+    (state) => states.push(state)
+  );
+  step(23000);
+  await Promise.resolve();
+  step(30000);
+  await Promise.resolve();
+  assert.deepEqual(states, ['ready']);
+  assert.deepEqual(calls, ['first', undefined]);
+  assert.equal(reopened, 1);
+  assert.ok(release);
+  release();
 });
