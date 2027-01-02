@@ -104,6 +104,7 @@ import { debugDir, logSort, sortKindOf, type SortKind } from './debug-log.ts';
 import { codexSchema, restoreOptionalFields } from './codex-schema.ts';
 import { trackUsage } from './live-usage.ts';
 import { recorded } from './ledger.ts';
+import { noteLogin } from './usage-logins.ts';
 import {
   askQuestions,
   closePermitCall,
@@ -867,6 +868,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
                 Buffer.byteLength(request.prompt.text) + Buffer.byteLength(request.system.text);
               if (files.length && !fitsChat(asked.agent, textBytes, pictures)) return 'queue';
               const bytes = textBytes + pictures.reduce((n, p) => n + gate.picture(p).bytes, 0);
+              await noteLogin(asked.agent);
               const reply = await recorded(
                 { ...start, gate, bytes, pieces: files.length },
                 async () => {
@@ -947,6 +949,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
             const text = JSON.stringify(replies);
             const packet = await gate.seal({ system: [], prompt: [text] });
             if (gate.fullText && packet.prompt.text === text) {
+              await noteLogin(asked.agent);
               const sent = await recorded(
                 { ...start, gate, tools: false, bytes: Buffer.byteLength(text), pieces: 0 },
                 async () => {
@@ -1072,8 +1075,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     }
     return result;
   };
-  const sendOnce = () => {
+  const sendOnce = async () => {
     let usage: ReturnType<typeof trackUsage> | undefined;
+    await noteLogin(asked.agent);
     return recorded({ ...start, gate }, (id) => {
       if (workerTurn) usage = trackUsage(id);
       return attempt(usage);
