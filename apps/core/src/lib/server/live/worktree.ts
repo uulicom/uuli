@@ -1557,7 +1557,7 @@ function blocked(session: Checkout, tree: Worktree, chats: ReadonlySet<string>, 
   if (
     [
       'MERGE_HEAD',
-      'REBASE_HEAD',
+      // REBASE_HEAD can outlive a rebase. Both backends keep state while active.
       'rebase-merge',
       'rebase-apply',
       'CHERRY_PICK_HEAD',
