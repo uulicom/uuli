@@ -163,6 +163,7 @@ export async function catalog(chat?: string) {
         .filter((p) => !access.privateMode || isLocalProvider(p.agent.cli))
         .map(async (p) => {
           const profile = await details(p.agent, p.label);
+          if (p.agent.cli === 'acp' && p.mark && p.mark !== 'acp') profile.mark = p.mark;
           profile.discovery = discoveryIssues.get(profile.id) ?? profile.discovery;
           // Mirror the gate for this specific login, including any narrower profile limit.
           const limit = await textLimit(access, p.agent);

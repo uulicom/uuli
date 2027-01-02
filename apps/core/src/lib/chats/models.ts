@@ -89,6 +89,7 @@ export interface ModelOption {
 export type PlanWindow = { left: number; asOf: number; resetsAt?: number; expires: number };
 export type PlanUsage = { week?: PlanWindow; fiveHours?: PlanWindow; asOf: number };
 export interface ChatProfile {
+  mark?: import('./provider-marks.ts').ProviderMarkId;
   chatOnly?: boolean;
   /** Full text is off for this profile, so the next request excludes chat history. */
   limited?: boolean;

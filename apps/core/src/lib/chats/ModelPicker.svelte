@@ -27,7 +27,8 @@
   import Icon from '#lib/ui/Icon.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
-  import { AI_NAME } from './progress.ts';
+  import ProviderMark from './ProviderMark.svelte';
+  import { profileName } from './progress.ts';
   import {
     prettyModelLabel as pretty,
     supportsAuto,
@@ -322,7 +323,7 @@
       .filter((p) => p.id !== active?.id)
       .map((p) => ({
         id: 'provider-' + p.id,
-        label: AI_NAME[p.cli] + (p.label === 'Default' ? '' : ' · ' + p.label),
+        label: profileName(p, false),
         hint: p.signInId ? 'Sign in' : 'Switch provider',
         icon: 'sparkle',
         run: () => {
@@ -355,7 +356,7 @@
     const next = data.profiles.find((p) => p.id === data?.primary);
     if (!next || next.signInId) return { label: '', select: undefined };
     return {
-      label: AI_NAME[next.cli] + ' · ' + next.label,
+      label: profileName(next),
       select: () => {
         if (chat === id && next.id === data?.primary && !active) switchProfile(next.id);
       }
@@ -438,15 +439,20 @@
       options={data.profiles.map((p) => ({
         value: p.id,
         label:
-          AI_NAME[p.cli] +
-          (p.label === 'Default' && !data?.profiles.some((o) => o.cli === p.cli && o.id !== p.id)
-            ? ''
-            : ' · ' + p.label) +
-          (p.signInId ? ' (sign in)' : '')
+          profileName(
+            p,
+            data.profiles.some((o) => o.cli === p.cli && o.id !== p.id)
+          ) + (p.signInId ? ' (sign in)' : '')
       }))}
       value={active?.id ?? ''}
       onchange={switchProfile}
-    />
+    >
+      {#snippet leading(id: string)}
+        {@const p = data.profiles.find((item) => item.id === id)}
+        {@const mark = p?.cli === 'acp' ? p.mark : p?.cli}
+        {#if mark}<ProviderMark id={mark} />{:else}<Icon name="plug" size={16} />{/if}
+      {/snippet}
+    </Dropdown>
   {/if}
   {#if active && selected}
     {#if visible('Model')}
@@ -695,7 +701,7 @@
         ? 'pressable max-w-full rounded-full! bg-surface-page! border-border-control! text-content-secondary! hover:bg-surface-card-hover! font-medium h-7.5 @max-[470px]:text-caption @max-[470px]:px-1.5'
         : style}
       value={choice?.mode ?? 'ask'}
-      provider={AI_NAME[profile.cli] + ' · ' + profile.label}
+      provider={profileName(profile)}
       onchange={(mode, scope, driver) =>
         void choose(
           { profile: profile.id, override: choice?.override, mode },

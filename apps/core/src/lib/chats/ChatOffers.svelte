@@ -8,7 +8,7 @@
   import { acpMark } from './provider-marks.ts';
   import Dropdown from '../ui/Dropdown.svelte';
   import Button from '../ui/Button.svelte';
-  import { AI_NAME, type ChatOffer } from './progress.ts';
+  import { AI_NAME, profileName, type ChatOffer } from './progress.ts';
   import { send } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { readAgain, startChat } from './store.svelte.ts';
@@ -61,9 +61,7 @@
   type Row = (typeof rows)[number];
   const profiles = $derived(options?.profiles ?? []);
   const current = $derived(profiles.find((p) => p.id === options?.active));
-  const choices = $derived(
-    profiles.map((p) => ({ value: p.id, label: AI_NAME[p.cli] + ' · ' + p.label }))
-  );
+  const choices = $derived(profiles.map((p) => ({ value: p.id, label: profileName(p) })));
   function profileFor(row: Row) {
     if (row.profileId) return profiles.find((p) => p.id === row.profileId);
     if (!row.provider || current?.cli === row.provider) return current;
@@ -140,7 +138,7 @@
 
 {#snippet providerIcon(id: string)}
   {@const profile = profiles.find((p) => p.id === id)}
-  {@const mark = profile?.cli === 'acp' ? acpMark(profile.label) : profile?.cli}
+  {@const mark = profile?.cli === 'acp' ? (profile.mark ?? acpMark(profile.label)) : profile?.cli}
   <span aria-hidden="true" class="inline-flex shrink-0">
     {#if mark}<ProviderMark id={mark} />{:else}<Icon name="sparkle" size={16} />{/if}
   </span>
@@ -163,9 +161,7 @@
             <ModePicker
               offerCount={eligible.length}
               profile=""
-              provider={eligible
-                .map(({ profile }) => AI_NAME[profile.cli] + ' · ' + profile.label)
-                .join(', ')}
+              provider={eligible.map(({ profile }) => profileName(profile)).join(', ')}
               locked={busy ||
                 eligible.every(({ row, profile }) => modeFor(row, profile) === 'auto')}
               value="plan"
@@ -247,7 +243,7 @@
                   offerCount={1}
                   managedOnly={profile.cli === 'acp'}
                   profile={profile.id}
-                  provider={AI_NAME[profile.cli] + ' · ' + profile.label}
+                  provider={profileName(profile)}
                   locked={busy}
                   value={modeFor(row, profile)}
                   style=""

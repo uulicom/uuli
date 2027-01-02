@@ -22,3 +22,12 @@ test('registered ACP presets and directory names resolve to local provider artwo
     );
   }
 });
+
+test('composer profiles show the saved ACP name and preserve native login labels', async () => {
+  const { profileName } = await import('../src/lib/chats/progress.ts');
+  assert.equal(acpMark('Kiro'), 'kiro-cli');
+  assert.equal(profileName({ cli: 'acp', label: 'Kiro' }), 'Kiro');
+  assert.equal(profileName({ cli: 'acp', label: 'Studio' }, false), 'Studio');
+  assert.equal(profileName({ cli: 'claude', label: 'Work' }), 'Claude · Work');
+  assert.equal(profileName({ cli: 'codex', label: 'Default' }, false), 'Codex');
+});

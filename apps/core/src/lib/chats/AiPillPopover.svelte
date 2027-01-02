@@ -4,7 +4,8 @@
   import type { AgentDefinition } from '@uuli/contract';
   import Icon from '#lib/ui/Icon.svelte';
   import AgentFace from './AgentFace.svelte';
-  import { AI_NAME } from './progress.ts';
+  import ProviderMark from './ProviderMark.svelte';
+  import { activityName } from './progress.ts';
   import { prettyModelLabel, type ChatProfile, type ModelOption } from './models.ts';
 
   let {
@@ -23,7 +24,10 @@
 
   const label = $derived(
     profile
-      ? [agent?.name ?? AI_NAME[profile.cli], model && (model.label ?? prettyModelLabel(model.id))]
+      ? [
+          agent?.name ?? activityName(profile.cli, profile.label),
+          model && (model.label ?? prettyModelLabel(model.id))
+        ]
           .filter(Boolean)
           .join(' · ')
       : 'Choose AI'
@@ -47,6 +51,8 @@
         class:claude={profile.cli === 'claude'}
         style:mask-image={'url(/' + profile.cli + '-mark.svg)'}
       ></span>
+    {:else if profile?.mark}
+      <ProviderMark id={profile.mark} />
     {:else}
       <Icon name={profile ? 'plug' : 'sparkle'} size={16} class="shrink-0" />
     {/if}
