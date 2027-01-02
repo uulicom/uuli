@@ -176,3 +176,36 @@ test('a finished worker can take another request, a closed team cannot', async (
   assert.ok((await orchestration(turn, 'message_worker', request)).refused);
   assert.equal((await a.tasks())[0].status, 'completed');
 });
+
+for (const review of [true, false])
+  test(
+    'finish with findings after grant expires for ' +
+      (review ? 'implementation review' : 'planning'),
+    async (t) => {
+      const a = await team(t, ['completed']);
+      const turn = await parentTurn(t, a.parent);
+      if (review) {
+        a.run.stages[0].role = 'review';
+        await db.query('update workflow_runs set stages=$2 where id=$1', [
+          a.id,
+          JSON.stringify(a.run.stages)
+        ]);
+      }
+      await db.query('update workflow_tasks set receipt=$2 where run_id=$1', [
+        a.id,
+        JSON.stringify(
+          receipt('Report', {
+            findings: [{ id: 'one', summary: 'Issue', severity: 'blocking', raisedBy: [] }]
+          })
+        )
+      ]);
+      const { revokeWorkerPermissions } = await import('#lib/server/live/worker-grants.ts');
+      revokeWorkerPermissions([a.parent]);
+      const result = await orchestration(turn, 'control_workers', {
+        action: 'finish_run',
+        runId: a.id
+      });
+      assert.equal(!!result.refused, review, JSON.stringify(result.notes));
+      assert.equal((await a.current()).status, review ? 'running' : 'completed');
+    }
+  );

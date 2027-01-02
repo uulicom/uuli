@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { saveWake } from './wake-store.ts';
+import { saveWake, reviewKey } from './wake-store.ts';
 import { memory, type Db, type Tx } from '@uuli/memory';
 import type { AccessChoice, WorkflowAttribution, TaskStatus, HandoffReceipt } from '@uuli/contract';
 import { DEFAULT_WORKER_LIMIT } from '../../permits/run-access.ts';
@@ -57,6 +57,8 @@ import { collectReceipt } from './observed.ts';
 import { dependencyBrief } from './team-context.ts';
 import { receiveHandoff } from './cards.ts';
 import { receipt } from './receipt.ts';
+import { skipSummary } from './posted.ts';
+import { activeBlocker } from '../../chats/review-findings.ts';
 import { cancelTasks } from './cancellation.ts';
 import { startSummaries, summariesIdle } from './summary.ts';
 import { WorkflowError, failure } from './errors.ts';
@@ -1085,7 +1087,11 @@ export async function drain() {
 
 // A stop targets a stable run id. Only a submitted answer needs the
 // question's version. Do not hold the transaction open for process exit.
-export async function stopLocked(tx: Tx, run: Run) {
+export async function stopLocked(
+  tx: Tx,
+  run: Run,
+  status: 'completed' | 'cancelled' = 'cancelled'
+) {
   const id = run.id;
   const { stopCoordination } = await import('../chats.ts');
   const line = stopCoordination(run.parent_chat_id, id);
@@ -1097,9 +1103,56 @@ export async function stopLocked(tx: Tx, run: Run) {
   stopRunPreviews(id);
   if (line) await tx.query('delete from chat_questions where source=$1', [line]);
   await cancelTasks(tx, [id]);
+  await skipSummary(tx, id);
   if (!['completed', 'failed', 'cancelled'].includes(run.status))
-    await transition(tx, run, 'cancelled');
+    await transition(tx, run, status, run.current_stage_index, false);
 }
+
+export function blocksFinish(run: Run, tasks: Task[], task: Task) {
+  if (task.workspace.supersededBy) return false;
+  if (task.workspace.returnedTo) return true;
+  if (task.status !== 'completed' || !task.receipt?.findings?.some(activeBlocker)) return false;
+  // A standalone planning team's findings are its deliverable.
+  return (
+    !tasks.every((t) => t.target.mode === 'plan') ||
+    !run.stages.every(
+      (s) =>
+        !reviewStep(s) &&
+        !s.revision &&
+        !s.mergeIds &&
+        !s.dependsOn?.length &&
+        (s.resultsOnly || run.stages[0].envelope?.posture === 'plan')
+    )
+  );
+}
+
+export async function markDone(id: string, version: number) {
+  const db = (await memory()).db;
+  const ok = await db.transaction(async (tx) => {
+    const run = await locked(tx, id);
+    if (
+      !run ||
+      run.version !== version ||
+      !run.stages[0]?.envelope ||
+      !['interrupted', 'paused_quota'].includes(run.status)
+    )
+      return false;
+    const tasks = await tasksFor(tx, id);
+    if (
+      tasks.some(
+        (t) =>
+          !['completed', 'failed', 'cancelled', 'interrupted', 'paused_quota'].includes(t.status)
+      )
+    )
+      return false;
+    await event(tx, id, 'marked_done', {});
+    await stopLocked(tx, run, 'completed');
+    return true;
+  });
+  if (ok) await refreshInputs(db, id);
+  return ok;
+}
+
 export async function refreshInputs(db: Db, id: string) {
   syncWorkflowInputs([], id);
   await restoreWorkflowInputs(db, id);
@@ -1534,6 +1587,37 @@ export async function recover(db: Db, live: string[]) {
         );
       }
       const tasks = await tasksFor(tx, run.id);
+      // Keep unfinished parent work and unverified integrations recoverable.
+      if (
+        run.stages[0]?.envelope &&
+        ['running', 'interrupted'].includes(run.status) &&
+        tasks.length &&
+        tasks.every(
+          (t) => ['completed', 'cancelled'].includes(t.status) && !blocksFinish(run, tasks, t)
+        ) &&
+        !run.stages.some(
+          (s) =>
+            s.revision ||
+            (s.mergeIds && !tasks.some((t) => t.stage_id === s.id && t.status === 'completed'))
+        ) &&
+        !tasks.some((t) => staleInputs(t, tasks).length) &&
+        !(
+          await tx.query(
+            `select 1 from workflow_proposals where proposal->>'runId'=$1 and status in ('waiting','launching','interrupted','partial')
+             union all select 1 from wake_events where run_id=$1 and status in ('pending','delivering') and slot<>$2`,
+            [run.id, reviewKey]
+          )
+        ).rows.length
+      ) {
+        await skipSummary(tx, run.id);
+        await tx.query(
+          "update wake_events set status='cancelled',body='' where run_id=$1 and status in ('pending','delivering')",
+          [run.id]
+        );
+        const done = tasks.some((t) => t.status === 'completed' && !t.workspace.supersededBy);
+        await transition(tx, run, done ? 'completed' : 'cancelled', run.current_stage_index, false);
+        continue;
+      }
       const interrupt =
         (['running', 'aligning'].includes(run.status) ||
           (run.status === 'needs_user' &&

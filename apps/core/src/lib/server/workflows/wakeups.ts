@@ -281,13 +281,17 @@ const queue = createWakeQueue(
           packets.set(line, packet);
         }
       });
+      if (signal.aborted || result?.reply.trail?.stopped) {
+        await cancelWake(run);
+        accepted();
+        return;
+      }
       if (!sent) {
         if (await finishWakes(mem.db, nonce, waiting(parent).thinking ? 'busy' : 'retry')) return;
         await interruptIfSettled();
         return;
       }
-      if (result === null || result?.reply.failed || result?.reply.trail?.stopped)
-        throw new WorkflowError('provider_failed');
+      if (result === null || result?.reply.failed) throw new WorkflowError('provider_failed');
       await finishWakes(mem.db, nonce, 'delivered');
       accepted();
       const trail = result.reply.trail;

@@ -310,3 +310,38 @@ test('restart closes orphan sessions without revoking siblings or restoring revo
   assert.equal(workerPermissionsCurrent(grant, first), true);
   assert.equal(workerPermissionsCurrent(grant, second), false);
 });
+
+test('nine completed workers and one stopped worker stay quiet across restarts', async (t) => {
+  const a = await team(t, [...Array<'completed'>(9).fill('completed'), 'cancelled']);
+  const before = await a.tasks();
+  await recover(db, []);
+  await recover(db, []);
+  assert.equal((await a.current()).status, 'completed');
+  assert.deepEqual(await a.tasks(), before);
+  assert.equal(
+    (
+      await db.query(
+        "select 1 from workflow_events where run_id=$1 and kind in ('run_interrupted','parent_summary')",
+        [a.id]
+      )
+    ).rows.length,
+    0
+  );
+});
+
+test('mark done closes only the reviewed pause without renewing access', async (t) => {
+  const { markDone } = await import('#lib/server/workflows/runner.ts');
+  const a = await team(t, ['completed', 'running']);
+  assert.equal(await markDone(a.id, a.run.version), false);
+  await recover(db, []);
+  revokeWorkerPermissions([a.parent]);
+  const { version } = await a.current();
+  assert.equal(await markDone(a.id, version - 1), false);
+  assert.ok(await markDone(a.id, version));
+  await recover(db, []);
+  assert.equal((await a.current()).status, 'completed');
+  assert.deepEqual(
+    (await a.tasks()).map((t) => t.status),
+    ['completed', 'cancelled']
+  );
+});

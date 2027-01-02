@@ -121,7 +121,8 @@ export async function transition(
   tx: Tx,
   run: Run,
   status: RunStatus,
-  index = run.current_stage_index
+  index = run.current_stage_index,
+  notify = true
 ) {
   const r = await tx.query(
     `update workflow_runs set status=$3,current_stage_index=$4,artifacts=$5,version=version+1,
@@ -131,5 +132,5 @@ export async function transition(
   if (!r.rows.length)
     throw new WorkflowError('worker_busy', 'The team changed. Check the latest progress.');
   await event(tx, run.id, status, { index });
-  await queueSummary(tx, run, status);
+  if (notify) await queueSummary(tx, run, status);
 }
