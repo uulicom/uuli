@@ -1307,12 +1307,12 @@ export class Memory {
       }
       // Kept: choices the user made and what they told Uuli (access, the MCP token, who their
       // people are, the watcher's switches, the voice, the writing switch and their corrections,
-      // whether Uuli learns from chats, the embedding model), not what Uuli gathered. A token not yet
-      // moved to the Keychain is kept so a reset never cuts off a connected AI; once moved, its key
-      // matches nothing. The model stays: stored vectors are its, and a server started without it
+      // whether Uuli learns from chats, the price update switch, the embedding model), not what Uuli
+      // gathered. A token not yet moved to the Keychain is kept so a reset never cuts off a connected
+      // AI; once moved, its key matches nothing. The model stays: stored vectors are its, and a server started without it
       // reads questions with the other model.
       await tx.query(
-        `delete from settings where key not in ('access', 'mcp-token', 'people', 'watch', 'voice', 'writing-choice', 'learn-chats', 'once', 'embedder', 'text-retention', 'clear-connections')`
+        `delete from settings where key not in ('access', 'mcp-token', 'people', 'watch', 'voice', 'writing-choice', 'learn-chats', 'price-updates', 'once', 'embedder', 'text-retention', 'clear-connections')`
       );
     });
     return r.rows[0].n;

@@ -104,6 +104,8 @@ export const EXITS = {
   fetch: OWN_WORDS,
   // A page's address to its own site, nothing else.
   page: OWN_WORDS,
+  // The public price file. The request carries nothing.
+  'price-update': OWN_WORDS,
   'dev-judge': OWN_WORDS,
   'mcp:close_item': OWN_WORDS,
   'mcp:set_due': OWN_WORDS,

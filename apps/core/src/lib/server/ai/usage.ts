@@ -8,7 +8,7 @@ import { INTEGRATION, UNKNOWN_ACP } from '../../usage/report.ts';
 import { acpNames, type AcpNames } from './acp/attribution.ts';
 import type { AiPurpose } from './purposes.ts';
 
-const features = {
+export const features = {
   chat: 'Chats',
   'commit-message': 'Commit messages',
   'web-search': 'Web searches',
@@ -155,11 +155,12 @@ export function keptSince(now: Date) {
 
 type Group = Counts & Pick<UsageRow, 'who' | 'purpose' | 'model'> & { current: boolean };
 
-const whoOf = (row: Pick<UsageRow, 'provider' | 'profile' | 'acp'>, names: AcpNames) =>
+/** The provider as shown. Each ACP agent has its own name. */
+export const whoOf = (row: Pick<UsageRow, 'provider' | 'profile' | 'acp'>, names: AcpNames) =>
   row.provider === 'acp' ? names(row.acp, row.profile) : providers[row.provider];
 
 // Only ACP rows need the connection, so other profiles never leave the query.
-const ACP_COLUMNS = `case when to_ai='acp' then profile end as profile, acp_agent as acp`;
+export const ACP_COLUMNS = `case when to_ai='acp' then profile end as profile, acp_agent as acp`;
 
 // Counts for this period and the one before, added up by the database. Each request is one row.
 async function grouped(span: Span, now: Date, names: AcpNames) {
@@ -395,7 +396,7 @@ export function byWorkflow(rows: UsageRow[]) {
 }
 
 // How a report names its span. The days are this Mac's, so the page never works them out again.
-const named = (span: Span, now: Date) => ({
+export const named = (span: Span, now: Date) => ({
   period: typeof span === 'string' ? span : ('custom' as const),
   days: spanDays(span, now),
   until: Math.min(+now, spanEnd(span, now))

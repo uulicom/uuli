@@ -113,6 +113,7 @@ const viaValue =
       | 'homebrew'
       | 'pypi'
       | `web:${string}`
+      | `prices:${string}`
   ): Builder =>
   async (lines) => {
     const gate = await openGate(exit);
@@ -211,6 +212,7 @@ export const BUILDERS = {
   'service-request': viaValue('service-request', 'web:api.example.com'),
   fetch: viaValue('fetch', 'npm'),
   page: viaValue('page', 'web:trains.example'),
+  'price-update': viaValue('price-update', 'prices:prices.example'),
   'mcp:who_am_i': viaMcp('mcp:who_am_i'),
   'mcp:search_thoughts': viaMcp('mcp:search_thoughts'),
   'mcp:read_text': viaMcp('mcp:read_text'),

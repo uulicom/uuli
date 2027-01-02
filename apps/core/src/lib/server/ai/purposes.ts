@@ -50,6 +50,8 @@ export const AI_PURPOSES = {
   // A page's address to its own site, when a chat asked to read it
   // (docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md).
   page: { label: 'A page your chat read, asked of its site', tools: false },
+  // One public file, the same for everyone (docs/decisions/2027-01-01_price-updates-with-a-yes.md).
+  'price-update': { label: 'Checking for new API prices', tools: false },
   'dev-judge': { label: 'A developer test', tools: false }
 } satisfies Record<string, { label: string; tools: boolean }>;
 
@@ -80,6 +82,7 @@ export type AiPurpose = Exclude<
   | 'service-request'
   | 'fetch'
   | 'page'
+  | 'price-update'
   | 'roast'
 >;
 
@@ -165,6 +168,7 @@ export function toLabel(to: string, profile: string | null): string {
   if (to === 'elevenlabs') return 'To ElevenLabs';
   if (to === 'messages') return 'To the person, in Messages';
   if (to.startsWith('web:')) return `To ${to.slice(4)}, the page's own site`;
+  if (to.startsWith('prices:')) return `To ${to.slice(7)} for public API prices`;
   if (to.startsWith('ssh:')) return 'SSH · ' + to.slice(4);
   if (to.startsWith('git:')) return `To ${to.slice(4)}, through git`;
   const registry = REGISTRIES[to];

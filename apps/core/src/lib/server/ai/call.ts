@@ -324,7 +324,7 @@ export type AiResult<T> =
  * row keeps what its start wrote (none with tools off, could not tell with them on).
  */
 type Answer<T> = { ok: true; value: T } | { ok: false; why: AiFailure; accessFailed?: true };
-type Sent<T> = Answer<T> & TokenCounts & { toolsUsed?: ToolUse[] | null };
+type Sent<T> = Answer<T> & TokenCounts & { toolsUsed?: ToolUse[] | null; turnOnly?: boolean };
 
 /** The exits that put a stand-in's words back themselves, by who the answer is for (`ask.ts`). */
 const SWAPS_ITSELF: ReadonlySet<string> = new Set(['chat']);
@@ -2397,14 +2397,16 @@ async function send<T>(
         ? { ok: false, why: 'unreadable' }
         : codexAnswer<T>(outPath, result, schema !== null));
     if (clock.metrics) clock.result = { usage: final?.usage };
+    // `codexTurnUsage` took earlier turns out, and `codex exec` only ever runs one. Older versions
+    // could save a resumed thread's whole total, so the row says which kind it holds.
+    const counts = { ...tokenCounts(final?.usage, 'codex', true), turnOnly: true };
     if (!answer.ok && !out.timedOut) {
       const issue = providerIssue(out, events, null);
-      if (issue)
-        return { ok: false, why: issue, ...tokenCounts(final?.usage, 'codex', true), ...toolsUsed };
+      if (issue) return { ok: false, why: issue, ...counts, ...toolsUsed };
     }
     if (answer.ok && req.schema) restoreOptionalFields(answer.value, req.schema);
     if (answer.ok) completed = answer.value;
-    return { ...answer, ...tokenCounts(final?.usage, 'codex', true), ...toolsUsed };
+    return { ...answer, ...counts, ...toolsUsed };
   } catch (e) {
     if (e instanceof NoAiInSandbox) throw e;
     if (e instanceof GrokSignInRequired) return { ok: false, why: 'sign-in', tokens: null };

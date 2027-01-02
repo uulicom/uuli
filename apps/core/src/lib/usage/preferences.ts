@@ -7,7 +7,7 @@ export const PERIOD_KEY = 'uuli.usage.period';
 /** 90 days or chosen days. The popover has neither, so they stay out of the shared period. */
 export const SPAN_KEY = 'uuli.usage.dashboard.span';
 export const TAB_KEY = 'uuli.usage.dashboard.tab';
-export const TABS = ['tokens', 'limits'] as const;
+export const TABS = ['tokens', 'cost', 'limits'] as const;
 export type Tab = (typeof TABS)[number];
 
 function read<T extends string>(key: string, allowed: readonly T[], fallback: T): T {

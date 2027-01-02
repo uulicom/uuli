@@ -356,6 +356,7 @@ async function execute(
     const access = accessAfterRun(requested, saved);
     if (access.privateMode) {
       (await import('./telemetry.ts')).pauseTelemetry();
+      (await import('./ai/price-updates.ts')).cancelPriceCheck();
       await (await import('./remote/lifetime.ts')).pausePhones();
     }
     const choice = access.privateMode ? access : requested;

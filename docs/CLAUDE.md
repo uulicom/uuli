@@ -15,3 +15,5 @@
 - `mobile.md`. Local pairing, tests and device checks for the phone companion.
 
 - `build-journey-mobile.md`. Desktop preview changes to track for the paired phone experience.
+
+- `price-catalog.md`. The public format for API prices, with its JSON Schema and an invented example. Read it before changing a price or building anything that makes or reads a catalog.

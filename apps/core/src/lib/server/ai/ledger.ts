@@ -98,7 +98,8 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
     outputTokens: out.outputTokens,
     cacheReadTokens: out.cacheReadTokens,
     cacheWriteTokens: out.cacheWriteTokens,
-    toolsUsed: out.toolsUsed
+    toolsUsed: out.toolsUsed,
+    turnOnly: out.turnOnly
   });
   report(out.ok ? 'ok' : 'failed');
   return { ledgerId: id, out };

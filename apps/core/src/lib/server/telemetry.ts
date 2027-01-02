@@ -44,6 +44,7 @@ const localOnly = (row: Row) =>
   row.event === 'chat.checkpoint' ||
   row.event === 'acp.connect' ||
   row.event === 'acp.permissionDenied' ||
+  row.event === 'prices.check' ||
   ('provider' in row.data && row.data.provider === 'acp') ||
   ('by' in row.data && row.data.by === 'acp');
 const priority = (event: Row['event']) =>
