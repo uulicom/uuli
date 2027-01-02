@@ -7,6 +7,9 @@
 
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { cubicOut, quadIn } from 'svelte/easing';
+  import { Tween } from 'svelte/motion';
+  import { ms, still } from '#lib/ui/motion.ts';
   import { get } from '#lib/api.ts';
   import ProviderMark from '#lib/chats/ProviderMark.svelte';
   import { acpMark, marks, type ProviderMarkId } from '#lib/chats/provider-marks.ts';
@@ -48,6 +51,8 @@
   let root = $state<HTMLElement>();
   let open = $state(false);
   let tab = $state<UsageTab>(savedTab());
+  let displayed = $state<UsageTab>('limits');
+  const reveal = new Tween(1);
   let period = $state<UsagePeriod>(savedPeriod());
   let now = $state(Date.now());
   let failed = $state(false);
@@ -85,6 +90,8 @@
       // The page may have changed the period since.
       period = savedPeriod();
       tab = savedTab();
+      displayed = tab;
+      void reveal.set(1, { duration: 0 });
       now = Date.now();
       open = true;
     }, delay);
@@ -138,10 +145,19 @@
     pressed = false;
   }
 
-  function pickTab(next: UsageTab) {
+  async function pickTab(next: UsageTab) {
     pin();
+    if (next === tab) return;
     tab = next;
     savePreference(TAB_KEY, next);
+
+    // Fetch immediately, but swap the rows only when the old view has folded away.
+    if (next !== displayed && !still) {
+      await reveal.set(0, { duration: ms(110), easing: quadIn });
+      if (!open || tab !== next) return;
+    }
+    displayed = next;
+    void reveal.set(1, { duration: ms(180), easing: cubicOut });
   }
   function pickPeriod(next: UsagePeriod) {
     pin();
@@ -239,7 +255,8 @@
         {id}
         role="dialog"
         aria-label="Usage at a glance"
-        class="popup border-border-control bg-surface-card text-content-primary shadow-3 text-small flex flex-col gap-3 rounded-14 border p-3.5"
+        style:grid-template-rows={`max-content minmax(0, ${reveal.current}fr) max-content`}
+        class="popup border-border-control bg-surface-card text-content-primary shadow-3 text-small grid content-end gap-3 rounded-14 border p-3.5"
       >
         <div class="border-border-subtle flex items-center justify-between border-b pb-2">
           <a href="/usage?tab={tab}" class="pressable text-accent-label rounded-6 font-medium">
@@ -255,8 +272,12 @@
           </button>
         </div>
 
-        <div class="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
-          {#if tab === 'limits'}
+        <div
+          class="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain"
+          style:opacity={reveal.current}
+          style:overflow={reveal.current < 1 ? 'hidden' : undefined}
+        >
+          {#if displayed === 'limits'}
             {#if limits?.rows.length}
               <ul class="scroll grid min-h-0 gap-3 overflow-y-auto tabular-nums">
                 {#each limits.rows as row (row.id)}
@@ -411,11 +432,11 @@
             <p class="text-content-secondary">No AI requests in this period.</p>
           {/if}
 
-          {#if failed}
+          {#if failed && displayed === tab}
             <p role="alert" class="text-content-secondary">
               Couldn’t load usage. Uuli will try again in a minute.
             </p>
-          {:else if tab === 'limits' ? !limits : !tokens}
+          {:else if displayed === 'limits' ? !limits : !tokens}
             <p role="status" class="text-content-secondary">Loading usage…</p>
           {/if}
         </div>
@@ -432,7 +453,7 @@
             ]}
             bind:value={() => tab, pickTab}
           />
-          {#if tab === 'tokens'}
+          {#if displayed === 'tokens'}
             <Segmented
               label="Time period"
               options={PERIODS.map((p) => ({ id: p, label: p }))}
