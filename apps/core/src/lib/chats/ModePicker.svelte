@@ -11,6 +11,7 @@
   let {
     value,
     chat,
+    folder,
     locked,
     managedOnly = false,
     offerCount = 0,
@@ -23,6 +24,7 @@
   }: {
     value: ChatMode;
     chat?: string;
+    folder?: string;
     locked: boolean;
     managedOnly?: boolean;
     /** Chat offers review modes without changing account-wide tool access. */
@@ -63,7 +65,9 @@
       const [scope, tools] = await Promise.all([
         chat
           ? get<ModeScope>('/api/chat-models?scope=1&chat=' + encodeURIComponent(chat))
-          : { downloads: false },
+          : folder
+            ? get<ModeScope>('/api/chat-models?scope=1&folder=' + encodeURIComponent(folder))
+            : { downloads: false },
         mode === 'auto' && !managedOnly && !offerCount
           ? get<Tools | null>(
               '/api/agent-tools?autoTools&profile=' + encodeURIComponent(profile)

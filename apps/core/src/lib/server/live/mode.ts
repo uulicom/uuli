@@ -1,6 +1,6 @@
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { selectionKey, switching } from '../hosts/selection.ts';
-import { memory } from '@uuli/memory';
+import { memory, type Tx } from '@uuli/memory';
 import type { ChatChoice, ModeScope } from '../../chats/models.ts';
 import { logApproval } from '../approval-history.ts';
 import { chatChoiceKey, checkedChoice, idOf } from '../chat-models.ts';
@@ -11,7 +11,9 @@ import {
   developerFolder,
   isolationKey,
   connectorKey,
-  resolvedFolder
+  resolvedFolder,
+  workDefault,
+  developerIdentityMatches
 } from '../folder-defaults.ts';
 import { memberCheckoutIntent, previewIntent, previewOnlyRequest } from './preview-intent.ts';
 import { installsOn } from './installs.ts';
@@ -26,6 +28,36 @@ import {
   type Worktree
 } from './worktree.ts';
 import { addable } from './write-scope.ts';
+
+// The review and the insert use the same resolved defaults. During creation,
+// read settings through the transaction that will copy them to the chat.
+export async function folderModeScope(
+  db: Tx,
+  { id, defaults }: Awaited<ReturnType<typeof resolvedFolder>>
+): Promise<ModeScope> {
+  const { rows } = await db.query<{ access: AccessChoice | null; isolated: boolean | null }>(
+    `select (select value from settings where key='access') as access,
+            (select value from settings where key=$1) as isolated`,
+    [workDefault]
+  );
+  const { access, isolated } = rows[0];
+  const downloads = installsOn(access);
+  const project = defaults.project;
+  if (!project || !access?.liveReads || !access.liveWrites || access.privateMode)
+    return { downloads };
+  const root = addable(project, access);
+  if (!root.ok || root.shown !== project) return { downloads };
+  if ((defaults.isolated ?? isolated) === true)
+    return root.kind === 'code' ? { project, downloads } : { downloads };
+  if (
+    defaults.isolated === false &&
+    defaults.developer?.scope === 'folder' &&
+    developerIdentityMatches(defaults.developer.identity, id, root.path, undefined, true) &&
+    (await import('./mac-command.ts')).macCommandsAvailable()
+  )
+    return { project, downloads, direct: true };
+  return { downloads };
+}
 
 export async function modeScope(chat: string): Promise<ModeScope> {
   const mem = await memory();

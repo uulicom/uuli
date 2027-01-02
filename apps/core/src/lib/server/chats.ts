@@ -26,6 +26,8 @@ import { summarize } from './compact.ts';
 import { carried, contextLines } from '../chats/context.ts';
 import { restoredSources } from './inline-creations.ts';
 import { retireThread } from './ai/continuity.ts';
+import { folderModeScope } from './live/mode.ts';
+import type { ChatChoice, ModeScope } from '../chats/models.ts';
 import { APPLY_DEFAULTS, chatDefaults, resolvedFolder } from './folder-defaults.ts';
 import { chatChoiceKey, chatTarget, idOf, type ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
@@ -328,12 +330,15 @@ export async function createChat(
     context?: string | null;
     folder?: string;
   },
-  inheritChoice = true
+  inheritChoice = true,
+  review?: { choice: ChatChoice; scope: ModeScope }
 ): Promise<Chat> {
-  const chat = await insertChat(opts, inheritChoice).catch((e) => {
+  const chat = await insertChat(opts, inheritChoice, review).catch((e) => {
+    if (review) record('chat.modelChoice', { scope: 'chat', outcome: 'failed' }, 'warn');
     if (opts.forkLine !== undefined) record('chat.branch', { outcome: 'failed' });
     throw e;
   });
+  if (review) record('chat.modelChoice', { scope: 'chat', outcome: 'saved' });
   if (opts.forkLine !== undefined) record('chat.branch', { outcome: 'forked' });
   chatListChanged();
   return chat;
@@ -341,7 +346,8 @@ export async function createChat(
 
 async function insertChat(
   opts: Parameters<typeof createChat>[0],
-  inheritChoice: boolean
+  inheritChoice: boolean,
+  review: Parameters<typeof createChat>[2]
 ): Promise<Chat> {
   const db = (await memory()).db;
   const id = randomUUID();
@@ -399,16 +405,30 @@ async function insertChat(
         return chat;
       }
       if (folder === undefined) return finish(await loose(tx));
+      const resolved = await resolvedFolder(tx, folder);
+      const { defaults } = resolved;
+      // Explicit choices and delegated chats provide their own profile and permissions.
+      if (!inheritChoice) delete defaults.choice;
+      const initial = chatDefaults(defaults);
+      if (review) {
+        const now = await folderModeScope(tx, resolved);
+        const { scope, choice } = review;
+        if (
+          scope.session !== undefined ||
+          scope.project !== now.project ||
+          !!scope.direct !== !!now.direct ||
+          scope.downloads !== now.downloads
+        )
+          error(409, 'Folder settings changed. Review the chat mode again.');
+        initial.choice = now.project ? { ...choice, autoProject: now.project } : choice;
+      }
       const result = await tx.query<Chat>(
         `insert into chats (id,title,context,folder_id)
      select $1,$2,$3,id from chat_folders where id=$4 returning *`,
         [id, titleOf(opts.title ?? ''), opts.context ?? null, opts.folder]
       );
       if (!result.rows.length) error(404, 'This folder is no longer available.');
-      const { defaults } = await resolvedFolder(tx, folder);
-      // Explicit choices and delegated chats provide their own profile and permissions.
-      if (!inheritChoice) delete defaults.choice;
-      await tx.query(APPLY_DEFAULTS, [[id], JSON.stringify(chatDefaults(defaults))]);
+      await tx.query(APPLY_DEFAULTS, [[id], JSON.stringify(initial)]);
       return finish(result.rows[0]);
     });
   }
