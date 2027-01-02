@@ -192,7 +192,7 @@ export const TOOL_MS = {
   offer_work_session: 5_000,
   archive_chat: null,
   delete_chat: null,
-  work_session: 15_000,
+  work_session: 1_440_000,
   list_checks: 5_000,
   // These commands end on exit or Stop. Approval waits end only when answered or cancelled.
   run_check: null,
@@ -1221,8 +1221,8 @@ function buildServer(
       'work_session' satisfies LiveTool,
       {
         description:
-          'Check this chat’s session or close a clean isolated session only on explicit request. Retains all files. Stop previews separately. For pending, end your reply without claiming closure. Uuli rechecks after the reply.',
-        inputSchema: { action: z.enum(['status', 'close']) }
+          'Check session status. On explicit request, close a clean isolated session or use new_worktree to start fresh in this chat after a PR. Switching requires approval and keeps the old checkout and edits. Stop previews separately. For pending, finish the reply now. Uuli rechecks after the reply.',
+        inputSchema: { action: z.enum(['status', 'close', 'new_worktree']) }
       },
       ({ action }) =>
         answer(turn, 'work_session', async (_, signal) =>
@@ -3011,7 +3011,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
             (remote ? remoteHelp + ' ' : '') +
             (guest
               ? 'Use only plan, open and status. Publishing requires separate approval every time. '
-              : 'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. Use update with number to push this chat’s commits back to a checked-out PR when requested. Native tools can commit directly with Git on a feature branch. Review the range before publishing. Managed Auto can honor direct requests without another review. This stops after the push and uses the signed-in GitHub CLI. Never ask for a token. ') +
+              : 'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. If the current one has work, Uuli keeps it and creates another. Wait for confirmation before starting any commands. Use update with number to push this chat’s commits back to a checked-out PR when requested. Native tools can commit directly with Git on a feature branch. Review the range before publishing. Managed Auto can honor direct requests without another review. This stops after the push and uses the signed-in GitHub CLI. Never ask for a token. ') +
             'For multi-PR work use plan with items to replace this chat’s entire list of unpublished PRs (queued or building). Reuse each exact title when opening its PR. Use [] to clear the plan. Planning grants no publication rights. For GitLab merge requests, Azure DevOps or GitHub pull requests, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
           inputSchema: {
             action: z.enum(

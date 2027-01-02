@@ -3101,6 +3101,10 @@
             {#snippet header()}
               {#if localProject && (platform.macDesktop || platform.projectCommands)}<PullBar
                   chat={id}
+                  branch={work.chat === id && work.view?.session?.isolated
+                    ? work.view.session.branch
+                    : undefined}
+                  requestNewWorktree={() => workBar?.requestNewWorktree()}
                 />{/if}
               {#if quickChanges}{@render pieceActions()}{/if}
             {/snippet}

@@ -21,7 +21,7 @@ import type { AccessChoice } from '@uuli/contract';
 import { withPausedIdle, type LiveTurn } from './turn.ts';
 
 type Action =
-  | { kind: 'checkout-pr'; number: number; repo: string; member?: string }
+  | { kind: 'checkout-pr'; number: number; repo: string; member?: string; forceReview?: boolean }
   | {
       kind: 'dev-server';
       workerGrant?: AbortSignal;
@@ -92,6 +92,7 @@ function requested(turn: LiveTurn, action: Action) {
     return false;
   if (action.kind === 'checkout-pr')
     return (
+      !action.forceReview &&
       (!intent.memberOnly || !!action.member) &&
       intent.pr === action.number &&
       (!intent.repo || intent.repo === action.repo.toLowerCase())

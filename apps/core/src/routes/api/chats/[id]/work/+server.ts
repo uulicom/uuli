@@ -1,3 +1,4 @@
+import { settledPull } from '#lib/chats/pull-status.ts';
 import { desktopBoxAvailable } from '#lib/server/live/desktop-box.ts';
 import { approvedRepoConfig } from '#lib/server/repo-config.ts';
 import { developerStatus } from '#lib/server/ai/developer-status.ts';
@@ -22,6 +23,7 @@ import { readHome } from '#lib/server/homes.ts';
 import { isolateByDefault, projectKey, treeKey } from '#lib/server/folder-defaults.ts';
 import {
   beginWork,
+  switchWorktree,
   branchChoices,
   reviewCheckout,
   checkoutGuidance,
@@ -82,6 +84,7 @@ async function viewOf(chat: string, ending = false, latest?: string) {
   const isolated =
     !session && (suggested || offers.length) ? await isolateByDefault(chat, 'review') : false;
   const choice = !session ? await mem.getSetting<ChatChoice>(chatChoiceKey(chat)) : null;
+  const watch = saved ? await (await import('#lib/server/live/pull-watch.ts')).load(chat) : null;
   const option = async (path: string) => {
     const tips: { local?: string; main?: string } = {};
     const resume = saved?.source === path && linked(saved) ? saved.branch : null;
@@ -111,6 +114,7 @@ async function viewOf(chat: string, ending = false, latest?: string) {
           ? await preferredBase(path, access, tips)
           : 'head',
       resume,
+      resumeSettled: !!(resume && watch?.branch === resume && settledPull(watch.state)),
       resumeUnavailable: saved?.source === path && !resume ? shown(saved!.folder, home) : undefined
     };
   };
@@ -192,6 +196,10 @@ async function viewOf(chat: string, ending = false, latest?: string) {
           ? session.folder
           : undefined,
       isolated: !!session.worktree,
+      freshBase:
+        session.worktree && access?.liveReads && access.liveWrites && !access.privateMode
+          ? await preferredBase(session.worktree.source, access)
+          : undefined,
       cleanup,
       endReview: ending ? endReview(cleanup, ready?.counts) : undefined,
       ends: session.ends,
@@ -517,7 +525,7 @@ export async function POST({ params, request }) {
       decision: Parameters<typeof logApproval>[2] = 'allowed',
       scope: Parameters<typeof logApproval>[3] = 'session'
     ) => logApproval(params.id, category, decision, scope);
-    if (typeof body.start === 'string') {
+    if (typeof body.start === 'string' || body.switchWorktree === true) {
       await log('work-session');
       const session = await effectiveSession(params.id);
       if (session?.fetchesFine) await log('downloads');
@@ -598,6 +606,48 @@ async function change(
       : undefined;
   if (body.requestId !== undefined && (!id || body.requestId !== id))
     return { ok: false, message: 'This request has ended. Open the session again.' };
+  if (body.switchWorktree === true) {
+    if (waiting(chat).thinking)
+      return {
+        ok: false,
+        message: 'Finish or stop the current answer before switching worktrees.'
+      };
+    const current: import('#lib/server/live/session.ts').Session | null =
+      await effectiveSession(chat);
+    if (!current?.worktree || current.id !== body.session)
+      return { ok: false, message: 'The session changed. Review the checkout again.' };
+    const mode = body.checkout;
+    if (
+      mode !== undefined &&
+      mode !== 'main' &&
+      mode !== 'local' &&
+      mode !== 'head' &&
+      mode !== 'branch'
+    )
+      error(400, 'Choose a fresh checkout.');
+    if (body.resumeBranch !== undefined && typeof body.resumeBranch !== 'string') error(400);
+    const result = await switchWorktree({
+      chat,
+      previous: current.worktree,
+      expectedSessionId: current.id,
+      mode,
+      expectedBranch: body.resumeBranch,
+      setup: !!current.commandsFine,
+      signal,
+      trigger: 'ui',
+      valid: () => !waiting(chat).thinking
+    });
+    if (!result.ok) return result;
+    return {
+      ok: true,
+      receipt:
+        'You switched to a fresh isolated worktree in ' +
+        result.session.shown +
+        '. Your previous worktree (' +
+        result.previous.branch +
+        ') was kept.'
+    };
+  }
   if (typeof body.start === 'string') {
     const mode = body.checkout;
     if (

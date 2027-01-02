@@ -56,6 +56,12 @@ import {
   sharingSession,
   sessionOf,
   startSession,
+  setCommandsFine,
+  setFetchesFine,
+  setSessionSaving,
+  setPreset,
+  forMode,
+  type Session,
   stopSessions,
   checkoutLocks,
   recentTrees,
@@ -63,6 +69,9 @@ import {
   type Checkout
 } from './session.ts';
 import { record } from '../diagnostics.ts';
+import { chatChoiceKey } from '../chat-models.ts';
+import type { ChatChoice } from '../../chats/models.ts';
+import { settledPull } from '../../chats/pull-status.ts';
 import { commandsRunning } from './guard.ts';
 
 export type Worktree = {
@@ -2086,6 +2095,197 @@ export async function beginWork(
   } finally {
     starting.delete(chat);
     if (isolated) record('chat.worktree', { outcome });
+  }
+}
+
+const switchMessages = {
+  checkout_unverified: missing,
+  team_active: 'Wait for the active team run to finish before switching worktrees.',
+  preview_active: 'Stop the running preview before switching worktrees.',
+  busy: 'Wait for commands and other work in this checkout to finish.',
+  unsaved_changes: 'Review your uncommitted changes before switching worktrees.',
+  watch_active: 'Review the pending pull request before switching worktrees.',
+  access: 'Check file access and switch to this computer before starting work.',
+  session_changed: 'The work session changed. Review the current checkout again.'
+};
+
+export async function switchBlocker(
+  chat: string,
+  tree: Worktree,
+  id: string | null,
+  requireClean = false,
+  locked = false
+) {
+  const { workers } = await import('../workflows/active.ts');
+  const { previewActive } = await import('./dev-server.ts');
+  if (workers.has(chat) || (await workflowUsesCheckout(chat, tree))) return 'team_active';
+  const { db } = await memory();
+  const run = await db.query(
+    "select 1 from workflow_runs where parent_chat_id=$1 and status not in ('completed','cancelled','failed') limit 1",
+    [chat]
+  );
+  if (run.rows.length) return 'team_active';
+  const dirty = await worktreeDirty(tree);
+  if (dirty === undefined) return 'checkout_unverified';
+  if (previewActive(chat)) return 'preview_active';
+  if (commandsRunning(tree.folder) || (!locked && starting.has(chat))) return 'busy';
+  if (requireClean && dirty) return 'unsaved_changes';
+  const current = sessionOf(chat);
+  if ((current?.id ?? null) !== id || (current && current.worktree?.branch !== tree.branch))
+    return 'session_changed';
+  return null;
+}
+
+type SwitchTrigger = 'auto' | 'checkout-pr' | 'tool' | 'ui';
+export function blockedSwitch(trigger: SwitchTrigger, reason: keyof typeof switchMessages) {
+  record('chat.worktreeSwitch', { trigger, outcome: 'blocked', reason });
+  return { ...failure(switchMessages[reason]), reason };
+}
+
+export async function switchWorktree(opts: {
+  chat: string;
+  previous: Worktree;
+  expectedSessionId: string | null;
+  trigger: SwitchTrigger;
+  mode?: Exclude<StartMode, 'current' | 'resume'>;
+  expectedBranch?: string;
+  setup: boolean;
+  signal: AbortSignal;
+  requireClean?: boolean;
+  valid?: () => boolean | Promise<boolean>;
+  prepareNewTree?: (tree: Worktree) => Promise<boolean>;
+}) {
+  const { chat, previous, expectedSessionId: id, trigger, signal } = opts;
+  const blocked = (reason: keyof typeof switchMessages) => blockedSwitch(trigger, reason);
+  if (starting.has(chat)) return blocked('busy');
+  starting.add(chat);
+  let recorded = false;
+  const refuse = (reason: keyof typeof switchMessages) => {
+    recorded = true;
+    return blocked(reason);
+  };
+  try {
+    const mem = await memory();
+    const { load, clearSettledWatch, withWatchLock } = await import('./pull-watch.ts');
+    const { retireThread } = await import('../ai/continuity.ts');
+    const { finishWorkRequest, workRequest } = await import('./work-wait.ts');
+    const { installsOn } = await import('./installs.ts');
+    const { forgetSession } = await import('./preview-access.ts');
+    const clean = trigger === 'auto' || opts.requireClean === true;
+    const check = async () => {
+      const reason = await switchBlocker(chat, previous, id, clean, true);
+      if (reason) return refuse(reason);
+      if (clean) {
+        const job = await load(chat);
+        if (job && !settledPull(job.state)) return refuse('watch_active');
+      }
+      const access = await mem.getSetting<AccessChoice>('access');
+      if (
+        !access?.liveReads ||
+        !access.liveWrites ||
+        access.privateMode ||
+        !addable(previous.source, access).ok ||
+        (await mem.getSetting(selectionKey(chat))) ||
+        switching.has(chat)
+      )
+        return refuse('access');
+      const saved = await mem.getSetting<Worktree>(treeKey(chat));
+      if (!id && (trigger !== 'auto' || saved?.folder !== previous.folder || !linked(previous)))
+        return refuse('session_changed');
+      const choice = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
+      if (opts.valid && !(await opts.valid())) return refuse('session_changed');
+      const current = sessionOf(chat);
+      if (
+        signal.aborted ||
+        (current?.id ?? null) !== id ||
+        (current &&
+          (current.folder !== previous.folder || current.worktree?.branch !== previous.branch))
+      )
+        return refuse('session_changed');
+      return { ok: true as const, access, choice, current, saved };
+    };
+    const first = await check();
+    if (!first.ok) return first;
+    const mode = opts.mode ?? (await preferredBase(previous.source, first.access));
+    const made = await create(chat, previous.source, mode, first.access, opts.expectedBranch);
+    if (!made.ok) return made;
+    const { tree } = made;
+    const history = (await chatCheckouts([chat], true)).map((c) => c.worktree!);
+    // Keep the original registration even if native tools changed its branch.
+    if (!history.some((t) => t.folder === previous.folder)) history.push(previous);
+    await mem.setSetting(previousTreesKey(chat), [...history, tree]);
+    if (signal.aborted || (sessionOf(chat)?.id ?? null) !== id) return refuse('session_changed');
+    if (opts.prepareNewTree && !(await opts.prepareNewTree(tree)))
+      return refuse('checkout_unverified');
+    if (
+      trigger !== 'checkout-pr' &&
+      opts.setup &&
+      (!id || forMode(sessionOf(chat), first.choice?.mode, first.choice?.profile)?.commandsFine) &&
+      (!(await copySettings(chat, tree, signal)) || !(await prepareTree(chat, tree, signal)))
+    )
+      return failure('Worktree setup failed. The new checkout was kept for inspection.');
+    const result = await withWatchLock(chat, async () => {
+      const now = await check();
+      if (!now.ok) return now;
+      const { access, choice, current, saved } = now;
+      const connectors = current
+        ? current.connectors !== false
+        : (await mem.getSetting<boolean>(connectorKey(chat))) !== false;
+      if (!linked(tree)) return refuse('checkout_unverified');
+      await mem.setSetting(treeKey(chat), tree);
+      const restore = async () => {
+        await mem.setSetting(treeKey(chat), saved);
+      };
+      if (
+        signal.aborted ||
+        switching.has(chat) ||
+        commandsRunning(previous.folder) ||
+        (sessionOf(chat)?.id ?? null) !== id
+      ) {
+        await restore();
+        return refuse('session_changed');
+      }
+      const started = startSession(chat, tree.folder, access, Date.now(), tree, connectors);
+      if (!started.ok) {
+        await restore();
+        return started;
+      }
+      const next = started.session;
+      const old: Session | null = forMode(current, choice?.mode, choice?.profile);
+      if (choice?.mode === 'auto' && (!id || old?.preset?.mode === 'auto')) {
+        setPreset(
+          chat,
+          next.id,
+          choice.profile,
+          'auto',
+          installsOn(access) && (!id || !!old?.fetchesFine),
+          !id || old?.fileSaving === 'auto',
+          !id || !!old?.commandsFine
+        );
+      } else if (current) {
+        if (current.commandsFine) setCommandsFine(chat, next.id, true);
+        if (current.fetchesFine && installsOn(access)) setFetchesFine(chat, true);
+        if (current.fileSaving === 'auto') setSessionSaving(chat, next.id, 'auto');
+      }
+      if (id) {
+        forgetSession(id);
+        finishWorkRequest(chat, workRequest(chat, 'commands', id), null);
+      }
+      retireThread(chat);
+      record('chat.worktreeSwitch', { trigger, outcome: 'switched' });
+      recorded = true;
+      return { ok: true as const, session: sessionOf(chat) ?? next, previous, access };
+    });
+    if (result.ok) {
+      await mem.setSetting(previousTreesKey(chat), history).catch(() => {});
+      await clearSettledWatch(chat, previous.branch).catch(() => {});
+    }
+    return result;
+  } catch {
+    return failure('Uuli couldn’t finish switching worktrees. Check the project and Git status.');
+  } finally {
+    starting.delete(chat);
+    if (!recorded) record('chat.worktreeSwitch', { trigger, outcome: 'failed' });
   }
 }
 
