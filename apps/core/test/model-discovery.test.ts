@@ -45,6 +45,7 @@ mock.module('@anthropic-ai/claude-agent-sdk', {
 mock.module('#lib/server/ai/provider-temp.ts', {
   exports: { providerTemp: () => home, releaseProviderTemp: () => {} }
 });
+await import('./no-codex-system-files.ts');
 const { memory } = await import('@uuli/memory');
 const mem = await memory();
 const { validChoice, idOf, workerTarget, checkedChoice, catalog, refreshProfile } =
