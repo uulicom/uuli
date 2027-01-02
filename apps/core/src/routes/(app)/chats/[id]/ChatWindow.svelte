@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { messageSpelling } from '#lib/settings/spelling.svelte.ts';
   import RestoreChat from '#lib/chats/RestoreChat.svelte';
   import CommandDrawer from './CommandDrawer.svelte';
   import ChatProject from '#lib/chats/ChatProject.svelte';
@@ -4522,6 +4523,7 @@
               linked={!!projectId || hasWorkspace}
             >
               <textarea
+                {...messageSpelling()}
                 bind:this={box}
                 bind:clientWidth={boxWidth}
                 bind:value={composer.text}

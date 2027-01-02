@@ -98,6 +98,7 @@ fn main() {
             "awake_update",
             "awake_stop",
             "set_appearance",
+            "sync_spelling",
             "artifact",
             "paste_draft",
             "hud_settings",

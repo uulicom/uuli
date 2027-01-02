@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { messageSpelling } from '#lib/settings/spelling.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { holdComposer } from '#lib/voice/composer-dictation.ts';
   import { HUD_CHANNEL, hudCounts, type HudChat } from '#lib/chats/hud.ts';
@@ -2878,6 +2879,7 @@
         {/if}
         {#if transcript}
           <textarea
+            {...messageSpelling()}
             class="field text-body resize-none px-3 py-2"
             rows="3"
             aria-label="Voice transcript"
@@ -2960,6 +2962,7 @@
                 </div>
               {/if}
               <textarea
+                {...messageSpelling()}
                 onpointerdown={() => void shell('pill_keys')}
                 bind:value={result}
                 aria-label="The draft"

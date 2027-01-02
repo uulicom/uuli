@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { messageSpelling } from '#lib/settings/spelling.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { refreshRuns } from '#lib/chats/sidebar-runs.svelte.ts';
   import { AI_NAME } from './progress.ts';
@@ -222,6 +223,7 @@
               {/if}
             </div>
             <textarea
+              {...messageSpelling()}
               bind:this={fields[task.id]}
               class="field w-full resize-y px-3 py-2"
               rows="2"

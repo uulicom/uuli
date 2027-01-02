@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { spelling, setSpelling } from '#lib/settings/spelling.svelte.ts';
   import AppearanceDensity from './AppearanceDensity.svelte';
   import DesktopStartup from './DesktopStartup.svelte';
   import { onMount } from 'svelte';
@@ -129,6 +130,28 @@
     />
   </section>
   <AppearanceDensity />
+  {#if platform.os === 'darwin'}
+    <section id="spelling" tabindex="-1" class="space-y-3 p-4">
+      <div>
+        <h2 class="text-body font-semibold">Spelling</h2>
+        <p class="text-small text-content-secondary mt-1">
+          Applies to messages you type in Uuli. Your Mac settings stay the same.
+        </p>
+      </div>
+      {#each ['check', 'correct'] as const as field}
+        {@const label =
+          field === 'check' ? 'Check spelling while typing' : 'Correct spelling automatically'}
+        <div class="flex items-center justify-between gap-3 text-body">
+          {label}
+          <Toggle
+            {label}
+            checked={spelling[field]}
+            onchange={(value) => setSpelling(field, value)}
+          />
+        </div>
+      {/each}
+    </section>
+  {/if}
   {#if !platform.sample}
     <section id="learn-uuli" tabindex="-1" class="flex items-center justify-between gap-3 p-4">
       <div>
