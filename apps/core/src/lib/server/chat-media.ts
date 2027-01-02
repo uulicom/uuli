@@ -250,22 +250,28 @@ export async function recordImageDelivery(chat: string, id: string, status: 'ren
   if (!UUID.test(chat) || !UUID.test(id)) return false;
   const live = pending.get(id);
   if (live && (live.chat !== chat || live.signal.aborted || !live.image.delivery)) return false;
-  if (live) live.image.delivery = status;
+  // A late failure from another tab or reload cannot undo a confirmed render.
+  if (live && live.image.delivery !== 'rendered') live.image.delivery = status;
   const { db } = await memory();
   const { rows } = await db.query(
     `update chat_messages m set trail=jsonb_set(m.trail,array['images',
  (select (n-1)::text from jsonb_array_elements(m.trail->'images') with ordinality as i(value,n)
  where value->>'id'=$2 limit 1),'delivery'],to_jsonb($3::text))
  where chat_id=$1 and role='uuli' and (trail->'images') @> $4::jsonb
- and exists(select 1 from jsonb_array_elements(trail->'images') i where i->>'id'=$2 and i ? 'delivery' and i->>'delivery'<>$3)
+ and exists(select 1 from jsonb_array_elements(trail->'images') i where i->>'id'=$2 and i ? 'delivery' and i->>'delivery' not in ($3,'rendered'))
  returning id`,
     [chat, id, status, JSON.stringify([{ id }])]
   );
   if (live || rows.length) return true;
   return !!(
     await db.query(
-      "select 1 from chat_messages where chat_id=$1 and role='uuli' and (trail->'images') @> $2::jsonb limit 1",
-      [chat, JSON.stringify([{ id, delivery: status }])]
+      `select 1 from chat_messages where chat_id=$1 and role='uuli'
+       and ((trail->'images') @> $2::jsonb or (trail->'images') @> $3::jsonb) limit 1`,
+      [
+        chat,
+        JSON.stringify([{ id, delivery: status }]),
+        JSON.stringify([{ id, delivery: 'rendered' }])
+      ]
     )
   ).rows.length;
 }

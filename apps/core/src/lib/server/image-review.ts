@@ -37,6 +37,7 @@ export function reviewState(images: GeneratedImage[], missing: number) {
   const failed = team.filter((i) => i.delivery === 'failed').length + missing;
   const expected = team.length + missing;
   return {
+    receipts: team.map(({ id, delivery }) => ({ imageId: id, status: delivery })),
     expected,
     rendered,
     failed,
