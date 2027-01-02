@@ -266,6 +266,19 @@ export const spanText = ({ from, to }: DayRange, today: Day) =>
 
 export const MAX_USD = 100_000;
 const MAX_AGE_DAYS = 3 * 366;
+export const earliestFeeDay = (today: Day) => addDays(today, -MAX_AGE_DAYS);
+
+/** Only complete calendar selections can reach the coverage preview. */
+export function feeDates(
+  from: string,
+  to: string,
+  billed: Cadence | 'other',
+  today: Day
+): DayRange | null {
+  if (!isDay(from) || from < earliestFeeDay(today) || from > today) return null;
+  const end = billed === 'other' ? to : lastDay(from, billed);
+  return isDay(end) && end >= from && daysBetween(from, end) < 366 ? { from, to: end } : null;
+}
 /** Why a fee cannot be saved, in words for the form, or null when it can. */
 export function feeProblem(draft: FeeDraft, fees: readonly SavedFee[], today: Day): string | null {
   const { usd, from, to } = draft;
