@@ -967,6 +967,12 @@ test('a trusted project can start in Plan, ask for review, then resume the same 
       assert.ok(setPreset(chat, session.id, profile, 'auto'));
       assert.ok(native.current(), 'the original review process keeps its flags');
       assert.equal(native.reviewMode, 'ask');
+      const pending = native.command('touch x', root, 'fixture', signal);
+      const card = permitAsks()[0];
+      assert.ok(card?.local?.nativeCommand);
+      assert.match(card.fields.find((field) => field.name === 'Mode')?.value ?? '', /next turn/);
+      assert.ok(answerPermit(card.id, card.code, false));
+      assert.equal(await pending, false);
     } else if (mode === 'auto') {
       assert.ok(setPreset(chat, session.id, ''));
       assert.equal(native.current(), false, 'a running native Auto grant ends on downgrade');

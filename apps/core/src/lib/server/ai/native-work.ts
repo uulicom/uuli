@@ -577,11 +577,15 @@ export async function offerNativeWork(
       if (stop.aborted || signal.aborted) return block('stopped');
       if (!current()) return block('session');
       if (!command.trim()) return block('empty');
+      const preset = reviewMode === 'ask' ? sessionOf(chat)?.preset : undefined;
       const shell = action === 'command' || action === 'background command';
       const fields = {
         [shell ? 'Command' : 'Request']: command,
         Folder: cwd,
-        Reason: reason || 'Additional access required'
+        Reason: reason || 'Additional access required',
+        ...(preset?.mode === 'auto' && preset.profile === profile
+          ? { Mode: name + ' started this turn in Ask. Auto applies on your next turn.' }
+          : {})
       };
       if (
         fieldsOf(fields).cut ||
