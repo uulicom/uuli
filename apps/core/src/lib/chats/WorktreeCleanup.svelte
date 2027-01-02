@@ -4,17 +4,23 @@
   import Icon from '#lib/ui/Icon.svelte';
   import {
     cleanup,
+    compactArchive,
     cancelCleanup,
     confirmCleanup,
+    enablePermanent,
     refreshCleanup,
     setAllChoice,
     type Choice
   } from './cleanup.svelte.ts';
   import { chats } from './store.svelte.ts';
   const review = $derived(cleanup.review);
+  const compact = $derived(review && compactArchive(review));
   const available = $derived(review?.trees.filter((t) => !('reason' in t)) ?? []);
   const permanent = $derived(available.filter((t) => t.choice === 'permanent').length);
   const trash = $derived(available.filter((t) => t.choice === 'trash').length);
+  const rememberPermanent = $derived(
+    !!review?.trees.length && review.trees.every((t) => t.choice === 'permanent')
+  );
   const removing = $derived(trash + permanent > 0);
   const all = $derived(
     available.every((t) => t.choice === available[0]?.choice) ? available[0]?.choice : undefined
@@ -59,30 +65,71 @@
   </div>
 {/snippet}
 
-{#if review}
+{#if review?.warning}
+  <Confirm
+    title="Permanently delete worktree files without asking?"
+    confirm="Enable permanent deletion"
+    danger
+    busy={cleanup.busy}
+    oncancel={() => {
+      review.warning = false;
+      review.remember = false;
+    }}
+    onconfirm={enablePermanent}
+  >
+    <p>
+      Uuli will archive {review.count === 1 ? 'this chat' : 'these chats'}, stop work and
+      permanently delete the worktree files, including uncommitted changes and ignored files.
+    </p>
+    <p>
+      Future archives {review.global ? 'in all folders and outside folders' : 'in this folder'} will do
+      the same without asking again.
+    </p>
+    <p class="text-status-danger-label font-medium">
+      This cannot be undone. Restoring a chat won’t restore its files.
+    </p>
+    <p>
+      Turn this off in {review.global
+        ? 'Settings → Manage worktrees'
+        : 'Folder Settings → General'}.
+    </p>
+  </Confirm>
+{:else if review && !review.automatic}
   <Confirm
     wide={review.trees.length > 0}
     contained={review.trees.length > 0}
-    title={review.stop
-      ? review.action === 'Archive'
-        ? 'Stop work before archiving?'
-        : 'Stop work before deleting?'
-      : review.action + (review.count === 1 ? ' this chat?' : ' ' + review.count + ' chats?')}
-    confirm={review.stop
-      ? 'Stop work and review'
-      : !review.trees.length
-        ? review.action
-        : permanent
-          ? review.action === 'Archive'
-            ? 'Archive and delete files'
-            : 'Delete chats and files'
-          : removing
-            ? review.action + ' and trash files'
-            : review.action + ' and keep files'}
-    danger={permanent > 0 || review.action === 'Delete'}
+    title={compact
+      ? 'Archive this chat?'
+      : review.stop
+        ? review.action === 'Archive'
+          ? 'Stop work before archiving?'
+          : 'Stop work before deleting?'
+        : review.action + (review.count === 1 ? ' this chat?' : ' ' + review.count + ' chats?')}
+    confirm={review.remember && rememberPermanent
+      ? 'Continue…'
+      : compact
+        ? review.stop && review.trees[0].choice === 'permanent'
+          ? 'Stop work and review'
+          : review.trees[0].choice === 'trash'
+            ? 'Archive and trash files'
+            : review.trees[0].choice === 'keep'
+              ? 'Archive and keep files'
+              : 'Archive and delete files'
+        : review.stop
+          ? 'Stop work and review'
+          : !review.trees.length
+            ? review.action
+            : permanent
+              ? review.action === 'Archive'
+                ? 'Archive and delete files'
+                : 'Delete chats and files'
+              : removing
+                ? review.action + ' and trash files'
+                : review.action + ' and keep files'}
+    danger={rememberPermanent || permanent > 0 || review.action === 'Delete'}
     busy={cleanup.busy}
     oncancel={cancelCleanup}
-    onconfirm={confirmCleanup}
+    onconfirm={() => confirmCleanup()}
   >
     {#if review.workers && !review.stop}
       <p>
@@ -91,7 +138,46 @@
         <span class="inline-block">Any active runs will stop.</span>
       </p>
     {/if}
-    {#if review.stop}
+    {#if compact}
+      {@const tree = review.trees[0]}
+      {#if review.stop || tree.active}<p>
+          Uuli will stop all work in this chat, including previews.
+        </p>{/if}
+      <fieldset
+        disabled={cleanup.busy}
+        class="bg-surface-page border-border-subtle my-1 flex min-w-0 flex-col gap-3 rounded-12 border p-3"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-1">
+          <span class="text-content-primary font-medium">1 worktree</span>
+          <span class="text-small">Git keeps branches and commits.</span>
+        </div>
+        {#if 'dirty' in tree && tree.dirty}<p class="text-status-caution-label text-small">
+            Uncommitted changes
+          </p>{/if}
+        {@render choices(tree.choice, (choice) => {
+          tree.choice = choice;
+          review.remember = false;
+        })}
+      </fieldset>
+      {#if tree.choice === 'trash'}
+        <p>
+          You can restore the chat from Archive. Recover files, including ignored files and
+          uncommitted edits, from {platform.words.trash} before you empty it.
+        </p>
+      {:else if tree.choice === 'permanent'}
+        <p class="text-status-danger-label">
+          {review.stop
+            ? 'Review the files after work stops.'
+            : 'Permanent deletion includes ignored files and uncommitted edits. It can’t be undone.'}
+        </p>
+      {:else}
+        <p>
+          Keep all files for now.{#if review.days}
+            Clean, unused worktrees move to {platform.words.trash} after {review.days}
+            {review.days === 1 ? 'day' : 'days'}.{/if}
+        </p>
+      {/if}
+    {:else if review.stop}
       {#if review.activity?.length}<p class="font-medium">{review.activity.join(' · ')}</p>{/if}
       <p>
         {cleanup.busy
@@ -196,7 +282,10 @@
               {#if tree.orphan}<p class="text-small">
                   The original repository is missing. These files may be your only copy.
                 </p>{/if}
-              {@render choices(tree.choice, (choice) => (tree.choice = choice))}
+              {@render choices(tree.choice, (choice) => {
+                tree.choice = choice;
+                review.remember = false;
+              })}
             {/if}
           </fieldset>
         {/each}
@@ -227,6 +316,54 @@
           </p>
         {/if}
       </div>
+    {/if}
+    {#if review.action === 'Archive' && !review.trees.length && !review.stop}
+      <p>You can restore {review.count === 1 ? 'this chat' : 'these chats'} from Archive.</p>
+    {/if}
+    {#if review.archiveFolder && review.action === 'Archive' && !cleanup.error && !review.completed && (compact ? review.trees[0].choice !== 'keep' : !review.stop && (trash === review.trees.length || permanent === review.trees.length) && !review.trees.some((t) => t.orphan))}
+      <label class="text-content-primary mt-2 flex items-start gap-2 font-medium">
+        <input
+          class="accent-accent mt-0.5 size-4 shrink-0"
+          type="checkbox"
+          disabled={cleanup.busy}
+          checked={review.remember}
+          onchange={(event) => {
+            review.remember = event.currentTarget.checked;
+            review.global = false;
+          }}
+        />
+        Always stop work and {rememberPermanent ? 'permanently delete' : 'trash'} worktree files when
+        I archive
+      </label>
+      {#if review.remember}
+        {#if !review.trees.length}<p class="text-small">
+            Future archives will move worktree files to {platform.words.trash}, including ignored
+            files and uncommitted edits.
+          </p>{/if}
+        <fieldset
+          disabled={cleanup.busy}
+          aria-label="Where to skip archive review"
+          class="bg-surface-window grid grid-cols-2 gap-1 rounded-10 p-1"
+        >
+          {#each ['This folder', 'Global'] as label, i}
+            <button
+              type="button"
+              aria-pressed={review.global === (i === 1)}
+              class="pressable text-small min-h-8 rounded-6 font-medium {review.global === (i === 1)
+                ? 'bg-accent-surface text-accent-label ring-accent/40 ring-1 ring-inset'
+                : 'text-content-secondary hover:bg-surface-card-hover'}"
+              onclick={() => (review.global = i === 1)}
+            >
+              {label}
+            </button>
+          {/each}
+        </fieldset>
+        <p class="text-small">
+          {review.global
+            ? 'Skip review in all folders and for chats outside folders.'
+            : 'Skip review only for chats directly in this folder.'}
+        </p>
+      {/if}
     {/if}
     {#if review.completed && cleanup.error}<p>
         Already cleaned up {review.completed}

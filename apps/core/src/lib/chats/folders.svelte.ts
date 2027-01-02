@@ -1,7 +1,8 @@
 // Looking after many chats from the sidebar: archive, bring back, file in a folder,
 // delete. Each says how many chats it changed, and archiving offers Undo.
+import { platform } from '#lib/platform.svelte.ts';
 import { ACTIVE_MOVE, WORKER_MOVE } from './chat-move.ts';
-import { reviewTrees } from './cleanup.svelte.ts';
+import { reviewTrees, type ArchivePreference } from './cleanup.svelte.ts';
 import type { FolderDefaults } from './models.ts';
 import { dropChatTyping } from '#lib/unfinished.svelte.ts';
 import { goto } from '$app/navigation';
@@ -66,12 +67,42 @@ const again = () => Promise.all([loadChats(), loadFolders()]);
 /** Archives chats: they leave the list for the Archive, and Undo brings them back. */
 export async function archiveChats(ids: string[]) {
   if (!ids.length) return;
-  if (!(await reviewTrees(ids, 'Archive'))) return;
+  const preference: ArchivePreference = {
+    remember: false,
+    trashed: false
+  };
+  if (!(await reviewTrees(ids, 'Archive', undefined, preference))) return;
   patch(ids, { archived_at: new Date().toISOString() });
   const r = await bulk({ action: 'archive', ids });
   await again();
-  if (!r) return toast(FAILED);
-  toast(`Archived ${chatsWord(r.chats)}.`, async () => {
+  if (!r)
+    return toast(
+      preference.permanent
+        ? 'Archive failed after permanent file deletion.'
+        : preference.trashed
+          ? `Archive failed. Worktree files were moved to ${platform.words.trash}.`
+          : FAILED
+    );
+  let message = `Archived ${chatsWord(r.chats)}.`;
+  if (preference.permanent)
+    message += ' Undo restores chats only. Worktree files were permanently deleted.';
+  if (preference.trashed)
+    message += ` Undo restores chats only. Files are in ${platform.words.trash}.`;
+  if (
+    r.chats &&
+    preference.remember &&
+    !(await call('/api/chats/bulk', 'POST', {
+      action: 'archive-shortcut',
+      ...(preference.permanent ? { mode: 'permanent', confirmedPermanent: true } : {}),
+      ids: [],
+      enabled: true,
+      scope: preference.global ? 'global' : 'folder',
+      folder: preference.global ? undefined : preference.archiveFolder
+    }))
+  ) {
+    message += ' Couldn’t save your archive preference.';
+  }
+  toast(message, async () => {
     await bulk({ action: 'unarchive', ids });
     await again();
   });

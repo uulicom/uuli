@@ -10,7 +10,7 @@ const warnings: string[] = [];
 mock.module('#lib/ui/toast.svelte.ts', {
   namedExports: { toast: (text: string) => warnings.push(text) }
 });
-const { cleanup, reviewTrees, setAllChoice, confirmCleanup, cancelCleanup } =
+const { cleanup, reviewTrees, setAllChoice, confirmCleanup, enablePermanent, cancelCleanup } =
   await import('#lib/chats/cleanup.svelte.ts');
 
 function tree(name: string, chats = [name], parent?: string) {
@@ -179,3 +179,166 @@ for (const refused of [true, false]) {
     }
   );
 }
+
+function archiveRequests(
+  t: TestContext,
+  shortcut: boolean,
+  fresh: object[],
+  stillEnabled = shortcut,
+  permanent = false,
+  stillPermanent = permanent
+) {
+  const calls: { action: string; mode?: string; token?: string }[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    calls.push(body);
+    if (body.action === 'review-trees')
+      return Response.json({
+        shortcut,
+        permanent,
+        archiveFolder: 'first',
+        count: 1,
+        workers: 0,
+        stop: 'running',
+        trees: [{ chat: 'a', chats: ['a'], name: 'a', reason: 'busy', retry: true }]
+      });
+    if (body.action === 'stop-review')
+      return Response.json({
+        shortcut: stillEnabled,
+        permanent: stillPermanent,
+        archiveFolder: 'first',
+        count: 1,
+        workers: 0,
+        trees: fresh
+      });
+    return Response.json({ ok: true });
+  });
+  return calls;
+}
+
+test('archive combines stopping and Trash with fresh approval and explicit opt-in', async (t) => {
+  const calls = archiveRequests(t, false, [{ ...tree('a'), dirty: true }]);
+  const preference = { remember: false };
+  const result = reviewTrees(['a'], 'Archive', undefined, preference);
+  await setImmediate();
+  assert.equal(calls.length, 1);
+  assert.equal(cleanup.review?.trees[0].choice, 'trash');
+  assert.equal(cleanup.review?.remember, false);
+  assert.equal(cleanup.review?.global, false);
+  cleanup.review!.remember = true;
+  await confirmCleanup();
+  assert.equal(await result, true);
+  assert.equal(preference.remember, true);
+  assert.equal(calls[2].token, 'trash-a');
+});
+
+test('saved shortcut skips review and never selects permanent deletion', async (t) => {
+  const calls = archiveRequests(t, true, [tree('a')]);
+  assert.equal(await reviewTrees(['a'], 'Archive'), true);
+  assert.deepEqual(
+    calls.map((c) => c.action),
+    ['review-trees', 'stop-review', 'clean-tree']
+  );
+  assert.equal(calls[2].mode, 'trash');
+  assert.equal(cleanup.review, null);
+});
+
+for (const row of [tree('b'), { ...tree('a'), orphan: true }, { ...tree('a'), reason: 'locked' }]) {
+  test(
+    'archive returns to review for ' +
+      ('reason' in row ? 'locked' : 'orphan' in row ? 'missing project' : 'changed tree'),
+    async (t) => {
+      const calls = archiveRequests(t, true, [row]);
+      const result = reviewTrees(['a'], 'Archive');
+      await setImmediate();
+      assert.equal(cleanup.review?.automatic, false);
+      assert.equal(cleanup.review?.trees[0].choice, 'keep');
+      assert.equal(calls.length, 2);
+      cancelCleanup();
+      assert.equal(await result, false);
+    }
+  );
+}
+
+test('archive shortcut does not bypass Delete', async (t) => {
+  const calls = archiveRequests(t, true, [tree('a')]);
+  const result = reviewTrees(['a'], 'Delete');
+  await setImmediate();
+  assert.equal(cleanup.review?.trees[0].choice, 'keep');
+  assert.equal(calls.length, 1);
+  cancelCleanup();
+  assert.equal(await result, false);
+});
+
+test('recheck shortcut after stopping before trashing files', async (t) => {
+  const calls = archiveRequests(t, true, [tree('a')], false);
+  const result = reviewTrees(['a'], 'Archive');
+  await setImmediate();
+  assert.equal(calls.length, 2);
+  assert.equal(cleanup.review?.automatic, false);
+  assert.equal(cleanup.review?.trees[0].choice, 'keep');
+  cancelCleanup();
+  assert.equal(await result, false);
+});
+
+test('unfiled chats wait for review even without worktrees', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ trees: [], count: 1, workers: 0 })
+  );
+  const result = reviewTrees(['a'], 'Archive');
+  await setImmediate();
+  assert.ok(cleanup.review);
+  assert.equal(cleanup.review.archiveFolder, undefined);
+  cancelCleanup();
+  assert.equal(await result, false);
+});
+
+test('permanent opt-in waits for the second confirmation before stopping or deleting', async (t) => {
+  const calls = archiveRequests(t, false, [tree('a')]);
+  const pref = { remember: false, permanent: false, global: false };
+  const result = reviewTrees(['a'], 'Archive', undefined, pref);
+  await setImmediate();
+  const review = cleanup.review!;
+  review.trees[0].choice = 'permanent';
+  review.remember = true;
+  review.global = true;
+  await confirmCleanup();
+  assert.equal(review.warning, true);
+  assert.equal(calls.length, 1);
+  assert.equal(pref.remember, false);
+  await enablePermanent();
+  assert.equal(await result, true);
+  assert.equal(calls[2].token, 'delete-a');
+  assert.equal(pref.remember && pref.permanent && pref.global, true);
+});
+
+test('cancelling permanent setup leaves work running and saves nothing', async (t) => {
+  const calls = archiveRequests(t, false, [tree('a')]);
+  const pref = { remember: false };
+  const result = reviewTrees(['a'], 'Archive', undefined, pref);
+  await setImmediate();
+  cleanup.review!.trees[0].choice = 'permanent';
+  cleanup.review!.remember = true;
+  await confirmCleanup();
+  cancelCleanup();
+  assert.equal(await result, false);
+  assert.equal(pref.remember, false);
+  assert.equal(calls.length, 1);
+});
+
+test('approved permanent cleanup uses the fresh deletion token', async (t) => {
+  const calls = archiveRequests(t, true, [tree('a')], true, true);
+  assert.equal(await reviewTrees(['a'], 'Archive'), true);
+  assert.equal(calls[2].mode, 'permanent');
+  assert.equal(calls[2].token, 'delete-a');
+});
+
+test('changed cleanup method after stopping requires another review', async (t) => {
+  const calls = archiveRequests(t, true, [tree('a')], true, true, false);
+  const result = reviewTrees(['a'], 'Archive');
+  await setImmediate();
+  assert.equal(calls.length, 2);
+  assert.equal(cleanup.review?.trees[0].choice, 'keep');
+  cancelCleanup();
+  assert.equal(await result, false);
+});

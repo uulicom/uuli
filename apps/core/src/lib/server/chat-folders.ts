@@ -167,7 +167,7 @@ export async function deleteFolder(
       [id]
     );
     await tx.query('delete from settings where key=any($1::text[])', [
-      [folderKey(id), githubKey(id)]
+      [folderKey(id), githubKey(id), archiveFolderKey(id)]
     ]);
     return { ok: f.rows.length > 0, deleted: gone.length, released };
   });
@@ -176,6 +176,8 @@ export async function deleteFolder(
   await finishDeletedChats(gone);
   return done;
 }
+
+export const archiveFolderKey = (id: string) => 'archive-trash-worktrees:' + id;
 
 // A stop is separate from deletion. A new worker, turn or session needs another review.
 export async function familyStopToken(
@@ -405,7 +407,7 @@ export async function deleteChats(
     deleted.push(...(await deleteFamily(tx, list)));
     if (gone.length)
       await tx.query('delete from settings where key=any($1::text[])', [
-        [...gone.map(folderKey), ...gone.map(githubKey)]
+        [...gone.map(folderKey), ...gone.map(githubKey), ...gone.map(archiveFolderKey)]
       ]);
     if (!gone.length) return { chats: deleted.length, folders: 0 };
     const kept = await tx.query<{ id: string }>(
