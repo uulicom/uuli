@@ -3210,10 +3210,19 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       assert.match(JSON.stringify(await review()), /another open chat/);
       assert.equal((await remove(row.deleteToken)).ok, false);
       stopSession(other);
-      const lock = join(tree.common, 'worktrees', row.name, 'index.lock');
+      const registration = join(tree.common, 'worktrees', row.name);
+      const lock = join(registration, 'index.lock');
       writeFileSync(lock, '');
       assert.match(JSON.stringify(await review()), /Git operation/);
       rmSync(lock);
+      writeFileSync(join(registration, 'REBASE_HEAD'), git('rev-parse', 'HEAD') + '\n');
+      for (const kind of ['rebase-merge', 'rebase-apply']) {
+        const state = join(registration, kind);
+        mkdirSync(state);
+        assert.match(JSON.stringify(await review()), /Git operation is in progress/);
+        rmSync(state, { recursive: true });
+      }
+      assert.ok('deleteToken' in (await review()));
       assert.match(
         JSON.stringify(await reviewChatTrees(ids, (id) => id === ids[1])),
         /running work/
