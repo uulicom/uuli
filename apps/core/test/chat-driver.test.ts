@@ -3452,8 +3452,27 @@ test('trusted Codex sets the selected mode over profile defaults and keeps local
     const allowed = scenario === 'ok' || scenario === 'plan' || scenario === 'ask';
     const w = wire();
     const events: unknown[] = [];
+    let auto = false;
+    let cards = 0;
     const result = codexApp({
       ...base,
+      catalog: {
+        spec: {
+          type: 'namespace',
+          name: 'uuli_local',
+          description: '',
+          tools: [
+            {
+              type: 'function',
+              name: 'run_command',
+              description: '',
+              inputSchema: {},
+              deferLoading: true
+            }
+          ]
+        },
+        call: async () => assert.fail('Never replay a shell request')
+      },
       providerTools: true,
       native: {
         trusted: true,
@@ -3461,7 +3480,11 @@ test('trusted Codex sets the selected mode over profile defaults and keeps local
         provider: 'codex',
         folder: base.cwd,
         current: () => true,
-        command: async () => false,
+        autoCommands: () => auto,
+        command: async () => {
+          cards++;
+          return false;
+        },
         review: async () => {},
         connection: () => false,
         addConnection: () => false
@@ -3501,6 +3524,41 @@ test('trusted Codex sets the selected mode over profile defaults and keeps local
     if (allowed) {
       w.receive({ id: 3, result: { turn: { id: 'turn' } } });
       w.send('turn/started', { ...ids, turn: { id: 'turn' } });
+      if (scenario === 'ask') {
+        async function command(id: number, extra = {}) {
+          w.receive({
+            id,
+            method: 'item/commandExecution/requestApproval',
+            params: {
+              ...ids,
+              itemId: String(id),
+              command: 'private fixture',
+              cwd: base.cwd,
+              ...extra
+            }
+          });
+          const response = await waitForUpload(() => w.writes.find((f) => f.id === id));
+          assert.deepEqual(response.result, { decision: 'decline' });
+        }
+        await command(101);
+        assert.equal(cards, 1);
+        auto = true;
+        await command(102, { cwd: base.cwd + '/subfolder' });
+        assert.equal(cards, 1);
+        const notice = w.writes.find((f) => f.method === 'turn/steer');
+        assert.ok(notice);
+        assert.match(JSON.stringify(notice.params), /uuli_local.run_command/);
+        assert.doesNotMatch(JSON.stringify(notice.params), /private fixture/);
+        w.receive({ id: notice.id, result: { turnId: 'turn' } });
+        await command(103, { networkApprovalContext: { host: 'example.test', protocol: 'https' } });
+        await command(104, { additionalPermissions: { network: { enabled: true } } });
+        await command(105, { approvalId: 'retry' });
+        await command(106, { cwd: '/elsewhere' });
+        assert.equal(cards, 5);
+        auto = false;
+        await command(107);
+        assert.equal(cards, 6);
+      }
       w.done();
     }
     assert.equal(await result, allowed);

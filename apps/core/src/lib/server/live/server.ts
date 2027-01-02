@@ -1180,7 +1180,7 @@ function buildServer(
         title: 'Set up a chat folder',
         description:
           (turn.native?.reviewMode === 'ask' &&
-          (turn.agent.cli === 'grok' || turn.agent.cli === 'agy')
+          (turn.agent.cli === 'codex' || turn.agent.cli === 'grok' || turn.agent.cli === 'agy')
             ? 'Use uuli-local run_command for commands requiring review. '
             : turn.native
               ? 'Only use run_cli for a Keychain account override. Run ordinary commands using your native tools. The CLI has internet and a temporary home. In Developer Mode it can write to the checkout. Use connections for additional approved CLI bindings only when needed. '

@@ -1,3 +1,4 @@
+import { inside } from '../live/scope.ts';
 import type { NativeBlock } from './native-approval.ts';
 import type { NativeWork } from './native-work.ts';
 
@@ -58,7 +59,8 @@ export async function codexReview(
   work: NativeWork,
   signal: AbortSignal,
   changes?: unknown,
-  blocked?: (reason: NativeBlock) => void
+  blocked?: (reason: NativeBlock) => void,
+  routeCommand?: () => void
 ) {
   const reason = text(p.reason) ? p.reason : 'Codex requests additional access.';
   const cwd = text(p.cwd) ? p.cwd : work.folder;
@@ -129,6 +131,21 @@ export async function codexReview(
   if (!text(p.command) && !net) return unsupported();
   const extra = p.additionalPermissions == null ? undefined : permissions(p.additionalPermissions);
   if (p.additionalPermissions != null && !extra) return unsupported();
+  // Accepting would escalate the read-only shell. Route only a fresh command,
+  // never a sandbox retry or a request for more permissions.
+  if (
+    routeCommand &&
+    !signal.aborted &&
+    !net &&
+    !extra &&
+    p.approvalId == null &&
+    (p.kind == null || p.kind === 'command') &&
+    inside(work.folder, cwd) &&
+    work.autoCommands?.()
+  ) {
+    routeCommand();
+    return { decision: 'decline' };
+  }
   const description =
     net || extra
       ? JSON.stringify({ command: p.command, network: net, additionalPermissions: extra }, null, 2)
