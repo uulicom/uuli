@@ -83,7 +83,8 @@ test('a ledger row keeps counts and never the words', async () => {
       'cache_read_tokens',
       'cache_write_tokens',
       'cost_usd',
-      'acp_agent'
+      'acp_agent',
+      'turn_only'
     ]
   );
   await m.close();

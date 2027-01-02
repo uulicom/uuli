@@ -32,6 +32,7 @@ import { disconnectPhones, phoneSettings, relayTarget } from '#lib/server/remote
 import { useSavedEmbedder } from '#lib/server/embedder.ts';
 import { releaseHeld } from '#lib/server/ready/index.ts';
 import { startPulls } from '#lib/server/live/pull-watch.ts';
+import { startPriceChecks } from '#lib/server/ai/price-updates.ts';
 import { startWatcher } from '#lib/server/watch/sweep.ts';
 import { answering, watchStalls } from '#lib/server/timing.ts';
 import {
@@ -237,6 +238,7 @@ if (!g.uuliPruneClock) {
     void expireText().catch(() => console.error('uuli: could not expire old source text'));
   }, 86_400_000);
   g.uuliPruneClock.unref();
+  if (process.env.UULI_NO_WATCH !== '1') startPriceChecks();
 }
 
 // Development only: with UULI_STAND_IN_AI=1 every call to the AI app goes to a

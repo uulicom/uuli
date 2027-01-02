@@ -201,6 +201,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       'Optional diagnostics are schema checked with no access to tools. See test/telemetry.test.ts.'
   },
+  'price-update': {
+    unitOnly:
+      'A price check asks for one public file and carries nothing. test/price-updates.test.ts checks the request and its ledger row.'
+  },
   'github-star': {
     unitOnly:
       'Only a chosen GitHub account can star Uuli. test/github-star.test.ts uses a stand-in.'

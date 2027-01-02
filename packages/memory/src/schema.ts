@@ -828,6 +828,11 @@ alter table egress add column if not exists cost_usd double precision;
 -- Which ACP agent a request went to: a preset id, or 'custom'. Null means not known.
 alter table egress add column if not exists acp_agent text;
 
+-- True when the version that wrote a Codex row counts one turn alone. Null on every older row: a
+-- resumed thread could then save earlier turns again, and nothing else on the row says so. Never
+-- fill it in later, and never work it out from a date.
+alter table egress add column if not exists turn_only boolean;
+
 `;
 
 /** A vector as the text a `vector(n)` column takes in a query parameter (`$n::vector`). */

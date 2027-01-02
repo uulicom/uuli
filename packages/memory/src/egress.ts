@@ -135,7 +135,7 @@ export async function finishEgress(db: Db, id: string, done: EgressFinish): Prom
   const used = done.toolsUsed ? JSON.stringify(done.toolsUsed) : null;
   await db.query(
     `update egress set ok = $2, tokens = $3, ms = $4, input_tokens=$7, output_tokens=$8,
-            cache_read_tokens=$9, cache_write_tokens=$10, cost_usd=$11,
+            cache_read_tokens=$9, cache_write_tokens=$10, cost_usd=$11, turn_only=$12,
             tools_used = case when $5 then $6::jsonb else tools_used end
       where id = $1`,
     [
@@ -151,7 +151,8 @@ export async function finishEgress(db: Db, id: string, done: EgressFinish): Prom
       done.cacheWriteTokens ?? null,
       typeof done.costUsd === 'number' && Number.isFinite(done.costUsd) && done.costUsd >= 0
         ? done.costUsd
-        : null
+        : null,
+      done.turnOnly ?? null
     ]
   );
 }

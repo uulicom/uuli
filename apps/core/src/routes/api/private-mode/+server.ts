@@ -1,5 +1,6 @@
 import { revokeWorkerPermissions } from '#lib/server/live/worker-grants.ts';
 import { pausePhones } from '#lib/server/remote/lifetime.ts';
+import { cancelPriceCheck } from '#lib/server/ai/price-updates.ts';
 import { pauseTelemetry, reloadTelemetry } from '#lib/server/telemetry.ts';
 import { json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
@@ -29,6 +30,7 @@ export async function POST({ request }: { request: Request }) {
       pillWarmText: false,
       pillSees: false
     });
+    cancelPriceCheck();
     await (await import('#lib/server/coordination.ts')).invalidateAllCoordination();
     await clearPreviews();
     stopSharing();

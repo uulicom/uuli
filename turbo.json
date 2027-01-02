@@ -33,7 +33,11 @@
     },
     "@uuli/core#test": {
       "dependsOn": ["transit"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/persona-env/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tools/persona-env/**",
+        "$TURBO_ROOT$/docs/price-catalog.v1.*.json"
+      ]
     }
   }
 }

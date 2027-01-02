@@ -195,6 +195,8 @@ export interface EgressFinish extends TokenCounts {
   ok: boolean;
   ms: number;
   toolsUsed?: ToolUse[] | null;
+  /** For Codex: the counts hold this turn alone, never earlier turns of a resumed thread. */
+  turnOnly?: boolean;
 }
 
 /** One request that left the Mac for an AI: how much, never the words. */

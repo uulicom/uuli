@@ -26,7 +26,7 @@ function checked(asked: Asked, now: Date): Span {
  * date. The days are checked and read against one clock, so midnight cannot fall between the two.
  */
 export async function answerUsage<T>(
-  view: 'report' | 'summary',
+  view: 'report' | 'summary' | 'cost',
   asked: Asked,
   read: (span: Span, now: Date) => Promise<T>
 ) {

@@ -247,6 +247,9 @@ test('Claude cache counts and Codex turn usage reach the ledger separately from 
   const [row] = await mem.egress({ limit: 1 });
   assert.deepEqual([row.inputTokens, row.outputTokens, row.tokens], [91, 9, 100]);
   assert.equal(row.cacheReadTokens, 60);
+  // Cost estimates trust a Codex count only with this mark.
+  const marks = await mem.db.query('select turn_only from egress where id=$1', [row.id]);
+  assert.deepEqual(marks.rows, [{ turn_only: true }]);
 });
 
 test('every dashboard activity from onboarding, chat and background tasks records Codex usage', async () => {

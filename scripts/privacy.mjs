@@ -22,7 +22,8 @@ const destinations = {
   'connector-upload': 'Linear (with one-time or issue-specific approval)',
   'service-request': 'Approved service host',
   fetch: 'Package registry, git host, Hugging Face or models.uuli.com',
-  page: 'Page host'
+  page: 'Page host',
+  'price-update': 'Public price file host (optional, not active yet)'
 };
 const phoneLimits = {
   'remote-ssh': 'Connection requests, terminal input, approved prompts and Git commands',
@@ -45,7 +46,9 @@ for (const [key, p] of Object.entries(EXITS).sort(([a], [b]) => (a < b ? -1 : 1)
       (key === 'telemetry'
         ? 'Validated diagnostic events and release details only'
         : p.carries === 'own'
-          ? 'Request or action only'
+          ? key === 'price-update'
+            ? 'A request for one public file, with nothing about you'
+            : 'Request or action only'
           : 'Context allowed'),
     p.carries === 'data' && p.passages !== 'own' ? 'Can include passages by others' : '',
     p.theirs === 'fence' ? 'Marks quoted material' : '',

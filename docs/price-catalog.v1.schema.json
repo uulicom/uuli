@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "number",
+      "const": 1,
+      "description": "The shape of this file. Any change to the shape raises it."
+    },
+    "version": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991,
+      "description": "Goes up by at least one with every edit."
+    },
+    "published": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+      "description": "The day, in UTC, this version was made."
+    },
+    "currency": {
+      "type": "string",
+      "const": "USD"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": ["claude", "codex", "grok", "agy", "acp"],
+            "description": "The app that made the request, as the usage ledger names it."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "models": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "description": "Exact model ids. Never an alias that can move to another model, such as \"opus\"."
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["announced", "observed"],
+            "description": "announced: the source gives the day the price starts. observed: it does not, so the price starts the first day it was seen there: the day it was read, or the date of the provider’s own post that lists it."
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "description": "The first day, in UTC, this price holds. Earlier requests are not priced."
+          },
+          "until": {
+            "description": "The first day, in UTC, this price no longer holds.",
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "tiers": {
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "maxPrompt": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The largest prompt this tier covers, cached tokens included. Null has no top."
+                },
+                "input": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,3})(\\.\\d{1,6})?$",
+                  "description": "Input neither read from a cache nor written to one."
+                },
+                "cacheRead": {
+                  "description": "US dollars for one million tokens read from a cache. Null when the source lists no such price. Left out when the price is not verified.",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(0|[1-9]\\d{0,3})(\\.\\d{1,6})?$",
+                      "description": "US dollars for one million tokens, as a decimal string such as \"0.125\"."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "cacheWrite5m": {
+                  "description": "US dollars for one million tokens written to a cache for 5 minutes. Null when the source lists no such price. Left out when the price is not verified.",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(0|[1-9]\\d{0,3})(\\.\\d{1,6})?$",
+                      "description": "US dollars for one million tokens, as a decimal string such as \"0.125\"."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "cacheWrite1h": {
+                  "description": "US dollars for one million tokens written to a cache for an hour. Null when the source lists no such price. Left out when the price is not verified.",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(0|[1-9]\\d{0,3})(\\.\\d{1,6})?$",
+                      "description": "US dollars for one million tokens, as a decimal string such as \"0.125\"."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "output": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9]\\d{0,3})(\\.\\d{1,6})?$",
+                  "description": "US dollars for one million tokens, as a decimal string such as \"0.125\"."
+                }
+              },
+              "required": ["maxPrompt", "input", "output"],
+              "additionalProperties": false
+            },
+            "description": "Smallest prompts first. Only the last one has no top."
+          },
+          "sources": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "checked": {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                }
+              },
+              "required": ["url", "checked"],
+              "additionalProperties": false
+            },
+            "description": "Where the price is published and the day it was last read there, prices first."
+          },
+          "note": {
+            "description": "How the rates follow from the sources, when the first one does not list them.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": ["provider", "name", "models", "basis", "from", "tiers", "sources"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["schema", "version", "published", "currency", "entries"],
+  "additionalProperties": false
+}

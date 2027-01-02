@@ -16,6 +16,9 @@
     nextExpiry,
     type LimitsReport
   } from '#lib/usage/limits.ts';
+  import { costLede, type CostLens, type CostReport } from '#lib/usage/cost.ts';
+  import CostView from '#lib/usage/CostView.svelte';
+  import PriceUpdates from '#lib/usage/PriceUpdates.svelte';
   import { latest } from '#lib/usage/latest.ts';
   import LimitsView from '#lib/usage/LimitsView.svelte';
   import {
@@ -54,14 +57,19 @@
   let provider = $state(ALL);
   let lens = $state<Lens>('Providers');
   let tokens = $state<UsageReport & Pick<TokenReport, 'workflowUsage'>>();
+  let costs = $state<CostReport>();
+  let costLens = $state<CostLens>('Models');
   let limits = $state<LimitsReport>();
   let failed = $state<Tab | null>(null);
   let now = $state(Date.now());
   const today = $derived(dayOf(now));
-  const report = $derived.by(() => {
-    const answered = tokens && spanOf(tokens);
-    return answered && spanKey(answered) === spanKey(span) ? tokens : undefined;
-  });
+  // Only a report for the span on screen is shown.
+  function current<T extends Parameters<typeof spanOf>[0]>(held: T | undefined) {
+    const answered = held && spanOf(held);
+    return answered && spanKey(answered) === spanKey(span) ? held : undefined;
+  }
+  const report = $derived(current(tokens));
+  const cost = $derived(current(costs));
   function pick(next: Span) {
     span = next;
     saveSpan(next);
@@ -86,6 +94,15 @@
         },
         () => (failed = 'limits')
       );
+    if (tab === 'cost')
+      return request.run(
+        (signal) => get<CostReport>('/api/usage/cost?' + spanQuery(span), signal),
+        (next) => {
+          costs = next;
+          loaded();
+        },
+        () => (failed = 'cost')
+      );
     const path = '/api/usage?' + spanQuery(span);
     return request.run(
       (signal) => get<NonNullable<typeof tokens>>(path, signal),
@@ -96,7 +113,7 @@
       () => (failed = 'tokens')
     );
   }
-  // Runs again for a new tab and, on Tokens, a new period.
+  // Runs again for a new tab and, on Tokens and Cost, a new period.
   $effect(() => {
     // An earlier period's failure says nothing about this one.
     failed = null;
@@ -130,6 +147,7 @@
       if (!limits) return 'What each of your AI plans has left.';
       return limitsLede(limitRows(limits, now));
     }
+    if (tab === 'cost') return costLede(cost, new Date(now));
     const totals = report?.views[0].totals;
     if (!totals) return 'How much your AI reads and writes for each part of Uuli.';
     const when = spanWords(span, new Date(now));
@@ -142,7 +160,7 @@
 <Page title="Usage" width="wide" {lede}>
   {#snippet actions()}
     <div class="flex min-w-0 flex-wrap items-center gap-2">
-      {#if tab === 'tokens'}
+      {#if tab !== 'limits'}
         <!-- The inset leaves room for the whole focus ring, which a scrolling box would clip. -->
         <div class="-m-1 max-w-[calc(100%+0.5rem)] scroll-px-1 overflow-x-auto p-1">
           <Segmented
@@ -159,18 +177,21 @@
         label="Usage view"
         options={[
           { id: 'tokens', label: 'Tokens' },
+          { id: 'cost', label: 'Cost' },
           { id: 'limits', label: 'Limits' }
         ]}
         bind:value={() => tab, choose}
       />
     </div>
   {/snippet}
-  {#if tab === 'tokens' && typeof span !== 'string'}
+  {#if tab !== 'limits' && typeof span !== 'string'}
     <UsageDates range={span} {today} onpick={pick} />
   {/if}
   {#if failed === tab}
     <p role="alert" class="text-body">
-      Couldn’t load {tab === 'limits' ? 'your limits' : 'token usage'}.
+      Couldn’t load {{ tokens: 'token usage', cost: 'your cost estimate', limits: 'your limits' }[
+        tab
+      ]}.
       <button type="button" class="pressable text-accent-label" onclick={() => refresh()}>
         Reload
       </button>
@@ -178,6 +199,10 @@
   {/if}
   {#if tab === 'limits' && limits}
     <LimitsView report={limits} {now} />
+  {:else if tab === 'cost' && cost}
+    <CostView report={cost} bind:lens={costLens}>
+      {#snippet updates()}<PriceUpdates onupdated={() => void refresh()} />{/snippet}
+    </CostView>
   {:else if tab === 'tokens' && report}
     <TokensView {report} bind:provider bind:lens />
     {#if report.workflowUsage['By Workflow'].length && provider === ALL}

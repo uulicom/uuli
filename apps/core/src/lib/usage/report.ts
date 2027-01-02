@@ -401,7 +401,9 @@ export const hourly = (r: Pick<UsageReport, 'period' | 'days'>) =>
 export const knownFrom = ({ coverage: c }: Pick<UsageReport, 'coverage'>) =>
   c ? Math.max(c.limit, c.first ?? 0) : 0;
 /** What the report cannot answer for, when the ledger does not reach back to its first day. */
-export function coverageNote(report: Pick<UsageReport, 'coverage' | 'views'>) {
+export function coverageNote(
+  report: Pick<UsageReport, 'coverage'> & { views: { buckets: { at: number }[] }[] }
+) {
   const start = report.views[0]?.buckets[0]?.at;
   const c = report.coverage;
   if (start === undefined || !c) return;
