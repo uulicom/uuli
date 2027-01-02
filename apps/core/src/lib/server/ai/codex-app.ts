@@ -728,7 +728,13 @@ export function codexApp(turn: Turn): ChatDriver {
             turn.native,
             controller.signal,
             patches.get(item),
-            blocked
+            blocked,
+            turn.catalog?.spec.tools.some((tool) => tool.name === 'run_command')
+              ? () => {
+                  blocker =
+                    'The user switched to Auto. Uuli declined the native shell request before execution. Use uuli_local.run_command for ordinary checkout commands, including the pending command if still needed. It checks current permissions. Never repeat a command that may have run or bypass a refusal.';
+                }
+              : undefined
           );
         } else if (turn.native) {
           blocked('mismatch');

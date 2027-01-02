@@ -964,13 +964,17 @@ test('a trusted project can start in Plan, ask for review, then resume the same 
     thread.accept(uuid);
     await thread.finish();
     if (mode === 'ask') {
+      assert.equal(native.autoCommands?.(), false);
       assert.ok(setPreset(chat, session.id, profile, 'auto'));
+      assert.equal(native.autoCommands?.(), true);
       assert.ok(native.current(), 'the original review process keeps its flags');
       assert.equal(native.reviewMode, 'ask');
+      assert.ok(setPreset(chat, session.id, ''));
+      assert.equal(native.autoCommands?.(), false);
       const pending = native.command('touch x', root, 'fixture', signal);
       const card = permitAsks()[0];
       assert.ok(card?.local?.nativeCommand);
-      assert.match(card.fields.find((field) => field.name === 'Mode')?.value ?? '', /next turn/);
+      assert.ok(!card.fields.some((field) => field.name === 'Mode'));
       assert.ok(answerPermit(card.id, card.code, false));
       assert.equal(await pending, false);
     } else if (mode === 'auto') {

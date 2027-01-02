@@ -2230,7 +2230,9 @@ async function answerTurn(
                   ? 'Use read-only inspection. For assigned visual checks you may request a managed preview through dev_server. Never edit, run shell commands or request elevation.'
                   : 'Plan only. Use read-only inspection. Do not edit, execute changes, start services or request elevation. On explicit request you may propose a handoff for user review.'
                 : native.reviewMode === 'ask'
-                  ? 'Ask me mode. Use Uuli approval cards for edits or commands. Do not change anything without explicit approval.'
+                  ? agent.cli === 'codex'
+                    ? 'This turn started in Ask. Use uuli_local.run_command for ordinary commands that need write access. It checks the current mode on each call, including a switch to Auto. Follow Uuli approval cards for edits and any additional access. Respect refusals.'
+                    : 'Ask me mode. Use Uuli approval cards for edits or commands. Do not change anything without explicit approval.'
                   : NATIVE_CLI_RULE,
               ...(agent.cli === 'agy' && native.reviewMode
                 ? [
