@@ -104,6 +104,16 @@ export interface ChatProfile {
   inherited: ModelChoice;
   saved: ModelChoice;
 }
+// Fork the picker settings only. Project approvals belong to the source chat.
+export function forkChoice(profile: ChatProfile, choice?: ChatChoice | null): ChatChoice {
+  return {
+    profile: profile.id,
+    override: choice?.override,
+    ...(supportsAuto(profile.cli) || (profile.cli === 'acp' && !profile.chatOnly)
+      ? { mode: choice?.mode ?? 'ask' }
+      : {})
+  };
+}
 export function standaloneChoice(profile: ChatProfile, override?: ModelChoice): ChatChoice {
   return {
     profile: profile.id,

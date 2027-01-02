@@ -150,7 +150,7 @@
   import ReadAskCard from '#lib/chats/ReadAskCard.svelte';
   import { readAsksIn } from '#lib/chats/read-asks.ts';
   import PlanMeters from '#lib/chats/PlanMeters.svelte';
-  import { standaloneChoice, type PlanUsage } from '#lib/chats/models.ts';
+  import type { PlanUsage } from '#lib/chats/models.ts';
   import ContextMeter from '#lib/chats/ContextMeter.svelte';
   import WorkBar from '#lib/chats/WorkBar.svelte';
   import { workFor } from '#lib/chats/work.svelte.ts';
@@ -1561,16 +1561,15 @@
 
   let forking = $state(false);
   async function fork(line: string) {
-    const options = modelPicker?.chatProfiles();
-    const profile = options?.profiles.find((p) => p.id === options.active);
-    if (!profile || !chat || forking) return;
+    const choice = modelPicker?.choiceForFork();
+    if (!choice || !chat || forking) return;
     forking = true;
     try {
       await startChat(
         '',
         undefined,
         { folder: chat.folder_id ?? undefined, title: 'Fork of ' + chat.title, forkLine: line },
-        standaloneChoice(profile, options?.override)
+        choice
       );
     } finally {
       forking = false;
@@ -2311,7 +2310,7 @@
           {#if canFork}
             <DropdownMenu.Item
               class={MENU_ITEM}
-              disabled={forking || !modelPicker?.chatProfiles().active}
+              disabled={forking || !modelPicker?.choiceForFork()}
               onSelect={() => void fork(l.id)}
             >
               <Icon name="plus" size={16} /> Fork chat from here

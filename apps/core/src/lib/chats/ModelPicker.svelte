@@ -31,6 +31,7 @@
     prettyModelLabel as pretty,
     supportsAuto,
     defaultEfforts,
+    forkChoice,
     modelOf,
     reasoningOf,
     type ChatModels,
@@ -274,6 +275,9 @@
     }
   }
   let revoking = $state(false);
+  export function choiceForFork() {
+    return active && !saving ? forkChoice(active, choice) : undefined;
+  }
   export function chatProfiles() {
     return { profiles: data?.profiles ?? [], active: active?.id, override: choice?.override };
   }
