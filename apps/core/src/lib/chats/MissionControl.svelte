@@ -21,7 +21,7 @@
   import ReviewChanges from './ReviewChanges.svelte';
   import RunMode from './RunMode.svelte';
   import { onDestroy, tick, untrack } from 'svelte';
-  import { hudRequest } from './workflow-ui.ts';
+  import { hudRequest, interruptionNotice } from './workflow-ui.ts';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { offerChatDraft } from '#lib/unfinished.svelte.ts';
@@ -643,7 +643,10 @@
     {#if t.alert && !openChat}<p class="text-status-caution-label">
         This run reached your token alert.
       </p>{/if}
-    {#if !workerRun && (view === 'Flow' || parent)}
+    {#if t.runstate === 'interrupted' && !t.private && !reviewing}
+      <p class="text-small text-status-caution-label">{interruptionNotice}</p>
+    {/if}
+    {#if !workerRun && (view === 'Flow' || parent) && !(openChat && t.runstate === 'interrupted')}
       {@render progress(t)}
     {/if}
     {#if guidance && !elsewhere}
@@ -933,6 +936,12 @@
       {:else}
         {@const review = latestReview(selected, details)}
         <div class="overview grid grid-cols-1 gap-4 min-w-0">
+          {#if s === 'interrupted' && !details.integration}
+            <p>
+              Check the team’s progress below. Choose Resume to retry interrupted work, or close
+              this window to leave it paused.
+            </p>
+          {/if}
           {#if rework && s !== 'needs_user'}<ReviewChanges
               bind:note={blockerNote}
               {rework}

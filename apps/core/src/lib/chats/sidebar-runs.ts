@@ -169,6 +169,17 @@ export function runActivityLink({ folder, id }: Pick<SidebarRun, 'folder' | 'id'
   return agentsLink(folder ?? '', 'activity') + '&run=' + encodeURIComponent(id);
 }
 
+export function interruptedReviews(
+  runs: Pick<SidebarRun, 'id' | 'title' | 'runstate' | 'folder'>[]
+) {
+  return runs
+    .filter((run) => run.runstate === 'interrupted')
+    .map((run) => ({
+      ...run,
+      href: runActivityLink(run) + '&review=1'
+    }));
+}
+
 export function runLink(run: SidebarRun) {
   return run.child ? '/chats/' + encodeURIComponent(run.child) : runActivityLink(run);
 }
