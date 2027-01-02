@@ -16,14 +16,15 @@ export function repairBarrier(
     text: string;
     trail?: { stopped?: boolean; internalPrompt?: boolean; teamRun?: string } | null;
   }[],
-  line: string
+  line: string,
+  parentRun?: string
 ) {
   const start = messages.findIndex(
     (m) => m.id === line && m.role === 'you' && !m.trail?.internalPrompt
   );
   if (start < 0) return 'missing';
   for (const message of messages.slice(start)) {
-    if (message.trail?.teamRun) return 'team';
+    if (message.trail?.teamRun && message.trail.teamRun !== parentRun) return 'team';
     if (message.trail?.stopped) return 'cancelled';
     if (message.id === line || message.role !== 'you' || message.trail?.internalPrompt) continue;
     const text = message.text.replace(/\s+/g, ' ');

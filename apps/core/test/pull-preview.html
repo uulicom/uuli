@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PR watch examples</title>
+  </head>
+  <body class="bg-surface-window">
+    <script type="module">
+      import { mount } from 'svelte';
+      import '../src/app.css';
+      import Examples from '../src/routes/dev/pull-watch/+page.svelte';
+      mount(Examples, { target: document.body });
+    </script>
+  </body>
+</html>

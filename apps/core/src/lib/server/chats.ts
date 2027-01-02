@@ -1330,7 +1330,9 @@ export async function continueTurn(
   id: string,
   answer: string,
   update: string,
-  reason: boolean | { line: string; profile: string; session: string; body: string } = false
+  reason:
+    | boolean
+    | { line: string; profile: string; session: string; body: string; parentRun?: string } = false
 ): Promise<boolean> {
   const resumeNote = reason === true;
   const repair = typeof reason === 'object' ? reason : undefined;
@@ -1355,11 +1357,11 @@ export async function continueTurn(
       last.trail?.stopped ||
       !source ||
       (repair &&
-        (repairBarrier(found.messages, repair.line) ||
+        (repairBarrier(found.messages, repair.line, repair.parentRun) ||
           !target ||
           idOf(target.agent) !== repair.profile ||
           target.mode === 'plan' ||
-          last.trail?.teamRun ||
+          (last.trail?.teamRun && last.trail.teamRun !== repair.parentRun) ||
           peerTurns.has(id))) ||
       live.has(id)
     )
@@ -1369,7 +1371,7 @@ export async function continueTurn(
       asking: [
         {
           continuation: true,
-          teamRun: last.trail?.teamRun,
+          teamRun: repair ? undefined : last.trail?.teamRun,
           target,
           line: source.id,
           resumeNote,

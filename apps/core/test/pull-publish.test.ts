@@ -416,6 +416,26 @@ async function replacementCard() {
   return card;
 }
 
+test('a worker cannot publish or replace a suspended watch with another PR', async () => {
+  const { turn, job, chat, update } = await waitingReview();
+  const suspended = { ...job, state: 'failed' as const, merge: false, suspendedSha: job.sha };
+  await save(chat, suspended);
+  assert.match((await update(8)).notes[0], /another chat/);
+  assert.match(
+    (
+      await publish(
+        { ...turn, teamWorker: {} as NonNullable<LiveTurn['teamWorker']> },
+        'Map labels',
+        'merge'
+      )
+    ).notes[0],
+    /parent chat/
+  );
+  assert.deepEqual(await load(chat), suspended);
+  assert.deepEqual(calls, []);
+  assert.ok(await stopWatch(chat, 42, job.sha, 'failed'));
+});
+
 test('a new revision replaces only the waiting watch and requires a fresh merge choice even in Auto', async () => {
   const { job, chat, commit, publishAgain } = await waitingReview();
   assert.match((await publishAgain()).notes[0], /Already watching/);
@@ -610,7 +630,10 @@ test('decline, remote drift and a rejected push preserve the watch. Stop works w
     );
     assert.equal((await pending).actionOutcome, undefined, scenario);
     assert.deepEqual(calls, []);
-    assert.deepEqual(await load(chat), scenario === 'stop' ? { ...job, state: 'stopped' } : job);
+    assert.deepEqual(
+      await load(chat),
+      scenario === 'stop' ? { ...job, state: 'stopped', merge: false } : job
+    );
     assert.ok(!steps().find((s) => s.id === fix)?.published);
     reviewed = {};
     login = '7';

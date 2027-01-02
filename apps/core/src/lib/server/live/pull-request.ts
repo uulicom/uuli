@@ -26,12 +26,19 @@ import {
   githubCall,
   guestReviews,
   load,
+  repairMessage,
   replaceWatch,
   withWatchLock,
   type Job
 } from './pull-watch.ts';
 import { directRequest, matchesReview } from './pull-policy.ts';
-import { watching, pullLabels, merges, type PullStep } from '../../chats/pull-status.ts';
+import {
+  watching,
+  pullLabels,
+  pullProgress,
+  merges,
+  type PullStep
+} from '../../chats/pull-status.ts';
 import type { LinkedPull } from '../../chats/resources.ts';
 
 async function pullLinks(chat: string) {
@@ -60,7 +67,8 @@ function watchScope(job: Job | null) {
       ...job,
       failedCount: undefined,
       threadCount: undefined,
-      retryAt: job.afterFailure || job.afterReview ? undefined : job.retryAt
+      errors: undefined,
+      retryAt: undefined
     }
   );
 }
@@ -74,6 +82,8 @@ export async function publish(
   update?: number,
   cancel?: AbortSignal
 ) {
+  if (turn.teamWorker || turn.coordinating)
+    return said('Only the parent chat can publish. Return your changes for review.');
   const work = turn.write;
   const session = work?.session;
   const tree = session?.worktree;
@@ -158,6 +168,12 @@ export async function publish(
           reviewNumber(previous!.repo, previous!.number) +
           '. Stop that watch in chat before changing its scope.'
       );
+    if (previous && (!saved || (update !== undefined && update !== previous.number)))
+      return said(
+        'Already watching ' +
+          reviewNumber(previous.repo, previous.number) +
+          '. Use another chat for a different PR, or stop and dismiss the existing watch first.'
+      );
     if (
       replacing &&
       (!saved ||
@@ -223,7 +239,12 @@ export async function publish(
       );
       if (matches.length === 1) update = matches[0].number;
     }
-    if (replacing && update !== undefined) return alreadyWatching();
+    if (
+      previous &&
+      update !== undefined &&
+      (replacing || previous.number !== update || previous.repo !== repo || previous.suspendedSha)
+    )
+      return alreadyWatching();
     if (update !== undefined && !gitHub)
       return said(
         'Use open to update a review on this managed branch. Review the branch and new commit before pushing.'
@@ -323,6 +344,8 @@ export async function publish(
     );
     const auto =
       !replacing &&
+      !turn.teamRun &&
+      (!prior || prior.sha === sha || (prior.state === 'created' && step === 'create')) &&
       !usedPublication.has(turn) &&
       !guest &&
       gitHub &&
@@ -348,7 +371,10 @@ export async function publish(
       const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
       try {
         const pullRequest: { suggested: PullStep; selected?: PullStep; service?: string } = {
-          suggested: (replacing || recovering) && merges(step) ? 'checks' : step,
+          suggested:
+            (replacing || recovering || (prior && prior.sha !== sha)) && merges(step)
+              ? 'checks'
+              : step,
           ...(!gitHub ? { service: host } : {})
         };
         const ok = await askLocal(
@@ -448,7 +474,11 @@ export async function publish(
               try {
                 await adapter.updateReview(common, sha, branch, prior?.sha ?? '0'.repeat(40));
               } catch (error) {
-                if (!replacing) throw error;
+                if (!replacing && !prior?.suspendedSha) throw error;
+                if (!replacing) {
+                  retireOldGrant = true;
+                  throw error;
+                }
                 // Git can lose the reply after the host accepts the push. Never retry it.
                 retireOldGrant = true;
                 if (!(await stillValid()) || (await adapter.authStatus()) !== account)
@@ -496,13 +526,12 @@ export async function publish(
               base,
               account,
               auto,
-              ...((turn.teamWorker || turn.coordinating) && { repairReason: 'team' as const }),
+
               ...(source &&
-                !turn.teamWorker &&
-                !turn.coordinating &&
                 step !== 'create' && {
                   repairSource: {
                     line: source.line,
+                    ...(turn.teamRun && { parentRun: turn.teamRun }),
                     session: session.id,
                     attempts:
                       saved?.repairSource?.line === source.line &&
@@ -554,10 +583,11 @@ export async function publish(
         );
       } finally {
         // Never leave a merge grant on a moved or unverifiable head.
-        if (retireOldGrant && !installed && replacing && expected)
+        if (retireOldGrant && !installed && (replacing || expected?.suspendedSha) && expected)
           await replaceWatch(chat, expected, {
             ...expected,
             state: 'changed',
+            suspendedSha: undefined,
             merge: false,
             request: undefined
           });
@@ -916,7 +946,8 @@ export async function pullStatus(chat: string) {
           '. ' +
           pullLabels[job.state] +
           '. ' +
-          (job.step === 'create' ? 'PR only.' : job.merge ? 'Merge requested.' : 'Watch only.')
+          pullProgress(job) +
+          (job.failedCount && job.repair === 'blocked' ? ' ' + repairMessage(job) : '')
       : 'No pull request tracked for this chat.'
   );
 }

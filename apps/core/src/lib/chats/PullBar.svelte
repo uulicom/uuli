@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { reviewURL, reviewNumber, kindOf, forgeName } from './forge.ts';
+  import PullSummary from './PullSummary.svelte';
   import { getContext } from 'svelte';
   import { reviewKey, type OpenChanges } from './diff-review.ts';
   const openReview = getContext<OpenChanges | undefined>(reviewKey);
   import { send, chats } from './store.svelte.ts';
-  import Icon from '../ui/Icon.svelte';
+
   import { pulls, stopPull } from './pulls.svelte.ts';
-  import { pullLabels, watching } from './pull-status.ts';
+  import { watching } from './pull-status.ts';
   let { chat }: { chat: string } = $props();
   const titleId = $props.id();
   import { send as post } from '../api.ts';
@@ -89,29 +89,7 @@
     class="text-small text-content-secondary mx-auto flex flex-wrap items-center gap-2 max-w-[44rem] rounded-10 bg-surface-card px-3 py-2"
     role="status"
   >
-    <a
-      href={reviewURL(job.repo, job.number)}
-      target="_blank"
-      rel="noreferrer"
-      title={job.repo + ' · ' + job.sha.slice(0, 8)}
-      class="text-accent-label font-medium inline-flex gap-1 items-center hover:underline"
-    >
-      {reviewNumber(job.repo, job.number)}<Icon name="external" size={13} />
-    </a>
-    <span>
-      {pullLabels[job.state]
-        .replace('GitHub', forgeName[kindOf(job.repo)])
-        .replace('PR open', kindOf(job.repo) === 'gitlab' ? 'MR open' : 'PR open')}
-    </span>
-    {#if watching(job.state)}<span class="text-caption text-content-muted">
-        {job.state === 'monitoring' || job.state === 'awaitingDraft'
-          ? 'GitHub Actions'
-          : job.step === 'ci'
-            ? 'Merge when green and follow CI'
-            : job.merge
-              ? 'Merge when green'
-              : 'Watch only'} · {job.base}
-      </span>{/if}
+    <PullSummary {job} />
     {#if openReview}
       <button
         class="text-accent-label hover:underline"

@@ -46,6 +46,9 @@ export type PullStatus = {
   mergeSha?: string;
   runId?: number;
   repairBlocked?: boolean;
+  suspendedSha?: string;
+  repairMessage?: string;
+  retryAt?: number;
   failedCount?: number;
   threadCount?: number;
   draftId?: number;
@@ -57,6 +60,45 @@ export const watching = (state: PullState) =>
   state === 'confirming' ||
   state === 'monitoring' ||
   state === 'awaitingDraft';
+export function pullProgress(job: PullStatus) {
+  const wantsMerge = job.step === 'merge' || job.step === 'ci';
+  if (job.state === 'uncertain')
+    return 'Check the merge result before dismissing. No automatic retry.';
+  if (job.state === 'paused') return 'Restore access and review this revision again.';
+  if (job.state === 'review' || job.state === 'changed')
+    return 'Resolve the review or branch change and approve the current revision.';
+  if (job.state === 'monitoring' || job.state === 'awaitingDraft')
+    return 'Following push workflows for ' + job.mergeSha?.slice(0, 8) + '.';
+  if (
+    job.state === 'failed' ||
+    job.state === 'waiting' ||
+    job.state === 'confirming' ||
+    job.state === 'green'
+  ) {
+    if (job.until <= Date.now()) return 'Watch expired. Review again to resume.';
+    if (job.retryAt && job.retryAt > Date.now()) return 'Could not read status. Retrying shortly.';
+    if (job.suspendedSha === job.sha && wantsMerge)
+      return (
+        'Merge suspended until checks pass on ' +
+        job.sha.slice(0, 8) +
+        (job.step === 'ci' ? '. Then follow CI.' : '.')
+      );
+    if (job.merge && job.state !== 'failed')
+      return job.step === 'ci' ? 'Merge when green and follow CI.' : 'Merge when green.';
+    if (wantsMerge) return 'Merge needs fresh approval.';
+    return job.state === 'green' ? 'Checks complete.' : 'Watch only.';
+  }
+  if (job.state === 'created') return 'PR only.';
+  if (
+    job.state === 'ciFailed' ||
+    job.state === 'ciUnknown' ||
+    job.state === 'ciSkipped' ||
+    job.state === 'noDraft'
+  )
+    return 'Check the push workflow on the code host.';
+  if (job.state === 'stopped' || job.state === 'ciStopped') return 'No further actions.';
+  return 'Complete.';
+}
 export type ReviewExcerpt = { id: string; title: string; body: string };
 export type ReviewPick = {
   number: number;

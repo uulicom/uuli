@@ -4,7 +4,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { forgeEnvironment, forgeProgram, os, run, type ForgeTool } from '@uuli/platform';
-import { completeDraft, installer, githubRepo, type PullView } from './pull-policy.ts';
+import {
+  completeDraft,
+  installer,
+  githubRepo,
+  matchesReview,
+  type PullView
+} from './pull-policy.ts';
 import type { PullStatus } from '../../chats/pull-status.ts';
 
 function program(tool: ForgeTool) {
@@ -327,7 +333,18 @@ export async function mergePull(job: PullStatus) {
     '-f',
     'merge_method=merge'
   );
-  return r.merged === true ? { sha: typeof r.sha === 'string' ? r.sha : undefined } : null;
+  if (r.merged !== true) return null;
+  const view = await viewPull(job);
+  const sha = view.mergeCommit?.oid;
+  if (
+    !matchesReview(job, view) ||
+    view.state !== 'MERGED' ||
+    !sha ||
+    !/^[a-f0-9]{40}$/.test(sha) ||
+    sha !== r.sha
+  )
+    throw new Error('Merge result unconfirmed');
+  return { sha };
 }
 
 export async function pushRuns(job: PullStatus) {
