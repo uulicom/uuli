@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { page } from '$app/state';
   import { goto, replaceState } from '$app/navigation';
   import { onDestroy, tick, untrack } from 'svelte';
@@ -476,8 +478,7 @@
   bind:this={root}
   bind:clientWidth={width}
   bind:clientHeight={height}
-  class="flex h-full min-w-0 flex-col"
-  class:drag-inset={platform.os !== 'linux' || width < 640}
+  class={['flex h-full min-w-0 flex-col', { 'drag-inset': platform.os !== 'linux' || width < 640 }]}
 >
   {#if multi}
     {#if grid.dragTitle}
@@ -564,21 +565,18 @@
     </div>
   {/if}
   <div
-    class="grid min-h-0 flex-1"
-    class:board={multi}
+    class={['grid min-h-0 flex-1', { board: multi }]}
     style:grid-template-columns={'repeat(' + Math.min(size, layout.columns) + ',minmax(0,1fr))'}
     style:grid-template-rows={'repeat(' + Math.ceil(size / layout.columns) + ',minmax(0,1fr))'}
   >
     {#each slots as tile, i (tile ?? i)}
-      {@const visible = i >= start && i < start + size}
+      {const visible = $derived(i >= start && i < start + size)}
       <div
-        use:slotEvents={i}
+        {@attach fromAction(slotEvents, () => i)}
         hidden={!visible}
         inert={!visible}
         data-current={selected === i ? '' : undefined}
-        class="relative min-h-0 min-w-0"
-        class:tile={multi}
-        class:empty={!tile}
+        class={['relative min-h-0 min-w-0', { tile: multi, empty: !tile }]}
       >
         {#if tile?.concealed}
           <div class="relative flex size-full items-center justify-center overflow-hidden">

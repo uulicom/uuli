@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import Icon from '#lib/ui/Icon.svelte';
   import type { ChatPassage } from './passages.ts';
 
@@ -74,9 +76,10 @@
   <div class="flex min-w-0 flex-wrap gap-1.5 text-small max-h-48 overflow-y-auto p-1">
     {#each items as item, i}
       <div
-        class="flex min-w-0 max-w-full items-center rounded-12 border bg-surface-inset"
-        class:border-border-control={active !== i}
-        class:border-accent-label={active === i}
+        class={[
+          'flex min-w-0 max-w-full items-center rounded-12 border bg-surface-inset',
+          { 'border-border-control': active !== i, 'border-accent-label': active === i }
+        ]}
       >
         <button
           type="button"
@@ -114,7 +117,7 @@
     {#key active}
       <div
         popover="auto"
-        use:position
+        {@attach fromAction(position)}
         ontoggle={(event) => {
           if (!event.currentTarget.matches(':popover-open') && event.currentTarget.isConnected)
             active = -1;

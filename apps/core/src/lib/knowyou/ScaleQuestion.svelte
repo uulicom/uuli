@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { onMount } from 'svelte';
   import { fly } from 'svelte/transition';
   import Icon from '#lib/ui/Icon.svelte';
@@ -154,7 +156,7 @@
     {/if}
     {#if q}
       <article class="card px-4 py-3.5" aria-label="A question from Uuli" aria-busy={busy}>
-        <div use:smoothHeight>
+        <div {@attach fromAction(smoothHeight)}>
           <div class="grid">
             {#key q.id}
               <div

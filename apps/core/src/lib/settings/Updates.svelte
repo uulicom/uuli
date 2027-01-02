@@ -25,7 +25,7 @@
   <div class="card divide-border-subtle divide-y text-small">
     <div class="flex flex-wrap items-center justify-between gap-4 p-4">
       {#if v.phase === 'downloading'}
-        {@const percent = v.progress?.percent}
+        {const percent = $derived(v.progress?.percent)}
         <div class="flex min-w-0 flex-1 items-center gap-3">
           <span
             role="progressbar"

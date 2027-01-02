@@ -81,7 +81,7 @@
   <p role="status">Loading review…</p>
 {:else}
   {#if view?.session?.requestId && view.session.commands && !view.session.commandsFine}
-    {@const session = view.session}
+    {const session = $derived(view.session)}
     <p class="text-content-secondary px-3 pt-2 wrap-anywhere">{session.folder}</p>
     <CommandApproval {session} {post} {busy} />
   {:else if view}

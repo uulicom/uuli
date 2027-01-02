@@ -171,7 +171,7 @@
   </dialog>
 {/if}
 {#if pending}
-  {@const next = pending}
+  {const next = $derived(pending)}
   <Confirm
     title={offerCount > 1
       ? 'Use Auto in all ' + offerCount + ' chats?'

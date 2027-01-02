@@ -164,7 +164,7 @@
       {/if}
       <DropdownMenu.Separator class="mx-1 my-1.5 border-t border-border-subtle" />
       {#if setup}
-        {@const action = setup}
+        {const action = $derived(setup)}
         <DropdownMenu.Item class={item} onSelect={() => void goto(action.href)}>
           <Icon name="settings" size={19} />{action.label}
         </DropdownMenu.Item>
@@ -188,7 +188,9 @@
             Chat with an agent
           </DropdownMenu.GroupHeading>
           {#each agents as agent (agent.id)}
-            {@const profile = library?.profiles.find((p) => p.id === agent.target.profileId)}
+            {const profile = $derived(
+              library?.profiles.find((p) => p.id === agent.target.profileId)
+            )}
             <DropdownMenu.Item
               textValue={agent.name}
               class={item}

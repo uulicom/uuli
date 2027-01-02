@@ -608,11 +608,15 @@
   {:else if phase === 'playing' && beat}
     {#key beat.id}
       <div
-        class="view"
-        class:mirror={!!mirror}
-        class:receipts={proving && !mirror}
-        class:titled={!!card && !mirror}
-        class:gathering={beat.kind === 'people'}
+        class={[
+          'view',
+          {
+            mirror: !!mirror,
+            receipts: proving && !mirror,
+            titled: !!card && !mirror,
+            gathering: beat.kind === 'people'
+          }
+        ]}
         style={place(scene)}
         in:fade={{ duration: 450, delay: 300 }}
         out:fade={{ duration: 300 }}
@@ -640,7 +644,7 @@
           {:else if beat.kind === 'people' && gathered}
             <RevealGathering people={gathered} {cue} {paused} />
           {:else if beat.kind === 'question'}
-            <div class="extra rv-wait" class:rv-a-rise={cue >= 1}>
+            <div class={['extra rv-wait', { 'rv-a-rise': cue >= 1 }]}>
               <RevealAnswer
                 {answered}
                 choices={beat.choices}
@@ -649,21 +653,20 @@
               />
               {#if answered === undefined && !waiting}
                 <!-- Says, without a clock face, that Uuli will go on by itself if left alone. -->
-                <span class="patience" class:rv-a-drain={cue >= 1} aria-hidden="true"></span>
+                <span class={['patience', { 'rv-a-drain': cue >= 1 }]} aria-hidden="true"></span>
               {/if}
             </div>
           {:else if beat.kind === 'help' && reveal.help}
             <div class="extra">
               {#if reveal.help.evidence[0]}
-                <p class="found rv-wait" class:rv-a-rise={cue >= 1}>
+                <p class={['found rv-wait', { 'rv-a-rise': cue >= 1 }]}>
                   <span class="mark"><SourceGlyph source={reveal.help.evidence[0].source} /></span>
                   {reveal.help.evidence[0].detail}
                 </p>
               {/if}
               <button
                 type="button"
-                class="show rv-wait"
-                class:rv-a-rise={cue >= 2}
+                class={['show rv-wait', { 'rv-a-rise': cue >= 2 }]}
                 tabindex={cue >= 2 ? 0 : -1}
                 onclick={help}
               >

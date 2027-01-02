@@ -422,7 +422,7 @@
                   {p.pinned ? 'Pinned' : 'Recent'}
                 </h2>
               {/if}
-              {@const linked = library.chats.filter((c) => c.project === p.id)}
+              {const linked = $derived(library.chats.filter((c) => c.project === p.id))}
               <div class="group flex items-center border-b border-border-subtle py-1">
                 <a href={projectHref(p.id)} class="{row} flex-1">
                   <ProjectIcon name={p.name} icon={p.icon || p.repoIcon} size={39} />
@@ -490,7 +490,7 @@
                 : 'Matching chats'}
             </h2>
             {#each matches as c (c.id)}
-              {@const p = byId.get(c.project)}
+              {const p = $derived(byId.get(c.project))}
               <a class={row} href={'/chats/' + c.id}>
                 <Icon name="chat-bubble" />
                 <div class="min-w-0 flex-1">

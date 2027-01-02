@@ -599,7 +599,7 @@
           class="card divide-border-subtle divide-y overflow-hidden"
         >
           {#each results as r, i (r.id)}
-            {@const group = settingGroup(r, platform.os)}
+            {const group = $derived(settingGroup(r, platform.os))}
             {#if i === 0 || group !== settingGroup(results[i - 1], platform.os)}
               <div
                 role="presentation"
@@ -807,8 +807,10 @@
               <ul class="card divide-border-subtle divide-y">
                 {#each clients as a (a.cli)}
                   {#each a.profiles as p (p.dir)}
-                    {@const s = status[`${a.cli}|${p.dir}`] ?? {}}
-                    {@const manual = !platform.interactiveSignIn && (p.setup || s.loginCommand)}
+                    {const s = $derived(status[`${a.cli}|${p.dir}`] ?? {})}
+                    {const manual = $derived(
+                      !platform.interactiveSignIn && (p.setup || s.loginCommand)
+                    )}
                     <li class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
                       <div class="min-w-0 flex-1 basis-40">
                         <div class="text-body font-medium">{a.label}</div>
@@ -821,7 +823,7 @@
                       </div>
                       {#if p.issue}
                         {#if p.issue.revision}
-                          {@const revision = p.issue.revision}
+                          {const revision = $derived(p.issue.revision)}
                           <Button
                             size="sm"
                             variant="secondary"
@@ -1166,7 +1168,7 @@
           <div class="card overflow-hidden">
             <div class="-mt-px grid grid-cols-1 md:grid-cols-2">
               {#each builtins as g, i (g.id)}
-                {@const c = category(g)}
+                {const c = $derived(category(g))}
                 <div
                   id="topic-{g.category}"
                   tabindex="-1"

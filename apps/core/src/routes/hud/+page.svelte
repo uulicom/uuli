@@ -529,11 +529,15 @@
 />
 <svelte:head><title>Uuli HUD</title></svelte:head>
 <main
-  class:linuxHud={platform.os === 'linux'}
-  class:expanded={!!mode}
-  class="shadow-2 {border} {mode || hover ? 'bg-surface-card' : 'bg-ink-900'}"
-  class:rest={!mode && !hover}
-  class:notify={!mode && !hover && pending > 0}
+  class={[
+    `shadow-2 ${border} ${mode || hover ? 'bg-surface-card' : 'bg-ink-900'}`,
+    {
+      linuxHud: platform.os === 'linux',
+      expanded: !!mode,
+      rest: !mode && !hover,
+      notify: !mode && !hover && pending > 0
+    }
+  ]}
   onpointerenter={enter}
 >
   {#if !mode}
@@ -581,14 +585,13 @@
       <button
         title="Chat activity"
         aria-label={'Notifications, ' + pending + ' waiting, ' + counts.running + ' running'}
-        class="round bg-surface-inset"
-        class:counted={!!(pending || counts.running)}
+        class={['round bg-surface-inset', { counted: !!(pending || counts.running) }]}
         onclick={() => open('activity')}
       >
         <Icon name="bell" size={17} />
         {#if pending || counts.running}
-          {@const total = pending || counts.running}
-          <small class="badge" class:running={!pending}>{total > 99 ? '99+' : total}</small>
+          {const total = $derived(pending || counts.running)}
+          <small class={['badge', { running: !pending }]}>{total > 99 ? '99+' : total}</small>
         {/if}
       </button>
     {/if}
@@ -735,8 +738,10 @@
         <div class="min-h-0 flex-1 overflow-auto whitespace-pre-wrap select-text">{answer}</div>
       {:else}
         <textarea
-          class:short={!!picture}
-          class="min-h-0 flex-1 resize-none rounded-xl bg-surface-inset p-3"
+          class={[
+            'min-h-0 flex-1 resize-none rounded-xl bg-surface-inset p-3',
+            { short: !!picture }
+          ]}
           bind:this={input}
           bind:value={text}
           aria-label={mode === 'ask' ? 'Question' : 'Transcript'}

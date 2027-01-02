@@ -76,8 +76,10 @@
   aria-labelledby={titleId}
   aria-busy={locked}
   data-size={size}
-  class:leaving
-  class="border-s border-border-subtle shadow-3 bg-surface-page text-content-primary wrap-anywhere"
+  class={[
+    'border-s border-border-subtle shadow-3 bg-surface-page text-content-primary wrap-anywhere',
+    { leaving: leaving }
+  ]}
   {onclose}
   oncancel={(e) => {
     e.preventDefault();

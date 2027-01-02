@@ -104,9 +104,11 @@
   {:else}
     <ul class="card flex flex-col gap-0.5 p-1">
       {#each rows as row (row.id)}
-        {@const undone = row.from === 'journal' ? row.batch.undone : row.change.undone}
-        {@const back = row.from === 'journal' ? row.batch.undoneCount : row.change.undoneCount}
-        {@const count = row.from === 'journal' ? row.batch.count : row.change.count}
+        {const undone = $derived(row.from === 'journal' ? row.batch.undone : row.change.undone)}
+        {const back = $derived(
+          row.from === 'journal' ? row.batch.undoneCount : row.change.undoneCount
+        )}
+        {const count = $derived(row.from === 'journal' ? row.batch.count : row.change.count)}
         <li class="row flex items-center gap-3 px-3 py-2.5">
           <div class="min-w-0 flex-1">
             <div class="text-body truncate font-medium {undone ? 'text-content-secondary' : ''}">

@@ -598,15 +598,14 @@
 
 {#snippet message(entry: Entry)}
   {#if entry.kind === 'post'}
-    {@const mine = entry.post.role === 'you'}
+    {const mine = $derived(entry.post.role === 'you')}
     <article
-      class="post flex items-start gap-3 py-3 ps-2 rounded-10"
-      class:justify-end={mine}
+      class={['post flex items-start gap-3 py-3 ps-2 rounded-10', { 'justify-end': mine }]}
       data-post={entry.id}
     >
       {#if !mine}{@render avatar(36, entry.post.profileReply)}{/if}
       <div class="min-w-0 {mine ? 'max-w-[90%]' : 'flex-1'}">
-        <div class="flex items-baseline gap-2" class:justify-end={mine}>
+        <div class={['flex items-baseline gap-2', { 'justify-end': mine }]}>
           <h3 class="font-semibold text-body">
             {mine ? 'You' : entry.post.profileReply ? 'Uuli' : who}
           </h3>
@@ -621,7 +620,7 @@
           {@render words(entry.id, entry.post.text)}
         </div>
         {#if mine && entry.post.delivery}
-          {@const delivery = entry.post.delivery}
+          {const delivery = $derived(entry.post.delivery)}
           <div
             role="status"
             class="mt-1.5 flex items-center justify-end gap-1.5 text-caption {delivery === 'unknown'
@@ -662,13 +661,15 @@
       {@render stamp(entry.at)}
     </div>
   {:else if entry.kind === 'action'}
-    {@const worker = entry.step}
-    {@const row = worker && byId.get(worker.stage)}
-    {@const name = worker
-      ? worker.spec
-        ? AI_NAME[worker.spec.provider]
-        : workerFace(agents, worker.agent, worker.specialist).name
-      : who}
+    {const worker = $derived(entry.step)}
+    {const row = $derived(worker && byId.get(worker.stage))}
+    {const name = $derived(
+      worker
+        ? worker.spec
+          ? AI_NAME[worker.spec.provider]
+          : workerFace(agents, worker.agent, worker.specialist).name
+        : who
+    )}
     <div
       class="post flex items-center gap-2 ps-2 py-1 text-caption text-content-secondary"
       data-post={entry.id}
@@ -681,33 +682,40 @@
       {@render stamp(entry.at)}
     </div>
   {:else}
-    {@const step = entry.kind === 'note' ? undefined : entry.step}
-    {@const row = byId.get(entry.kind === 'note' ? entry.from : entry.step.stage)}
-    {@const to = entry.kind === 'note' && entry.to ? byId.get(entry.to) : undefined}
-    {@const agent =
+    {const step = $derived(entry.kind === 'note' ? undefined : entry.step)}
+    {const row = $derived(byId.get(entry.kind === 'note' ? entry.from : entry.step.stage))}
+    {const to = $derived(entry.kind === 'note' && entry.to ? byId.get(entry.to) : undefined)}
+    {const agent = $derived(
       row?.stage.standIn ??
-      (step ? workerFace(agents, step.agent, step.specialist) : (row?.agent ?? workerFace(agents)))}
-    {@const spec = row?.stage.standIn ? undefined : step ? step.spec : row?.spec}
-    {@const peer = step && peers.find((t) => t.task === step.taskId)}
-    {@const live =
-      stream && stream === step?.child && step.taskId === task ? chats.progress[stream] : undefined}
+        (step
+          ? workerFace(agents, step.agent, step.specialist)
+          : (row?.agent ?? workerFace(agents)))
+    )}
+    {const spec = $derived(row?.stage.standIn ? undefined : step ? step.spec : row?.spec)}
+    {const peer = $derived(step && peers.find((t) => t.task === step.taskId))}
+    {const live = $derived(
+      stream && stream === step?.child && step.taskId === task ? chats.progress[stream] : undefined
+    )}
     <!-- Only published updates and receipts belong in the message body. -->
-    {@const liveStep = live?.steps.at(-1)}
-    {@const status =
-      step?.child && pending.has(step.child) ? 'waiting_user' : (peer?.status ?? step?.status)}
-    {@const brief = row?.stage.item?.brief || row?.stage.goal || peer?.goal}
-    {@const text = entry.kind === 'step' ? step?.summary : entry.text}
-    {@const blocked =
-      status === 'waiting_user' || status === 'needs_user' || status === 'interrupted'}
-    {@const busyNow = status === 'running' || status === 'aligning'}
-    {@const unavailable =
+    {const liveStep = $derived(live?.steps.at(-1))}
+    {const status = $derived(
+      step?.child && pending.has(step.child) ? 'waiting_user' : (peer?.status ?? step?.status)
+    )}
+    {const brief = $derived(row?.stage.item?.brief || row?.stage.goal || peer?.goal)}
+    {const text = $derived(entry.kind === 'step' ? step?.summary : entry.text)}
+    {const blocked = $derived(
+      status === 'waiting_user' || status === 'needs_user' || status === 'interrupted'
+    )}
+    {const busyNow = $derived(status === 'running' || status === 'aligning')}
+    {const unavailable = $derived(
       !finished &&
-      status === 'failed' &&
-      step?.errorCode === 'provider_unavailable' &&
-      row?.step?.taskId === step.taskId}
-    {@const href = step ? attemptLink(step, steps) : row?.href}
-    {@const name = spec ? AI_NAME[spec.provider] : agent.name}
-    {@const activityText =
+        status === 'failed' &&
+        step?.errorCode === 'provider_unavailable' &&
+        row?.step?.taskId === step.taskId
+    )}
+    {const href = $derived(step ? attemptLink(step, steps) : row?.href)}
+    {const name = $derived(spec ? AI_NAME[spec.provider] : agent.name)}
+    {const activityText = $derived(
       liveStep && liveStep.end === undefined
         ? liveStep.text
         : entry.kind === 'step' && entry.live
@@ -716,7 +724,8 @@
             )?.text ??
             row?.title ??
             statusLabel(status ?? ''))
-          : statusLabel(status ?? '')}
+          : statusLabel(status ?? '')
+    )}
     {#snippet tools()}
       {#if step}
         <div class="flex items-center flex-wrap gap-x-4 gap-y-1 text-small text-content-secondary">
@@ -767,8 +776,10 @@
           {/if}
           {#if step.child}
             <a
-              class="inline-flex items-center gap-1.5 hover:text-content-link"
-              class:text-content-link={blocked}
+              class={[
+                'inline-flex items-center gap-1.5 hover:text-content-link',
+                { 'text-content-link': blocked }
+              ]}
               data-member-chat
               href={attemptLink(step, steps)}
             >
@@ -829,7 +840,7 @@
       {/if}
     {/snippet}
     {#if !text}
-      {@const identity = name + (row && !busyNow ? ' (' + row.number + ')' : '')}
+      {const identity = $derived(name + (row && !busyNow ? ' (' + row.number + ')' : ''))}
       <div
         class="post flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 text-small text-content-secondary {busyNow
           ? 'border-b border-border-subtle'
@@ -963,8 +974,8 @@
 {/snippet}
 
 {#snippet words(id: string, text: string, to?: TeamRow)}
-  {@const split = splitUpdate(text)}
-  {@const expandedNote = more.includes(id)}
+  {const split = $derived(splitUpdate(text))}
+  {const expandedNote = $derived(more.includes(id))}
   <div
     class="markdown"
     data-answer-line={id}
@@ -989,13 +1000,16 @@
   <a
     href={chat(ticket.parent)}
     aria-label={'Open parent chat · ' + who + ' · ' + activityLine}
-    class:coordinator-active={coordinating || parentBusy}
-    class="flex min-w-0 items-center gap-2.5 rounded-10 py-2 px-2.5 hover:bg-surface-card-hover {coordinating ||
-    parentBusy
-      ? 'bg-accent-surface'
-      : reviewing || details?.renewal
-        ? 'bg-status-caution-surface'
-        : ''}"
+    class={[
+      `flex min-w-0 items-center gap-2.5 rounded-10 py-2 px-2.5 hover:bg-surface-card-hover ${
+        coordinating || parentBusy
+          ? 'bg-accent-surface'
+          : reviewing || details?.renewal
+            ? 'bg-status-caution-surface'
+            : ''
+      }`,
+      { 'coordinator-active': coordinating || parentBusy }
+    ]}
   >
     {@render avatar(32)}
     <span class="grid flex-1 min-w-0">
@@ -1067,7 +1081,7 @@
     </button>
   {/if}
 {/snippet}
-<div class="run min-h-full h-full min-w-0 flex flex-col" class:docked>
+<div class={['run min-h-full h-full min-w-0 flex flex-col', { docked: docked }]}>
   {@render teamHeader?.(usageToggle)}
   {#if !docked}
     <header
@@ -1086,15 +1100,18 @@
       {#if !hidden}
         {@render mapToggle()}
         <span
-          class:coordinator-active={!label && (coordinating || parentBusy)}
-          class="status inline-flex items-center gap-1 rounded-full text-caption font-medium px-2.5 py-1 {label &&
-          !finished
-            ? 'bg-status-caution-surface text-status-caution-label'
-            : ticket.runstate === 'completed'
-              ? 'bg-status-success-surface text-status-success-label'
-              : coordinating || parentBusy
-                ? 'bg-accent-surface text-accent-label'
-                : 'bg-surface-inset text-content-secondary'}"
+          class={[
+            `status inline-flex items-center gap-1 rounded-full text-caption font-medium px-2.5 py-1 ${
+              label && !finished
+                ? 'bg-status-caution-surface text-status-caution-label'
+                : ticket.runstate === 'completed'
+                  ? 'bg-status-success-surface text-status-success-label'
+                  : coordinating || parentBusy
+                    ? 'bg-accent-surface text-accent-label'
+                    : 'bg-surface-inset text-content-secondary'
+            }`,
+            { 'coordinator-active': !label && (coordinating || parentBusy) }
+          ]}
         >
           {#if active || coordinating || parentBusy}<ActivitySpinner />{/if}
           {headline}
@@ -1147,9 +1164,10 @@
     </div>
   {/if}
   <div
-    class="compact hidden items-center border-b border-border-subtle pe-3"
-    class:concealed={usage}
-    class:bg-surface-window={!docked}
+    class={[
+      'compact hidden items-center border-b border-border-subtle pe-3',
+      { concealed: usage, 'bg-surface-window': !docked }
+    ]}
   >
     {#if docked}
       <Segmented label="Team view" options={tabs} bind:value={view} />
@@ -1184,9 +1202,10 @@
           class="flex flex-1 items-center justify-end min-w-0 gap-1"
         >
           {#each stages.slice(0, visibleMembers) as row (row.id)}
-            {@const name = row.name + ' · ' + row.title + ' · ' + row.status}
-            {@const faceClass =
-              'pressable relative grid place-items-center shrink-0 p-0.5 rounded-full border border-transparent hover:border-border-control aria-pressed:border-accent'}
+            {const name = $derived(row.name + ' · ' + row.title + ' · ' + row.status)}
+            {const faceClass = $derived(
+              'pressable relative grid place-items-center shrink-0 p-0.5 rounded-full border border-transparent hover:border-border-control aria-pressed:border-accent'
+            )}
             {#snippet avatar()}
               {#if row.spec}<WorkerIdentity spec={row.spec} size={22} iconOnly />{:else}<AgentFace
                   agent={row.agent}
@@ -1206,8 +1225,7 @@
                 href={row.href}
                 aria-label={'Open chat · ' + name}
                 title={'Open chat · ' + name}
-                class={faceClass}
-                class:border-accent={member?.id === row.id}
+                class={[faceClass, { 'border-accent': member?.id === row.id }]}
               >
                 {@render avatar()}
               </a>
@@ -1300,10 +1318,10 @@
     <WaitInfo {ticket} onSwitch={(e) => open(ticket, e)} />
   </div>
   <div
-    class="body flex-1 grid min-h-0 min-w-0"
-    class:mapping
-    class:progress
-    class:concealed={usage}
+    class={[
+      'body flex-1 grid min-h-0 min-w-0',
+      { mapping: mapping, progress: progress, concealed: usage }
+    ]}
   >
     {#if mapping}
       <TeamMap
@@ -1348,7 +1366,10 @@
         {/if}
       </div>
     {/if}
-    <section class="min-h-0 min-w-0 flex flex-col" class:concealed={diffing} aria-label="Team chat">
+    <section
+      class={['min-h-0 min-w-0 flex flex-col', { concealed: diffing }]}
+      aria-label="Team chat"
+    >
       {#if docked && view === 'Map' && details}
         <p class="p-3 text-small text-content-secondary">
           The map will appear when this team has steps.
@@ -1425,8 +1446,9 @@
               Loading team updates…
             </p>{/if}
         {:else}
-          {@const showCoordinator =
-            (coordinating || handoff || reviewing || liveParent) && !details.renewal}
+          {const showCoordinator = $derived(
+            (coordinating || handoff || reviewing || liveParent) && !details.renewal
+          )}
           {#if ticket.runstate === 'waiting_gate'}
             {#each details.stages.filter((s) => s.item && s.dependsOn?.includes(details?.stages[ticket.idx]?.id ?? '')) as assignment}
               <div class="mt-2 rounded-10 border border-border-subtle p-3 text-small">
@@ -1507,7 +1529,7 @@
               </Button>
             </section>
           {:else if recovery && details.integration}
-            {@const blocked = !!recovery.problem || !details.integration.files.length}
+            {const blocked = $derived(!!recovery.problem || !details.integration.files.length)}
             <section
               aria-label="Shared starting copy"
               data-post="recovery"
@@ -1533,7 +1555,7 @@
                   {recovery.problem ||
                     'Uuli couldn’t verify the starting copy. Check the worker chat before continuing.'}
                 {:else}
-                  {@const count = details.integration.files.length}
+                  {const count = $derived(details.integration.files.length)}
                   {count}
                   {count === 1 ? 'file' : 'files'} from
                   <strong class="text-content-primary">{recovery.source}</strong>
@@ -1762,8 +1784,10 @@
     </section>
     <aside
       bind:this={rail}
-      class:expanded={docked ? progress : expanded}
-      class="overflow-auto bg-surface-window border-s border-border-subtle min-w-0 px-4 pb-6"
+      class={[
+        'overflow-auto bg-surface-window border-s border-border-subtle min-w-0 px-4 pb-6',
+        { expanded: docked ? progress : expanded }
+      ]}
     >
       <div class="sticky top-0 z-10 bg-surface-window py-4">
         <div class="flex items-baseline gap-3 justify-between">

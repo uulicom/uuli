@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { grid, dragChat, openInSlot } from '#lib/chats/multi.svelte.ts';
   import { agentsLink } from '#lib/chats/team.ts';
   import { watch } from './watch.svelte.ts';
@@ -1092,59 +1094,82 @@
 {/snippet}
 
 {#snippet row(c: ChatRow, stack?: { runs: SidebarRun[]; children: ChatRow[] })}
-  {@const summary = summaries.get(c.id)}
-  {@const badges =
+  {const summary = $derived(summaries.get(c.id))}
+  {const badges = $derived(
     summary &&
-    (summary.total > 1 ||
-      summary.rows[0]?.state === 'queued' ||
-      summary.rows[0]?.state === 'building') &&
-    !selecting &&
-    !runsTab}
-  {@const countedSpinner = badges && summary?.inProgress}
-  {@const detail = !layout.compact || runsTab}
-  {@const on = grid.active ? grid.selected === c.id : page.url.pathname === `/chats/${c.id}`}
-  {@const unread =
+      (summary.total > 1 ||
+        summary.rows[0]?.state === 'queued' ||
+        summary.rows[0]?.state === 'building') &&
+      !selecting &&
+      !runsTab
+  )}
+  {const countedSpinner = $derived(badges && summary?.inProgress)}
+  {const detail = $derived(!layout.compact || runsTab)}
+  {const on = $derived(
+    grid.active ? grid.selected === c.id : page.url.pathname === `/chats/${c.id}`
+  )}
+  {const unread = $derived(
     !on &&
-    !c.archived_at &&
-    (chats.unread[c.id] || (c.unreadReply && c.unreadReply !== chats.openedReply[c.id]))}
-  {@const highlighted = on || (!!selectedRun && stack?.runs.some((r) => r.id === selectedRun))}
-  {@const rollup = stack && [
-    ...stack.runs.map(category),
-    ...stack.children.map((child) => statuses.get(child.id)?.group)
-  ]}
-  {@const group = rollup?.includes('Needs you')
-    ? 'Needs you'
-    : rollup?.includes('Running')
-      ? 'Running'
-      : undefined}
-  {@const status = statuses.get(c.id)}
-  {@const pullState = pulls.rows[c.id]?.state}
-  {@const shownPull = pullState && status?.label === pullLabels[pullState] ? pullState : undefined}
-  {@const children = resourceChildren(c.id)}
-  {@const terminals = terminalActivity.rows.filter(
-    (t) => t.chat === c.id || children?.has(t.chat)
-  ).length}
-  {@const count = resources.servers.filter((s) => s.chat === c.id || children?.has(s.chat)).length}
-  {@const active = chats.thinking[c.id] ? chats.active[c.id] : undefined}
-  {@const sel = picked.has(c.id)}
-  {@const agents = chatFaces(c, faces)}
-  {@const menuOpen = (menu?.kind === 'chat' || menu?.kind === 'move') && menu.id === c.id}
-  {@const said =
-    q && (c.private || !titleOf(c).toLowerCase().includes(q)) ? saidIn.get(c.id) : null}
+      !c.archived_at &&
+      (chats.unread[c.id] || (c.unreadReply && c.unreadReply !== chats.openedReply[c.id]))
+  )}
+  {const highlighted = $derived(
+    on || (!!selectedRun && stack?.runs.some((r) => r.id === selectedRun))
+  )}
+  {const rollup = $derived(
+    stack && [
+      ...stack.runs.map(category),
+      ...stack.children.map((child) => statuses.get(child.id)?.group)
+    ]
+  )}
+  {const group = $derived(
+    rollup?.includes('Needs you')
+      ? 'Needs you'
+      : rollup?.includes('Running')
+        ? 'Running'
+        : undefined
+  )}
+  {const status = $derived(statuses.get(c.id))}
+  {const pullState = $derived(pulls.rows[c.id]?.state)}
+  {const shownPull = $derived(
+    pullState && status?.label === pullLabels[pullState] ? pullState : undefined
+  )}
+  {const children = $derived(resourceChildren(c.id))}
+  {const terminals = $derived(
+    terminalActivity.rows.filter((t) => t.chat === c.id || children?.has(t.chat)).length
+  )}
+  {const count = $derived(
+    resources.servers.filter((s) => s.chat === c.id || children?.has(s.chat)).length
+  )}
+  {const active = $derived(chats.thinking[c.id] ? chats.active[c.id] : undefined)}
+  {const sel = $derived(picked.has(c.id))}
+  {const agents = $derived(chatFaces(c, faces))}
+  {const menuOpen = $derived((menu?.kind === 'chat' || menu?.kind === 'move') && menu.id === c.id)}
+  {const said = $derived(
+    q && (c.private || !titleOf(c).toLowerCase().includes(q)) ? saidIn.get(c.id) : null
+  )}
   {#if naming?.chat && naming.id === c.id}
     {@render nameField('Rename chat')}
   {:else}
     <div
-      use:sequence={{ kind: 'chats', id: c.id, parent: c.folder_id }}
-      class:checking={checking.ids.includes(c.id)}
+      {@attach fromAction(sequence, (): SortRow => ({
+        kind: 'chats',
+        id: c.id,
+        parent: c.folder_id
+      }))}
       draggable={(canArrange || (grid.active && !selecting)) && !c.archived_at}
-      class="chat-row group/row relative isolate flex {badges || said || (status && detail)
-        ? 'min-h-8.5 py-1'
-        : 'h-8.5'} items-center rounded-8 {highlighted
-        ? 'text-accent-label font-semibold'
-        : sel
-          ? 'text-content-primary bg-surface-card'
-          : 'text-content-secondary hover:text-content-primary hover:bg-surface-card'}"
+      class={[
+        `chat-row group/row relative isolate flex ${
+          badges || said || (status && detail) ? 'min-h-8.5 py-1' : 'h-8.5'
+        } items-center rounded-8 ${
+          highlighted
+            ? 'text-accent-label font-semibold'
+            : sel
+              ? 'text-content-primary bg-surface-card'
+              : 'text-content-secondary hover:text-content-primary hover:bg-surface-card'
+        }`,
+        { checking: checking.ids.includes(c.id) }
+      ]}
     >
       {#if highlighted}{@render hereMark()}{/if}
       {#if selecting}
@@ -1226,8 +1251,8 @@
             </span>{/if}
           {#if summary && badges}<PullStack {summary} compact />{/if}
           {#if status && detail && !(badges && status.label === pullLabels.failed)}
-            {@const label = activityLabel(status, active, now, updateReads[c.id])}
-            {@const duration = active ? now - active.started : status.duration}
+            {const label = $derived(activityLabel(status, active, now, updateReads[c.id]))}
+            {const duration = $derived(active ? now - active.started : status.duration)}
             <span
               class="text-caption flex min-w-0 items-center gap-1 font-medium {shownPull
                 ? pullTone(shownPull)
@@ -1261,20 +1286,22 @@
         <Icon name="dots" size={15} stroke={2.4} />
       </button>
       {#if stack}
-        {@const n = stack.runs.length + stack.children.length}
-        {@const label = !n
-          ? summary?.total === 1
-            ? 'PR'
-            : 'PRs'
-          : stack.children.length === 0
-            ? n === 1
-              ? 'run'
-              : 'runs'
-            : stack.runs.length
-              ? 'items'
-              : n === 1
-                ? 'worker'
-                : 'workers'}
+        {const n = $derived(stack.runs.length + stack.children.length)}
+        {const label = $derived(
+          !n
+            ? summary?.total === 1
+              ? 'PR'
+              : 'PRs'
+            : stack.children.length === 0
+              ? n === 1
+                ? 'run'
+                : 'runs'
+              : stack.runs.length
+                ? 'items'
+                : n === 1
+                  ? 'worker'
+                  : 'workers'
+        )}
         <button
           type="button"
           aria-expanded={expanded.has(c.id)}
@@ -1299,7 +1326,7 @@
       <Icon name={naming.chat ? 'pencil' : 'chat-folder'} size={15} class="text-content-muted" />
       <input
         bind:value={naming.text}
-        use:focusNow
+        {@attach fromAction(focusNow)}
         maxlength={naming.chat ? 120 : 60}
         aria-label={label}
         placeholder={naming.chat ? 'Chat name' : 'Folder name'}
@@ -1364,7 +1391,7 @@
             type="checkbox"
             class={BOX}
             checked={allOn}
-            use:indeterminate={!allOn && chosen.length > 0}
+            {@attach fromAction(indeterminate, () => !allOn && chosen.length > 0)}
             disabled={!shown.length}
             aria-label={q ? 'Select every chat found' : 'Select all chats'}
             onchange={() => toggleAll(shown)}
@@ -1467,7 +1494,7 @@
       <input
         type="search"
         bind:value={query}
-        use:focusNow
+        {@attach fromAction(focusNow)}
         aria-label="Search chats"
         placeholder="Search chats"
         class="text-small border-border-subtle bg-surface-card placeholder:text-content-muted h-7 w-full rounded-8 border px-2 outline-none select-text focus:border-(--color-accent-line)"
@@ -1572,24 +1599,28 @@
       <li>{@render nameField('Name the new folder')}</li>
     {/if}
     {#snippet nested(c: ChatRow, rows: ChatRow[])}
-      {@const runs = selecting ? [] : runsByParent(c.id)}
-      {@const children = rows.filter(
-        (r) => r.context === 'handoff:' + c.id && (selecting || !runForChat(r.id))
+      {const runs = $derived(selecting ? [] : runsByParent(c.id))}
+      {const children = $derived(
+        rows.filter((r) => r.context === 'handoff:' + c.id && (selecting || !runForChat(r.id)))
       )}
-      {@const summary = summaries.get(c.id)}
-      {@const stack =
-        !!(runs.length || children.length || (!selecting && summary?.total)) && !q && !filter}
+      {const summary = $derived(summaries.get(c.id))}
+      {const stack = $derived(
+        !!(runs.length || children.length || (!selecting && summary?.total)) && !q && !filter
+      )}
       {@render row(c, stack && !selecting ? { runs, children } : undefined)}
       {#if stack && (selecting || expanded.has(c.id))}
         <div class="relative ms-4 border-s border-border-subtle ps-2">
           {#if selecting}
-            {@const all = allPicked(children)}
+            {const all = $derived(allPicked(children))}
             <label class="absolute start-2.5 flex size-6 items-center justify-center">
               <input
                 type="checkbox"
                 class={BOX}
                 checked={all}
-                use:indeterminate={!all && children.some((child) => picked.has(child.id))}
+                {@attach fromAction(
+                  indeterminate,
+                  () => !all && children.some((child) => picked.has(child.id))
+                )}
                 aria-label="Select all workers for {titleOf(c)}"
                 onchange={() => toggleAll(children)}
               />
@@ -1601,7 +1632,7 @@
             </div>{/if}
           <ul class="flex flex-col gap-0.5 pt-1">
             {#each runs as run (run.id)}
-              {@const worker = run.child && workers.get(run.child)}
+              {const worker = $derived(run.child && workers.get(run.child))}
               <li>
                 {#if worker && naming?.id === worker.id}
                   {@render nameField('Rename chat')}
@@ -1631,16 +1662,22 @@
     {/snippet}
     {#snippet folderRows(parent: string | null)}
       {#each branches.get(parent) ?? [] as { f, rows, ancestors, path } (f.id)}
-        {@const open = isOpen(f.id)}
-        {@const contents = inside(f.id)}
-        {@const count = folderItemCount(contents, runsByParent, runForChat)}
-        {@const menuOpen = (menu?.kind === 'folder' || menu?.kind === 'parent') && menu.id === f.id}
+        {const open = $derived(isOpen(f.id))}
+        {const contents = $derived(inside(f.id))}
+        {const count = $derived(folderItemCount(contents, runsByParent, runForChat))}
+        {const menuOpen = $derived(
+          (menu?.kind === 'folder' || menu?.kind === 'parent') && menu.id === f.id
+        )}
         <li animate:reorderFolder>
           {#if naming?.id === f.id}
             {@render nameField(`Rename ${f.name}`)}
           {:else}
             <div
-              use:sequence={{ kind: 'folders', id: f.id, parent: f.parent_id }}
+              {@attach fromAction(sequence, (): SortRow => ({
+                kind: 'folders',
+                id: f.id,
+                parent: f.parent_id
+              }))}
               draggable={canArrange}
               class="folder-row group/row {activeFolder === f.id
                 ? 'text-content-primary'
@@ -1774,10 +1811,12 @@
               </h3>
               <ul>
                 {#each folder.rows as { chat, run } (run ? 'run:' + run.id : chat.id)}
-                  {@const child = run?.child ? workers.get(run.child) : undefined}
-                  {@const id = run?.child ?? chat.id}
-                  {@const question = permits.asks.find((a) => !a.recovered && a.chat === id)
-                    ?.questions?.[0]?.question}
+                  {const child = $derived(run?.child ? workers.get(run.child) : undefined)}
+                  {const id = $derived(run?.child ?? chat.id)}
+                  {const question = $derived(
+                    permits.asks.find((a) => !a.recovered && a.chat === id)?.questions?.[0]
+                      ?.question
+                  )}
                   <li animate:flip={FLIP} out:depart|global={id}>
                     {#if run && (!child || naming?.id !== child.id)}
                       <RunStack
@@ -1881,7 +1920,7 @@
         class="bg-surface-card border-border-control shadow-3 absolute flex max-h-[min(85vh,max(60vh,14rem))] w-64 max-w-[90vw] flex-col overflow-y-auto rounded-10 border p-1"
         style:inset-inline-start="{menu.start}px"
         style:inset-block-start="{menu.top}px"
-        use:place
+        {@attach fromAction(place)}
         onkeydown={menuKey}
         in:land={{ duration: 120 }}
       >

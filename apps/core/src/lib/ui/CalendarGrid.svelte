@@ -30,7 +30,7 @@
 
 <div class="px-3 py-2">
   {#if year !== null}
-    {@const y = year}
+    {const y = $derived(year)}
     <div class="flex items-center gap-1">
       <button
         type="button"
@@ -61,7 +61,7 @@
     </div>
     <div class="grid grid-cols-3 gap-1 py-2">
       {#each Array(12) as _, i}
-        {@const month = page.set({ year: y, month: i + 1, day: 1 })}
+        {const month = $derived(page.set({ year: y, month: i + 1, day: 1 }))}
         <button
           type="button"
           class="{quiet} h-12"
@@ -123,7 +123,7 @@
               {#each month.weeks as week}
                 <Calendar.GridRow>
                   {#each week as date}
-                    {@const n = counts?.get(date.toString()) ?? 0}
+                    {const n = $derived(counts?.get(date.toString()) ?? 0)}
                     <Calendar.Cell {date} month={month.value}>
                       <Calendar.Day
                         title={n ? n + ' other ' + (n === 1 ? 'item' : 'items') : undefined}

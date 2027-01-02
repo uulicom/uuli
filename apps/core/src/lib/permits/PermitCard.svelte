@@ -156,7 +156,7 @@
   {#if fields.length}
     <dl class="action-detail text-small flex flex-col gap-1.5">
       {#each fields as f (f.name)}
-        {@const long = !ask.local && f.value.length > SHORT}
+        {const long = $derived(!ask.local && f.value.length > SHORT)}
         <div class="flex flex-col gap-0.5">
           <dt class="text-content-muted">{f.name}</dt>
           <dd>
@@ -225,7 +225,7 @@
     {reply}
   />
 {:else if ask.local?.credential}
-  {@const prompt = ask.local.credential}
+  {const prompt = $derived(ask.local.credential)}
   <ActionCard
     {busy}
     icon="key"
@@ -316,7 +316,7 @@
     </div>
   </ActionCard>
 {:else if ask.upload}
-  {@const file = ask.upload}
+  {const file = $derived(ask.upload)}
   <ActionCard
     {busy}
     icon="file"
@@ -367,8 +367,8 @@
     </div>
   </ActionCard>
 {:else if ask.local?.pullRequest}
-  {@const mr = ask.local.pullRequest.service === 'GitLab'}
-  {@const abbr = mr ? 'MR' : 'PR'}
+  {const mr = $derived(ask.local.pullRequest.service === 'GitLab')}
+  {const abbr = $derived(mr ? 'MR' : 'PR')}
   <ActionCard
     {busy}
     icon="layers"

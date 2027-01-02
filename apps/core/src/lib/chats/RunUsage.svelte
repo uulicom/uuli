@@ -108,18 +108,18 @@
     <section aria-label="Pass history" class="grid gap-2.5">
       <h3 class="font-display text-heading font-semibold">Steps</h3>
       {#each details.steps as step (step.task ?? 'orchestrator')}
-        {@const face = workerFace(
-          roster,
-          step.agent,
-          step.specialist ?? (step.task ? 'Agent' : 'Orchestrator')
+        {const face = $derived(
+          workerFace(roster, step.agent, step.specialist ?? (step.task ? 'Agent' : 'Orchestrator'))
         )}
-        {@const stage = details.stages.find((s) => s.id === step.stage)?.name}
-        {@const stats = runTotals([step])}
-        {@const usage = teamUsage([step], now)}
-        {@const resolutions = (step.findings ?? []).flatMap((f) =>
-          f.resolution ? [{ id: f.id, summary: f.summary, ...f.resolution }] : []
+        {const stage = $derived(details.stages.find((s) => s.id === step.stage)?.name)}
+        {const stats = $derived(runTotals([step]))}
+        {const usage = $derived(teamUsage([step], now))}
+        {const resolutions = $derived(
+          (step.findings ?? []).flatMap((f) =>
+            f.resolution ? [{ id: f.id, summary: f.summary, ...f.resolution }] : []
+          )
         )}
-        {@const fixed = resolutions.filter((f) => f.status === 'fixed').length}
+        {const fixed = $derived(resolutions.filter((f) => f.status === 'fixed').length)}
         <article class="rounded-10 border border-border-subtle p-3.5">
           <div class="flex flex-wrap items-center gap-2">
             <AgentFace

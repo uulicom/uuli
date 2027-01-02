@@ -440,7 +440,7 @@
           {/if}
         </dl>
         {#if workspace.registration}
-          {@const token = workspace.registration}
+          {const token = $derived(workspace.registration)}
           <Button onclick={() => load('actions', false, token)}>Add to Projects</Button>
         {:else}
           {#if workspace.actions.length}

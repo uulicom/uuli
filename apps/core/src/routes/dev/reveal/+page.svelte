@@ -73,7 +73,7 @@
       <a
         href="?{keep}beat={i + 1}"
         title={beat.kind}
-        class:card={beat.kind === 'chapter'}
+        class={{ card: beat.kind === 'chapter' }}
         data-sveltekit-reload
       >
         {i + 1}

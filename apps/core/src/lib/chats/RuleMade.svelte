@@ -145,7 +145,7 @@
   </p>
 {/each}
 {#each cards as { r, i } (i)}
-  {@const waiting = !!r.offer && !now[i]?.done && !now[i]?.no}
+  {const waiting = $derived(!!r.offer && !now[i]?.done && !now[i]?.no)}
   <ActionCard
     busy={pending === i}
     icon="shield"

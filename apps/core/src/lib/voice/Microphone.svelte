@@ -108,7 +108,7 @@
       aria-label="Microphone"
     >
       {#each choices as choice (choice.uid)}
-        {@const active = choice.uid === (selected?.uid ?? '')}
+        {const active = $derived(choice.uid === (selected?.uid ?? ''))}
         <button
           type="button"
           class="text-small hover:bg-surface-card-hover rounded-8 flex w-full items-center justify-between gap-2 px-2 py-1.5 text-start {active

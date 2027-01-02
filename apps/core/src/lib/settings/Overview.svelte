@@ -64,7 +64,7 @@
 </script>
 
 {#snippet row(id: string, icon: IconName, value = '', cta = false)}
-  {@const item = settingsFor(platform.os).find((r) => r.id === id)!}
+  {const item = $derived(settingsFor(platform.os).find((r) => r.id === id)!)}
   <a
     class="hover:bg-surface-inset/60 flex flex-wrap items-center gap-3 px-4 py-4"
     href="/settings#{id}"
@@ -139,8 +139,9 @@
         </p>
       </div>
       {#each ['check', 'correct'] as const as field}
-        {@const label =
-          field === 'check' ? 'Check spelling while typing' : 'Correct spelling automatically'}
+        {const label = $derived(
+          field === 'check' ? 'Check spelling while typing' : 'Correct spelling automatically'
+        )}
         <div class="flex items-center justify-between gap-3 text-body">
           {label}
           <Toggle

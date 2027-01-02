@@ -61,13 +61,14 @@
       team.
     </p>
     {#each groups as group (group.cli)}
-      {@const login =
-        value[group.cli] || (group.choices.length === 1 ? group.choices[0].profileId : '')}
-      {@const active = models?.profiles.find(
-        (p) => p.cli === group.cli && p.id === login && !group.missing
+      {const login = $derived(
+        value[group.cli] || (group.choices.length === 1 ? group.choices[0].profileId : '')
       )}
-      {@const pick = choices[group.cli]}
-      {@const model = active && modelOf(active, pick?.model ? pick : active.saved)}
+      {const active = $derived(
+        models?.profiles.find((p) => p.cli === group.cli && p.id === login && !group.missing)
+      )}
+      {const pick = $derived(choices[group.cli])}
+      {const model = $derived(active && modelOf(active, pick?.model ? pick : active.saved))}
       <div class="grid min-w-0 gap-2">
         <label class="grid min-w-0 items-center grid-cols-[7rem_minmax(0,1fr)] gap-2">
           {group.name}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { tick } from 'svelte';
   import Button from '#lib/ui/Button.svelte';
   import Chip from '#lib/ui/Chip.svelte';
@@ -86,7 +88,7 @@
             autocomplete="off"
             bind:value={name}
             oninput={() => (wrong = '')}
-            use:focusNow
+            {@attach fromAction(focusNow)}
           />
           <input
             class="field text-body h-8.5 w-full px-2.5"

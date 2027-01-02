@@ -180,7 +180,7 @@
       </p>{/if}
     <ol class="space-y-3">
       {#each tasks as t, i}
-        {@const a = find(t.agentId)}
+        {const a = $derived(find(t.agentId))}
         <li class="flex items-start gap-3">
           <AgentFace agent={a} size={38} />
           <div class="min-w-0 flex-1">

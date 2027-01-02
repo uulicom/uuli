@@ -306,7 +306,7 @@
           {/if}
           {#if count}{@render paths(session.files)}{/if}
           {#each session.exclusions as group}
-            {@const included = group.paths.filter((f) => selected.has(f)).length}
+            {const included = $derived(group.paths.filter((f) => selected.has(f)).length)}
             <details class="text-small mt-2 {group.selectable ? 'peer' : ''}">
               <summary class="text-content-secondary cursor-pointer font-medium py-1">
                 {#if group.selectable}
@@ -318,7 +318,7 @@
               </summary>
               <p class="text-caption text-content-secondary my-1.5">{group.reason}</p>
               {#if group.selectable}
-                {@const all = included === group.paths.length}
+                {const all = $derived(included === group.paths.length)}
                 <button
                   type="button"
                   class="text-accent-label mb-2 hover:underline"

@@ -28,7 +28,7 @@
 </script>
 
 {#if summary.activity.length}
-  {@const heading = commandHeading(summary.activity)}
+  {const heading = $derived(commandHeading(summary.activity))}
   <div class="text-small text-content-secondary min-w-0">
     <button
       type="button"
@@ -40,7 +40,9 @@
       <Icon name="terminal" size={16} class="shrink-0" />
       <span class="font-medium">{heading.title}</span>
       {#if heading.status}
-        <span class="text-caption" class:text-status-caution-label={heading.status !== 'Passed'}>
+        <span
+          class={['text-caption', { 'text-status-caution-label': heading.status !== 'Passed' }]}
+        >
           · {heading.status}
         </span>
       {/if}

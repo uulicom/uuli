@@ -118,15 +118,16 @@
 {/snippet}
 
 {#snippet options(value: SleepOptions, saved: boolean)}
-  {@const set = (change: Partial<SleepOptions>) =>
+  {const set = $derived((change: Partial<SleepOptions>) =>
     saved
       ? saveDefaults(change)
       : update({
           allowDisplaySleep: value.allowDisplaySleep,
           minBatteryPercent: value.minBatteryPercent,
           ...change
-        })}
-  {@const noBattery = status?.batteryPercent == null}
+        })
+  )}
+  {const noBattery = $derived(status?.batteryPercent == null)}
   <fieldset disabled={saved ? !awake.loaded || awake.saving : awake.busy} class="grid gap-1.5">
     <legend class="sr-only">{saved ? 'Session defaults' : 'Current session'}</legend>
     <label class="flex min-h-6 items-center gap-2">

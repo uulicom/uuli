@@ -306,8 +306,7 @@
   <div class="mt-3 grid gap-4">
     <h2
       id="connect-title"
-      class="text-title font-bold"
-      class:in-turn={!!connected}
+      class={['text-title font-bold', { 'in-turn': !!connected }]}
       aria-live="polite"
     >
       {connected

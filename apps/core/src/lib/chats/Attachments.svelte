@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { platform } from '#lib/platform.svelte.ts';
   import { tick, type Snippet } from 'svelte';
   import { Portal, Tooltip } from 'bits-ui';
@@ -202,7 +204,7 @@
         class="composer-scroll flex items-center gap-2 overflow-x-auto py-1.5 ps-0.5 pe-1.5"
       >
         {#each composer.files as item (item)}
-          {@const tile = item.image && !item.problem}
+          {const tile = $derived(item.image && !item.problem)}
           <li
             data-problem={item.problem ? '' : undefined}
             class="relative flex shrink-0 items-center gap-2 rounded-10 {tile
@@ -239,7 +241,11 @@
                   aria-label={item.marker.slice(2, -1) + ', ' + item.file.name}
                   class="bg-surface-card relative size-full cursor-zoom-in overflow-hidden rounded-10"
                 >
-                  <img use:preview={item.file} alt="" class="size-full object-cover" />
+                  <img
+                    {@attach fromAction(preview, () => item.file)}
+                    alt=""
+                    class="size-full object-cover"
+                  />
                   <span class="border-border-control absolute inset-0 rounded-10 border"></span>
                   <span
                     class="bg-surface-inverted/90 text-content-inverted text-caption absolute start-1 [inset-block-end:0.25rem] rounded-6 px-1.5 font-medium tabular-nums"
@@ -255,7 +261,7 @@
                     class="bg-surface-card border-border-control text-content-primary z-50 w-64 max-w-[calc(100vw-1.5rem)] rounded-14 border p-2 shadow-2"
                   >
                     <img
-                      use:preview={item.file}
+                      {@attach fromAction(preview, () => item.file)}
                       alt=""
                       class="bg-surface-sunken mb-2 max-h-[40vh] w-full rounded-8 object-contain"
                     />

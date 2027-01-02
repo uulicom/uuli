@@ -183,8 +183,10 @@
 </script>
 
 <div
-  class:assistant={inList}
-  class="border-accent-line bg-surface-card flex flex-col gap-2.5 rounded-12 border px-3.5 py-3"
+  class={[
+    'border-accent-line bg-surface-card flex flex-col gap-2.5 rounded-12 border px-3.5 py-3',
+    { assistant: inList }
+  ]}
   role="group"
   aria-label={`${shapeLabel(r.shape, sends, r.app)}, ready`}
   transition:slide={{ duration: ms(200) }}
@@ -232,7 +234,7 @@
       class="field copyable text-body w-full resize-y px-3 py-2 [field-sizing:content] max-h-72 min-h-20"
     ></textarea>
   {:else if items.length}
-    {@const Tag = r.shape === 'plan' ? 'ol' : 'ul'}
+    {const Tag = $derived(r.shape === 'plan' ? 'ol' : 'ul')}
     <svelte:element this={Tag} class="copyable text-body flex flex-col gap-1">
       {#each items as line, i (i)}
         <li class="flex items-start gap-2">

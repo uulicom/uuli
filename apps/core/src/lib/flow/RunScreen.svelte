@@ -194,7 +194,7 @@
       class="text-small text-content-secondary grid min-h-0 w-full grid-cols-1 gap-x-6 gap-y-1.5 overflow-y-auto sm:grid-cols-2"
     >
       {#each lines as p (p.source)}
-        {@const look = PHASE_LOOK[p.phase]}
+        {const look = $derived(PHASE_LOOK[p.phase])}
         <li class="settle-in flex items-start gap-2">
           <span
             class="flex h-(--text-small--line-height) w-3.5 shrink-0 items-center justify-center"

@@ -88,7 +88,7 @@
         )}
     />
   {:else}
-    <div class="action-footer" class:completion={!!task}>
+    <div class={['action-footer', { completion: !!task }]}>
       <Button
         size="sm"
         variant="primary"

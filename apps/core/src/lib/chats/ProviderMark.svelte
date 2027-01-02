@@ -19,8 +19,7 @@
       alt=""
       width={size}
       height={size}
-      class="size-full object-contain"
-      class:kimi={id === 'kimi-code'}
+      class={['size-full object-contain', { kimi: id === 'kimi-code' }]}
     />
   {:else}
     <span

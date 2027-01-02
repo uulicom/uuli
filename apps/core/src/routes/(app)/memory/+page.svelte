@@ -389,7 +389,7 @@
 <svelte:window {onkeydown} />
 
 {#snippet chips(key: string, things: Thing[], cap: number)}
-  {@const shown = all[key] || q ? things : things.slice(0, cap)}
+  {const shown = $derived(all[key] || q ? things : things.slice(0, cap))}
   <div class="flex flex-wrap items-center gap-1.5">
     {#each shown as t (t.id ?? t.name)}
       {#if t.id}

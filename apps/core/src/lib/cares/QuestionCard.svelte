@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { fly } from 'svelte/transition';
   import Button from '#lib/ui/Button.svelte';
   import { ms, send, smoothHeight } from '#lib/ui/motion.ts';
@@ -57,7 +59,7 @@
     aria-busy={busy}
   >
     <!-- One cell, so the question leaving and the one arriving share a place. -->
-    <div use:smoothHeight>
+    <div {@attach fromAction(smoothHeight)}>
       <div class="grid">
         {#key q.id}
           <div

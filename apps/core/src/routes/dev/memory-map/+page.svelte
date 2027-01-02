@@ -45,7 +45,7 @@
   });
 </script>
 
-<main class:boxed>
+<main class={{ boxed: boxed }}>
   <section>
     <MemoryMap
       {graph}

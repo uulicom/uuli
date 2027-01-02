@@ -41,8 +41,10 @@
 >
   {#if !textOnly}
     <span
-      class="mark inline-grid place-items-center rounded-full border border-border-subtle bg-surface-card text-content-primary shrink-0"
-      class:compact
+      class={[
+        'mark inline-grid place-items-center rounded-full border border-border-subtle bg-surface-card text-content-primary shrink-0',
+        { compact: compact }
+      ]}
       style:--size={size + 'px'}
       aria-hidden="true"
     >
@@ -52,8 +54,7 @@
         <Icon name="plug" size={Math.round(size * 0.68)} />
       {:else}
         <span
-          class="glyph"
-          class:claude={spec.provider === 'claude'}
+          class={['glyph', { claude: spec.provider === 'claude' }]}
           style:mask-image={'url(/' + spec.provider + '-mark.svg)'}
         ></span>
       {/if}

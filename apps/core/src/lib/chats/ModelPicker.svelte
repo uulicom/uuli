@@ -448,8 +448,8 @@
       onchange={switchProfile}
     >
       {#snippet leading(id: string)}
-        {@const p = data.profiles.find((item) => item.id === id)}
-        {@const mark = p?.cli === 'acp' ? p.mark : p?.cli}
+        {const p = $derived(data.profiles.find((item) => item.id === id))}
+        {const mark = $derived(p?.cli === 'acp' ? p.mark : p?.cli)}
         {#if mark}<ProviderMark id={mark} />{:else}<Icon name="plug" size={16} />{/if}
       {/snippet}
     </Dropdown>
@@ -513,7 +513,7 @@
       />
     {/if}
     {#if !defaults && canPickMode(active)}
-      {@const profile = active}
+      {const profile = $derived(active)}
       {#if visible('Mode')}
         {#if chat}<span class="text-content-secondary font-medium -mb-1.5">Mode</span>{/if}
         {@render mode(profile, false)}
@@ -642,7 +642,7 @@
         <span class="inline-flex flex-wrap items-center gap-1">
           <span class="text-content-muted me-1">Keep visible</span>
           {#each controls as key}
-            {@const pinned = layout.pinned.includes(key)}
+            {const pinned = $derived(layout.pinned.includes(key))}
             <button
               type="button"
               class="pressable inline-flex items-center rounded-8 gap-1 px-2 py-1 {pinned

@@ -518,7 +518,7 @@
         <div class="grid min-w-0 gap-3 pt-3">
           {#each copies as row (row.task)}
             {#if row.copy}
-              {@const copy = row.copy}
+              {const copy = $derived(row.copy)}
               <div class="grid min-w-0 gap-2">
                 {#if copies.length > 1 || row.run !== primary.run}
                   <p class="font-semibold wrap-anywhere">{runName(row.run)}</p>
@@ -537,7 +537,9 @@
                 {#if copy.changes.length}
                   <div class="max-h-96 overflow-auto">
                     {#each copy.changes as file}
-                      {@const expanded = review?.task === row.task && review.path === file.path}
+                      {const expanded = $derived(
+                        review?.task === row.task && review.path === file.path
+                      )}
                       <button
                         type="button"
                         class="row pressable hover:bg-surface-card-hover flex w-full items-center gap-2 px-2 py-1 text-start font-mono text-caption"

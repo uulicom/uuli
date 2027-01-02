@@ -45,7 +45,7 @@
       <span class="ms-auto">{merged} of {total} merged</span>
     </div>
     {#each rows as { title, state, link, label }}
-      {@const tone = pullTone(state)}
+      {const tone = $derived(pullTone(state))}
       <div class="flex items-center gap-1.5 px-1.5 py-1.5 rounded-6 hover:bg-surface-card">
         {#if state === 'building'}<ActivitySpinner />{:else}<Icon
             name={pullIcon(state)}

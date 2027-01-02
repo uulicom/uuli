@@ -169,15 +169,16 @@
 
       <ul class="list">
         {#each people as person, i (person.id)}
-          {@const open = selected === person.id}
-          {@const circle = circleOf(person.relationship)}
-          {@const years = yearsLabel(person)}
+          {const open = $derived(selected === person.id)}
+          {const circle = $derived(circleOf(person.relationship))}
+          {const years = $derived(yearsLabel(person))}
           <!-- With names shared the AI reads their name, which the row already shows. -->
-          {@const aiReads =
+          {const aiReads = $derived(
             !person.relationship && person.label && person.label !== person.name
               ? person.label
-              : null}
-          <li class:open bind:this={rows[i]}>
+              : null
+          )}
+          <li class={{ open: open }} bind:this={rows[i]}>
             <button
               type="button"
               class="who"
@@ -187,8 +188,7 @@
               onkeydown={(event) => walk(event, i)}
             >
               <span
-                class="thumb"
-                class:known={!!circle}
+                class={['thumb', { known: !!circle }]}
                 style:--band={circle ? `var(--color-band-${CIRCLE_BAND[circle] + 1})` : undefined}
               >
                 <Face src={face(person)} name={person.name} />
@@ -220,7 +220,7 @@
               >
                 <div class="chips">
                   {#each RELATIONSHIPS as r (r)}
-                    {@const c = circleOf(r)}
+                    {const c = $derived(circleOf(r))}
                     <button
                       type="button"
                       class="chip pressable"
@@ -259,8 +259,8 @@
         <div>
           <p class="switch">Let my AI know their names</p>
           <p class="why">
-            <span class:now={!shareNames}>Off, it hears "your partner, in {example}".</span>
-            <span class:now={shareNames}>On, it hears the name too.</span>
+            <span class={{ now: !shareNames }}>Off, it hears "your partner, in {example}".</span>
+            <span class={{ now: shareNames }}>On, it hears the name too.</span>
           </p>
         </div>
       </div>

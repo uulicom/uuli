@@ -348,7 +348,7 @@
       <h4 class="text-small font-semibold">{group.label}</h4>
     {/if}
     {#if 'folder' in group}
-      {@const f = group.folder}
+      {const f = $derived(group.folder)}
       <div class="flex flex-wrap items-center gap-2">
         <p class="text-small w-full">
           Allow Uuli to save in <span class="font-medium">{f.shown}</span>? Uuli will remember this
@@ -374,16 +374,18 @@
     {/if}
     <ul class="flex flex-col gap-1.5">
       {#each group.items as i (i.id)}
-        {@const preview = i.kind === 'create'}
-        {@const draft = seedName(i.shown.split('.').at(-1)?.toLowerCase() ?? '')}
-        {@const showPath =
-          !saved && i.kind !== 'command' && i.kind !== 'check' && i.kind !== 'commit'}
-        {@const toggle =
+        {const preview = $derived(i.kind === 'create')}
+        {const draft = $derived(seedName(i.shown.split('.').at(-1)?.toLowerCase() ?? ''))}
+        {const showPath = $derived(
+          !saved && i.kind !== 'command' && i.kind !== 'check' && i.kind !== 'commit'
+        )}
+        {const toggle = $derived(
           i.media?.type === 'html' && i.diff.length && i.kind === 'create'
             ? expanded(i)
               ? 'Hide code'
               : 'Show code'
-            : previewLabel(i, expanded(i))}
+            : previewLabel(i, expanded(i))
+        )}
         <li class="flex min-w-0 flex-col gap-2 {saved ? '' : 'action-detail'}">
           {#if !saved || (i.kind !== 'create' && !i.doc && !i.binary)}
             <div class="text-small flex flex-wrap items-center gap-x-2 gap-y-0.5">

@@ -27,8 +27,8 @@
   );
 </script>
 
-<div class="reflection" class:intro={!observation}>
-  <div class="heading rv-wait" class:rv-a-rise={cue >= 1}>
+<div class={['reflection', { intro: !observation }]}>
+  <div class={['heading rv-wait', { 'rv-a-rise': cue >= 1 }]}>
     <svg viewBox="0 0 96 48" width="96" height="48" fill="none" aria-hidden="true">
       <circle cx="35" cy="24" r="21" stroke="var(--color-band-1)" stroke-width="1.5" />
       <circle cx="61" cy="24" r="21" stroke="var(--color-band-3)" stroke-width="1.5" />
@@ -42,7 +42,7 @@
   </div>
   <RevealCaption {words} {spoken} size="stage" />
   {#if observation && sources}
-    <p class="sources rv-wait" class:rv-a-fade={cue >= 2}>From {sources}</p>
+    <p class={['sources rv-wait', { 'rv-a-fade': cue >= 2 }]}>From {sources}</p>
   {/if}
 </div>
 

@@ -870,7 +870,7 @@ test('chat lines offer separate note and task toggles and only prompts run again
     join(import.meta.dirname, '..', 'src', 'routes', '(app)', 'chats', '[id]', 'ChatWindow.svelte'),
     'utf8'
   );
-  assert.match(page, /\{@const actions = lineActions\(l\)\}/);
+  assert.match(page, /\{const actions = \$derived\(lineActions\(l\)\)\}/);
   assert.match(page, /\{#if actions\.length\}/);
   for (const words of [
     'Copy',

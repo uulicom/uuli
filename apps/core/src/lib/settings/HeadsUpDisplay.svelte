@@ -186,16 +186,17 @@
 {#if bridge}
   <div id="microphone" tabindex="-1"><Microphone /></div>
   {#each bindings.filter((key) => !guided || key !== 'cancel') as name (name)}
-    {@const agent = name === 'voice'}
-    {@const cancel = name === 'cancel'}
-    {@const title = cancel ? 'Cancel' : agent ? 'Ask Uuli' : 'Dictation'}
-    {@const keys = settings?.[name] ?? (cancel ? 'Escape' : null)}
-    {@const choosing = recording === name}
-    {@const suggestion = agent ? 'Command+ArrowDown' : 'Command+ArrowUp'}
-    {@const suggested =
-      guided && settings && !keys && settings[agent ? 'dictation' : 'voice'] !== suggestion}
-    {@const shownKeys = choosing ? pressed : suggested ? suggestion : keys}
-    {@const active = cancel || (agent ? settings?.active : settings?.dictationActive)}
+    {const agent = $derived(name === 'voice')}
+    {const cancel = $derived(name === 'cancel')}
+    {const title = $derived(cancel ? 'Cancel' : agent ? 'Ask Uuli' : 'Dictation')}
+    {const keys = $derived(settings?.[name] ?? (cancel ? 'Escape' : null))}
+    {const choosing = $derived(recording === name)}
+    {const suggestion = $derived(agent ? 'Command+ArrowDown' : 'Command+ArrowUp')}
+    {const suggested = $derived(
+      guided && settings && !keys && settings[agent ? 'dictation' : 'voice'] !== suggestion
+    )}
+    {const shownKeys = $derived(choosing ? pressed : suggested ? suggestion : keys)}
+    {const active = $derived(cancel || (agent ? settings?.active : settings?.dictationActive))}
     <div
       id={cancel ? 'cancel-shortcut' : agent ? 'ask-shortcut' : 'dictation-shortcut'}
       tabindex="-1"
@@ -231,8 +232,10 @@
         </div>
         {#if choosing || shownKeys}
           <div
-            class:listening={choosing}
-            class="shortcut-panel bg-surface-page border-border-control rounded-12 border"
+            class={[
+              'shortcut-panel bg-surface-page border-border-control rounded-12 border',
+              { listening: choosing }
+            ]}
             role="group"
             aria-label="{title} shortcut"
           >

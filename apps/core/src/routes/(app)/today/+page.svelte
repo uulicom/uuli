@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { platform } from '#lib/platform.svelte.ts';
   import { clock, dateWords, dueWords, weekdayOf, WEEKDAYS, type Day } from '@uuli/contract';
   import { flip } from 'svelte/animate';
@@ -303,7 +305,7 @@
 </script>
 
 {#snippet words(g: Group)}
-  {@const first = openGroup === g.key ? '' : preview(g)}
+  {const first = $derived(openGroup === g.key ? '' : preview(g))}
   <span class="min-w-0 flex-1">
     <span class="text-body block truncate font-medium">{g.title}</span>
     <span class="text-content-muted text-small block truncate">{g.sub}</span>
@@ -359,7 +361,7 @@
   <div class="grid grid-cols-1 gap-x-10 gap-y-8 xl:grid-cols-[minmax(0,1fr)_21rem]">
     <Section title="Hour by hour">
       {#if hours.length}
-        <ol class="flex flex-col gap-3" use:smoothHeight>
+        <ol class="flex flex-col gap-3" {@attach fromAction(smoothHeight)}>
           {#each hours as { h, groups } (h)}
             <!-- Below 640 px the hour sits above its card, so the card keeps the page's width. -->
             <li
@@ -384,7 +386,7 @@
               </div>
               <ul class="card flex min-w-0 flex-col p-1.5">
                 {#each groups as g (g.key)}
-                  {@const open = openGroup === g.key}
+                  {const open = $derived(openGroup === g.key)}
                   <li class="row group/row" animate:flip={FLIP} out:leave>
                     <div
                       class="relative flex items-center gap-3 py-2 ps-2.5 pe-2.5 max-sm:flex-wrap"
@@ -494,7 +496,7 @@
                               {:else}
                                 {l.title}
                                 {#if g.kind === 'pages'}
-                                  {@const site = pageDetail(l.title, l.detail)}
+                                  {const site = $derived(pageDetail(l.title, l.detail))}
                                   {#if site}
                                     <span class="text-content-muted">· {site}</span>
                                   {/if}

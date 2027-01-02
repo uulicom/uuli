@@ -9,8 +9,10 @@
 </script>
 
 <label
-  class="text-small text-content-secondary flex w-full max-w-[28rem] items-center justify-between gap-4 py-2 text-start"
-  class:cursor-pointer={!disabled}
+  class={[
+    'text-small text-content-secondary flex w-full max-w-[28rem] items-center justify-between gap-4 py-2 text-start',
+    { 'cursor-pointer': !disabled }
+  ]}
 >
   <span>
     <strong class="text-content-primary block">Note my day after the scan</strong>

@@ -352,11 +352,11 @@
 </script>
 
 {#snippet badge(agent: WelcomeAgent, linked: boolean)}
-  <span class="emblem" class:claude={agent.cli === 'claude'} class:linked aria-hidden="true">
+  <span class={['emblem', { claude: agent.cli === 'claude', linked: linked }]} aria-hidden="true">
     {#if agent.cli === 'agy' && linked}
       <img src="/agy-mark.png" alt="" />
     {:else}
-      {@const mark = agent.cli === 'agy' ? '/agy-mark.png' : '/' + agent.cli + '-mark.svg'}
+      {const mark = $derived(agent.cli === 'agy' ? '/agy-mark.png' : '/' + agent.cli + '-mark.svg')}
       <span class="glyph" style:--symbol={'url(' + mark + ')'}></span>
     {/if}
   </span>
@@ -452,18 +452,16 @@
             <p class="text-small text-content-secondary py-4">No profiles match this search.</p>
           {/if}
           {#each visible as { agent, dir, key, setup, issue } (key)}
-            {@const adding = installing && key === installingKey}
-            {@const linked = connections[key]}
-            {@const selected = linked && chosen?.key === key}
-            {@const showHelp =
-              manualKey === key && setup && !linked && !issue && !platform.interactiveSignIn}
+            {const adding = $derived(installing && key === installingKey)}
+            {const linked = $derived(connections[key])}
+            {const selected = $derived(linked && chosen?.key === key)}
+            {const showHelp = $derived(
+              manualKey === key && setup && !linked && !issue && !platform.interactiveSignIn
+            )}
             <div class="profile-row">
               <button
                 type="button"
-                class="station"
-                class:linked
-                class:selected
-                class:attention={!!issue}
+                class={['station', { linked: linked, selected: selected, attention: !!issue }]}
                 onpointerenter={() => (highlight = key)}
                 onpointerleave={() => (highlight = '')}
                 onfocus={() => (highlight = key)}

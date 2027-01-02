@@ -103,7 +103,7 @@
 
 <aside class="panel" aria-label="About {node.label}" tabindex="-1" bind:this={panel}>
   <header>
-    <span class="mark" class:bright={node.type !== 'item'}>
+    <span class={['mark', { bright: node.type !== 'item' }]}>
       {#if node.type === 'item' && node.source}
         <SourceGlyph source={node.source} size={18} />
       {:else if node.type === 'entity'}
@@ -196,9 +196,9 @@
   {/if}
 
   {#if body}
-    <p class="sentence" class:claim={node.type === 'observation'}>
+    <p class={['sentence', { claim: node.type === 'observation' }]}>
       {#each splitNumbers(body) as part, i (i)}{#if part.kind === 'words'}{part.text}{:else}<strong
-            class:date={part.kind === 'date'}
+            class={{ date: part.kind === 'date' }}
           >
             {part.kind === 'date' ? sayDate(part.text) : part.text}
           </strong>{/if}{/each}
@@ -237,11 +237,7 @@
             onfocus={() => onpeek(row.id)}
             onblur={() => onpeek(null)}
           >
-            <span
-              class="glyph"
-              class:bridge={row.type === 'entity'}
-              class:topic={row.type === 'topic'}
-            >
+            <span class={['glyph', { bridge: row.type === 'entity', topic: row.type === 'topic' }]}>
               {#if row.type === 'item' && row.source}
                 <SourceGlyph source={row.source} size={15} />
               {:else if row.type === 'topic'}

@@ -268,7 +268,7 @@
         {/if}
         {#if review && checkout === 'head'}
           {#if review.files.length}
-            {@const available = review.files}
+            {const available = $derived(review.files)}
             <details bind:open={choosing} class="rounded-12 border border-border-control px-3 py-2">
               <summary class="text-accent-label cursor-pointer font-medium">
                 {bringing.length

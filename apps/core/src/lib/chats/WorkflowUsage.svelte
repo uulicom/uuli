@@ -38,7 +38,7 @@
   </div>
   {#key lens}
     {#each groups as group (group.key)}
-      {@const card = workflowCard(group)}
+      {const card = $derived(workflowCard(group))}
       <details class="group border-b border-border-subtle last:border-0">
         <summary
           class="grid gap-2 cursor-pointer list-none rounded-8 py-3.5 hover:bg-surface-card-hover focus-visible:-outline-offset-2"

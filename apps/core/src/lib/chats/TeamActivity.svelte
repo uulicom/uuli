@@ -133,32 +133,35 @@
 {#snippet tasks(items: Ticket[])}
   <ul class="divide-y divide-border-subtle">
     {#each items as t (t.id)}
-      {@const needs = waitingIds.has(t.id)}
-      {@const live = active.has(t.id)}
-      {@const working =
+      {const needs = $derived(waitingIds.has(t.id))}
+      {const live = $derived(active.has(t.id))}
+      {const working = $derived(
         live &&
-        !needs &&
-        (t.status === 'running' || t.parentState === 'coordinating') &&
-        !t.waitReason}
-      {@const complete = !live && t.runstate === 'completed'}
-      {@const agent = workerFace(roster, t.agent, t.specialist)}
-      {@const action = needs && actionLabel(t, pending)}
-      {@const watch = t.private
-        ? '/chats/' + t.child
-        : activity + '&run=' + encodeURIComponent(t.id)}
-      {@const status = needsChat(t, pending)
-        ? 'Needs input'
-        : t.waitReason
-          ? 'Waiting'
-          : needs
-            ? ticketLabel(t)
-            : complete
-              ? 'Completed'
-              : live
-                ? ticketLabel(t)
-                : 'Stopped'}
-      {@const tokens = Number(t.tokens)}
-      {@const variant = needs && t === groups.waiting[0] ? 'primary' : 'secondary'}
+          !needs &&
+          (t.status === 'running' || t.parentState === 'coordinating') &&
+          !t.waitReason
+      )}
+      {const complete = $derived(!live && t.runstate === 'completed')}
+      {const agent = $derived(workerFace(roster, t.agent, t.specialist))}
+      {const action = $derived(needs && actionLabel(t, pending))}
+      {const watch = $derived(
+        t.private ? '/chats/' + t.child : activity + '&run=' + encodeURIComponent(t.id)
+      )}
+      {const status = $derived(
+        needsChat(t, pending)
+          ? 'Needs input'
+          : t.waitReason
+            ? 'Waiting'
+            : needs
+              ? ticketLabel(t)
+              : complete
+                ? 'Completed'
+                : live
+                  ? ticketLabel(t)
+                  : 'Stopped'
+      )}
+      {const tokens = $derived(Number(t.tokens))}
+      {const variant = $derived(needs && t === groups.waiting[0] ? 'primary' : 'secondary')}
       <li class="task grid items-center gap-x-4 gap-y-3 px-5 py-4 hover:bg-surface-card-hover">
         <span class="relative self-start inline-flex mt-0.5">
           {#if ticketState(t) === 'waiting_parent' && !t.private}
@@ -227,13 +230,14 @@
               aria-label="Stage progress"
             >
               {#each t.chain as name, i}
-                {@const done = complete || i < t.idx}
-                {@const current = live && i === t.idx}
+                {const done = $derived(complete || i < t.idx)}
+                {const current = $derived(live && i === t.idx)}
                 <li
                   aria-current={current ? 'step' : undefined}
-                  class="inline-flex items-center gap-1 wrap-anywhere"
-                  class:text-accent-label={current}
-                  class:font-semibold={current}
+                  class={[
+                    'inline-flex items-center gap-1 wrap-anywhere',
+                    { 'text-accent-label': current, 'font-semibold': current }
+                  ]}
                 >
                   {#if i}<Icon
                       name="chevron-right"
@@ -360,7 +364,7 @@
         </div>
       {/if}
       {#each ['completed', 'stopped'] as key}
-        {@const items = key === 'completed' ? groups.completed : groups.stopped}
+        {const items = $derived(key === 'completed' ? groups.completed : groups.stopped)}
         {#if items.length && (filter === key || filter === 'all')}
           {#key filter}
             <details class="card group" open={filter === key}>

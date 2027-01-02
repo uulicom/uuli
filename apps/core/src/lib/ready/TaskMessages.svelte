@@ -222,9 +222,9 @@
           {m.text}
         </p>{/if}
       {#if m.status === 'ready' && !archived}
-        {@const to = unfinished('to:' + m.id)}
-        {@const words = unfinished('words:' + m.id)}
-        {@const dirty = !!to.entry || !!words.entry}
+        {const to = $derived(unfinished('to:' + m.id))}
+        {const words = $derived(unfinished('words:' + m.id))}
+        {const dirty = $derived(!!to.entry || !!words.entry)}
         <input
           class="field w-full p-2"
           aria-label="Message recipient"

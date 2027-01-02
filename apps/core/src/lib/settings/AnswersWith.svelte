@@ -110,7 +110,7 @@
   </div>
   <div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Uuli answers with">
     {#each [...choices, { key: NONE, label: 'None', agent: null }] as c (c.key)}
-      {@const on = !gone && stored === c.key}
+      {const on = $derived(!gone && stored === c.key)}
       <button
         type="button"
         role="radio"

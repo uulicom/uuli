@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { messageSpelling } from '#lib/settings/spelling.svelte.ts';
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import { palette } from '#lib/shell/palette.svelte.ts';
@@ -340,23 +342,23 @@
 
 <!-- A row of the order, with its pickers held by the page. Each card's tag stays on one line. -->
 {#snippet row(e: HomeEntry, lead: boolean)}
-  {@const at = pickerOf(e.k.id)}
-  {@const filled = lead && button === 'lead'}
+  {const at = $derived(pickerOf(e.k.id))}
+  {const filled = $derived(lead && button === 'lead')}
   <OrderRow k={e.k} placed={e.p} {lead} {filled} bind:open={at.get, at.set} onchange={load} />
 {/snippet}
 
 <!-- The one to do next when it is an ask: I'll do it opens its "When will you do it?" picker. -->
 {#snippet ask(e: HomeEntry)}
-  {@const why = whyFor(e)}
-  {@const when = boxOf(e.k.id, 'when')}
-  {@const filled = button === 'lead'}
+  {const why = $derived(whyFor(e))}
+  {const when = $derived(boxOf(e.k.id, 'when'))}
+  {const filled = $derived(button === 'lead')}
   <AskCard k={e.k} {why} brief {filled} bind:committing={when.get, when.set} onchange={load} />
 {/snippet}
 
 <!-- A scam's "Still on?" Yes is never the page's filled button; its It moved box is a picker. -->
 {#snippet scam(k: KeeperView)}
-  {@const m = boxOf(k.id, 'moved')}
-  {@const placed = placedOf(k.id)}
+  {const m = $derived(boxOf(k.id, 'moved'))}
+  {const placed = $derived(placedOf(k.id))}
   <KeeperRow {k} {placed} filled={false} bind:moving={m.get, m.set} onchange={load} />
 {/snippet}
 
@@ -394,7 +396,7 @@
     </header>
 
     {#if invitation}
-      {@const offer = invitation}
+      {const offer = $derived(invitation)}
       <div
         class="bg-accent-surface text-accent-label flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-4 py-3"
         in:fade={{ duration: ms(180) }}
@@ -679,7 +681,7 @@
                     <Count value={nowList.length} />
                   </span>
                 </h2>
-                <div use:smoothHeight>
+                <div {@attach fromAction(smoothHeight)}>
                   <div class="flex flex-col gap-3">
                     {#each nowList as e, i (e.k.id)}
                       <div
@@ -734,7 +736,7 @@
                   Before Uuli started
                   <Count value={catchupList.length} class="ms-1" />
                 </h2>
-                <div class="card flex flex-col p-1.5" use:smoothHeight>
+                <div class="card flex flex-col p-1.5" {@attach fromAction(smoothHeight)}>
                   {#each catchupList.slice(0, MOST) as e (e.k.id)}
                     <div
                       animate:flip={FLIP}
@@ -834,7 +836,7 @@
                       <Icon name="chevron-right" size={15} class="text-content-muted ms-auto" />
                     </h2>
                     {#each view.dates.slice(0, 2) as entry}
-                      {@const due = dueFrom(entry.k.due, entry.k.due_day)}
+                      {const due = $derived(dueFrom(entry.k.due, entry.k.due_day))}
                       <span
                         class="text-small text-content-secondary flex items-baseline justify-between gap-3 border-s-2 border-accent-line ps-3"
                       >

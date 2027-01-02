@@ -310,12 +310,15 @@
   {/if}
   {#if problem}<p role="alert">{problem}</p>{/if}
   {#each stages as step, i (step.id)}
-    {@const open = expanded === step.id}
-    {@const members = agents.filter((a) => (step.agentIds ?? [step.agentId]).includes(a.id))}
-    {@const missing = missingAgents(step, agents)}
-    {@const person = members[0]}
-    {@const names =
-      step.targetOverride?.cli ?? (members.map((a) => a.name).join(' + ') || 'Choose an agent')}
+    {const open = $derived(expanded === step.id)}
+    {const members = $derived(
+      agents.filter((a) => (step.agentIds ?? [step.agentId]).includes(a.id))
+    )}
+    {const missing = $derived(missingAgents(step, agents))}
+    {const person = $derived(members[0])}
+    {const names = $derived(
+      step.targetOverride?.cli ?? (members.map((a) => a.name).join(' + ') || 'Choose an agent')
+    )}
     <article
       class="rounded-16 border bg-surface-card p-5 {open
         ? 'border-accent-line'

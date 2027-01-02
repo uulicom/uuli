@@ -160,8 +160,7 @@
   stroke-width={stroke}
   stroke-linecap="round"
   stroke-linejoin="round"
-  class="shrink-0 {className}"
-  class:chat-folder={name === 'chat-folder'}
+  class={[`shrink-0 ${className}`, { 'chat-folder': name === 'chat-folder' }]}
   aria-hidden="true"
 >
   <path d={PATHS[name]} />

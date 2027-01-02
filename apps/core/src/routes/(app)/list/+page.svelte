@@ -446,7 +446,7 @@
       class="text-small mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 whitespace-nowrap max-sm:gap-x-3"
     >
       {#each taskTabs as key}
-        {@const count = overview.counts[key]}
+        {const count = $derived(overview.counts[key])}
         <button
           type="button"
           class="text-content-secondary hover:text-content-primary flex h-11 items-center gap-1.5 border-b-2 border-transparent font-medium aria-[current=page]:border-accent-label aria-[current=page]:text-content-primary aria-[current=page]:font-semibold"
@@ -519,8 +519,10 @@
   {/if}
   <div class="flex min-h-0 flex-1" style:--detail={pane + '%'}>
     <section
-      class="min-w-0 flex-1 overflow-y-auto px-2.5 pb-8"
-      class:hidden={editor ? !current || narrow : narrow && detailOpen && !!current}
+      class={[
+        'min-w-0 flex-1 overflow-y-auto px-2.5 pb-8',
+        { hidden: editor ? !current || narrow : narrow && detailOpen && !!current }
+      ]}
       aria-label={query.trim() ? 'Search results' : tabs[tab]}
       bind:this={list}
     >
@@ -547,7 +549,7 @@
           Your AI changed this week
         </h2>
         {#each aiChanged as k (k.id)}
-          {@const c = k.ai_change}
+          {const c = $derived(k.ai_change)}
           <div class="card text-small mb-2 flex flex-wrap items-center gap-2 p-3">
             <div class="min-w-0 flex-1 basis-40">
               <strong>{k.title}</strong>
@@ -601,19 +603,22 @@
             Check with the company directly. Avoid links in the message.
           </p>{/if}
         {#each items as row (row.k.id)}
-          {@const k = row.k}
-          {@const day = scheduled(row)}
-          {@const mine = row.home === 'mine'}
-          {@const label = hint(k)}
-          {@const person =
+          {const k = $derived(row.k)}
+          {const day = $derived(scheduled(row))}
+          {const mine = $derived(row.home === 'mine')}
+          {const label = $derived(hint(k))}
+          {const person = $derived(
             row.home === 'waiting'
               ? 'Waiting on ' + (k.waiting_on || 'someone')
-              : k.who || k.app || 'Added by you'}
+              : k.who || k.app || 'Added by you'
+          )}
           <div
             animate:flip={FLIP}
             data-item={k.id}
-            class="task flex min-w-0 items-center gap-2 rounded-12 border border-transparent ps-3 pe-2 hover:bg-surface-card-hover"
-            class:chosen={current?.k.id === k.id && !editor}
+            class={[
+              'task flex min-w-0 items-center gap-2 rounded-12 border border-transparent ps-3 pe-2 hover:bg-surface-card-hover',
+              { chosen: current?.k.id === k.id && !editor }
+            ]}
             aria-current={current?.k.id === k.id && !editor ? 'true' : undefined}
           >
             {#if mine}<Tick
@@ -669,15 +674,16 @@
               </span>
             </button>
             {#if day && row.home !== 'history'}
-              {@const line = dueWords(day, now)}
-              {@const tone =
+              {const line = $derived(dueWords(day, now))}
+              {const tone = $derived(
                 row.home === 'waiting'
                   ? 'text-content-secondary'
                   : row.p?.group === 'overdue'
                     ? 'text-status-danger-label'
                     : row.p?.group === 'today'
                       ? 'text-accent-label'
-                      : 'text-content-secondary'}
+                      : 'text-content-secondary'
+              )}
               {#if mine}
                 <DuePicker
                   {busy}
@@ -765,20 +771,19 @@
     {/if}
     <section
       aria-label="Item details"
-      class:hidden={!editor && (!current || (narrow && !detailOpen))}
-      class:detail={!!current}
-      class="min-w-0 overflow-y-auto px-6 pt-5 pb-12 {!current
-        ? 'mx-auto max-w-lg flex-1'
-        : narrow
-          ? 'flex-1'
-          : ''}"
+      class={[
+        `min-w-0 overflow-y-auto px-6 pt-5 pb-12 ${
+          !current ? 'mx-auto max-w-lg flex-1' : narrow ? 'flex-1' : ''
+        }`,
+        { hidden: !editor && (!current || (narrow && !detailOpen)), detail: !!current }
+      ]}
       bind:this={detail}
     >
       {#if editor}
         {#key editor}<TaskEditor {...editor} close={closeEditor} refresh={load} {added} />{/key}
       {:else if current}
-        {@const k = current.k}
-        {@const section = current.p?.section}
+        {const k = $derived(current.k)}
+        {const section = $derived(current.p?.section)}
         {#key k.id}<div in:fade={{ duration: ms(150) }}>
             <div class="text-content-secondary mb-3 flex items-center gap-1">
               {#if narrow}<button

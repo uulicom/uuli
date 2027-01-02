@@ -8,7 +8,7 @@
 </script>
 
 {#if review.recovery}
-  {@const recovery = review.recovery}
+  {const recovery = $derived(review.recovery)}
   <section class="grid grid-cols-1 gap-4 text-body min-w-0">
     <div>
       <h3 class="font-display font-semibold text-heading">Review starting files</h3>

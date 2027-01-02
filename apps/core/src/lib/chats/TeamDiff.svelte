@@ -62,8 +62,7 @@
 {#if files.length}
   <div
     bind:clientWidth={width}
-    class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-page"
-    class:standalone={!docked}
+    class={['flex min-h-0 min-w-0 flex-1 flex-col bg-surface-page', { standalone: !docked }]}
   >
     <header
       class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-2 py-1.5"
@@ -158,7 +157,7 @@
           {#await selection.patch}
             <p role="status" class="p-3 text-content-secondary">Loading diff…</p>
           {:then patch}
-            {@const detail = patchLines(patch)}
+            {const detail = $derived(patchLines(patch))}
             <div
               class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-2.5 py-1.5"
             >

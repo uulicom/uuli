@@ -28,13 +28,13 @@
   const grouped = $derived(groups.length > 1);
 </script>
 
-<ol class="beats" class:grouped class:timed aria-label={label}>
+<ol class={['beats', { grouped: grouped, timed: timed }]} aria-label={label}>
   {#each groups as group, g (g)}
-    {@const here = index >= group.start && index < group.start + group.count}
-    <li class="run" class:here={here || !grouped} title={group.label || undefined}>
+    {const here = $derived(index >= group.start && index < group.start + group.count)}
+    <li class={['run', { here: here || !grouped }]} title={group.label || undefined}>
       {#each { length: group.count }, k (k)}
-        {@const i = group.start + k}
-        <span class="beat" class:done={i < index} class:now={i === index} aria-hidden="true">
+        {const i = $derived(group.start + k)}
+        <span class={['beat', { done: i < index, now: i === index }]} aria-hidden="true">
           {#if i === index}<span class="fill" bind:this={fill}></span>{/if}
         </span>
       {/each}

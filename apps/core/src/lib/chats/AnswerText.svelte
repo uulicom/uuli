@@ -109,13 +109,16 @@
     bind:this={body}
     data-answer-line={line}
     data-find-text
-    class="text-reading copyable break-words"
-    class:markdown={!edited}
-    class:whitespace-pre-wrap={edited}
+    class={[
+      'text-reading copyable break-words',
+      { markdown: !edited, 'whitespace-pre-wrap': edited }
+    ]}
   >
     {#if edited}{text}{:else}
       {#each parts as { part, index }, position}
-        {@const page = 'page' in part ? part.page : 'html' in part ? part.fragment : undefined}
+        {const page = $derived(
+          'page' in part ? part.page : 'html' in part ? part.fragment : undefined
+        )}
         {#if chat && !('html' in part)}
           {#key line + '-' + index}
             <CreationCard
@@ -142,8 +145,9 @@
             </details>
           </div>
         {:else if page}
-          {@const showing =
-            preview?.line === line && preview.index === position && preview.source === page}
+          {const showing = $derived(
+            preview?.line === line && preview.index === position && preview.source === page
+          )}
           <div class="my-3 min-w-0">
             <div class="mb-2 flex items-center gap-2">
               <Button
@@ -178,8 +182,10 @@
     type="button"
     aria-label={label + ' actions'}
     title={label + ' actions · ↑ ↓ to change block'}
-    class="handle text-content-muted hover:text-accent-label hover:bg-accent-surface rounded-6 absolute flex items-center justify-center"
-    class:visible={hover}
+    class={[
+      'handle text-content-muted hover:text-accent-label hover:bg-accent-surface rounded-6 absolute flex items-center justify-center',
+      { visible: hover }
+    ]}
     style:inset-block-start={offset + 'px'}
     onfocus={() => {
       if (!hover && !keyboard) {

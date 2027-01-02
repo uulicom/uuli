@@ -85,8 +85,9 @@
 {/if}
 <div class="card overflow-hidden">
   {#each visible as r, i (r.id)}
-    {@const label =
-      r.id === 'messages' && platform.os === 'win32' ? platform.words.chats.name : r.label}
+    {const label = $derived(
+      r.id === 'messages' && platform.os === 'win32' ? platform.words.chats.name : r.label
+    )}
     <div class="flex items-center gap-4 px-4 py-3 {i ? 'border-border-subtle border-t' : ''}">
       <div class="min-w-0 flex-1">
         <div class="text-body font-medium">{label}</div>

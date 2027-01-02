@@ -14,7 +14,7 @@
 <section class="limits card px-5 py-2 md:px-6" aria-label="Plan limits">
   <ul class="divide-border-subtle divide-y tabular-nums">
     {#each rows as row (row.id)}
-      {@const mark = providerStyle(AI_NAME[row.cli]).mark}
+      {const mark = $derived(providerStyle(AI_NAME[row.cli]).mark)}
       <li class="profile grid items-center gap-x-6 gap-y-3 py-4">
         <div class="flex min-w-0 items-center gap-2.5">
           {#if mark}<span aria-hidden="true" class="inline-flex">
@@ -38,7 +38,7 @@
         {#if row.lines.length}
           <div class="grid gap-2.5">
             {#each row.lines as line (line.label)}
-              {@const low = line.left !== null && line.left <= LOW}
+              {const low = $derived(line.left !== null && line.left <= LOW)}
               <div class="window text-small grid items-center gap-x-3 gap-y-1">
                 <span class="text-content-secondary">{line.label}</span>
                 {#if line.left === null}

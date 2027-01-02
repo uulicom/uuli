@@ -192,7 +192,7 @@
         </thead>
         <tbody>
           {#each report.groups[lens] as row (JSON.stringify([row.provider, row.name]))}
-            {@const mark = row.provider ? providerStyle(row.provider).mark : undefined}
+            {const mark = $derived(row.provider ? providerStyle(row.provider).mark : undefined)}
             <tr>
               <th scope="row" class="text-start font-normal">
                 <div class="flex items-center gap-2">

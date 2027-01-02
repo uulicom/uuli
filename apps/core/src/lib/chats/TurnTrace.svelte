@@ -53,7 +53,7 @@
 </script>
 
 {#snippet bar(used: number | undefined, budget: number | undefined)}
-  {@const b = budgetBar(used, budget)}
+  {const b = $derived(budgetBar(used, budget))}
   {#if b}
     <div class="flex items-center gap-2">
       <div class="bg-surface-inset h-1.5 w-32 shrink-0 overflow-hidden rounded-full">
@@ -151,7 +151,7 @@
         <div class="font-medium">Recorded AI calls · {usage.count}</div>
         <div class="mt-1 flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
           {#each [['Input', usage.input], ['Output', usage.output], ['Total', usage.total]] as pair}
-            {@const metric = pair[1] as typeof usage.total}
+            {const metric = $derived(pair[1] as typeof usage.total)}
             <span>
               {pair[0]} <strong>{metric.value?.toLocaleString() ?? 'Unknown'}</strong>
               {#if metric.known && metric.known < usage.count}

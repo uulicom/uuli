@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { onMount } from 'svelte';
   import AgentFace from '#lib/chats/AgentFace.svelte';
   import { starterFaces } from '#lib/chats/starter-faces.ts';
@@ -70,7 +72,7 @@
   <div
     class="thanks shadow-2 border border-border-control rounded-20 text-center relative pt-6 pb-4"
   >
-    {#if !reduced}<div class="burst" use:pop aria-hidden="true"></div>{/if}
+    {#if !reduced}<div class="burst" {@attach fromAction(pop)} aria-hidden="true"></div>{/if}
     <div class="faces flex justify-center absolute start-0 end-0" aria-hidden="true">
       {#each faces as agent, i}
         <span

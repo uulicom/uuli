@@ -504,8 +504,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <!-- A picture, hidden from assistive technology: the host's list is how the same people are reached by keyboard. -->
 <div
-  class="sky"
-  class:picking={chosen >= 0}
+  class={['sky', { picking: chosen >= 0 }]}
   bind:this={root}
   aria-hidden="true"
   inert={!interactive}
@@ -517,13 +516,13 @@
 >
   <canvas bind:this={canvas}></canvas>
   {#each people as person, i (person.id)}
-    {@const spot = spots[i]}
+    {const spot = $derived(spots[i])}
     <button
       type="button"
-      class="face"
-      class:known={!!circleOf(person.relationship)}
-      class:sel={chosen === i}
-      class:near={near.has(i)}
+      class={[
+        'face',
+        { known: !!circleOf(person.relationship), sel: chosen === i, near: near.has(i) }
+      ]}
       tabindex="-1"
       bind:this={els[i]}
       style:--r="{spot?.r ?? 0}px"

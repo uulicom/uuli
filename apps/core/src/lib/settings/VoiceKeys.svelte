@@ -16,11 +16,12 @@
 >
   {#each label.split(' + ') as key}
     <span
-      class="border-border-control bg-surface-inset text-content-primary inline-grid place-items-center border font-medium {sizes[
-        size
-      ]}"
-      class:raised={size === 'lg'}
-      class:space={size === 'lg' && key === 'Space'}
+      class={[
+        `border-border-control bg-surface-inset text-content-primary inline-grid place-items-center border font-medium ${
+          sizes[size]
+        }`,
+        { raised: size === 'lg', space: size === 'lg' && key === 'Space' }
+      ]}
       aria-hidden="true"
     >
       {key === 'Command'

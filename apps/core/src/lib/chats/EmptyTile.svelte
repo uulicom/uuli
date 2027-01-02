@@ -242,8 +242,8 @@
     </div>
     <div bind:this={results} class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
       {#each hits as row (row.id)}
-        {@const nested = mode === 'folder' && !filter && row.id}
-        {@const branch = nested && branches.has(row.id)}
+        {const nested = $derived(mode === 'folder' && !filter && row.id)}
+        {const branch = $derived(nested && branches.has(row.id))}
         <div
           class="flex min-w-0 items-center rounded-8 hover:bg-surface-inset focus-within:bg-surface-inset"
           style:padding-inline-start={nested ? Math.min(row.depth, 6) + 'rem' : undefined}

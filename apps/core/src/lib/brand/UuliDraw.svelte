@@ -30,9 +30,7 @@
 
 <svg
   viewBox={DRAW_BOX}
-  class="block shrink-0 {className}"
-  class:playing
-  class:loop
+  class={[`block shrink-0 ${className}`, { playing: playing, loop: loop }]}
   style:inline-size={width ? `${width}px` : undefined}
   role={label ? 'img' : undefined}
   aria-label={label || undefined}

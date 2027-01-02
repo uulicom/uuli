@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { platform } from '#lib/platform.svelte.ts';
   import Avatar from '#lib/ui/Avatar.svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -113,7 +115,7 @@
       spellcheck="false"
       bind:value={q}
       onkeydown={keys}
-      use:focusNow
+      {@attach fromAction(focusNow)}
     />
   </div>
 
@@ -128,15 +130,16 @@
       <div role="group" aria-label={g.label} class="flex flex-col">
         <p class="text-content-muted text-caption px-1.5 pb-0.5 font-medium">{g.label}</p>
         {#each g.items as m (m.kind + m.label)}
-          {@const i = at(m)}
-          {@const inHere = here(m)}
-          {@const other = inHere ? undefined : elsewhere(m)}
+          {const i = $derived(at(m))}
+          {const inHere = $derived(here(m))}
+          {const other = $derived(inHere ? undefined : elsewhere(m))}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div
             id="{b.id}-opt-{i}"
-            class="option text-small rounded-8 flex min-h-7.5 items-center gap-2 px-1.5 py-1"
-            class:lit={i === lit}
-            class:in-here={inHere}
+            class={[
+              'option text-small rounded-8 flex min-h-7.5 items-center gap-2 px-1.5 py-1',
+              { lit: i === lit, 'in-here': inHere }
+            ]}
             role="option"
             tabindex="-1"
             aria-selected={i === lit}

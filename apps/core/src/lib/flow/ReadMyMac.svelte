@@ -120,7 +120,7 @@
     </p>
   {/if}
   {#if options && choice}
-    {@const current = choice}
+    {const current = $derived(choice)}
     <div class="text-small text-content-secondary flex w-full max-w-[28rem] flex-col text-start">
       {#if options.content}
         <label class="flex cursor-pointer items-center justify-between gap-4 py-2">
@@ -164,7 +164,7 @@
       Read my {w.computer}
     </Button>
     {#if firstRun && canAdd && options}
-      {@const all = options.all}
+      {const all = $derived(options.all)}
       <Button size="lg" variant="secondary" disabled={!!missingChoice} onclick={() => onstart(all)}>
         Turn on all scan options and read my {w.computer}
       </Button>

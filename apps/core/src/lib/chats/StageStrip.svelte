@@ -60,7 +60,7 @@
   {/if}
 {/snippet}
 
-<div class:workspace={!!run && !multi} class="h-full flex min-h-0">
+<div class={['h-full flex min-h-0', { workspace: !!run && !multi }]}>
   <div class="flex min-w-0 flex-1 flex-col">
     {#if thread}{@render thread(navigation)}{:else}{@render navigation()}{/if}
   </div>

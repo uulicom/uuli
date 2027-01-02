@@ -102,7 +102,7 @@
         </button>
       {/each}
       {#if active !== null && data.buckets[active]}
-        {@const b = data.buckets[active]}
+        {const b = $derived(data.buckets[active])}
         <div
           class="tip card text-content-secondary grid gap-1 p-3"
           aria-hidden="true"

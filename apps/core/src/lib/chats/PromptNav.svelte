@@ -78,7 +78,9 @@
       class="absolute -end-9 -translate-y-1/2 flex flex-col rounded-full shadow-sm border border-border-subtle bg-surface-page text-content-secondary"
     >
       {#each [-1, 1] as direction}
-        {@const label = direction < 0 ? 'Previous prompt' : 'Next prompt or latest message'}
+        {const label = $derived(
+          direction < 0 ? 'Previous prompt' : 'Next prompt or latest message'
+        )}
         <button
           class="flex size-7 items-center justify-center rounded-full hover:bg-surface-card-hover hover:text-accent-label"
           aria-label={label}

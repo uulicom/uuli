@@ -47,7 +47,7 @@
 </script>
 
 {#if slot && pending}
-  {@const title = chats.list.find((c) => c.id === pending?.chat)?.title}
+  {const title = $derived(chats.list.find((c) => c.id === pending?.chat)?.title)}
   <Portal to={slot}>
     <button
       type="button"
@@ -96,7 +96,7 @@
           : deferred.size === 1
             ? 'request waiting'
             : 'requests waiting'}
-        <span class:rotate-180={!expanded}><Icon name="chevron-down" size={16} /></span>
+        <span class={{ 'rotate-180': !expanded }}><Icon name="chevron-down" size={16} /></span>
       </button>
     {/if}
     <div
@@ -105,14 +105,13 @@
     >
       {#each here as ask (ask.id)}
         <div
-          class="shadow-3 rounded-16 shrink-0"
+          class={['shadow-3 rounded-16 shrink-0', { fromChat: !!ask.chat }]}
           hidden={!expanded && deferred.has(ask.id)}
-          class:fromChat={!!ask.chat}
           transition:fly={{ y: 12, duration: ms(200) }}
         >
           {#if ask.chat}
             <!-- Use the privacy-filtered sidebar identity, never a title supplied by a tool. -->
-            {@const row = chats.list.find((c) => c.id === ask.chat)}
+            {const row = $derived(chats.list.find((c) => c.id === ask.chat))}
             <a
               class="sticky inset-bs-0 z-10 flex items-center gap-2 rounded-ss-16 rounded-se-16 border border-border-control bg-surface-inset px-4 py-2 text-small hover:bg-surface-card-hover"
               href={'/chats/' + encodeURIComponent(ask.chat)}

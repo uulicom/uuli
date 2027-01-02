@@ -109,9 +109,9 @@
   </div>
 {:else}
   {#each visible as id (id)}
-    {@const grants = permissionGrants(id, current)}
-    {@const switching = id === 'switchToAsk'}
-    {@const combined = switching && grants.length > 1}
+    {const grants = $derived(permissionGrants(id, current))}
+    {const switching = $derived(id === 'switchToAsk')}
+    {const combined = $derived(switching && grants.length > 1)}
     <ActionCard
       busy={pending === 'refresh' || pending === id}
       icon={id === 'learnChats' ? 'memory' : 'key'}

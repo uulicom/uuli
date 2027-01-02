@@ -54,7 +54,7 @@
     {#each choices ?? [] as c (c)}
       <button type="button" class="choice" onclick={() => onanswer(c)}>{c}</button>
     {/each}
-    <form class="typed" class:wide={open} onsubmit={send}>
+    <form class={['typed', { wide: open }]} onsubmit={send}>
       <input
         type="text"
         bind:value={typed}

@@ -56,12 +56,11 @@
 
 <!-- Read out once when the card arrives, as the caption is: the title is the news here. -->
 <div class="chapter" aria-live="polite">
-  <p class="rv-eyebrow rv-wait" class:rv-a-fade={cue >= 1}>
+  <p class={['rv-eyebrow rv-wait', { 'rv-a-fade': cue >= 1 }]}>
     Chapter {at + 1} of {chapters.length}
   </p>
   <h2
-    class="title rv-bands rv-wait"
-    class:rv-a-land={cue >= 1}
+    class={['title rv-bands rv-wait', { 'rv-a-land': cue >= 1 }]}
     style:--d="{RESOLVE_MS - 300}ms"
     style:--chars={Math.max(8, chapter.title.length)}
     bind:this={titleEl}
@@ -69,18 +68,18 @@
     {chapter.title}
   </h2>
   {#if chapter.subtitle}
-    <p class="sub rv-wait" class:rv-a-rise={cue >= 2}>{chapter.subtitle}</p>
+    <p class={['sub rv-wait', { 'rv-a-rise': cue >= 2 }]}>{chapter.subtitle}</p>
   {/if}
 
   {#if words}
-    <div class="line rv-wait" class:rv-a-fade={cue >= 2} aria-hidden="true">
+    <div class={['line rv-wait', { 'rv-a-fade': cue >= 2 }]} aria-hidden="true">
       {#each measured as c (c.id)}
         {#if c.id === chapter.id}
           <span class="part now" style:flex-grow={c.attention} bind:this={nowEl}>
-            <span class="lit rv-wait" class:rv-a-grow={cue >= 2} style:--d="420ms"></span>
+            <span class={['lit rv-wait', { 'rv-a-grow': cue >= 2 }]} style:--d="420ms"></span>
           </span>
         {:else}
-          <span class="part" class:told={chapters.indexOf(c) < at} style:flex-grow={c.attention}
+          <span class={['part', { told: chapters.indexOf(c) < at }]} style:flex-grow={c.attention}
           ></span>
         {/if}
       {/each}
@@ -88,7 +87,7 @@
     </div>
   {/if}
 
-  <p class="inside rv-wait" class:rv-a-rise={cue >= 3}>
+  <p class={['inside rv-wait', { 'rv-a-rise': cue >= 3 }]}>
     {#if words}<span>{words}</span>{/if}
     <span>{things(chapter.observations.length)} inside</span>
   </p>

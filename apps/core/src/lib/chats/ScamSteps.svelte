@@ -102,7 +102,7 @@
   >
     <ul class="flex flex-col gap-1">
       {#each offer.steps as step, i (i)}
-        {@const state = onList(i)}
+        {const state = $derived(onList(i))}
         <li class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span class="text-small text-content-secondary me-1">{step.text}</span>
           {#if state}

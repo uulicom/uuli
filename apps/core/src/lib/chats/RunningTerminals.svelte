@@ -87,7 +87,7 @@
     {/snippet}
     <p class="px-2 py-1.5 text-caption font-semibold text-content-muted">Running terminals</p>
     {#each tabs as tab (tab.ptyId)}
-      {@const title = tab.phoneStart ? 'Phone terminal' : terminalLabel(tab, tab.number)}
+      {const title = $derived(tab.phoneStart ? 'Phone terminal' : terminalLabel(tab, tab.number))}
       <div class="flex items-center gap-1">
         <button
           type="button"

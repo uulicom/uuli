@@ -140,30 +140,30 @@
   });
 </script>
 
-<div class="receipts" class:playful class:browse>
+<div class={['receipts', { playful: playful, browse: browse }]}>
   {#if heroes.length}
-    <div class="heroes" class:many={heroes.length > 2}>
+    <div class={['heroes', { many: heroes.length > 2 }]}>
       {#each heroes as hero, i (i)}
-        <div class="hero" class:word={hero.value === null}>
+        <div class={['hero', { word: hero.value === null }]}>
           <div class="figure-line">
             <span
-              class="figure rv-bands rv-wait"
-              class:rv-a-land={cue >= 1 && !playful}
-              class:rv-a-wobble={cue >= 1 && playful}
+              class={[
+                'figure rv-bands rv-wait',
+                { 'rv-a-land': cue >= 1 && !playful, 'rv-a-wobble': cue >= 1 && playful }
+              ]}
               style:--d="{delay.figure(i)}ms"
               bind:this={figureEls[i]}
             >
               {hero.figure}
             </span>{#if hero.unit}<span
-                class="unit rv-wait"
-                class:rv-a-rise={cue >= 1}
+                class={['unit rv-wait', { 'rv-a-rise': cue >= 1 }]}
                 style:--d="{delay.unit(i)}ms"
               >
                 {hero.unit}
               </span>{/if}
           </div>
           {#if hero.label}
-            <p class="label rv-wait" class:rv-a-rise={cue >= 1} style:--d="{delay.label(i)}ms">
+            <p class={['label rv-wait', { 'rv-a-rise': cue >= 1 }]} style:--d="{delay.label(i)}ms">
               {hero.label}
             </p>
           {/if}
@@ -180,10 +180,10 @@
     >
       {#each evidence as item, i (i)}
         <li
-          class="card rv-wait"
-          class:rv-a-rise={cue >= 2 && !playful}
-          class:rv-a-drop={cue >= 2 && playful}
-          class:lit={cue >= 4}
+          class={[
+            'card rv-wait',
+            { 'rv-a-rise': cue >= 2 && !playful, 'rv-a-drop': cue >= 2 && playful, lit: cue >= 4 }
+          ]}
           style:--d="{delay.card(i)}ms"
           style:--tilt={playful ? (i % 2 === 0 ? '-2.4deg' : '2.4deg') : '0deg'}
         >
@@ -192,9 +192,9 @@
             <span class={browse ? 'rv-eyebrow' : 'source'}>
               {sourceLabel(item.source, platform.words)}
             </span>
-            <span class="detail" class:sr={!browse}>
+            <span class={['detail', { sr: !browse }]}>
               {#each splitNumbers(item.detail) as part, p (p)}{#if part.kind === 'words'}{part.text}{:else}<strong
-                    class:date={part.kind === 'date'}
+                    class={{ date: part.kind === 'date' }}
                   >
                     {part.text}
                   </strong>{/if}{/each}
@@ -216,8 +216,7 @@
         <path
           {d}
           pathLength="1"
-          class="thread rv-wait"
-          class:rv-a-draw={cue >= 3}
+          class={['thread rv-wait', { 'rv-a-draw': cue >= 3 }]}
           style:--d="{delay.thread}ms"
           stroke="url(#{uid}-light)"
         />
@@ -226,8 +225,7 @@
 
     <div class="verdict">
       <span
-        class="seal rv-wait"
-        class:rv-a-stamp={cue >= 4}
+        class={['seal rv-wait', { 'rv-a-stamp': cue >= 4 }]}
         style:--d="{delay.seal}ms"
         bind:this={sealEl}
       >
@@ -258,20 +256,17 @@
         {/if}
       </span>
       <p
-        class="agree rv-wait"
-        class:rv-eyebrow={browse}
-        class:plain={!browse}
-        class:rv-a-rise={cue >= 4}
+        class={['agree rv-wait', { 'rv-eyebrow': browse, plain: !browse, 'rv-a-rise': cue >= 4 }]}
         style:--d="{delay.seal + 140}ms"
       >
         {verdict}
       </p>
       {#if browse}
-        <p class="why rv-wait" class:rv-a-rise={cue >= 4} style:--d="{delay.seal + 220}ms">
+        <p class={['why rv-wait', { 'rv-a-rise': cue >= 4 }]} style:--d="{delay.seal + 220}ms">
           {whyLine(observation, platform.words)}
         </p>
         {#if share}
-          <p class="share rv-wait" class:rv-a-rise={cue >= 4} style:--d="{delay.seal + 300}ms">
+          <p class={['share rv-wait', { 'rv-a-rise': cue >= 4 }]} style:--d="{delay.seal + 300}ms">
             <span class="rv-share" style:--share={observation.attention} aria-hidden="true"></span>
             {share}
           </p>

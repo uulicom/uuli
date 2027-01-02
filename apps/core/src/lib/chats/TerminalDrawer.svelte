@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { terminalLabel, terminalNames } from './terminal-activity.svelte.ts';
   import { reconcilePanes, type Pane } from './terminal-panes.ts';
   import { onDestroy, onMount, tick } from 'svelte';
@@ -328,13 +330,15 @@
   <section
     data-terminal-drawer
     aria-label="Terminal"
-    class="flex min-w-0 shrink-0 flex-col border-border-subtle bg-surface-sunken text-small {onvisibility
-      ? 'absolute inset-0'
-      : 'relative h-[clamp(11rem,34vh,28rem)] border-t'}"
-    class:hidden={!shown}
+    class={[
+      `flex min-w-0 shrink-0 flex-col border-border-subtle bg-surface-sunken text-small ${
+        onvisibility ? 'absolute inset-0' : 'relative h-[clamp(11rem,34vh,28rem)] border-t'
+      }`,
+      { hidden: !shown }
+    ]}
   >
     {#if recovery}
-      {@const target = recovery}
+      {const target = $derived(recovery)}
       <div class="min-h-0 overflow-y-auto px-5 py-4">
         <div class="mx-auto flex max-w-[40rem] flex-col gap-2">
           <h3 class="font-semibold text-content-primary">Your previous work session is closed.</h3>
@@ -380,8 +384,7 @@
     {/if}
     <div
       bind:clientWidth={width}
-      class="relative flex min-h-0 flex-1"
-      class:pt-8={compact && ready && current}
+      class={['relative flex min-h-0 flex-1', { 'pt-8': compact && ready && current }]}
     >
       {#if compact && ready && current}
         <div
@@ -428,14 +431,15 @@
         </div>
       {/if}
       {#each ready ? panes : [] as pane, i (pane.key)}
-        {@const tab = byId.get(pane.selected)!.tab}
+        {const tab = $derived(byId.get(pane.selected)!.tab)}
         <div
           role="group"
           aria-label={'Terminal pane ' + (i + 1)}
           data-terminal-pane={pane.key}
-          class="@container flex min-h-0 min-w-0 flex-1 flex-col"
-          class:border-s={i > 0}
-          class:border-border-control={i > 0}
+          class={[
+            '@container flex min-h-0 min-w-0 flex-1 flex-col',
+            { 'border-s': i > 0, 'border-border-control': i > 0 }
+          ]}
         >
           <div
             class="flex h-10 shrink-0 items-center gap-0.5 border-b border-border-subtle bg-surface-card ps-1"
@@ -447,11 +451,11 @@
               aria-label="Terminal tabs"
             >
               {#each pane.ids as id (id)}
-                {@const item = byId.get(id)!}
-                {@const label = terminalLabel(item.tab, item.number)}
-                {@const selected = pane.selected === id}
+                {const item = $derived(byId.get(id)!)}
+                {const label = $derived(terminalLabel(item.tab, item.number))}
+                {const selected = $derived(pane.selected === id)}
                 <div
-                  use:reveal={selected || editing === id}
+                  {@attach fromAction(reveal, () => selected || editing === id)}
                   class="flex items-center shrink-0 rounded-8 {selected
                     ? 'bg-accent-surface text-accent-label'
                     : 'text-content-secondary hover:bg-surface-inset'}"

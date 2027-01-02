@@ -160,7 +160,7 @@
           : 'Waiting on someone'}
       </button>
       {#if theirs}
-        {@const date = checkIn(k)}
+        {const date = $derived(checkIn(k))}
         <button type="button" class="hover:text-content-primary py-1" onclick={handoff}>
           {date ? 'Check in · ' + dueInLine(date) : 'Set check-in'}
         </button>

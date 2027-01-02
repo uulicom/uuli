@@ -234,8 +234,8 @@
     {/if}
   </p>
 {:else if development}
-  {@const list = development.launches}
-  {@const chosen = launchFiles(development)}
+  {const list = $derived(development.launches)}
+  {const chosen = $derived(launchFiles(development))}
   {#if allowNativeFiles && chosen.length}
     <div class="{card} gap-2 p-4">
       <h2 class="text-content-primary font-semibold">Use files without a running preview</h2>
@@ -254,10 +254,10 @@
       </div>
     </div>
   {/if}
-  {@const config = list[selected]}
-  {@const services = config.services}
-  {@const d = services[editing]}
-  {@const online = !config.trusted && services.some((s) => s.internet)}
+  {const config = $derived(list[selected])}
+  {const services = $derived(config.services)}
+  {const d = $derived(services[editing])}
+  {const online = $derived(!config.trusted && services.some((s) => s.internet))}
 
   <div class="grid items-start gap-5 @3xl:grid-cols-[14rem_minmax(0,1fr)]">
     <nav
@@ -396,8 +396,9 @@
           />
         </div>
         {#if config.trusted || online || config.services.some((s) => s.files.some((f) => !examplePath(f)) || s.credentials.length)}
-          {@const accessLabel =
-            config.trusted || online ? 'Launch permissions in Auto' : 'Private access in Auto'}
+          {const accessLabel = $derived(
+            config.trusted || online ? 'Launch permissions in Auto' : 'Private access in Auto'
+          )}
           <div class="grid gap-2 border-t border-border-subtle pt-3">
             <span class="text-content-primary font-semibold">{accessLabel}</span>
             <div
@@ -406,7 +407,7 @@
               aria-label={accessLabel}
             >
               {#each choices as choice}
-                {@const current = (config.access ?? 'ask') === choice.value}
+                {const current = $derived((config.access ?? 'ask') === choice.value)}
                 <button
                   type="button"
                   aria-pressed={current}
@@ -632,8 +633,8 @@
             </p>
           {:else if !options}<p role="status">Finding environment files…</p>
           {:else}
-            {@const files = [...new Set([...options.files, ...d.files])]}
-            {@const directory = serviceDirectory(d.command)}
+            {const files = $derived([...new Set([...options.files, ...d.files])])}
+            {const directory = $derived(serviceDirectory(d.command))}
             {#if directory && d.files.some((f) => f.includes('/') && !f.startsWith(directory))}
               <p class="text-caption text-content-secondary" role="status">
                 This service runs in {directory}. Files selected from other folders may be missing
@@ -686,7 +687,7 @@
             {#if options.credentials.length || d.credentials.length}
               <div class={card}>
                 {#each [...new Set( [...options.credentials.map((c) => c.id), ...d.credentials] )] as key}
-                  {@const row = options.credentials.find((c) => c.id === key)}
+                  {const row = $derived(options.credentials.find((c) => c.id === key))}
                   <label
                     class="border-border-subtle flex items-center gap-2.5 border-b px-3 py-2 last:border-b-0"
                   >

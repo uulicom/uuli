@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+
   import { messageSpelling } from '#lib/settings/spelling.svelte.ts';
   import RestoreChat from '#lib/chats/RestoreChat.svelte';
   import CommandDrawer from './CommandDrawer.svelte';
@@ -2215,9 +2217,9 @@
 />
 
 {#snippet timestamp(l: Line)}
-  {@const at = sentTime(l)}
+  {const at = $derived(sentTime(l))}
   {#if Number.isFinite(at)}
-    {@const when = new Date(at)}
+    {const when = $derived(new Date(at))}
     <time
       class="text-caption text-content-muted whitespace-nowrap tabular-nums"
       datetime={when.toISOString()}
@@ -2242,14 +2244,16 @@
 
 {#snippet decisions(receipts?: string[], actions = false)}
   <!-- Hide routine approvals and CLI reuse on older turns too. -->
-  {@const visible = actions
-    ? receipts
-    : receipts?.filter(
-        (text) =>
-          text !== 'Used the session’s saved CLI connection.' &&
-          text !== 'Codex review approved an action.' &&
-          text !== 'Claude review approved an action.'
-      )}
+  {const visible = $derived(
+    actions
+      ? receipts
+      : receipts?.filter(
+          (text) =>
+            text !== 'Used the session’s saved CLI connection.' &&
+            text !== 'Codex review approved an action.' &&
+            text !== 'Claude review approved an action.'
+        )
+  )}
   {#if visible?.length}
     <ul
       class="text-small text-content-secondary flex flex-col gap-1.5"
@@ -2266,9 +2270,9 @@
 {/snippet}
 
 {#snippet keepActions(l: ThreadLine, actions: LineAction[], reply = false)}
-  {@const mine = l.role === 'you'}
-  {@const handoff = reply && invite && chat?.folder_id && !l.failed}
-  {@const correct = reply && actions.includes('wrong') && !corrected.includes(l.id)}
+  {const mine = $derived(l.role === 'you')}
+  {const handoff = $derived(reply && invite && chat?.folder_id && !l.failed)}
+  {const correct = $derived(reply && actions.includes('wrong') && !corrected.includes(l.id))}
   {#if actions.includes('copy')}
     <button type="button" class={QUIET_ACTION} onclick={() => copy(l.id, l.text)}>
       {#if copied === l.id}
@@ -2281,22 +2285,21 @@
       {/if}
     </button>
   {/if}
-  {@const canFork =
+  {const canFork = $derived(
     chat &&
-    !chat.private &&
-    !chat.archived_at &&
-    !l.failed &&
-    !l.post &&
-    !l.trail?.internalPrompt &&
-    !l.trail?.handoff &&
-    !l.id.startsWith('local-') &&
-    actions.includes('copy')}
+      !chat.private &&
+      !chat.archived_at &&
+      !l.failed &&
+      !l.post &&
+      !l.trail?.internalPrompt &&
+      !l.trail?.handoff &&
+      !l.id.startsWith('local-') &&
+      actions.includes('copy')
+  )}
   {#if canFork || actions.some((a) => a !== 'copy' && a !== 'wrong') || correct || handoff}
-    {@const label = mine
-      ? 'More for your message'
-      : l.post
-        ? 'More for this update'
-        : 'More for this reply'}
+    {const label = $derived(
+      mine ? 'More for your message' : l.post ? 'More for this update' : 'More for this reply'
+    )}
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
         type="button"
@@ -2340,8 +2343,8 @@
           {/if}
           {#each ['savedNote', 'savedTask'] as const as kind}
             {#if actions.includes(kind)}
-              {@const saved = l.trail?.[kind]}
-              {@const note = kind === 'savedNote'}
+              {const saved = $derived(l.trail?.[kind])}
+              {const note = $derived(kind === 'savedNote')}
               <DropdownMenu.Item
                 class={MENU_ITEM}
                 disabled={l.id.startsWith('local-') ||
@@ -2430,7 +2433,7 @@
           <span>Noted: {n.text}</span>
         {/if}
         {#if n.items?.length}
-          {@const title = n.items.length === 1 ? n.items[0].title : undefined}
+          {const title = $derived(n.items.length === 1 ? n.items[0].title : undefined)}
           <!-- Names the item it closed, so a wrong one is plain to see. -->
           <span aria-hidden="true">·</span>
           <span>
@@ -2453,8 +2456,8 @@
       </p>
     {/if}
     {#if n.asking?.options.length}
-      {@const asking = n.asking}
-      {@const said = askingQuestion(asking.options.map((o) => o.ref))}
+      {const asking = $derived(n.asking)}
+      {const said = $derived(askingQuestion(asking.options.map((o) => o.ref)))}
       <!-- The note corrects something but named no line, so it asks which, never guessing by
            words: a question that says what picking does, then the few things near its words. -->
       <ActionCard
@@ -2491,7 +2494,7 @@
     {#if n.stillRight?.length}
       <!-- What else Uuli holds on the same things the note fixed, by id: the user's screen only. -->
       <!-- Three at most until they ask for the rest. -->
-      {@const more = stillOpen[n.id] ? 0 : Math.max(0, n.stillRight.length - STILL_SHOWN)}
+      {const more = $derived(stillOpen[n.id] ? 0 : Math.max(0, n.stillRight.length - STILL_SHOWN))}
       <div class="flex flex-col items-end gap-1.5">
         {#each more ? n.stillRight.slice(0, STILL_SHOWN) : n.stillRight as s (s.claim)}
           <!-- Answered, the chip stays as a line saying what the answer did, with its Undo. A
@@ -2630,7 +2633,7 @@
       <Icon name="stop" size={16} />End session
     </button>
   {:else if workBar?.starter()}
-    {@const offer = workBar.starter()}
+    {const offer = $derived(workBar.starter())}
     {#if workBar.canResume()}
       <button
         class={MENU_ITEM + ' w-full hover:bg-surface-inset'}
@@ -2694,7 +2697,9 @@
     {:else if workerRun}
       {@render navigation()}
     {:else if chat?.context?.startsWith('handoff:')}
-      {@const context = workerContext?.child === id && !chat.private ? workerContext : undefined}
+      {const context = $derived(
+        workerContext?.child === id && !chat.private ? workerContext : undefined
+      )}
       <nav
         aria-label="Worker navigation"
         class="flex flex-wrap justify-between gap-2 pb-2 text-small text-content-link"
@@ -2921,8 +2926,10 @@
             </button>
           {:else}
             {#if teamCount}
-              {@const needs = teamDecisions.length > 0}
-              {@const running = delegatedRuns.filter((r) => r.runstate === 'running').length}
+              {const needs = $derived(teamDecisions.length > 0)}
+              {const running = $derived(
+                delegatedRuns.filter((r) => r.runstate === 'running').length
+              )}
               <button
                 class="bench-tab"
                 bind:this={teamButton}
@@ -2935,7 +2942,7 @@
                 onclick={toggleTeams}
               >
                 <Icon name="people" size={16} /><span class="label">Team</span>
-                <span class="badge" class:text-status-caution-label={needs}>
+                <span class={['badge', { 'text-status-caution-label': needs }]}>
                   {needs ? 'Needs input' : running ? running + '/' + teamCount : teamCount}
                 </span>
               </button>
@@ -3086,7 +3093,7 @@
       {/if}
     {/snippet}
     {#snippet changes(pane)}
-      {@const review = pane.review}
+      {const review = $derived(pane.review)}
       {#if review && review.space === reviewSpace}
         {#key review.space}
           <DiffWorkbench
@@ -3184,10 +3191,11 @@
     {/if}
     <div
       hidden={!!tile.member}
-      class="relative flex flex-1 min-w-0 min-h-0 flex-col [container-type:size]"
+      class={[
+        'relative flex flex-1 min-w-0 min-h-0 flex-col [container-type:size]',
+        { invisible: covered, 'beside-team': previews.teams }
+      ]}
       inert={covered}
-      class:invisible={covered}
-      class:beside-team={previews.teams}
       data-chat-thread
       data-multi={multi ? '' : undefined}
     >
@@ -3238,7 +3246,7 @@
         </div>
       {/if}
       {#if confirming}
-        {@const work = deletionWork([id])}
+        {const work = $derived(deletionWork([id]))}
         <div data-confirm-delete class="mx-auto my-2 w-full max-w-[44rem] px-4">
           <ActionCard
             icon="trash"
@@ -3287,10 +3295,12 @@
 
       <div
         bind:this={scroller}
-        use:previewLinks
-        class:has-prompts={lines.some(isPrompt)}
+        {@attach fromAction(previewLinks)}
         onscroll={readTail}
-        class="chat-lines min-h-0 flex-1 overflow-y-auto px-11 py-6 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
+        class={[
+          'chat-lines min-h-0 flex-1 overflow-y-auto px-11 py-6 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]',
+          { 'has-prompts': lines.some(isPrompt) }
+        ]}
       >
         {#if lines.some(isPrompt)}{#key id}<PromptNav
               view={scroller}
@@ -3307,25 +3317,29 @@
              error goes to the server's log. -->
             <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
               {#if 'exchange' in l}
-                {@const item = l.exchange}
-                {@const pending = item.state === 'pending' && item.source}
-                {@const act = (decision: string) => coordination?.decide(item.id, decision)}
-                {@const status = {
-                  pending: 'Permission needed',
-                  ready: 'Approved · Waiting for a message',
-                  queued: 'Queued',
-                  answering: 'Awaiting reply',
-                  returning: 'Reply received',
-                  done: 'Completed',
-                  failed: item.signIn
-                    ? AI_NAME[item.signIn.cli] + ' sign-in interrupted delivery'
-                    : 'Delivery interrupted',
-                  stopped: 'Stopped',
-                  denied: 'Declined'
-                }[item.state]}
-                {@const peer = (item.source ? 'To ' + item.to : 'From ' + item.from).split(
-                  ' · '
-                )[0]}
+                {const item = $derived(l.exchange)}
+                {const pending = $derived(item.state === 'pending' && item.source)}
+                {const act = $derived((decision: string) =>
+                  coordination?.decide(item.id, decision)
+                )}
+                {const status = $derived(
+                  {
+                    pending: 'Permission needed',
+                    ready: 'Approved · Waiting for a message',
+                    queued: 'Queued',
+                    answering: 'Awaiting reply',
+                    returning: 'Reply received',
+                    done: 'Completed',
+                    failed: item.signIn
+                      ? AI_NAME[item.signIn.cli] + ' sign-in interrupted delivery'
+                      : 'Delivery interrupted',
+                    stopped: 'Stopped',
+                    denied: 'Declined'
+                  }[item.state]
+                )}
+                {const peer = $derived(
+                  (item.source ? 'To ' + item.to : 'From ' + item.from).split(' · ')[0]
+                )}
                 <CoordinationRow
                   compact={item.state !== 'pending' && item.state !== 'failed'}
                   label={status + ' · ' + peer}
@@ -3410,8 +3424,8 @@
                   </ActionCard>
                 </CoordinationRow>
               {:else if 'role' in l && l.id.startsWith('peer:')}
-                {@const parts = peerText(l.text).split('\n')}
-                {@const body = parts.slice(1).join('\n')}
+                {const parts = $derived(peerText(l.text).split('\n'))}
+                {const body = $derived(parts.slice(1).join('\n'))}
                 <CoordinationRow
                   label={parts[0].split(' · ')[0]}
                   preview={body.split('\n\nReply\n').at(-1) ?? ''}
@@ -3455,7 +3469,9 @@
                   <PermitCard ask={l.permit} />
                 </div>
               {:else if l.post}
-                {@const author = presenter?.name ?? activityName(l.post.provider, l.post.acpName)}
+                {const author = $derived(
+                  presenter?.name ?? activityName(l.post.provider, l.post.acpName)
+                )}
                 <article
                   data-chat-update={l.id}
                   class="flex min-w-0 scroll-mt-4 flex-col gap-1.5"
@@ -3490,8 +3506,8 @@
                   runs={workerRun ? runsByParent(workerRun.parent) : []}
                 />
               {:else if l.role === 'you'}
-                {@const delivery = receipts.delivery.get(l.id)}
-                {@const link = splitReference(bubbleText(l))}
+                {const delivery = $derived(receipts.delivery.get(l.id))}
+                {const link = $derived(splitReference(bubbleText(l)))}
                 <div
                   data-prompt
                   class="group ms-auto flex max-w-[85%] flex-col items-end gap-1"
@@ -3575,19 +3591,20 @@
                   true
                 )}
               {:else}
-                {@const held = heldLink(l.held)}
-                {@const actions = lineActions(l)}
+                {const held = $derived(heldLink(l.held))}
+                {const actions = $derived(lineActions(l))}
                 {@render decisions(
                   receipts.decisions.get(l.id) ??
                     l.trail?.decisions?.filter((d) => typeof d === 'string')
                 )}
-                {@const known = specialist ?? room?.retired}
-                {@const author = l.trail?.profileReply
-                  ? undefined
-                  : (temporary ?? known ?? room?.inactive)}
-                {@const speaker = l.trail?.guest}
-                {@const claudeStop =
-                  l.failed && !speaker && !l.trail?.stopped ? l.trail?.claudeStop : undefined}
+                {const known = $derived(specialist ?? room?.retired)}
+                {const author = $derived(
+                  l.trail?.profileReply ? undefined : (temporary ?? known ?? room?.inactive)
+                )}
+                {const speaker = $derived(l.trail?.guest)}
+                {const claudeStop = $derived(
+                  l.failed && !speaker && !l.trail?.stopped ? l.trail?.claudeStop : undefined
+                )}
                 {#if speaker && !speaker.direct}
                   <details class="text-caption text-content-muted mx-auto max-w-full wrap-anywhere">
                     <summary class="cursor-pointer">
@@ -3600,7 +3617,7 @@
                 {/if}
                 <article
                   class="group flex min-w-0 flex-col gap-3"
-                  use:visibleReply={l}
+                  {@attach fromAction(visibleReply, () => l)}
                   data-latest-answer={dailyTiming && lastLine?.id === l.id ? '' : undefined}
                   aria-label={(speaker?.name ?? author?.name ?? 'Uuli') + "'s answer"}
                   in:land={{ duration: landFor(l) }}
@@ -3736,9 +3753,12 @@
                     {/if}
                   {/if}
                   {#if l.failed && !l.trail?.stopped && l.text !== NO_AI}
-                    {@const retry = l.id === lines.at(-1)?.id && !thinking && !retryPending}
-                    {@const canRetry =
-                      retry && !speaker && !l.trail?.attachments && !l.trail?.reviewed}
+                    {const retry = $derived(
+                      l.id === lines.at(-1)?.id && !thinking && !retryPending
+                    )}
+                    {const canRetry = $derived(
+                      retry && !speaker && !l.trail?.attachments && !l.trail?.reviewed
+                    )}
                     {#if retry && l.trail?.reviewed}
                       <p class="text-small text-content-secondary">
                         Uuli didn’t keep the reviewed text. Enter it again to retry.
@@ -3751,10 +3771,11 @@
                       </p>
                     {/if}
                     <!-- Older failed replies kept only the provider step and Uuli's fixed message. -->
-                    {@const used = l.trail?.steps.find((s) => s.provider)?.provider}
-                    {@const signIn =
+                    {const used = $derived(l.trail?.steps.find((s) => s.provider)?.provider)}
+                    {const signIn = $derived(
                       l.trail?.signIn?.cli ??
-                      (used && l.text === signInMessage(used) ? used : undefined)}
+                        (used && l.text === signInMessage(used) ? used : undefined)
+                    )}
                     {#if speaker?.direct && retry}
                       <div>
                         <Button
@@ -3805,7 +3826,7 @@
                         Includes any earlier uncommitted changes. Showing up to 30 files.
                       </p>
                       {#each l.trail.checkout.paths as path}
-                        {@const file = path.slice(path.indexOf('  ') + 2)}
+                        {const file = $derived(path.slice(path.indexOf('  ') + 2))}
                         {#if l.trail.checkout.session && l.trail.checkout.session === work.view?.session?.id && file !== '[private path]' && !file.endsWith('…')}
                           <div>
                             <CheckoutFile
@@ -3827,7 +3848,7 @@
                     </details>
                   {/if}
                   {#if l.trail?.steps.length}
-                    {@const used = l.trail.steps.findLast((s) => s.provider)}
+                    {const used = $derived(l.trail.steps.findLast((s) => s.provider))}
                     <!-- What the answer took, folded into one quiet line; it opens to the steps. -->
                     <div>
                       <button
@@ -3852,8 +3873,8 @@
                         </span>
                       </button>
                       {#if trailOpen[l.id]}
-                        {@const rows = activityRows(l.trail.steps)}
-                        {@const end = rows.length - (earlierSteps[l.id] ?? 0)}
+                        {const rows = $derived(activityRows(l.trail.steps))}
+                        {const end = $derived(rows.length - (earlierSteps[l.id] ?? 0))}
                         <ol
                           class="text-content-secondary text-small bg-surface-card border-border-subtle rounded-12 border mt-2 flex flex-col gap-2 p-3"
                           transition:slide={{ duration: ms(200) }}
@@ -3914,7 +3935,7 @@
                   {/if}
                   <!-- After acting on a scam: the urgent steps, each one tap onto the list. -->
                   {#if scamStepsIn(l.trail)}
-                    {@const scamOffer = scamStepsIn(l.trail)!}
+                    {const scamOffer = $derived(scamStepsIn(l.trail)!)}
                     <ScamSteps chat={id} line={l.id} offer={scamOffer} />
                   {/if}
                   {#if chat && !chat.private && !chat.archived_at && l.trail?.chatOffers?.length}
@@ -4037,19 +4058,20 @@
                 {/if}
               </div>
             {:else if !thinking}
-              {@const setupFolder =
+              {const setupFolder = $derived(
                 chat?.folder_id &&
-                !chat.context &&
-                !chat.agentId &&
-                !chat.private &&
-                !chat.count &&
-                !room &&
-                !platform.sample &&
-                !composer.reference &&
-                platform.worktreeHandoffs &&
-                selected?.privateMode === false
+                  !chat.context &&
+                  !chat.agentId &&
+                  !chat.private &&
+                  !chat.count &&
+                  !room &&
+                  !platform.sample &&
+                  !composer.reference &&
+                  platform.worktreeHandoffs &&
+                  selected?.privateMode === false
                   ? folders.list.find((f) => f.id === chat?.folder_id)
-                  : undefined}
+                  : undefined
+              )}
               {#snippet welcome()}
                 <div
                   class="settle-in m-auto flex max-w-[30rem] flex-col items-center gap-4 py-6 text-center"
@@ -4062,7 +4084,7 @@
                         close it.
                       </p>
                     {:else if composer.reference}
-                      {@const source = composer.reference.provider}
+                      {const source = $derived(composer.reference.provider)}
                       <div class="flex justify-center" aria-hidden="true">
                         <WorkerIdentity
                           iconOnly
@@ -4472,7 +4494,7 @@
             {/if}
             {#if !composer.reference && !platform.sample && chat && !chat.private && !chat.context?.startsWith('handoff:') && !thinking && !listening && !discussion.busy && !guest}
               {#key id + ':' + chat.folder_id}
-                {@const original = unfinished('chat:' + id)}
+                {const original = $derived(unfinished('chat:' + id))}
                 <AgentInvite
                   bind:routing={discussion.routing}
                   bind:recent={discussion.recent}
@@ -4578,7 +4600,7 @@
                   </button>
                 {/if}
                 {#if liveLine && !listening}
-                  {@const line = liveLine}
+                  {const line = $derived(liveLine)}
                   <button
                     type="button"
                     class="pressable grid size-9 place-items-center rounded-10 text-content-secondary hover:bg-surface-card-hover"
@@ -4705,7 +4727,7 @@
   </WorkbenchFrame>
 {/snippet}
 
-<main class="h-full" class:compact={multi} class:linux-chat={platform.os === 'linux'}>
+<main class={['h-full', { compact: multi, 'linux-chat': platform.os === 'linux' }]}>
   <StageStrip {multi} run={memberOf ? undefined : workerRun} {id} {thread} />
 </main>
 {#if content && !chat?.archived_at}

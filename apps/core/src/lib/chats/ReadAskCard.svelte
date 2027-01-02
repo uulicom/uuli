@@ -36,7 +36,7 @@
 </script>
 
 {#each asks as a (a.path)}
-  {@const done = answerOf(a)}
+  {const done = $derived(answerOf(a))}
   {#if done}
     <p class="text-small text-content-secondary flex items-start gap-2">
       <Icon name="check" size={15} />

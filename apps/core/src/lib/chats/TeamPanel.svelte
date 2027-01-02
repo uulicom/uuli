@@ -100,14 +100,13 @@
 </script>
 
 {#snippet teamOption(run: SidebarRun)}
-  {@const badge = runBadge(run)}
-  {@const progress = runProgress(run)}
-  {@const faces = [...new Map(run.stages.map((stage) => [stage.agent, stage])).values()].slice(
-    0,
-    3
+  {const badge = $derived(runBadge(run))}
+  {const progress = $derived(runProgress(run))}
+  {const faces = $derived(
+    [...new Map(run.stages.map((stage) => [stage.agent, stage])).values()].slice(0, 3)
   )}
-  {@const working = run.runstate === 'running' && badge.label === 'Running'}
-  {@const owner = run.parentAgent?.name ?? 'Uuli'}
+  {const working = $derived(run.runstate === 'running' && badge.label === 'Running')}
+  {const owner = $derived(run.parentAgent?.name ?? 'Uuli')}
   <button
     type="button"
     data-team={run.id}
@@ -198,7 +197,7 @@
         {/if}
       </h2>
       {@render usage?.()}
-      {@const run = current}
+      {const run = $derived(current)}
       <StopRun {run} team />
       <ToolbarMenu
         label="Team options"

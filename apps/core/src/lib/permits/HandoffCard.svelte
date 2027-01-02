@@ -189,15 +189,18 @@
     {#if count}
       <div class="grid min-w-0 gap-1">
         {#each visible as t, i}
-          {@const assigned = batch.specialists?.[i]}
-          {@const agent =
+          {const assigned = $derived(batch.specialists?.[i])}
+          {const agent = $derived(
             assigned?.id === t.agentId
               ? assigned
-              : batch.specialists?.find((a) => a.id === t.agentId)}
-          {@const worker = workers[i]}
-          {@const picked = worker ?? t.profileChoices?.find((p) => p.profileId === profiles[i])}
-          {@const original = agent?.spec ?? (!agent ? batch.providerSpec : undefined)}
-          {@const spec =
+              : batch.specialists?.find((a) => a.id === t.agentId)
+          )}
+          {const worker = $derived(workers[i])}
+          {const picked = $derived(
+            worker ?? t.profileChoices?.find((p) => p.profileId === profiles[i])
+          )}
+          {const original = $derived(agent?.spec ?? (!agent ? batch.providerSpec : undefined))}
+          {const spec = $derived(
             picked && original
               ? {
                   ...original,
@@ -205,19 +208,24 @@
                   model: picked.model,
                   reasoning: picked.effort
                 }
-              : original}
-          {@const name = spec
-            ? AI_NAME[spec.provider]
-            : agent?.label.split(' · ')[0] || batch.provider}
-          {@const target = worker
-            ? worker.profileId
-              ? worker
-              : undefined
-            : t.cli && profiles[i]
-              ? { cli: t.cli, profileId: profiles[i] }
-              : undefined}
-          {@const profile = target ? profileName(target, batch.providers) : agent?.provider}
-          {@const known = target && priorProfiles.some((p) => sameProfile(p, target))}
+              : original
+          )}
+          {const name = $derived(
+            spec ? AI_NAME[spec.provider] : agent?.label.split(' · ')[0] || batch.provider
+          )}
+          {const target = $derived(
+            worker
+              ? worker.profileId
+                ? worker
+                : undefined
+              : t.cli && profiles[i]
+                ? { cli: t.cli, profileId: profiles[i] }
+                : undefined
+          )}
+          {const profile = $derived(
+            target ? profileName(target, batch.providers) : agent?.provider
+          )}
+          {const known = $derived(target && priorProfiles.some((p) => sameProfile(p, target)))}
           <div
             class="assignment min-w-0 rounded-12 border border-border-subtle bg-surface-page dark:bg-surface-inset/50 transition-colors duration-(--motion-fast) ease-out-soft"
           >
@@ -322,7 +330,7 @@
       >
         {#snippet customize()}
           {#each batch.tasks as t, i}
-            {@const worker = workers[i]}
+            {const worker = $derived(workers[i])}
             {#if worker || t.profileChoices?.length}
               <h4 class="font-medium">{t.title}</h4>
               {#if worker}
@@ -334,7 +342,7 @@
                   change={(pick) => changeWorker(i, pick)}
                 />
               {:else if t.profileChoices?.length && t.cli}
-                {@const cli = t.cli}
+                {const cli = $derived(t.cli)}
                 <div class="flex items-center gap-2 ps-15 pe-3 pb-3">
                   <span class="text-caption text-content-secondary">Profile</span>
                   <Dropdown

@@ -98,8 +98,8 @@
           <Segmented bind:value={range} options={[...options]} label="Time range" />
         </div>
         {#if range === 'custom'}
-          {@const min = fieldValue(new Date(now - history.days * DAY_MS))}
-          {@const max = fieldValue(new Date(now))}
+          {const min = $derived(fieldValue(new Date(now - history.days * DAY_MS)))}
+          {const max = $derived(fieldValue(new Date(now)))}
           <div class="flex flex-wrap gap-3">
             <label class="text-small text-content-secondary grid min-w-0 flex-1 basis-52 gap-1.5">
               From

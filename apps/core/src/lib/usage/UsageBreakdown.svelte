@@ -71,7 +71,7 @@
       onclick={() => by(key)}
     >
       {label}
-      <span class="arrow" class:on={sort === key} class:up={sort === key && !down}>
+      <span class={['arrow', { on: sort === key, up: sort === key && !down }]}>
         <Icon name="chevron-right" size={11} />
       </span>
     </button>
@@ -90,7 +90,7 @@
     {row.tokens === null ? '–' : formatShare(row.tokens, view.totals.tokens)}
   </td>
   {#if compares}
-    {@const moved = rowChange(report, row)}
+    {const moved = $derived(rowChange(report, row))}
     <td class="text-end whitespace-nowrap" title={moved.text}>
       <span aria-hidden="true">{moved.short}</span><span class="sr-only">{moved.text}</span>
     </td>
@@ -138,7 +138,7 @@
         </thead>
         <tbody>
           {#each rows as row (row.key)}
-            {@const mark = row.provider ? providerStyle(row.provider).mark : undefined}
+            {const mark = $derived(row.provider ? providerStyle(row.provider).mark : undefined)}
             <tr>
               <th scope="row" class="name text-start font-normal">
                 <div class="flex items-center gap-2">
