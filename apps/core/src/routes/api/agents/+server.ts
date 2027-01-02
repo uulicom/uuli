@@ -47,6 +47,8 @@ import {
   workerCapacity,
   workerLimit,
   canRenewRunning,
+  renewalAllowed,
+  tasksFor,
   resume,
   cancelRun,
   stopRun,
@@ -239,7 +241,18 @@ export async function GET({ url }) {
       firstStage?.envelope &&
       firstStage.permissions &&
       firstStage.permissions.parent === row.parent_chat_id &&
-      !workerPermissionsCurrent(firstStage.permissions, row.parent_chat_id) &&
+      (!workerPermissionsCurrent(firstStage.permissions, row.parent_chat_id) ||
+        (await tasksFor(db, row.run_id)).some(
+          (t) =>
+            t.child_chat_id &&
+            !['completed', 'failed', 'cancelled'].includes(t.status) &&
+            !workerPermissionsCurrent(firstStage.permissions!, t.child_chat_id)
+        )) &&
+      (await renewalAllowed(db, {
+        parent_chat_id: row.parent_chat_id,
+        folder_id: source.folder_id,
+        stages: source.stages as Step[]
+      })) &&
       (['interrupted', 'paused_quota', 'needs_user'].includes(source.status) ||
         (source.status === 'running' && (await canRenewRunning(db, row.run_id))))
     ) {
