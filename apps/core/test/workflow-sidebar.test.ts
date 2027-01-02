@@ -12,7 +12,7 @@ import {
   layers,
   runBadge,
   runProgress,
-  interruptedReviews,
+  teamReviews,
   runActivityLink,
   runLink,
   type SidebarRun
@@ -304,19 +304,55 @@ test('one incoming card per attempt retains resumed prompts and independent hand
 });
 
 test('parent reviews target each interrupted run and clear as teams resume', () => {
-  const a = { id: 'a/b', title: 'Harvest', folder: 'orchard', runstate: 'interrupted' } as const;
+  const a: Parameters<typeof teamReviews>[0][number] = {
+    id: 'a/b',
+    title: 'Harvest',
+    folder: 'orchard',
+    runstate: 'interrupted',
+    stages: []
+  };
   const b = { ...a, id: 'b', title: 'Plant' };
-  const reviews = interruptedReviews([a, { ...a, id: 'c', runstate: 'running' }, b]);
+  const reviews = teamReviews([a, { ...a, id: 'c', runstate: 'running' }, b], new Set());
   assert.deepEqual(
     reviews.map((r) => r.title),
     ['Harvest', 'Plant']
   );
   assert.equal(reviews[0].href, '/agents?folder=orchard&tab=activity&run=a%2Fb&review=1');
   assert.deepEqual(
-    interruptedReviews([
-      { ...a, runstate: 'running' },
-      { ...b, runstate: 'completed' }
-    ]),
+    teamReviews(
+      [
+        { ...a, runstate: 'running' },
+        { ...b, runstate: 'completed' }
+      ],
+      new Set()
+    ),
     []
   );
+});
+
+test('parent decisions follow each team and prioritize open worker requests', () => {
+  const run = {
+    id: 'a',
+    title: 'Harvest',
+    folder: null,
+    stages: [{ name: 'Build', agent: 'Byte', children: ['x/y'], attempts: [] }]
+  };
+  const states = ['waiting_alignment', 'waiting_gate', 'needs_user', 'paused_quota'] as const;
+  const reviews = teamReviews(
+    states.map((runstate) => ({ ...run, id: runstate, runstate })),
+    new Set()
+  );
+  assert.deepEqual(
+    reviews.map((r) => r.label),
+    ['Review & align', 'Review step', 'Give guidance', 'Review quota']
+  );
+  assert.equal(new Set(reviews.map((r) => r.notice)).size, states.length);
+  for (const review of reviews) assert.ok(review.href.endsWith('&run=' + review.id + '&review=1'));
+  const pending = new Set(['x/y']);
+  for (const runstate of ['running', 'needs_user'] as const) {
+    const decisions = teamReviews([{ ...run, runstate }], pending);
+    assert.equal(decisions.length, 1);
+    assert.equal(decisions[0].href, '/chats/x%2Fy');
+  }
+  assert.deepEqual(teamReviews([{ ...run, runstate: 'cancelled' }], pending), []);
 });

@@ -2,6 +2,7 @@ import type { RunStatus, TaskStatus } from '@uuli/contract';
 import type { HandoffCardMeta } from './progress.ts';
 import type { WaitReason } from './workflow-activity.ts';
 import { agentsLink } from './team.ts';
+import { teamNotice, reviewLabel } from './workflow-ui.ts';
 import { displaySteps } from './workflow-paths.ts';
 
 export type StageAttempt = {
@@ -169,15 +170,35 @@ export function runActivityLink({ folder, id }: Pick<SidebarRun, 'folder' | 'id'
   return agentsLink(folder ?? '', 'activity') + '&run=' + encodeURIComponent(id);
 }
 
-export function interruptedReviews(
-  runs: Pick<SidebarRun, 'id' | 'title' | 'runstate' | 'folder'>[]
+export function teamReviews(
+  runs: Pick<SidebarRun, 'id' | 'title' | 'runstate' | 'folder' | 'stages'>[],
+  pending: ReadonlySet<string>
 ) {
-  return runs
-    .filter((run) => run.runstate === 'interrupted')
-    .map((run) => ({
-      ...run,
-      href: runActivityLink(run) + '&review=1'
-    }));
+  return runs.flatMap((run) => {
+    const notice = teamNotice(run.runstate);
+    if (!notice && run.runstate !== 'running') return [];
+    const child = run.stages.flatMap((stage) => stage.children).find((id) => pending.has(id));
+    if (child)
+      return [
+        {
+          id: run.id,
+          title: run.title,
+          notice: 'A worker needs your decision in chat.',
+          label: 'Review in chat',
+          href: '/chats/' + encodeURIComponent(child)
+        }
+      ];
+    if (!notice) return [];
+    return [
+      {
+        id: run.id,
+        title: run.title,
+        notice,
+        label: reviewLabel(run.runstate),
+        href: runActivityLink(run) + '&review=1'
+      }
+    ];
+  });
 }
 
 export function runLink(run: SidebarRun) {

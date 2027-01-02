@@ -21,7 +21,7 @@
   import ReviewChanges from './ReviewChanges.svelte';
   import RunMode from './RunMode.svelte';
   import { onDestroy, tick, untrack } from 'svelte';
-  import { hudRequest, interruptionNotice } from './workflow-ui.ts';
+  import { hudRequest, teamNotice } from './workflow-ui.ts';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { offerChatDraft } from '#lib/unfinished.svelte.ts';
@@ -536,6 +536,7 @@
 
 {#snippet ticket(t: Ticket)}
   {@const reviewing = needsReview(t)}
+  {@const notice = teamNotice(t.runstate)}
   {@const elsewhere =
     inTimeline(t) || inPill(t) || (selected?.id === t.id && selected.version === t.version)}
   {@const requests =
@@ -644,10 +645,10 @@
     {#if t.alert && !openChat}<p class="text-status-caution-label">
         This run reached your token alert.
       </p>{/if}
-    {#if t.runstate === 'interrupted' && !t.private && !reviewing}
-      <p class="text-small text-status-caution-label">{interruptionNotice}</p>
+    {#if notice && !t.private && !reviewing && !guidance && !elsewhere}
+      <p class="text-small text-status-caution-label">{notice}</p>
     {/if}
-    {#if !workerRun && (view === 'Flow' || parent) && !(openChat && t.runstate === 'interrupted')}
+    {#if !workerRun && (view === 'Flow' || parent) && !(openChat && notice)}
       {@render progress(t)}
     {/if}
     {#if guidance && !elsewhere}
