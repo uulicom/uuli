@@ -252,15 +252,29 @@ test('quota recovery invalidates stale actions and preserves an unstarted assign
 
 test('a revoked sibling needs explicit renewal before any task can restart', async (t) => {
   const a = await team(t, ['running', 'running']);
+  const { saveWake, recoverWakes } = await import('#lib/server/workflows/wake-store.ts');
+  const pending = await db.transaction((tx) =>
+    saveWake(tx, a.parent, a.id, a.rows[1].id, 'Progress before restart')
+  );
+  assert.ok(pending);
+  revokeWorkerPermissions([a.rows[1].child_chat_id!]);
   await recover(db, []);
   const { version } = await a.current();
-  revokeWorkerPermissions([a.rows[1].child_chat_id!]);
+  assert.equal(
+    (await recoverWakes(db)).some((w) => w.id === pending),
+    false
+  );
   assert.equal(await resume(a.id, version, ''), false);
   assert.deepEqual(
     (await a.tasks()).map((r) => r.status),
     ['interrupted', 'interrupted']
   );
-  assert.ok(await resume(a.id, version, '', undefined, undefined, true));
+  const renew = () => resume(a.id, version, '', undefined, undefined, true);
+  assert.equal((await Promise.all([renew(), renew()])).filter(Boolean).length, 1);
+  assert.deepEqual(
+    (await a.tasks()).map((r) => [r.status, r.stage_attempt]),
+    a.rows.map((r) => ['queued', r.stage_attempt + 1])
+  );
 });
 
 test('blocked dependencies distinguish reusable shared work and cancellation', async (t) => {

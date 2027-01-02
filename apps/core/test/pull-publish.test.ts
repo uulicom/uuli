@@ -1130,26 +1130,39 @@ test('failed checks wake only the originating idle chat once with vetted log con
   t.mock.module('../src/lib/server/live/session.ts', {
     namedExports: { ...sessions, sessionOf: (id: string) => (id === chat ? session : undefined) }
   });
-  await save(chat, {
-    ...job,
-    merge: false,
-    state: 'ciFailed',
-    notice: { state: 'ciFailed', status: 'pending', attempts: 0 },
-    repairSource: { line, session: session.id, attempts: 0 }
-  });
-  crashAfterAcceptance = true;
-  await pollPulls();
-  assert.ok((await load(chat))?.accepting);
-  await pollPulls();
-  await pollPulls();
-  assert.equal((await load(chat))?.notice?.status, 'sent');
-  assert.equal((await load(chat))?.accepting, undefined);
-  assert.equal(wakes.length, 4);
-  crashAfterAcceptance = false;
+  for (const state of ['review', 'ciFailed'] as const) {
+    const count: number = wakes.length;
+    await save(chat, {
+      ...job,
+      merge: false,
+      state,
+      notice: { state, status: 'pending', attempts: 0 },
+      repairSource: { line, session: session.id, attempts: 0 }
+    });
+    interrupt = true;
+    await pollPulls();
+    const snapshot: typeof job | undefined = beforeAcceptance;
+    assert.ok(snapshot);
+    assert.deepEqual(snapshot.notice, { state, status: 'pending', attempts: 0 });
+    assert.equal(snapshot.accepting, undefined);
+    assert.equal(wakes.length, count);
+    await save(chat, snapshot);
+    busy = false;
+    crashAfterAcceptance = true;
+    await pollPulls();
+    assert.ok((await load(chat))?.accepting);
+    assert.equal(wakes.length, count + 1);
+    crashAfterAcceptance = false;
+    await pollPulls();
+    assert.equal((await load(chat))?.notice?.status, 'sent');
+    assert.equal((await load(chat))?.accepting, undefined);
+    await pollPulls();
+    assert.equal(wakes.length, count + 1);
+  }
   await watch();
   session = { ...session, id: 'changed' };
   await pollPulls();
   assert.equal((await load(chat))?.repair, 'blocked');
-  assert.equal(wakes.length, 4);
+  assert.equal(wakes.length, 5);
   reviewed = {};
 });
