@@ -21,11 +21,12 @@
   import ReviewChanges from './ReviewChanges.svelte';
   import RunMode from './RunMode.svelte';
   import { onDestroy, tick, untrack } from 'svelte';
-  import { hudRequest } from './workflow-ui.ts';
+  import { hudRequest, teamNotice } from './workflow-ui.ts';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { offerChatDraft } from '#lib/unfinished.svelte.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
+  import { pullTone, pullIcon } from './pull-summary.ts';
   import { pullLabels } from './pull-status.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { chats } from './store.svelte.ts';
@@ -535,6 +536,7 @@
 
 {#snippet ticket(t: Ticket)}
   {@const reviewing = needsReview(t)}
+  {@const notice = teamNotice(t.runstate)}
   {@const elsewhere =
     inTimeline(t) || inPill(t) || (selected?.id === t.id && selected.version === t.version)}
   {@const requests =
@@ -643,7 +645,10 @@
     {#if t.alert && !openChat}<p class="text-status-caution-label">
         This run reached your token alert.
       </p>{/if}
-    {#if !workerRun && (view === 'Flow' || parent)}
+    {#if notice && !t.private && !reviewing && !guidance && !elsewhere}
+      <p class="text-small text-status-caution-label">{notice}</p>
+    {/if}
+    {#if !workerRun && (view === 'Flow' || parent) && !(openChat && notice)}
       {@render progress(t)}
     {/if}
     {#if guidance && !elsewhere}
@@ -933,6 +938,12 @@
       {:else}
         {@const review = latestReview(selected, details)}
         <div class="overview grid grid-cols-1 gap-4 min-w-0">
+          {#if s === 'interrupted' && !details.integration}
+            <p>
+              Check the team’s progress below. Choose Resume to retry interrupted work, or close
+              this window to leave it paused.
+            </p>
+          {/if}
           {#if rework && s !== 'needs_user'}<ReviewChanges
               bind:note={blockerNote}
               {rework}
@@ -1062,7 +1073,12 @@
           {#if details.pull}
             {@const pull = details.pull}
             <p class="copyable wrap-anywhere">
-              {pull.repo} #{pull.number} · {pullLabels[pull.state]} · {pull.sha.slice(0, 10)} → {pull.base}
+              {pull.repo} #{pull.number} ·
+              <span class={pullTone(pull.state)}>
+                <Icon name={pullIcon(pull.state)} size={14} class="inline" />
+                {pullLabels[pull.state]}
+              </span>
+              · {pull.sha.slice(0, 10)} → {pull.base}
             </p>
             <a
               href={reviewURL(pull.repo, pull.number)}

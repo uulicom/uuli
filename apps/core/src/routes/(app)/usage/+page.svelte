@@ -21,6 +21,7 @@
   import PriceUpdates from '#lib/usage/PriceUpdates.svelte';
   import { latest } from '#lib/usage/latest.ts';
   import LimitsView from '#lib/usage/LimitsView.svelte';
+  import SubscriptionValue from '#lib/usage/SubscriptionValue.svelte';
   import {
     followPeriod,
     linkedTab,
@@ -59,6 +60,7 @@
   let tokens = $state<UsageReport & Pick<TokenReport, 'workflowUsage'>>();
   let costs = $state<CostReport>();
   let costLens = $state<CostLens>('Models');
+  let value = $state<ReturnType<typeof SubscriptionValue>>();
   let limits = $state<LimitsReport>();
   let failed = $state<Tab | null>(null);
   let now = $state(Date.now());
@@ -201,7 +203,14 @@
     <LimitsView report={limits} {now} />
   {:else if tab === 'cost' && cost}
     <CostView report={cost} bind:lens={costLens}>
-      {#snippet updates()}<PriceUpdates onupdated={() => void refresh()} />{/snippet}
+      {#snippet updates()}
+        <PriceUpdates
+          onupdated={() => {
+            void refresh();
+            value?.check();
+          }}
+        />
+      {/snippet}
     </CostView>
   {:else if tab === 'tokens' && report}
     <TokensView {report} bind:provider bind:lens />
@@ -215,5 +224,10 @@
     </p>
   {:else if failed !== tab}
     <p class="text-body text-content-secondary" role="status">Loading usage…</p>
+  {/if}
+  {#if tab === 'cost'}
+    <!-- Each fee has its own dates. Kept out of the block above, so a new time period never clears
+         a fee being typed. -->
+    <SubscriptionValue bind:this={value} />
   {/if}
 </Page>

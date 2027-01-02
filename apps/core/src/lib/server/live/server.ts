@@ -84,7 +84,7 @@ import { previewAllowed } from './preview-approval.ts';
 import { manageServer } from './dev-server.ts';
 import { checkoutPull } from './checkout-pull.ts';
 import { guestReviews } from './pull-watch.ts';
-import { publish, pullStatus } from './pull-request.ts';
+import { publish, pullStatus, planPulls } from './pull-request.ts';
 import { helpTopics } from '../ai/chat-instructions.ts';
 import { MAC_COMMAND_RULE } from './mac-command.ts';
 import { CALENDAR_TOOLS_RULE } from './calendar-rule.ts';
@@ -1180,7 +1180,7 @@ function buildServer(
         title: 'Set up a chat folder',
         description:
           (turn.native?.reviewMode === 'ask' &&
-          (turn.agent.cli === 'grok' || turn.agent.cli === 'agy')
+          (turn.agent.cli === 'codex' || turn.agent.cli === 'grok' || turn.agent.cli === 'agy')
             ? 'Use uuli-local run_command for commands requiring review. '
             : turn.native
               ? 'Only use run_cli for a Keychain account override. Run ordinary commands using your native tools. The CLI has internet and a temporary home. In Developer Mode it can write to the checkout. Use connections for additional approved CLI bindings only when needed. '
@@ -3010,15 +3010,16 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
           description:
             (remote ? remoteHelp + ' ' : '') +
             (guest
-              ? 'Use only open and status. Publishing requires separate approval every time. '
+              ? 'Use only plan, open and status. Publishing requires separate approval every time. '
               : 'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. Use update with number to push this chat’s commits back to a checked-out PR when requested. Native tools can commit directly with Git on a feature branch. Review the range before publishing. Managed Auto can honor direct requests without another review. This stops after the push and uses the signed-in GitHub CLI. Never ask for a token. ') +
-            'For GitLab merge requests, Azure DevOps or GitHub pull requests, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
+            'For multi-PR work use plan with items to replace this chat’s entire list of unpublished PRs (queued or building). Reuse each exact title when opening its PR. Use [] to clear the plan. Planning grants no publication rights. For GitLab merge requests, Azure DevOps or GitHub pull requests, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
           inputSchema: {
             action: z.enum(
               guest
-                ? (['open', 'status'] as const)
+                ? (['open', 'plan', 'status'] as const)
                 : ([
                     'open',
+                    'plan',
                     'status',
                     'checkout',
                     'update',
@@ -3028,10 +3029,23 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
             ...(remote ? remoteFields : {}),
             number: z.number().int().positive().max(2147483647).optional(),
             title: z.string().trim().min(1).max(120).optional(),
+            items: z
+              .array(
+                z.object({
+                  title: z.string().trim().min(1).max(120),
+                  state: z.enum(['queued', 'building'])
+                })
+              )
+              .max(50)
+              .optional(),
             stopAfter: z.enum(['create', 'checks', 'merge', 'ci']).default('create')
           }
         },
-        ({ action, title, stopAfter, number, ...fields }) => {
+        ({ action, title, stopAfter, number, items, ...fields }) => {
+          if (action === 'plan')
+            return answer(turn, 'pull_request', () =>
+              items ? planPulls(turn, items) : Promise.resolve(said('Supply the planned PR items.'))
+            );
           if (
             action !== 'checkout' &&
             action !== 'update' &&

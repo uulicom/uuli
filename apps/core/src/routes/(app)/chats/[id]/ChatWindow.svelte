@@ -38,7 +38,13 @@
   import StageHandoff from '#lib/chats/StageHandoff.svelte';
   import StageStrip from '#lib/chats/StageStrip.svelte';
   import WorkResults from '#lib/chats/WorkResults.svelte';
-  import { groupHandoffs, handoffId, runActivityLink } from '#lib/chats/sidebar-runs.ts';
+  import {
+    groupHandoffs,
+    handoffId,
+    teamReviews,
+    runActivityLink
+  } from '#lib/chats/sidebar-runs.ts';
+  import { teamNotice } from '#lib/chats/workflow-ui.ts';
   import RunAlerts from '#lib/chats/RunAlerts.svelte';
   import {
     refreshRuns,
@@ -531,6 +537,16 @@
     chat && !chat.private && !chat.archived_at && !chat.context?.startsWith('handoff:')
       ? delegatedRuns.length
       : 0
+  );
+  const teamDecisions = $derived(
+    teamCount
+      ? teamReviews(
+          delegatedRuns,
+          new Set(
+            permits.asks.flatMap((ask) => (ask.chat && !ask.local?.workflowInput ? [ask.chat] : []))
+          )
+        )
+      : []
   );
   let teamButton = $state<HTMLButtonElement>();
 
@@ -2904,9 +2920,7 @@
             </button>
           {:else}
             {#if teamCount}
-              {@const needs = delegatedRuns.some((r) =>
-                ['needs_user', 'waiting_gate', 'waiting_alignment'].includes(r.runstate)
-              )}
+              {@const needs = teamDecisions.length > 0}
               {@const running = delegatedRuns.filter((r) => r.runstate === 'running').length}
               <button
                 class="bench-tab"
@@ -4286,7 +4300,7 @@
               </div>
             </div>
           {/each}
-          {#if workerRun && ['needs_user', 'waiting_gate', 'waiting_alignment', 'interrupted', 'paused_quota'].includes(workerRun.runstate)}
+          {#if workerRun && teamNotice(workerRun.runstate)}
             <div class="card text-small p-3">
               <MissionControl parent={workerRun.parent} workerRun={workerRun.id} />
             </div>
@@ -4299,6 +4313,24 @@
             </p>{/if}
         </div>
       </div>
+      {#if teamDecisions.length}
+        <div
+          class="mx-auto grid w-full max-w-[44rem] gap-2 px-4 py-2 text-small max-h-40 overflow-y-auto"
+          role="status"
+        >
+          {#each teamDecisions as run (run.id)}
+            <div class="rounded-12 bg-status-caution-surface p-3 flex flex-wrap items-center gap-2">
+              <div class="min-w-0 flex-1 basis-64 wrap-anywhere">
+                <p class="font-semibold">{run.title}</p>
+                <p>{run.notice}</p>
+              </div>
+              <a class="font-semibold text-content-link hover:underline" href={run.href}>
+                {run.label}<span class="sr-only"> for {run.title}</span>
+              </a>
+            </div>
+          {/each}
+        </div>
+      {/if}
       <div
         class="chat-composer max-h-[min(50vh,70%)] overflow-y-auto px-6 pt-1 pb-3 md:px-11 [scrollbar-gutter:stable_both-edges]"
       >

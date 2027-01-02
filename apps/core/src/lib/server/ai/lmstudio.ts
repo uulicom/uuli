@@ -43,8 +43,13 @@ export async function listLmStudioModels(stop?: AbortSignal): Promise<Model[]> {
   });
 }
 
-export async function discoverLmStudioOptions(): Promise<ModelOption[]> {
-  return (await listLmStudioModels().catch(() => [])).map(({ id, label }) => ({
+export async function discoverLmStudioOptions(strict = false): Promise<ModelOption[]> {
+  return (
+    await listLmStudioModels().catch((e) => {
+      if (strict) throw e;
+      return [];
+    })
+  ).map(({ id, label }) => ({
     id,
     label,
     efforts: [],

@@ -559,7 +559,14 @@ export async function publish(
             });
             if (!installed) return said(phase);
             if (replacing) record('chat.pull', { outcome: 'replaced' });
-            await linkPull(chat, { repo, number, sha, kind: 'published' }).catch(() => {
+            await linkPull(chat, {
+              repo,
+              number,
+              sha,
+              kind: 'published',
+              title,
+              state: step === 'create' ? 'created' : 'waiting'
+            }).catch(() => {
               work.macCommand?.decision('Could not keep a separate link to the PR.');
             });
             const text =
@@ -857,7 +864,8 @@ async function updateCheckedOut(
         repo,
         number: linkedNumber,
         sha,
-        kind: separate ? 'published' : 'checkout'
+        kind: separate ? 'published' : 'checkout',
+        ...(separate ? { title, state: 'created' as const } : {})
       });
       const receipt =
         (separate
@@ -930,6 +938,31 @@ async function recovery(
     heading: 'Your answer',
     lines: [{ cite: 'chat' as const, text: answer, mine: true }]
   };
+}
+
+export async function planPulls(
+  turn: LiveTurn,
+  items: import('../../chats/resources.ts').PlannedPull[]
+) {
+  const chat = turn.chat;
+  if (!chat || turn.write?.chat !== chat || turn.access?.privateMode || turn.mode === 'plan')
+    return said('PR planning is unavailable here.');
+  const matcher = await openMatcher();
+  if (
+    new Set(items.map((i) => i.title)).size !== items.length ||
+    items.some((i) => /[\x00-\x1f]/.test(i.title)) ||
+    (items.length &&
+      (await matcher.judge(items.map(({ title }) => ({ text: title })))).some((v) => v !== null))
+  )
+    return said('Use distinct, short, plain PR titles.');
+  try {
+    await (await memory()).setSetting('pull-plan:' + chat, items);
+    record('chat.pull', { outcome: 'planned' });
+    return said('Saved the PR plan for this chat. No publication or merge authorized.');
+  } catch {
+    record('chat.pull', { outcome: 'planFailed' });
+    return said('Could not save the PR plan.');
+  }
 }
 
 export async function pullStatus(chat: string) {

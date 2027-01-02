@@ -21,6 +21,9 @@
     WORKER_MOVE
   } from '#lib/chats/chat-move.ts';
   import RunInbox from './RunInbox.svelte';
+  import PullStack from './PullStack.svelte';
+  import { pullSummary, pullTone, pullIcon } from '../chats/pull-summary.ts';
+  import { pullLabels } from '../chats/pull-status.ts';
   import RunStack from './RunStack.svelte';
   import BuildLabel from './BuildLabel.svelte';
   import {
@@ -43,10 +46,12 @@
   import { page } from '$app/state';
   import { tick, untrack, type Snippet } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { slide } from 'svelte/transition';
+  import { checking, cleanup } from '#lib/chats/cleanup.svelte.ts';
+  import { fade, slide } from 'svelte/transition';
   import { SvelteSet } from 'svelte/reactivity';
   import {
     archiveChats,
+    leaving,
     chatsWord,
     createFolder,
     deleteChats,
@@ -178,11 +183,19 @@
   const known = $derived(new Set(folders.list.map((f) => f.id)));
   // A new row still has count 0 until the first answer finishes. Keep it
   // reachable while sending, between the reply and list refresh, and for drafts.
+  function exiting(id: string) {
+    return leaving.has(id) || (cleanup.review?.automatic && cleanup.review.ids.includes(id));
+  }
+  function depart(node: HTMLElement, id: string) {
+    return fade(node, { duration: exiting(id) ? ms(150) : 0 });
+  }
+
   const hiddenFamilies = $derived(archivedFamilies(chats.list));
   const current = $derived(
     chats.list.filter(
       (c) =>
         !c.archived_at &&
+        !exiting(c.id) &&
         (q || !hiddenFamilies.has(c.id)) &&
         (hasChatActivity(chats, c) ||
           runsByParent(c.id).length ||
@@ -195,6 +208,16 @@
   const inside = (id: string) => current.filter((c) => c.folder_id === id);
   // Folder deletion also includes empty chats hidden from the sidebar.
   const affected = (id: string) => chats.list.filter((c) => c.folder_id === id && !c.archived_at);
+  const summaries = $derived(
+    new Map(
+      current
+        .filter((c) => !c.private && !c.archived_at)
+        .map((c) => [
+          c.id,
+          pullSummary(c.id, resourceChildren(c.id)?.keys() ?? [], resources, pulls.rows)
+        ])
+    )
+  );
   const statuses = $derived.by(() => {
     const approvals = new Set(permits.asks.map((a) => a.chat));
     const questions = new Set(permits.asks.filter((a) => a.questions).map((a) => a.chat));
@@ -208,7 +231,11 @@
           chats.lines[id],
           chats.active[id]?.review,
           chats.active[id]?.blocked,
-          pulls.rows[id]?.state,
+          summaries.get(id)?.failed
+            ? 'failed'
+            : (summaries.get(id)?.total ?? 0) > 1
+              ? undefined
+              : pulls.rows[id]?.state,
           runForChat(id)?.child === id ? runForChat(id) : undefined
         )
       ])
@@ -472,7 +499,7 @@
     )
   );
   const loose = $derived(shown.filter((c) => filter || !c.folder_id || !known.has(c.folder_id)));
-  const archived = $derived(chats.list.filter((c) => c.archived_at));
+  const archived = $derived(chats.list.filter((c) => c.archived_at && !leaving.has(c.id)));
   const archivedShown = $derived(filter ? [] : archived.filter(match));
   const tree = $derived(folderTree(folderOrder));
   function revealFolder(id: string) {
@@ -1065,6 +1092,15 @@
 {/snippet}
 
 {#snippet row(c: ChatRow, stack?: { runs: SidebarRun[]; children: ChatRow[] })}
+  {@const summary = summaries.get(c.id)}
+  {@const badges =
+    summary &&
+    (summary.total > 1 ||
+      summary.rows[0]?.state === 'queued' ||
+      summary.rows[0]?.state === 'building') &&
+    !selecting &&
+    !runsTab}
+  {@const countedSpinner = badges && summary?.inProgress}
   {@const detail = !layout.compact || runsTab}
   {@const on = grid.active ? grid.selected === c.id : page.url.pathname === `/chats/${c.id}`}
   {@const unread =
@@ -1082,6 +1118,8 @@
       ? 'Running'
       : undefined}
   {@const status = statuses.get(c.id)}
+  {@const pullState = pulls.rows[c.id]?.state}
+  {@const shownPull = pullState && status?.label === pullLabels[pullState] ? pullState : undefined}
   {@const children = resourceChildren(c.id)}
   {@const terminals = terminalActivity.rows.filter(
     (t) => t.chat === c.id || children?.has(t.chat)
@@ -1098,8 +1136,9 @@
   {:else}
     <div
       use:sequence={{ kind: 'chats', id: c.id, parent: c.folder_id }}
+      class:checking={checking.ids.includes(c.id)}
       draggable={(canArrange || (grid.active && !selecting)) && !c.archived_at}
-      class="chat-row group/row relative isolate flex {said || (status && detail)
+      class="chat-row group/row relative isolate flex {badges || said || (status && detail)
         ? 'min-h-8.5 py-1'
         : 'h-8.5'} items-center rounded-8 {highlighted
         ? 'text-accent-label font-semibold'
@@ -1149,7 +1188,7 @@
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="flex items-center gap-1">
             <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
-            {#if !detail && status && (status.group === 'Needs you' || !group)}
+            {#if !detail && status && (status.group === 'Needs you' || (!group && !countedSpinner))}
               {@render signal(status.group, status.label)}
             {/if}
             {#if terminals}
@@ -1185,11 +1224,14 @@
           {#if said}<span class="text-content-muted text-caption line-clamp-2 font-normal">
               {said}
             </span>{/if}
-          {#if status && detail}
+          {#if summary && badges}<PullStack {summary} compact />{/if}
+          {#if status && detail && !(badges && status.label === pullLabels.failed)}
             {@const label = activityLabel(status, active, now, updateReads[c.id])}
             {@const duration = active ? now - active.started : status.duration}
             <span
-              class="text-caption flex min-w-0 items-center gap-1 font-medium {tone(status.group)}"
+              class="text-caption flex min-w-0 items-center gap-1 font-medium {shownPull
+                ? pullTone(shownPull)
+                : tone(status.group)}"
               title={active
                 ? (active.provider ? AI_NAME[active.provider] + ' · ' : '') +
                   'Last activity ' +
@@ -1197,7 +1239,7 @@
                   ' ago'
                 : label}
             >
-              <Icon name={status.icon} size={13} />
+              <Icon name={shownPull ? pullIcon(shownPull) : status.icon} size={13} />
               <span class="truncate">{label}</span>
               {#if duration != null}
                 <span class="ms-auto shrink-0 tabular-nums">{elapsed(duration)}</span>
@@ -1220,8 +1262,11 @@
       </button>
       {#if stack}
         {@const n = stack.runs.length + stack.children.length}
-        {@const label =
-          stack.children.length === 0
+        {@const label = !n
+          ? summary?.total === 1
+            ? 'PR'
+            : 'PRs'
+          : stack.children.length === 0
             ? n === 1
               ? 'run'
               : 'runs'
@@ -1233,14 +1278,14 @@
         <button
           type="button"
           aria-expanded={expanded.has(c.id)}
-          aria-label="{n} {label} for {titleOf(c)}"
+          aria-label="{n || summary?.total} {label} for {titleOf(c)}"
           onclick={() => toggleStack(c.id)}
           class="me-1.25 flex h-6 shrink-0 items-center gap-1 rounded-6 px-1.5 text-caption font-medium text-content-secondary hover:bg-surface-card-hover aria-expanded:bg-surface-inset"
         >
-          {#if group && status?.group !== 'Needs you' && !expanded.has(c.id)}{@render signal(
+          {#if group && !(countedSpinner && group === 'Running') && status?.group !== 'Needs you' && !expanded.has(c.id)}{@render signal(
               group,
               group
-            )}{:else}{n} {label}{/if}
+            )}{:else}{n || summary?.total} {label}{/if}
           <Icon name="chevron-right" size={11} class={expanded.has(c.id) ? 'rotate-90' : ''} />
         </button>
       {/if}
@@ -1531,7 +1576,9 @@
       {@const children = rows.filter(
         (r) => r.context === 'handoff:' + c.id && (selecting || !runForChat(r.id))
       )}
-      {@const stack = !!(runs.length || children.length) && !q && !filter}
+      {@const summary = summaries.get(c.id)}
+      {@const stack =
+        !!(runs.length || children.length || (!selecting && summary?.total)) && !q && !filter}
       {@render row(c, stack && !selecting ? { runs, children } : undefined)}
       {#if stack && (selecting || expanded.has(c.id))}
         <div class="relative ms-4 border-s border-border-subtle ps-2">
@@ -1571,8 +1618,14 @@
                 {/if}
               </li>
             {/each}
-            {#each children as child (child.id)}<li>{@render nested(child, rows)}</li>{/each}
+            {#each children as child (child.id)}<li
+                animate:flip={FLIP}
+                out:depart|global={child.id}
+              >
+                {@render nested(child, rows)}
+              </li>{/each}
           </ul>
+          {#if !selecting && summary?.total}<PullStack {summary} />{/if}
         </div>
       {/if}
     {/snippet}
@@ -1591,7 +1644,7 @@
               draggable={canArrange}
               class="folder-row group/row {activeFolder === f.id
                 ? 'text-content-primary'
-                : 'text-content-secondary'} hover:text-content-primary hover:bg-surface-card relative flex h-8.5 items-center rounded-8"
+                : 'text-content-secondary'} hover:text-content-primary hover:bg-accent-surface relative flex h-8.5 items-center rounded-8"
             >
               <label class={PICK}>
                 <input
@@ -1685,7 +1738,9 @@
               {#if rows.length}
                 <ul class="flex flex-col gap-0.5">
                   {#each rows.filter((r) => q || filter || !rows.some((p) => r.context === 'handoff:' + p.id)) as c (c.id)}
-                    <li animate:flip={FLIP} in:land>{@render nested(c, rows)}</li>
+                    <li animate:flip={FLIP} in:land out:depart|global={c.id}>
+                      {@render nested(c, rows)}
+                    </li>
                   {/each}
                 </ul>
               {/if}
@@ -1723,7 +1778,7 @@
                   {@const id = run?.child ?? chat.id}
                   {@const question = permits.asks.find((a) => !a.recovered && a.chat === id)
                     ?.questions?.[0]?.question}
-                  <li>
+                  <li animate:flip={FLIP} out:depart|global={id}>
                     {#if run && (!child || naming?.id !== child.id)}
                       <RunStack
                         fromFocus
@@ -1759,7 +1814,7 @@
     {:else}
       {@render folderRows(null)}
       {#each loose.filter((r) => q || filter || !loose.some((p) => r.context === 'handoff:' + p.id)) as c (c.id)}
-        <li animate:flip={FLIP} in:land>{@render nested(c, loose)}</li>
+        <li animate:flip={FLIP} in:land out:depart|global={c.id}>{@render nested(c, loose)}</li>
       {/each}
       {#if q && !shown.length && !archivedShown.length}
         <li class="text-content-muted text-small px-2.5 py-1">No chat holds those words.</li>
@@ -1792,7 +1847,7 @@
           {#if showArchive}
             <ul class="border-border-subtle ms-3 mt-0.5 flex flex-col gap-0.5 border-s ps-1">
               {#each archivedShown as c (c.id)}
-                <li animate:flip={FLIP} in:land>{@render row(c)}</li>
+                <li animate:flip={FLIP} in:land out:depart|global={c.id}>{@render row(c)}</li>
               {/each}
             </ul>
           {/if}
@@ -1911,6 +1966,13 @@
 {/if}
 
 <style>
+  .chat-row {
+    transition: opacity var(--motion-fast);
+  }
+  .chat-row.checking {
+    opacity: 0.6;
+  }
+
   .attention {
     background: var(--color-status-caution-surface);
     color: var(--color-status-caution-label);
@@ -1925,7 +1987,13 @@
   }
 
   @media (hover: hover) {
-    :is(.folder-row, .chat-row):not(:hover, :focus-within)
+    .folder-row:has(> :global([data-state='open'])) {
+      background-color: var(--color-accent-surface);
+    }
+    .folder-row:has(> :global([data-state='open'])) > :global(.hide-until-hover) {
+      opacity: 1;
+    }
+    :is(.folder-row, .chat-row):not(:hover, :focus-within, :has(> :global([data-state='open'])))
       > :global(.hide-until-hover:not([data-state='open'])) {
       position: absolute;
       pointer-events: none;

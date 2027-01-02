@@ -58,7 +58,7 @@ test('Activity counts the final gate and questions separately from completed run
       'Review in chat',
       'Review in chat',
       'Review task',
-      'Review & resume',
+      'Review paused work',
       'Review quota'
     ]
   );

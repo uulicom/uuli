@@ -114,6 +114,18 @@ export function watchComposer(box: HTMLTextAreaElement) {
           box.selectionEnd === box.selectionStart
             ? 'inserted'
             : 'unverified';
+        // Let the composer resize after input. Leave mid-draft edits where WebKit put them.
+        if (result === 'inserted' && end === value.length) {
+          queueMicrotask(() => {
+            if (
+              focused(box) &&
+              box.value === expected &&
+              box.selectionStart === expected.length &&
+              box.selectionEnd === expected.length
+            )
+              box.scrollTop = box.scrollHeight;
+          });
+        }
       }
       reply.postMessage(result);
       close();

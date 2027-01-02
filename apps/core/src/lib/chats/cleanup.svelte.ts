@@ -39,6 +39,9 @@ export const cleanup = $state<{ review: Review | null; busy: boolean; error: str
   error: ''
 });
 
+// Give feedback while the server decides whether a review is needed.
+export const checking = $state<{ ids: string[] }>({ ids: [] });
+
 async function request(body: unknown) {
   const r = await fetch('/api/chats/bulk', {
     method: 'POST',
@@ -66,6 +69,7 @@ export async function reviewTrees(
 ): Promise<boolean> {
   if (!ids.length && !folder) return true;
   if (cleanup.review || cleanup.busy) return false;
+  checking.ids = ids;
   cleanup.busy = true;
   cleanup.error = '';
   try {
@@ -88,6 +92,7 @@ export async function reviewTrees(
       folder,
       operation: action
     });
+    checking.ids = [];
     if (!trees.length && !workers && !stop && (action === 'Delete' || shortcut === true))
       return true;
     const automatic =
@@ -142,6 +147,7 @@ export async function reviewTrees(
     toast('Uuli couldn’t check for worktrees. Try again.');
     return false;
   } finally {
+    checking.ids = [];
     cleanup.busy = false;
   }
 }

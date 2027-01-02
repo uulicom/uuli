@@ -1,6 +1,7 @@
 <script lang="ts">
   import { reviewURL, reviewNumber, kindOf, forgeName } from './forge.ts';
   import { pullLabels, pullProgress, type PullStatus } from './pull-status.ts';
+  import { pullIcon, pullTone } from './pull-summary.ts';
   import Icon from '../ui/Icon.svelte';
   let { job }: { job: PullStatus } = $props();
 </script>
@@ -10,9 +11,12 @@
   target="_blank"
   rel="noreferrer"
   title={job.repo + ' · ' + job.sha.slice(0, 8)}
-  class="text-accent-label font-medium inline-flex gap-1 items-center hover:underline"
+  class="{pullTone(job.state)} font-medium inline-flex gap-1 items-center hover:underline"
 >
-  {reviewNumber(job.repo, job.number)}<Icon name="external" size={13} />
+  <Icon name={pullIcon(job.state)} size={14} />{reviewNumber(job.repo, job.number)}<Icon
+    name="external"
+    size={13}
+  />
 </a>
 <span>
   {pullLabels[job.state]

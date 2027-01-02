@@ -2,9 +2,11 @@ import { retryDetails } from './driver-summary.ts';
 import { WORKER_SCOPE } from '../workflows/assignment.ts';
 import { storyWatch, STORY_CEILING_MS } from '../reveal/request.ts';
 import { here } from '../words.ts';
+import { nativeModels, rememberModels } from './model-catalog.ts';
 import { registeredTurn } from './acp/turn.ts';
 import { AcpBinaryChangedError } from './acp/registry.ts';
 import { providers } from '../../chats/providers.ts';
+import { isSandboxed } from '@uuli/platform';
 import { isCloudProvider, isLocalProvider } from '../gate/provider.ts';
 import { observePlan, foregroundCall, workerLimited } from './plan-usage.ts';
 import { beginThread } from './continuity.ts';
@@ -104,6 +106,7 @@ import { debugDir, logSort, sortKindOf, type SortKind } from './debug-log.ts';
 import { codexSchema, restoreOptionalFields } from './codex-schema.ts';
 import { trackUsage } from './live-usage.ts';
 import { recorded } from './ledger.ts';
+import { noteLogin } from './usage-logins.ts';
 import {
   askQuestions,
   closePermitCall,
@@ -660,6 +663,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     segments.fill('', 1);
   // Both regular and sealed Developer Mode prompts need the active question transport.
   // Local drivers add the same instruction after checking the selected model's tools.
+  if (asked.purpose === 'chat' && asked.agent.cli === 'codex' && !live?.guest)
+    segments.push(
+      'Uuli cannot display ChatGPT visualize tags or local file references as previews. For interactive mockups in chat, return a complete self-contained HTML document in a fenced html block with inline styles and scripts. Use native controls without ChatGPT widgets. For running apps follow the managed preview instructions.'
+    );
   if (live?.projectPreview)
     segments.push(
       'For this preview use folder_settings inspect and dev_server directly in the linked project. Match saved configurations by name. Never request a work session, install dependencies, or use a shell to start the server.'
@@ -867,6 +874,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
                 Buffer.byteLength(request.prompt.text) + Buffer.byteLength(request.system.text);
               if (files.length && !fitsChat(asked.agent, textBytes, pictures)) return 'queue';
               const bytes = textBytes + pictures.reduce((n, p) => n + gate.picture(p).bytes, 0);
+              await noteLogin(asked.agent);
               const reply = await recorded(
                 { ...start, gate, bytes, pieces: files.length },
                 async () => {
@@ -947,6 +955,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
             const text = JSON.stringify(replies);
             const packet = await gate.seal({ system: [], prompt: [text] });
             if (gate.fullText && packet.prompt.text === text) {
+              await noteLogin(asked.agent);
               const sent = await recorded(
                 { ...start, gate, tools: false, bytes: Buffer.byteLength(text), pieces: 0 },
                 async () => {
@@ -1072,8 +1081,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     }
     return result;
   };
-  const sendOnce = () => {
+  const sendOnce = async () => {
     let usage: ReturnType<typeof trackUsage> | undefined;
+    await noteLogin(asked.agent);
     return recorded({ ...start, gate }, (id) => {
       if (workerTurn) usage = trackUsage(id);
       return attempt(usage);
@@ -1099,6 +1109,17 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       }
     | undefined;
   const why = r.ledgerId === null ? r.why : r.out.ok ? null : r.out.why;
+  if (
+    asked.purpose === 'chat' &&
+    !isSandboxed() &&
+    r.ledgerId &&
+    (why === 'claude-model' || why === 'claude-effort') &&
+    !asked.signal?.aborted
+  ) {
+    void import('../chat-models.ts')
+      .then(({ refreshProfile, idOf }) => refreshProfile(idOf(asked.agent)))
+      .catch(() => {});
+  }
   clock.metrics?.finish(
     r.ledgerId,
     res?.usage,
@@ -1978,6 +1999,8 @@ async function send<T>(
                     : {})
                 },
                 driver: claudeSdk({
+                  onModels: (rows) =>
+                    void rememberModels(req.agent, nativeModels('claude', rows)).catch(() => {}),
                   requestAskMode:
                     req.live?.chat && !req.live.teamWorker && !req.live.teamRun
                       ? () => {
@@ -2262,6 +2285,8 @@ async function send<T>(
       chatInput: app ? { system, schema, model: req.model, effort: req.effort } : undefined,
       driver: app
         ? codexApp({
+            onModels: (rows) =>
+              void rememberModels(req.agent, nativeModels('codex', rows)).catch(() => {}),
             providerTools,
             stopForHandoff: () => {
               if (!req.live?.handoffProposal || req.live.guest) return false;

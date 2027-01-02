@@ -9,10 +9,12 @@ updates:
     groups:
       npm:
         patterns: ['*']
-    # TypeScript 7.0 is outside SvelteKit's supported range, and the app runs Node 24.
+        # Review compiler deprecations separately since warnings fail CI.
+        exclude-patterns: ['svelte']
+    # Core tests use the TypeScript 6 compiler API. The app runs Node 24.
     ignore:
       - dependency-name: typescript
-        versions: ['7.0.x']
+        update-types: ['version-update:semver-major']
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
   - package-ecosystem: cargo

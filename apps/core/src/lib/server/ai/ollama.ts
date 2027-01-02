@@ -138,7 +138,7 @@ async function fetchShow(model: string, signal?: AbortSignal): Promise<Record<st
  * filters out embedding-only models, and caches each chat model's context length and capabilities.
  */
 export async function listOllamaModels(
-  opts: { fresh?: boolean; signal?: AbortSignal } = {}
+  opts: { fresh?: boolean; signal?: AbortSignal; strict?: boolean } = {}
 ): Promise<OllamaModelInfo[]> {
   opts.signal?.throwIfAborted();
   if (!opts.fresh && cache && Date.now() - cache.at < MODELS_TTL_MS) return cache.models;
@@ -150,7 +150,7 @@ export async function listOllamaModels(
       { method: 'GET', signal: probe },
       testTransport
     );
-    if (!res.ok) return [];
+    if (!res.ok) throw Error('Ollama is unavailable.');
     const data = asObj(await res.json());
     const rawList = Array.isArray(data.models) ? data.models : [];
     const results: OllamaModelInfo[] = [];
@@ -195,14 +195,15 @@ export async function listOllamaModels(
     }
     cache = { at: Date.now(), models: results };
     return results;
-  } catch {
+  } catch (error) {
+    if (opts.strict) throw error;
     return [];
   }
 }
 
 /** Converts discovered Ollama chat models into Uuli's ModelPicker options. */
-export async function discoverOllamaOptions(): Promise<ModelOption[]> {
-  const models = await listOllamaModels();
+export async function discoverOllamaOptions(fresh = false, strict = false): Promise<ModelOption[]> {
+  const models = await listOllamaModels({ fresh, strict });
   return models.map((m) => ({
     id: m.id,
     label: m.label,

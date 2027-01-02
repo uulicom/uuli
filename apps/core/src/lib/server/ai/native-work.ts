@@ -28,6 +28,7 @@ import { nativeApproval, blockers, type NativeBlock } from './native-approval.ts
 import { othersEntered, chatScope } from '../live/taint.ts';
 import { beginDeveloperStatus } from './developer-status.ts';
 import { record } from '../diagnostics.ts';
+import { AGY_NATIVE_NOTICE, alternateAgyProfile } from './agy-home.ts';
 
 export interface NativeWork {
   trusted?: boolean;
@@ -39,6 +40,7 @@ export interface NativeWork {
   folder: string;
   provider: NativeProvider;
   current: () => boolean;
+  autoCommands?: () => boolean;
   githubDirectory?: string;
   githubUnavailable?: boolean;
   threadScope?: string;
@@ -208,7 +210,10 @@ export async function offerNativeWork(
   }
   if (session.connectors === false && !target?.saved) return;
   if (reviewMode && target?.saved?.scope !== 'folder') return;
-
+  if (alternateAgyProfile(turn.agent)) {
+    notice(AGY_NATIVE_NOTICE);
+    return;
+  }
   const overrides =
     session.connectors !== false && (turn.write?.cliSignal || reviewMode)
       ? await savedOverrides(session)
@@ -508,6 +513,11 @@ export async function offerNativeWork(
     folder,
     provider,
     current,
+    autoCommands: () =>
+      reviewMode === 'ask' &&
+      turn.write?.session?.id === id &&
+      current() &&
+      eligible(sessionOf(chat), profile, id, folder),
     githubDirectory,
     githubUnavailable,
     cargoTarget: session.worktree?.cargoTarget,

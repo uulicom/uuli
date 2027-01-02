@@ -66,7 +66,15 @@ export function workerTargets(
       profile.textLimit
     )
       continue;
-    if (local && !profile.models.length) continue;
+    if (
+      local &&
+      !profile.models.length &&
+      !model &&
+      !defaults?.[profile.id]?.model &&
+      !profile.saved.model &&
+      !profile.inherited.model
+    )
+      continue;
     const folder = defaults?.[profile.id];
     const preferred = folder?.model || profile.saved.model;
     const level = reasoning ?? (!model || model === preferred ? folder?.effort : undefined);
@@ -79,10 +87,14 @@ export function workerTargets(
       cli: provider,
       profileId: profile.id,
       model: choice.model || profile.inherited.model,
-      effort: level || workerEffort(profile, choice) || reasoningOf(profile, choice),
+      effort: choice.effort || workerEffort(profile, choice) || reasoningOf(profile, choice),
       mode: mode ?? 'ask'
     };
-    if (!validChoice(profile, { model: target.model, effort: target.effort })) continue;
+    if (
+      target.effort === 'persistent' ||
+      !validChoice(profile, { model: target.model, effort: target.effort })
+    )
+      continue;
     targets.push(target);
   }
   return targets;
@@ -186,6 +198,6 @@ export function resolveWorker(
   if (local && !connected.some((p) => p.models.length))
     return { problem: `Start ${name} and load a model before proposing this handoff.` };
   return {
-    problem: `Choose an available ${name} model and reasoning level from the chat model picker.`
+    problem: `Uuli couldn’t validate this ${name} model or reasoning level. Check the ID or refresh models.`
   };
 }

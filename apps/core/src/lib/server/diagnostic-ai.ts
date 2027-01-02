@@ -324,7 +324,7 @@ export const aiEvents = {
   }),
   'provider.action': z.strictObject({
     provider,
-    operation: z.enum(['login', 'install']),
+    operation: z.enum(['login', 'install', 'models']),
     ms: count,
     reason: z.enum([...status.options, 'cancelled', 'timeout'])
   }),
@@ -388,6 +388,8 @@ export const aiEvents = {
       ])
       .optional(),
     outcome: z.enum([
+      'planned',
+      'planFailed',
       'created',
       'replaced',
       'monitoring',

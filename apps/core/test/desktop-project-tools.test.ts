@@ -122,7 +122,11 @@ test('a desktop helper permits isolated work without activating installs or Mac 
   turn.write.session.commandsFine = true;
   const offered = (await rpc(turn.token, 'tools/list')).tools;
   const review = offered.find((tool: { name: string }) => tool.name === 'pull_request');
-  assert.deepEqual(review.inputSchema.properties.action.enum, ['open', 'status']);
+  assert.deepEqual(review.inputSchema.properties.action.enum, ['open', 'plan', 'status']);
+  assert.deepEqual(review.inputSchema.properties.items.items.properties.state.enum, [
+    'queued',
+    'building'
+  ]);
   assert.ok(offered.some((tool: { name: string }) => tool.name === 'commit'));
   for (const name of ['request_mac_command', 'install_tool', 'folder_settings'])
     assert.ok(!(await names()).includes(name));

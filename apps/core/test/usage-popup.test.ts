@@ -433,14 +433,14 @@ test('every token figure lines up in one font, and rows alternate in a theme col
   );
 });
 
-test('only Tokens used is wider, and its headings and figures share one gap', () => {
+test('both views keep the same width and controls below the scrolling content', () => {
   const popup = readFileSync(
     new URL('../src/lib/usage/UsagePopup.svelte', import.meta.url),
     'utf8'
   );
-  assert.match(popup, /class:wide=\{tab === 'tokens'\}/);
-  assert.match(popup, /\.popup \{\s*inline-size: min\(27rem, 100vw - 5rem\);/);
-  assert.match(popup, /\.wide \{\s*inline-size: min\(29rem, 100vw - 5rem\);/);
+  assert.doesNotMatch(popup, /class:wide/);
+  assert.match(popup, /\.popup \{\s*inline-size: min\(29rem, 100vw - 5rem\);/);
+  assert.match(popup, /<\/table>[\s\S]*flex-wrap-reverse[\s\S]*label="Usage view"/);
   // At least 12px between figures, for the headings and the totals too.
   const gap = popup.match(/\.figure \{\s*padding-inline-start: ([\d.]+)rem;/);
   assert.ok(gap && Number(gap[1]) * 16 >= 12);

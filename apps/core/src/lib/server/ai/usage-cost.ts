@@ -65,8 +65,21 @@ export function costs() {
 }
 export type Costs = ReturnType<typeof costs>;
 
-/** Every finished request to an AI from `from` until just before `until`, oldest first. */
-async function costRows(from: number, until: number): Promise<Row[]> {
+/** One login of a provider, as the ledger names it. */
+export interface CostLogin {
+  /** The ledger's `to_ai`. */
+  provider: Row['provider'];
+  /** The ledger's `profile`: the login's folder name. */
+  folder: string;
+  /** This is the default login, so a row with no profile is its own too. */
+  orNone: boolean;
+}
+
+/**
+ * Every finished request to an AI from `from` until just before `until`, oldest first. With a
+ * `login`, only the requests that went through it.
+ */
+async function costRows(from: number, until: number, login?: CostLogin): Promise<Row[]> {
   const mem = await memory();
   const names = await acpNames();
   const { rows } = await mem.db.query<
@@ -82,12 +95,15 @@ async function costRows(from: number, until: number): Promise<Row[]> {
      from egress
      where at >= $1 and at < $2 and ok is not null
        and to_ai = any($3::text[]) and purpose = any($4::text[])
+       and ($5::text is null or profile = $5 or ($6 and profile is null))
      order by at, seq`,
     [
       new Date(from).toISOString(),
       new Date(until).toISOString(),
-      Object.keys(providers),
-      Object.keys(features)
+      login ? [login.provider] : Object.keys(providers),
+      Object.keys(features),
+      login?.folder ?? null,
+      login?.orNone ?? false
     ]
   );
   return rows.map(({ profile, acp, turnOnly, ...row }) => ({
@@ -139,16 +155,18 @@ export function addCost(scope: Costs, row: Row, made: Estimate | { why: Unpriced
  * included. Show an estimate with its `priced`, `partial` and `unpriced` counts, and check
  * `coverage.complete`: without it the ledger may not hold the whole stretch. `unpriced.repeated`
  * requests have counts nobody can trust. They are in no amount, so the estimate is a part of the cost.
+ * A provider's total covers all of its logins. Pass a `login` for the requests of that one alone.
  */
 export async function providerCosts(
   from: Date,
   until: Date,
   now = new Date(),
-  catalogs: readonly PriceCatalog[] = [PRICES]
+  catalogs: readonly PriceCatalog[] = [PRICES],
+  login?: CostLogin
 ) {
   const coverage = await ledgerCoverage(now);
   const found = new Map<string, { provider: Row['provider']; name: string } & Costs>();
-  for (const row of await costRows(Math.max(+from, coverage.limit), +until)) {
+  for (const row of await costRows(Math.max(+from, coverage.limit), +until, login)) {
     const scope = found.get(row.who) ?? { provider: row.provider, name: row.who, ...costs() };
     found.set(row.who, scope);
     addCost(scope, row, estimate(row, catalogs));

@@ -160,7 +160,7 @@ const retained = `case
     or exists (select 1 from saved_artifacts where chat_id=c.id)
     or exists (select 1 from settings where key in (
       'chat-project:'||c.id, 'chat-worktree:'||c.id, 'chat-previous-worktrees:'||c.id,
-      'github-watch:'||c.id, 'linked-pulls:'||c.id
+      'github-watch:'||c.id, 'linked-pulls:'||c.id, 'pull-plan:'||c.id
     ) or ((key like 'file-saving:%' or key like 'web-pages:%') and value ? ('chat:'||c.id)))
   end`;
 

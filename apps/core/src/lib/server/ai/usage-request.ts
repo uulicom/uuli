@@ -22,8 +22,8 @@ function checked(asked: Asked, now: Date): Span {
 }
 
 /**
- * Answers a usage route. Diagnostics get the view and the time taken, never a count, a name or a
- * date. The days are checked and read against one clock, so midnight cannot fall between the two.
+ * Answers a usage route for a span. The days are checked and read against one clock, so midnight
+ * cannot fall between the two.
  */
 export async function answerUsage<T>(
   view: 'report' | 'summary' | 'cost',
@@ -32,9 +32,17 @@ export async function answerUsage<T>(
 ) {
   const now = new Date();
   const span = checked(asked, now);
+  return answerRead(view, () => read(span, now));
+}
+
+/** Diagnostics get the view and the time taken, never a count, an amount, a name or a date. */
+export async function answerRead<T>(
+  view: 'report' | 'summary' | 'cost' | 'subscriptions',
+  read: () => Promise<T>
+) {
   const start = performance.now();
   try {
-    const data = await timeRead(`usage.${view}`, () => read(span, now));
+    const data = await timeRead(`usage.${view}`, read);
     return json(data, { headers: { 'cache-control': 'no-store' } });
   } catch (e) {
     record('usage.failed', { view, ms: Math.round(performance.now() - start) }, 'error');

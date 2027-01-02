@@ -145,6 +145,7 @@ export async function localCatalog(turn: LiveTurn, coding = false) {
     ready.add('inspect_git');
     ready.add('pull_request');
   }
+  if (turn.agent.cli === 'codex' && turn.native?.reviewMode === 'ask') ready.add('run_command');
   if (turn.workflowPreview) ready.add('dev_server');
   if (turn.projectPreview || turn.write?.session?.worktree) {
     ready.add('folder_settings');

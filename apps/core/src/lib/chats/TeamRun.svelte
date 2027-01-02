@@ -20,6 +20,7 @@
 </script>
 
 <script lang="ts">
+  import { interruptionNotice } from './workflow-ui.ts';
   import { AI_NAME } from './progress.ts';
   import TextActions from './TextActions.svelte';
   import PassagePills from './PassagePills.svelte';
@@ -1573,6 +1574,9 @@
                   Your turn
                 </span>
               </div>
+              {#if ticket.runstate === 'interrupted' && !inChat}
+                <p class="text-content-secondary">{interruptionNotice}</p>
+              {/if}
               {#if guidance && drawerVersion !== ticket.version}
                 {#key ticket.version}
                   <RunGuidance {ticket} {details} inline />

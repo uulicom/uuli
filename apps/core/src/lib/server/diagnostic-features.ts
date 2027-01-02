@@ -130,7 +130,8 @@ export const featureEvents = {
       'processors.run',
       'usage.report',
       'usage.summary',
-      'usage.cost'
+      'usage.cost',
+      'usage.subscriptions'
     ]),
     ms: count
   }),
@@ -138,7 +139,14 @@ export const featureEvents = {
     outcome: z.enum(['updated', 'current', 'older', 'refused', 'failed', 'stopped']),
     ms: count
   }),
-  'usage.failed': z.strictObject({ view: z.enum(['report', 'summary', 'cost']), ms: count }),
+  'usage.failed': z.strictObject({
+    view: z.enum(['report', 'summary', 'cost', 'subscriptions']),
+    ms: count
+  }),
+  'usage.fee': z.strictObject({
+    action: z.enum(['save', 'remove']),
+    outcome: z.enum(['done', 'failed'])
+  }),
   'database.operation': z.strictObject({
     operation: z.enum([
       'connect',

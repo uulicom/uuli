@@ -1,5 +1,7 @@
 // Looking after many chats from the sidebar: archive, bring back, file in a folder,
 // delete. Each says how many chats it changed, and archiving offers Undo.
+import { SvelteSet } from 'svelte/reactivity';
+import { tick } from 'svelte';
 import { platform } from '#lib/platform.svelte.ts';
 import { ACTIVE_MOVE, WORKER_MOVE } from './chat-move.ts';
 import { reviewTrees, type ArchivePreference } from './cleanup.svelte.ts';
@@ -56,10 +58,19 @@ const bulk = (body: {
   folders?: string[];
 }) => call('/api/chats/bulk', 'POST', body) as Promise<{ chats: number; folders?: number } | null>;
 
-/** The page's list changed to match, before the server answers. */
-function patch(ids: string[], change: { archived_at: string | null }) {
-  const set = new Set(ids);
-  chats.list = chats.list.map((c) => (set.has(c.id) ? { ...c, ...change } : c));
+// Only explicit removals should fade. Filtering and moving a chat keep their usual motion.
+export const leaving = new SvelteSet<string>();
+
+async function removeRows<T>(ids: string[], commit: () => Promise<T>) {
+  for (const id of ids) leaving.add(id);
+  try {
+    const result = await commit();
+    await again();
+    return result;
+  } finally {
+    await tick();
+    for (const id of ids) leaving.delete(id);
+  }
 }
 
 const again = () => Promise.all([loadChats(), loadFolders()]);
@@ -72,9 +83,7 @@ export async function archiveChats(ids: string[]) {
     trashed: false
   };
   if (!(await reviewTrees(ids, 'Archive', undefined, preference))) return;
-  patch(ids, { archived_at: new Date().toISOString() });
-  const r = await bulk({ action: 'archive', ids });
-  await again();
+  const r = await removeRows(ids, () => bulk({ action: 'archive', ids }));
   if (!r)
     return toast(
       preference.permanent
@@ -165,13 +174,15 @@ async function leaveIfGone() {
 export async function deleteChats(ids: string[], folderIds: string[] = []) {
   if (!ids.length && !folderIds.length) return;
   if (!(await reviewTrees(ids, 'Delete'))) return;
-  const r = await bulk({ action: 'delete', ids, folders: folderIds });
-  if (r)
-    for (const id of ids) {
-      dropChatTyping(id);
-      delete chats.lines[id];
-    }
-  await again();
+  const r = await removeRows(ids, async () => {
+    const result = await bulk({ action: 'delete', ids, folders: folderIds });
+    if (result)
+      for (const id of ids) {
+        dropChatTyping(id);
+        delete chats.lines[id];
+      }
+    return result;
+  });
   if (!r) return toast(FAILED);
   await leaveIfGone();
   const parts = [

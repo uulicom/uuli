@@ -17,6 +17,6 @@
     "@uuli/platform": "*",
     "pdf-lib": "1.17.1",
     "tesseract.js-core": "6.1.2",
-    "unpdf": "^3.1.0"
+    "unpdf": "^3.1.1"
   }
 }

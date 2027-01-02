@@ -329,6 +329,27 @@ test('Codex reports only a fixed reason for terminal sign-in and limit errors', 
   }
 });
 
+test('Codex model/list replies update the catalog without entering the transcript', async () => {
+  const w = wire();
+  const events: unknown[] = [];
+  let models: unknown;
+  const run = codexApp({ ...base, onModels: (rows) => (models = rows) })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (e) => events.push(e)
+  });
+  w.ready(false);
+  const data = [{ model: 'gpt-next', displayName: 'Example' }];
+  w.receive({ id: 'uuli-models', result: { data } });
+  w.done();
+  assert.ok(await run);
+  assert.equal(w.writes.filter((m) => m.method === 'model/list').length, 1);
+  assert.deepEqual(models, data);
+  assert.doesNotMatch(JSON.stringify(events), /gpt-next/);
+});
+
 test('Codex forwards only the active structured reply as live text', async () => {
   const w = wire();
   const updates: unknown[] = [];
@@ -655,7 +676,8 @@ test('Claude uses the selected profile’s enabled plugin endpoints without load
 async function claudeWire(
   onFrame: (frame: Record<string, any>) => void,
   account: { email?: string } = {},
-  native = false
+  native = false,
+  models: unknown[] = []
 ) {
   const { EventEmitter } = await import('node:events');
   const stdin = new PassThrough(),
@@ -688,7 +710,7 @@ async function claudeWire(
             request_id: msg.request_id,
             response: {
               commands: [],
-              models: [],
+              models,
               agents: [],
               output_style: 'default',
               available_output_styles: [],
@@ -701,6 +723,53 @@ async function claudeWire(
   });
   return { child, stdout, push };
 }
+
+test('Claude SDK sends an unlisted explicit ID unchanged and captures supported models', async () => {
+  const { claudeSdk } = await import('#lib/server/ai/claude-sdk.ts');
+  const models = [{ value: 'sonnet', displayName: 'Sonnet', description: 'Test' }];
+  const { child, push, stdout } = await claudeWire(
+    (msg) => {
+      if (msg.type === 'user')
+        push({
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          result: 'finished',
+          session_id: 'mock'
+        });
+    },
+    {},
+    false,
+    models
+  );
+  const model = 'claude-opus-5-6';
+  let received: unknown;
+  const run = claudeSdk({
+    cwd: process.env.HOME!,
+    model,
+    system: 'Test',
+    local: false,
+    schema: null,
+    input: JSON.stringify({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'text', text: 'Example' }] }
+    }),
+    onModels: (rows) => (received = rows)
+  });
+  const result = await run({
+    signal: AbortSignal.timeout(5000),
+    executable: 'claude',
+    env: { HOME: process.env.HOME },
+    emit: () => {},
+    start(args) {
+      assert.match(args?.join(' ') ?? '', /--model[= ]claude-opus-5-6\b/);
+      return child as unknown as ReturnType<DriverHost['start']>;
+    }
+  });
+  stdout.end();
+  assert.ok(result);
+  assert.deepEqual(received, models);
+});
 
 test('Claude SDK uses the selected binary, strict tools, private inputs and one approval for each request', async () => {
   const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
@@ -3452,8 +3521,27 @@ test('trusted Codex sets the selected mode over profile defaults and keeps local
     const allowed = scenario === 'ok' || scenario === 'plan' || scenario === 'ask';
     const w = wire();
     const events: unknown[] = [];
+    let auto = false;
+    let cards = 0;
     const result = codexApp({
       ...base,
+      catalog: {
+        spec: {
+          type: 'namespace',
+          name: 'uuli_local',
+          description: '',
+          tools: [
+            {
+              type: 'function',
+              name: 'run_command',
+              description: '',
+              inputSchema: {},
+              deferLoading: true
+            }
+          ]
+        },
+        call: async () => assert.fail('Never replay a shell request')
+      },
       providerTools: true,
       native: {
         trusted: true,
@@ -3461,7 +3549,11 @@ test('trusted Codex sets the selected mode over profile defaults and keeps local
         provider: 'codex',
         folder: base.cwd,
         current: () => true,
-        command: async () => false,
+        autoCommands: () => auto,
+        command: async () => {
+          cards++;
+          return false;
+        },
         review: async () => {},
         connection: () => false,
         addConnection: () => false
@@ -3501,6 +3593,41 @@ test('trusted Codex sets the selected mode over profile defaults and keeps local
     if (allowed) {
       w.receive({ id: 3, result: { turn: { id: 'turn' } } });
       w.send('turn/started', { ...ids, turn: { id: 'turn' } });
+      if (scenario === 'ask') {
+        async function command(id: number, extra = {}) {
+          w.receive({
+            id,
+            method: 'item/commandExecution/requestApproval',
+            params: {
+              ...ids,
+              itemId: String(id),
+              command: 'private fixture',
+              cwd: base.cwd,
+              ...extra
+            }
+          });
+          const response = await waitForUpload(() => w.writes.find((f) => f.id === id));
+          assert.deepEqual(response.result, { decision: 'decline' });
+        }
+        await command(101);
+        assert.equal(cards, 1);
+        auto = true;
+        await command(102, { cwd: base.cwd + '/subfolder' });
+        assert.equal(cards, 1);
+        const notice = w.writes.find((f) => f.method === 'turn/steer');
+        assert.ok(notice);
+        assert.match(JSON.stringify(notice.params), /uuli_local.run_command/);
+        assert.doesNotMatch(JSON.stringify(notice.params), /private fixture/);
+        w.receive({ id: notice.id, result: { turnId: 'turn' } });
+        await command(103, { networkApprovalContext: { host: 'example.test', protocol: 'https' } });
+        await command(104, { additionalPermissions: { network: { enabled: true } } });
+        await command(105, { approvalId: 'retry' });
+        await command(106, { cwd: '/elsewhere' });
+        assert.equal(cards, 5);
+        auto = false;
+        await command(107);
+        assert.equal(cards, 6);
+      }
       w.done();
     }
     assert.equal(await result, allowed);

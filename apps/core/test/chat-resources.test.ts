@@ -98,7 +98,7 @@ test('chat resources and stop watching work on Mac without a Dev build and stay 
   assert.deepEqual(await stop(), { ok: true });
   const next = await read();
   assert.equal(next.rows[id].state, 'stopped');
-  assert.deepEqual(next.links, links);
+  assert.deepEqual(next.links[id], [{ ...link, state: 'stopped' }]);
   assert.deepEqual(next.servers, servers);
 });
 

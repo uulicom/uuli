@@ -20,6 +20,7 @@
   import { NO_AI_LINE } from '#lib/no-ai.ts';
   import { get, send } from '#lib/api.ts';
   import TextLimit from './TextLimit.svelte';
+  import RefreshModels from './RefreshModels.svelte';
   import AiPillPopover from './AiPillPopover.svelte';
   import ModePicker from './ModePicker.svelte';
   import type { ModeScope, PlanUsage } from './models.ts';
@@ -33,6 +34,7 @@
     defaultEfforts,
     forkChoice,
     modelOf,
+    withPin,
     reasoningOf,
     type ChatModels,
     type ChatChoice,
@@ -455,7 +457,7 @@
         size="sm"
         label="Model"
         class={defaults ? '' : style}
-        disabled={locked || !active.models.length}
+        disabled={locked || (!selected.model && !active.models.length)}
         value={selected.model}
         options={[
           {
@@ -465,12 +467,16 @@
                 active.inherited.model
             )
           },
-          ...active.models.map((m) => ({ value: m.id, label: m.label ?? pretty(m.id) }))
+          ...withPin(
+            active.models.map((m) => ({ value: m.id, label: m.label ?? pretty(m.id) })),
+            selected.model,
+            active.discovery === 'offline'
+          )
         ]}
         onchange={(model) => change({ model, effort: '' })}
       />
     {/if}
-    {#if model?.efforts.length && visible('Reasoning')}
+    {#if (model?.efforts.length || selected.effort) && visible('Reasoning')}
       {#if chat}<span class="text-content-secondary font-medium -mb-1.5">
           Reasoning effort
         </span>{:else if defaults}<span class="text-small text-content-muted">Reasoning</span>{/if}
@@ -485,14 +491,21 @@
             value: '',
             label: effort ? automatic(effort) : 'Default reasoning'
           },
-          ...(defaults ? defaultEfforts(model) : model.efforts).map((value) => ({
-            value,
-            label: pretty(value)
-          }))
+          ...withPin(
+            (model ? (defaults ? defaultEfforts(model) : model.efforts) : []).map((value) => ({
+              value,
+              label: pretty(value)
+            })),
+            selected.effort
+          )
         ]}
         onchange={(effort) => change({ model: selected.model, effort })}
       />
     {/if}
+    {#if chat || defaults || visible('Model')}<RefreshModels
+        profile={active}
+        disabled={locked}
+      />{/if}
     {#if !defaults && canPickMode(active)}
       {@const profile = active}
       {#if visible('Mode')}
