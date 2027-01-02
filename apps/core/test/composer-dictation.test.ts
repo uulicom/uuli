@@ -6,6 +6,8 @@ import { holdComposer, watchComposer } from '../src/lib/voice/composer-dictation
 function chat(t: TestContext) {
   const selection = { rangeCount: 0 };
   const box = Object.assign(new EventTarget(), {
+    scrollTop: 0,
+    scrollHeight: 500,
     value: 'One two three',
     selectionStart: 4,
     selectionEnd: 7,
@@ -54,8 +56,19 @@ test('a focused composer repairs a missing caret and replaces the selected range
   assert.equal(await hold.deliver('🐘'), 'inserted');
   assert.equal(box.value, 'One 🐘 three');
   assert.equal(box.selectionStart, 6);
+  assert.equal(box.scrollTop, 0);
   assert.equal(await hold.deliver('again'), 'moved');
   assert.equal(box.value, 'One 🐘 three');
+});
+
+test('dictation at the end follows the caret after the composer grows', async (t) => {
+  const { box } = chat(t);
+  box.setSelectionRange(box.value.length, box.value.length);
+  box.addEventListener('input', () => queueMicrotask(() => (box.scrollHeight = 800)));
+  const hold = await holdComposer();
+  assert.ok(hold);
+  assert.equal(await hold.deliver(' more words'.repeat(100)), 'inserted');
+  assert.equal(box.scrollTop, 800);
 });
 
 test('an empty WebKit selection restores the last caret only for an unchanged draft', (t) => {
