@@ -1144,7 +1144,7 @@ test('failed checks wake only the originating idle chat once with vetted log con
   t.mock.module('../src/lib/server/live/session.ts', {
     namedExports: { ...sessions, sessionOf: (id: string) => (id === chat ? session : undefined) }
   });
-  for (const state of ['review', 'ciFailed'] as const) {
+  for (const state of ['review', 'ciFailed', 'merged', 'ciPassed', 'draftReady'] as const) {
     const count: number = wakes.length;
     await save(chat, {
       ...job,
@@ -1166,6 +1166,21 @@ test('failed checks wake only the originating idle chat once with vetted log con
     await pollPulls();
     assert.ok((await load(chat))?.accepting);
     assert.equal(wakes.length, count + 1);
+    if (state === 'merged' || state === 'ciPassed' || state === 'draftReady') {
+      const wake = wakes[count]!;
+      assert.match(String(wake[2]), /Do not use tools/);
+      assert.match(
+        String(wake[2]),
+        state === 'merged'
+          ? /request merged/
+          : state === 'ciPassed'
+            ? /CI passed/
+            : /installer draft/
+      );
+      const body = JSON.parse((wake[3] as { body: string }).body);
+      assert.equal(body.base, job.base);
+      assert.equal(body.state, state);
+    }
     crashAfterAcceptance = false;
     await pollPulls();
     assert.equal((await load(chat))?.notice?.status, 'sent');
@@ -1177,7 +1192,7 @@ test('failed checks wake only the originating idle chat once with vetted log con
   session = { ...session, id: 'changed' };
   await pollPulls();
   assert.equal((await load(chat))?.repair, 'blocked');
-  assert.equal(wakes.length, 5);
+  assert.equal(wakes.length, 8);
   reviewed = {};
 });
 
