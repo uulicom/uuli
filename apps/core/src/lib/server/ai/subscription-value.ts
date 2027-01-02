@@ -143,7 +143,10 @@ export function restoreFees(saved: unknown, now = new Date()) {
   return change(async (fees) => {
     const all = [...fees];
     const known = fees.filter((f) => !f.elsewhere).map((f) => f.account);
-    const here = new Set([...(await logins(dayOf(now))).seen.map((l) => l.account), ...known]);
+    const localAccounts = new Set([
+      ...(await logins(dayOf(now))).seen.map((l) => l.account),
+      ...known
+    ]);
     for (const item of Array.isArray(saved) ? saved : []) {
       const typed = fee.safeParse(item);
       if (!typed.success || all.length >= MAX_FEES) continue;
@@ -152,7 +155,7 @@ export function restoreFees(saved: unknown, now = new Date()) {
       // An old fee was fine when it was typed, so its age is no reason to lose it now.
       const then = data.to < dayOf(now) ? data.to : dayOf(now);
       if (!feeProblem(data, all, then))
-        all.push(here.has(data.account) ? data : { ...data, elsewhere: true });
+        all.push(localAccounts.has(data.account) ? data : { ...data, elsewhere: true });
     }
     return all;
   }, read);
