@@ -36,7 +36,12 @@ import { projectLink } from '../live/scope.ts';
 import { addable } from '../live/write-scope.ts';
 
 import { envelopePermissions } from '../live/worker-grants.ts';
-import { finishWorkerSession, sessionOf, stopSession, stopSessions } from '../live/session.ts';
+import {
+  finishOrphanedSessions,
+  finishWorkerSession,
+  sessionOf,
+  stopSession
+} from '../live/session.ts';
 import { visibleRun } from './autonomy.ts';
 import { workers, terminalReport, type Worker } from './active.ts';
 import { event, locked, transition, type Run, type Step, type Task } from './store-types.ts';
@@ -1562,7 +1567,7 @@ export async function recover(db: Db, live: string[]) {
         );
     }
   });
-  stopSessions(
+  finishOrphanedSessions(
     new Set(
       [...orphaned].filter(
         (id) => !previewActive(id) && !workers.has(id) && !Object.hasOwn(activeChats(), id)

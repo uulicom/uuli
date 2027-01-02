@@ -351,15 +351,26 @@ export function stopSession(chat: string, now = Date.now()): boolean {
 
 // One journal update for a whole selection, even if a checkout has gone missing.
 export function stopSessions(chats: ReadonlySet<string>, now = Date.now()) {
+  return closeSessions(chats, now, 'stop');
+}
+
+// Startup cleanup ends stale sessions without recording a user revocation.
+// The original grant still has to pass the generation and scope checks.
+export function finishOrphanedSessions(chats: ReadonlySet<string>) {
+  if (chats.size) closeSessions(chats, Date.now(), 'restart');
+}
+
+function closeSessions(chats: ReadonlySet<string>, now: number, reason: 'stop' | 'restart') {
   const stopped: string[] = [];
   const sessions = all().map((s) => {
+    if (reason === 'restart' && activeWorkerGrant(s)) return s;
     if (!chats.has(s.chat) || !live(s, now)) return s;
     deferred.delete(s.chat);
     stopped.push(s.id);
     return { ...s, stopped: new Date(now).toISOString() };
   });
   if (stopped.length) {
-    revokeWorkerPermissions([...chats]);
+    if (reason === 'stop') revokeWorkerPermissions([...chats]);
     save(sessions);
   }
   return stopped;

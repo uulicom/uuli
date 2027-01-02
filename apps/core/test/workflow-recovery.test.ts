@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
-useThrowawayHome('workflow-recovery', { scan: true });
+const root = useThrowawayHome('workflow-recovery', { scan: true });
 const { team, access, mem, db, provider, plan } = await import('./worker-fixture.ts');
 const { blockedDependencies, recover, settle, resume, cancelRun } =
   await import('#lib/server/workflows/runner.ts');
@@ -287,4 +289,24 @@ test('blocked dependencies distinguish reusable shared work and cancellation', a
   stage.sharedWithWorkerId = failed.id;
   failed.workspace.checkout = '/saved';
   assert.deepEqual(blocked(), [{ workerId: queued.id, blockedBy: [cancelled.id] }]);
+});
+
+test('restart closes orphan sessions without revoking siblings or restoring revoked access', async (t) => {
+  const { startSession, sessionOf } = await import('#lib/server/live/session.ts');
+  const { workerPermissionsCurrent } = await import('#lib/server/live/worker-grants.ts');
+  const a = await team(t, ['running', 'running']);
+  const grant = a.run.stages[0].permissions!;
+  const [first, second] = a.rows.map((row) => row.child_chat_id!);
+  for (const child of [first, second]) {
+    const folder = join(realpathSync(root), 'home', child);
+    mkdirSync(join(folder, '.git'), { recursive: true });
+    assert.ok(startSession(child, folder, access).ok);
+  }
+  revokeWorkerPermissions([second]);
+  assert.equal(workerPermissionsCurrent(grant, first), true);
+  await recover(db, []);
+  assert.equal(sessionOf(first), null);
+  assert.equal(sessionOf(second), null);
+  assert.equal(workerPermissionsCurrent(grant, first), true);
+  assert.equal(workerPermissionsCurrent(grant, second), false);
 });
