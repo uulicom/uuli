@@ -10,12 +10,13 @@ import {
   writeFileSync,
   existsSync
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { useThrowawayHome } from './home.ts';
 import type { LiveTurn } from '../src/lib/server/live/turn.ts';
 
-if (process.platform === 'darwin') process.env.TMPDIR = '/private/tmp';
+if (process.platform === 'darwin') process.env.TMPDIR = realpathSync(tmpdir());
 // Spaces keep the random fixture path out of credential screening for one-off access.
 useThrowawayHome('native n', { scan: true });
 process.env.UULI_APP = '1';
@@ -49,6 +50,44 @@ const { offerNativeWork, binding } = await import('../src/lib/server/ai/native-w
 const { filteredOutput } = await import('../src/lib/server/live/cli-output.ts');
 await import('./no-codex-system-files.ts');
 const mem = await memory();
+
+test('Auto keeps an alternate Antigravity login on managed tools and explains why', async (t) => {
+  const home = process.env.UULI_SCAN_HOME!;
+  const agent = { cli: 'agy' as const, profileDir: join(home, '.gemini', 'antigravity-cli-work') };
+  mkdirSync(agent.profileDir, { recursive: true, mode: 0o700 });
+  mkdirSync(join(home, 'Alternate', '.git'), { recursive: true });
+  await mem.setSetting('access', {
+    agent,
+    liveReads: true,
+    liveWrites: true,
+    aiReadsText: true,
+    folders: [],
+    sources: {}
+  });
+  const chat = (await createChat({})).id;
+  const session = startSession(chat, '~/Alternate', { folders: [] });
+  assert.ok(session.ok);
+  t.after(() => {
+    stopSession(chat);
+  });
+  assert.ok(setPreset(chat, session.session.id, idOf(agent), 'auto', false, true, true));
+  const signal = AbortSignal.timeout(3000);
+  const notices: string[] = [];
+  const grant = await offerNativeWork(
+    {
+      chat,
+      agent,
+      mode: 'auto',
+      signal,
+      write: { chat, session: sessionOf(chat), macCommand: {} }
+    } as LiveTurn,
+    signal,
+    (message) => notices.push(message)
+  );
+  assert.equal(grant, undefined);
+  assert.match(notices.join(' '), /default Antigravity login.*managed tools/);
+  assert.equal(permitAsks().length, 0);
+});
 
 for (const cli of ['codex', 'claude', 'grok'] as const)
   test(

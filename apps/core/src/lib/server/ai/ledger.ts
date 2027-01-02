@@ -44,6 +44,10 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
       const tool = exit.slice(4);
       if (Object.hasOwn(MCP_TOOLS, tool))
         record('mcp.answer', { tool: tool as McpTool, ms, reason }, level);
+    } else if (exit === 'provider-models') {
+      for (const provider of cloudProviders)
+        if (row.to === provider)
+          record('provider.action', { provider, operation: 'models', ms, reason }, level);
     } else if (exit === 'provider-login' || exit === 'install') {
       const operation = exit === 'provider-login' ? 'login' : 'install';
       const outcome =

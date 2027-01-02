@@ -156,6 +156,7 @@ test('exit, sign-in, cooldown, timeout and recovery keep reasons and timings onl
     await callAi(request);
     for (const [exit, to] of [
       ['provider-login', 'login:claude'],
+      ['provider-models', 'claude'],
       ['mcp:my_day', 'mcp']
     ] as const) {
       const gate = await openGate(exit);
@@ -185,6 +186,11 @@ test('exit, sign-in, cooldown, timeout and recovery keep reasons and timings onl
     { reason: 'ok' },
     { reason: 'failed' }
   ]);
+  assert.partialDeepStrictEqual(data('provider.action')[1], {
+    operation: 'models',
+    provider: 'claude',
+    reason: 'ok'
+  });
   assert.partialDeepStrictEqual(data('provider.action')[0], {
     operation: 'login',
     provider: 'claude',

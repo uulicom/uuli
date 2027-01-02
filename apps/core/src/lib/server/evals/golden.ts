@@ -209,6 +209,9 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       'Only a chosen GitHub account can star Uuli. test/github-star.test.ts uses a stand-in.'
   },
+  'provider-models': {
+    unitOnly: 'Prompt-free provider discovery is exercised by test/model-discovery.test.ts.'
+  },
   'provider-login': {
     unitOnly:
       'Only the provider handles sign-in. test/provider-login.test.ts checks the command and ledger with a stand-in.'

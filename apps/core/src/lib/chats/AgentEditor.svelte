@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import RefreshModels from './RefreshModels.svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import type { AgentDefinition } from '@uuli/contract';
-  import { Refused, send } from '#lib/api.ts';
+  import { get, Refused, send } from '#lib/api.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
@@ -19,7 +20,7 @@
   import PortraitGallery from './PortraitGallery.svelte';
   import AgentFace from './AgentFace.svelte';
   import WorkflowDialog from './WorkflowDialog.svelte';
-  import { defaultEfforts, modelOf, type ChatProfile } from './models.ts';
+  import { defaultEfforts, modelOf, withPin, type ChatModels, type ChatProfile } from './models.ts';
   import { AI_NAME } from './progress.ts';
   import { defaultPersonality, personalityLimit } from './agent-personality.ts';
   import { roleLabel } from './team.ts';
@@ -78,13 +79,22 @@
   let model = $state(initial?.target.model ?? '');
   let effort = $state(initial?.target.effort ?? '');
   let mode = $state<string>(initial?.target.mode ?? 'plan');
-  const profile = $derived(profiles.find((p) => p.id === profileId));
-  const selectedModel = $derived(profile && modelOf(profile, { model, effort }));
-  const valid = $derived(
-    !!profile &&
-      (!model || !!selectedModel) &&
-      (!effort || !!selectedModel?.efforts.includes(effort))
+  let refreshed = $state.raw<ChatProfile[]>();
+  onMount(() => {
+    const reload = () =>
+      void get<ChatModels>('/api/chat-models')
+        .then((data) => (refreshed = data.profiles))
+        .catch(() => {});
+    window.addEventListener('uuli-chat-models', reload);
+    return () => window.removeEventListener('uuli-chat-models', reload);
+  });
+  const profile = $derived(
+    profiles.some((p) => p.id === profileId)
+      ? (refreshed ?? profiles).find((p) => p.id === profileId)
+      : undefined
   );
+  const selectedModel = $derived(profile && modelOf(profile, { model, effort }));
+  const valid = $derived(!!profile && effort !== 'persistent');
   const codex = $derived(profiles.filter((p) => p.cli === 'codex'));
   let artist = $state(
     untrack(() => codex.find((p) => p.id === profileId)?.id ?? codex[0]?.id ?? '')
@@ -608,7 +618,11 @@
             }}
             options={[
               { value: '', label: 'Default model' },
-              ...(profile?.models ?? []).map((m) => ({ value: m.id, label: m.label ?? m.id }))
+              ...withPin(
+                (profile?.models ?? []).map((m) => ({ value: m.id, label: m.label ?? m.id })),
+                model,
+                profile?.discovery === 'offline'
+              )
             ]}
           />
           <Dropdown
@@ -616,14 +630,18 @@
             bind:value={effort}
             options={[
               { value: '', label: 'Default effort' },
-              ...(selectedModel ? defaultEfforts(selectedModel) : []).map((e) => ({
-                value: e,
-                label: e
-              }))
+              ...withPin(
+                (selectedModel ? defaultEfforts(selectedModel) : []).map((e) => ({
+                  value: e,
+                  label: e
+                })),
+                effort
+              )
             ]}
           />
         </div>
         <div class="flex items-center justify-between gap-2 text-small">
+          {#if profile}<RefreshModels {profile} disabled={!!busy} />{/if}
           Preferred mode <Dropdown label="Preferred mode" bind:value={mode} options={modes} />
         </div>
         {#if !valid}

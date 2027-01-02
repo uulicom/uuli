@@ -983,11 +983,12 @@ describe("a chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-li
       join(profileDir, 'auth.json'),
       JSON.stringify({ fixture: { expires_at: '2099-01-01T00:00:00Z' } })
     );
+    const agyDir = mkdtempSync(join(home, 'agy-guest-'));
     const agents: AgentChoice[] = [
       claudeWithServers(),
       login('codex', { 'config.toml': '[mcp_servers.cal]\ncommand = "true"\n' }),
       { cli: 'grok', profileDir },
-      login('agy')
+      { cli: 'agy', profileDir: agyDir }
     ];
     const fake = install((run) => {
       const { args, cli } = run;

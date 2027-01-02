@@ -4,7 +4,14 @@
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { teamProfiles } from '#lib/permits/run-access.ts';
   import { AI_NAME } from './progress.ts';
-  import { defaultEfforts, prettyModelLabel, type ModelChoice, type ChatModels } from './models.ts';
+  import {
+    modelOf,
+    withPin,
+    defaultEfforts,
+    prettyModelLabel,
+    type ModelChoice,
+    type ChatModels
+  } from './models.ts';
 
   let {
     models,
@@ -60,9 +67,7 @@
         (p) => p.cli === group.cli && p.id === login && !group.missing
       )}
       {@const pick = choices[group.cli]}
-      {@const model = active?.models.find(
-        (m) => m.id === (pick?.model || active.saved.model || active.inherited.model)
-      )}
+      {@const model = active && modelOf(active, pick?.model ? pick : active.saved)}
       <div class="grid min-w-0 gap-2">
         <label class="grid min-w-0 items-center grid-cols-[7rem_minmax(0,1fr)] gap-2">
           {group.name}
@@ -85,7 +90,7 @@
             ]}
           />
         </label>
-        {#if !compact && active?.models.length}
+        {#if !compact && active && (active.models.length || model?.efforts.length || pick?.model || pick?.effort)}
           <div class="grid grid-cols-2 gap-2 min-w-0">
             <label class="grid min-w-0 gap-1">
               <span class="text-caption text-content-secondary">Model</span>
@@ -101,7 +106,7 @@
                     label: m.label || prettyModelLabel(m.id)
                   })),
                   ...(pick?.model && !model
-                    ? [{ value: pick.model, label: 'Unavailable model', disabled: true }]
+                    ? [{ value: pick.model, label: pick.model + ' (not listed)', disabled: true }]
                     : [])
                 ]}
               />
@@ -112,14 +117,18 @@
                 label={group.name + ' team reasoning'}
                 size="sm"
                 value={pick?.effort ?? ''}
-                disabled={!model || !defaultEfforts(model).length}
-                onchange={(level) => configure(group.cli, login, model?.id ?? '', level)}
+                disabled={!pick?.effort && (!model || !defaultEfforts(model).length)}
+                onchange={(level) =>
+                  configure(group.cli, login, pick?.model || model?.id || '', level)}
                 options={[
                   { value: '', label: 'Default' },
-                  ...(model ? defaultEfforts(model) : []).map((level) => ({
-                    value: level,
-                    label: prettyModelLabel(level)
-                  }))
+                  ...withPin(
+                    (model ? defaultEfforts(model) : []).map((level) => ({
+                      value: level,
+                      label: prettyModelLabel(level)
+                    })),
+                    pick?.effort
+                  )
                 ]}
               />
             </label>

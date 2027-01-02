@@ -7,6 +7,7 @@ import { posixStdioBridge, type AnyAcpBridge } from './stdio-bridge.ts';
 import { providerTemp, releaseProviderTemp } from '../provider-temp.ts';
 import type { Fields } from '../../diagnostic-events.ts';
 import {
+  cacheAcpModels,
   AcpBinaryChangedError,
   acpCategory,
   registration,
@@ -34,7 +35,6 @@ export async function registeredTurn(
   if (!entry || ((worker || t.guest) && (!managedTools(entry.connection) || !t.live)))
     throw Error('The worker needs Uuli tools.');
   if (t.pictures.length && !entry.connection.images) throw Error('No image capability');
-  if (t.model && !entry.connection.models.includes(t.model)) throw Error('Unknown model');
   const signal = AbortSignal.any([lease, ...(t.signal ? [t.signal] : [])]);
   const transport: 'http' | 'stdio' | 'none' =
     process.platform === 'win32'
@@ -98,7 +98,9 @@ export async function registeredTurn(
       signal,
       acp: entry,
       acpBridge: bridge,
-      driver: acpDriver(context, t.model, undefined, current, bridge, stage),
+      driver: acpDriver(context, t.model, t.effort, current, bridge, stage, (live) =>
+        cacheAcpModels(entry, live)
+      ),
       onLine: t.onLine,
       turnTime: t.turnTime
     });

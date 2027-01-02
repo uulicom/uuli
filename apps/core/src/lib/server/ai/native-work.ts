@@ -27,6 +27,7 @@ import { nativeApproval, blockers, type NativeBlock } from './native-approval.ts
 import { othersEntered, chatScope } from '../live/taint.ts';
 import { beginDeveloperStatus } from './developer-status.ts';
 import { record } from '../diagnostics.ts';
+import { AGY_NATIVE_NOTICE, alternateAgyProfile } from './agy-home.ts';
 
 export interface NativeWork {
   trusted?: boolean;
@@ -208,6 +209,10 @@ export async function offerNativeWork(
   if (session.connectors === false && !target?.saved) return;
   if (reviewMode && target?.saved?.scope !== 'folder') return;
   if (turn.write?.previewIntent?.pr && !target?.saved) return;
+  if (alternateAgyProfile(turn.agent)) {
+    notice(AGY_NATIVE_NOTICE);
+    return;
+  }
   const overrides =
     session.connectors !== false && (turn.write?.cliSignal || reviewMode)
       ? await savedOverrides(session)

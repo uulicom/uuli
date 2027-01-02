@@ -1,5 +1,22 @@
 // Google Antigravity CLI (`agy`) driver: model discovery, isolated print-mode execution,
 // streaming NDJSON adaptation, structured output parsing, tool usage accounting and native work.
+import {
+  catalogKey,
+  metadata,
+  rememberModels,
+  snapshot,
+  ttl,
+  type Catalog
+} from './model-catalog.ts';
+import { modelLabel, modelId } from '../../chats/models.ts';
+import { callEnv } from '../agent-env.ts';
+import {
+  AGY_NATIVE_NOTICE,
+  agyProfileRunner,
+  alternateAgyProfile,
+  profileHome
+} from './agy-home.ts';
+import { providerTemp, releaseProviderTemp } from './provider-temp.ts';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { AgentChoice, ToolUse } from '@uuli/contract';
@@ -93,7 +110,7 @@ const FALLBACK_SPEC: readonly {
 export const AGY_FALLBACK_MODELS: readonly ModelOption[] = FALLBACK_SPEC.map((m) => ({
   id: m.id,
   label: m.label,
-  efforts: [...m.efforts],
+  efforts: m.suffixed ? [...m.efforts] : [],
   defaultEffort: m.defaultEffort
 }));
 
@@ -138,15 +155,15 @@ function parseAgyCatalog(stdout: string): {
     const match = /^([a-z0-9][a-z0-9._:/+-]{0,119})\s+(.+)$/i.exec(cleaned);
     if (!match) continue;
     const id = match[1];
-    const label = match[2].trim();
+    const label = modelLabel(match[2].trim());
     if (!id || !label || seenRaw.has(id)) continue;
     seenRaw.add(id);
 
     const split = splitAgyModel(id, label);
     if (split) {
       let group = groups.get(split.baseId);
-      if (!group) {
-        if (groups.size >= 100) continue;
+      if (!group?.variants) {
+        if (!group && groups.size >= 100) continue;
         group = {
           id: split.baseId,
           label: split.baseLabel || label,
@@ -181,7 +198,7 @@ function parseAgyCatalog(stdout: string): {
       models.push({
         id: g.id,
         label: g.label,
-        efforts: ['low', 'medium', 'high', 'xhigh'],
+        efforts: [],
         defaultEffort: ''
       });
       variants.set(g.id, { variants: null, defaultEffort: '' });
@@ -198,42 +215,92 @@ export function parseAgyModels(stdout: string): ModelOption[] {
   return parseAgyCatalog(stdout).models;
 }
 
-const MODELS_TTL_MS = 5 * 60_000;
-let modelsCache: {
-  at: number;
-  models: ModelOption[];
-  variants: Map<string, AgyVariantEntry>;
-} | null = null;
-type ModelLister = () => Promise<string | null>;
+const agyDefault: AgentChoice = { cli: 'agy' };
+type AgyCatalog = ReturnType<typeof parseAgyCatalog> & { at: number; stale?: boolean };
+const modelsCache = new Map<string, AgyCatalog>();
+const listing = new Map<string, Promise<ModelOption[]>>();
+type ModelLister = (agent: AgentChoice) => Promise<string | null>;
 let testLister: ModelLister | null = null;
-
-/** For tests: replace `agy models` discovery and clear the in-memory cache. */
-export function useAgyModelLister(lister: ModelLister | null): void {
+export function useAgyModelLister(lister: ModelLister | null) {
   testLister = lister;
-  modelsCache = null;
+  modelsCache.clear();
 }
 
-/** Lists Antigravity models dynamically via `agy models` with an in-memory cache and fallback. */
-export async function listAgyModels(): Promise<ModelOption[]> {
-  if (modelsCache && Date.now() - modelsCache.at < MODELS_TTL_MS) return modelsCache.models;
-  let stdout: string | null = null;
-  if (testLister) {
-    stdout = await testLister().catch(() => null);
-  } else if (!isSandboxed()) {
-    const path = await pathList();
-    const res = await run('agy', ['models'], {
-      env: { ...process.env, PATH: path },
-      timeoutMs: 10_000,
-      maxBuffer: 256 * 1024
-    });
-    if (res.ok) stdout = res.stdout;
+async function readModels(agent: AgentChoice) {
+  if (testLister) return testLister(agent);
+  if (isSandboxed()) return;
+  return metadata(agent, async (signal) => {
+    const cwd = providerTemp();
+    try {
+      const env = { ...callEnv(agent, await pathList()), ...profileHome(agent, cwd) };
+      if (signal.aborted) return;
+      const res = await run('agy', ['models'], {
+        env,
+        cwd,
+        timeoutMs: 10000,
+        maxBuffer: 256 * 1024
+      });
+      return res.ok && !signal.aborted ? res.stdout : undefined;
+    } finally {
+      releaseProviderTemp(cwd);
+    }
+  });
+}
+function restore(data: Catalog & { at: number }): AgyCatalog {
+  const variants = new Map<string, AgyVariantEntry>();
+  for (const m of data.models)
+    variants.set(m.id, { variants: null, defaultEffort: m.defaultEffort });
+  for (const [base, level, id] of data.wires ?? []) {
+    const entry = variants.get(base);
+    if (entry && modelId(id)) (entry.variants ??= new Map()).set(level, id);
   }
-  const parsed = stdout ? parseAgyCatalog(stdout) : null;
-  if (parsed?.models.length) {
-    modelsCache = { at: Date.now(), models: parsed.models, variants: parsed.variants };
-    return parsed.models;
+  return { models: data.models, variants, at: data.at };
+}
+async function saveAgy(agent: AgentChoice, parsed: ReturnType<typeof parseAgyCatalog>) {
+  const data = { ...parsed, at: Date.now() };
+  modelsCache.set(catalogKey(agent), data);
+  if (!testLister) {
+    const wires: [string, string, string][] = [];
+    for (const [base, entry] of parsed.variants)
+      for (const [level, id] of entry.variants ?? []) wires.push([base, level, id]);
+    await rememberModels(agent, { models: parsed.models, wires }).catch(() => {});
   }
-  return AGY_FALLBACK_MODELS.map((m) => ({ ...m, efforts: [...m.efforts] }));
+  return parsed.models;
+}
+export function agyStatus(agent: AgentChoice) {
+  const data = modelsCache.get(catalogKey(agent));
+  return !data ? ('fallback' as const) : data.stale ? ('cached' as const) : undefined;
+}
+export async function listAgyModels(agent = agyDefault, fresh = false): Promise<ModelOption[]> {
+  const key = catalogKey(agent);
+  const pending = listing.get(key);
+  if (pending) return pending;
+  const load = async () => {
+    let prior = modelsCache.get(key);
+    if (!prior && !testLister) {
+      const saved = await snapshot(agent).catch(() => undefined);
+      if (saved) modelsCache.set(key, (prior = restore(saved)));
+    }
+    if (!fresh && prior) {
+      if (Date.now() - prior.at >= ttl) {
+        prior.stale = true;
+        // Start only after the current in-flight read is released.
+        setTimeout(() => void listAgyModels(agent, true).catch(() => {}), 0).unref();
+      }
+      return prior.models;
+    }
+    const stdout = await readModels(agent).catch(() => null);
+    const parsed = stdout ? parseAgyCatalog(stdout) : null;
+    if (parsed?.models.length) return saveAgy(agent, parsed);
+    if (prior) {
+      modelsCache.set(key, { ...prior, at: Date.now(), stale: true });
+      return prior.models;
+    }
+    return AGY_FALLBACK_MODELS.map((m) => ({ ...m, efforts: [...m.efforts] }));
+  };
+  const result = load().finally(() => listing.delete(key));
+  listing.set(key, result);
+  return result;
 }
 
 export function agyEffort(value?: string): string | undefined {
@@ -249,7 +316,7 @@ export function normalizeAgyChoice(
   const split = splitAgyModel(rawModel);
   if (split) {
     const base = listed.find((m) => m.id === split.baseId);
-    if (base) {
+    if (base?.efforts.includes(split.effort)) {
       const effort = rawEffort && base.efforts.includes(rawEffort) ? rawEffort : split.effort;
       return { model: base.id, effort: base.efforts.includes(effort) ? effort : '' };
     }
@@ -260,27 +327,22 @@ export function normalizeAgyChoice(
 /** Maps a grouped `{ model, effort }` choice back to the exact `--model` / `--effort` flags `agy` expects. */
 export function resolveAgyModel(
   model?: string,
-  effort?: string
+  effort?: string,
+  agent = agyDefault
 ): { model?: string; effort?: string } {
-  const validEffort = agyEffort(effort);
-  if (!model) return validEffort ? { effort: validEffort } : {};
-  const known = modelsCache?.variants ?? FALLBACK_VARIANTS;
+  if (!model) return effort ? { effort } : {};
+  const known = modelsCache.get(catalogKey(agent))?.variants ?? FALLBACK_VARIANTS;
   const split = splitAgyModel(model);
-  if (split) {
-    if (validEffort && validEffort !== split.effort) {
-      const entry = known.get(split.baseId) ?? FALLBACK_VARIANTS.get(split.baseId);
-      const swapped = entry?.variants?.get(validEffort);
-      return { model: swapped ?? `${split.baseId}-${validEffort}` };
-    }
-    return { model };
-  }
-  const entry = known.get(model) ?? FALLBACK_VARIANTS.get(model);
+  if (split && (!effort || effort === split.effort)) return { model };
+  if (split && !known.get(split.baseId)?.variants)
+    throw Error('The selected Antigravity variant conflicts with the reasoning level.');
+  const entry = known.get(split?.baseId ?? model);
   if (entry?.variants) {
-    const target = validEffort ?? entry.defaultEffort;
-    const variant = target ? entry.variants.get(target) : undefined;
-    if (variant) return { model: variant };
+    const wire = entry.variants.get(effort || entry.defaultEffort);
+    if (!wire) throw Error('Antigravity did not list that reasoning level.');
+    return { model: wire };
   }
-  return validEffort ? { model, effort: validEffort } : { model };
+  return effort ? { model, effort } : { model };
 }
 
 type UsageReader = () => Promise<string | null>;
@@ -302,12 +364,18 @@ export async function refreshAgyPlanUsage(agent: AgentChoice, model?: string): P
     stdout = await testUsageReader().catch(() => null);
   } else if (!isSandboxed()) {
     const path = await pathList();
-    const res = await run('agy', ['usage', '--json'], {
-      env: { ...process.env, PATH: path },
-      timeoutMs: 10_000,
-      maxBuffer: 256 * 1024
-    }).catch(() => null);
-    if (res?.ok) stdout = res.stdout;
+    const root = providerTemp();
+    try {
+      const res = await run('agy', ['usage', '--json'], {
+        env: { ...callEnv(agent, path), ...profileHome(agent, root) },
+        cwd: root,
+        timeoutMs: 10_000,
+        maxBuffer: 256 * 1024
+      }).catch(() => null);
+      if (res?.ok) stdout = res.stdout;
+    } finally {
+      releaseProviderTemp(root);
+    }
   }
   if (!stdout) return;
   const parsed = parseObject(stdout);
@@ -382,11 +450,7 @@ async function supportsAcp(t: AgyTurn, runCli: CliRunner) {
   // Never spend a login for discovery in a test. Only chat uses ACP. Background
   // structured extraction keeps the isolated CLI's strict JSON schema contract.
   if (!t.interactive || isSandboxed() || t.signal?.aborted) return false;
-  if (
-    capability &&
-    capability.profile === t.agent.profileDir &&
-    Date.now() - capability.at < MODELS_TTL_MS
-  )
+  if (capability && capability.profile === t.agent.profileDir && Date.now() - capability.at < ttl)
     return capability.available;
   const help = await runCli({
     agent: t.agent,
@@ -410,8 +474,10 @@ async function supportsAcp(t: AgyTurn, runCli: CliRunner) {
  * `--sandbox --no-server --disable-slash-commands`, session-only `--settings` and a private
  * `.agents/mcp_config.json` when Uuli turn tools are on. Never mutates `~/.gemini/antigravity-cli/settings.json`.
  */
-export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
+export async function agyTurn(t: AgyTurn, runner: CliRunner) {
   const { cwd, agent, signal, live, native } = t;
+  if (native && alternateAgyProfile(agent)) throw Error(AGY_NATIVE_NOTICE);
+  const runCli = agyProfileRunner(agent, runner);
   const settingsPath = join(cwd, 'agy-settings.json');
   // Only a verified native Auto session may bypass provider prompts. In
   // print mode agy otherwise refuses even Uuli's own guarded MCP calls.
@@ -439,7 +505,8 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
       t.turnTime?.agyStep();
     t.onLine?.(line);
   };
-  const resolved = resolveAgyModel(t.model, t.effort);
+  if (t.model && !modelsCache.has(catalogKey(agent))) await listAgyModels(agent);
+  const resolved = resolveAgyModel(t.model, t.effort, agent);
   if (await supportsAcp(t, runCli)) {
     return runCli({
       cli: 'agy',
@@ -448,7 +515,29 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
       cwd,
       args: acpArgs(t),
       input: '',
-      driver: acpDriver(t, resolved.model, resolved.effort),
+      driver: acpDriver(
+        t,
+        resolved.model,
+        resolved.effort,
+        undefined,
+        undefined,
+        undefined,
+        async (live) => {
+          const labels = new Map(live.labels);
+          const parsed = live.models.length
+            ? parseAgyCatalog(
+                live.models.map((id) => id + '  ' + (labels.get(id) ?? id)).join('\n')
+              )
+            : modelsCache.get(catalogKey(agent));
+          if (!parsed || (!live.models.length && !live.reasoning)) return;
+          for (const option of parsed.models) {
+            if (parsed.variants.get(option.id)?.variants || !live.reasoning) continue;
+            option.efforts = live.reasoning.values;
+            option.defaultEffort = live.reasoning.current;
+          }
+          if (parsed.models.length) await saveAgy(agent, parsed);
+        }
+      ),
       ms: t.ms,
       signal,
       turnTime: t.turnTime,

@@ -24,6 +24,7 @@
   import {
     developerApproval,
     defaultEfforts,
+    withPin,
     modes,
     chatModes,
     supportsAuto,
@@ -221,9 +222,12 @@
           workflows = result.workflows;
         })
         .catch(() => (specialists = []));
-    void get<ChatModels>('/api/chat-models')
-      .then((v) => (data = v))
-      .catch(() => (failure = 'Couldn’t load AI profiles. Close and try again.'));
+    const reloadModels = () =>
+      void get<ChatModels>('/api/chat-models')
+        .then((v) => (data = v))
+        .catch(() => (failure = 'Couldn’t load AI profiles. Close and try again.'));
+    reloadModels();
+    window.addEventListener('uuli-chat-models', reloadModels);
     if (!ids)
       void get<{ folders: { shown: string }[]; isolated: boolean; canChooseProject: boolean }>(
         '/api/live-writes'
@@ -234,6 +238,7 @@
           globalIsolation = v.isolated;
         })
         .catch(() => {});
+    return () => window.removeEventListener('uuli-chat-models', reloadModels);
   });
 
   async function browse() {
@@ -959,10 +964,14 @@
                                   modelOf(active, active.saved)?.id)
                               : '')
                         },
-                        ...active.models.map((m) => ({ value: m.id, label: m.label ?? m.id }))
+                        ...withPin(
+                          active.models.map((m) => ({ value: m.id, label: m.label ?? m.id })),
+                          model,
+                          active.discovery === 'offline'
+                        )
                       ]}
                     />
-                    {#if effective?.efforts.length}
+                    {#if effective?.efforts.length || effort}
                       <span>Reasoning</span>
                       <Dropdown
                         label="Reasoning level"
@@ -973,7 +982,13 @@
                             value: '',
                             label: fallback ? 'Default · ' + level(fallback) : 'Model default'
                           },
-                          ...defaultEfforts(effective).map((v) => ({ value: v, label: level(v) }))
+                          ...withPin(
+                            (effective ? defaultEfforts(effective) : []).map((v) => ({
+                              value: v,
+                              label: level(v)
+                            })),
+                            effort
+                          )
                         ]}
                       />
                     {/if}
