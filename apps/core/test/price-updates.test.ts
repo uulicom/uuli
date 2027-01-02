@@ -122,9 +122,14 @@ test('the shipped app has no feed, so its switch cannot be turned on', async () 
 });
 
 test('turning it on asks once, straight away, and carries nothing', async () => {
-  reply = answers(signed(catalog(5)));
-  assert.equal(await setPriceUpdates(true, feed), true);
-  assert.equal((await priceStatus(feed)).checking, true);
+  const response = Promise.withResolvers<Response>();
+  reply = () => response.promise;
+  try {
+    assert.equal(await setPriceUpdates(true, feed), true);
+    assert.equal((await priceStatus(feed)).checking, true);
+  } finally {
+    response.resolve(new Response(signed(catalog(5))));
+  }
   await settle();
   assert.equal(count(), 1);
   const [url, init] = asked.mock.calls[0].arguments as [string, RequestInit];
