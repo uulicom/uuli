@@ -4,11 +4,11 @@
   import { pullTone, pullIcon, type PullSummary } from '../chats/pull-summary.ts';
   import { reviewURL, kindOf } from '../chats/forge.ts';
   let { summary, compact = false }: { summary: PullSummary; compact?: boolean } = $props();
-  const { failed, merged, total, rows } = $derived(summary);
+  const { failed, inProgress, merged, total, rows } = $derived(summary);
 </script>
 
 {#if compact}
-  <span class="flex items-center gap-3 text-caption tabular-nums whitespace-nowrap">
+  <span class="flex items-center gap-2 text-caption tabular-nums whitespace-nowrap">
     {#if failed}<span
         role="img"
         aria-label="{failed} failed"
@@ -17,6 +17,16 @@
       >
         <Icon name="alert" size={14} />{failed}
       </span>{/if}
+    {#if inProgress}
+      <span
+        role="img"
+        aria-label="{inProgress} in progress"
+        title="{inProgress} in progress"
+        class="flex items-center gap-1 text-content-secondary"
+      >
+        <ActivitySpinner />{inProgress}
+      </span>
+    {/if}
     <span
       role="img"
       aria-label="{merged} of {total} merged"

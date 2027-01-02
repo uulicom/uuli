@@ -100,6 +100,14 @@ export function pullSummary(
   );
   const failed = rows.filter((r) => failedPull(r.state)).length;
   const merged = rows.filter((r) => mergedPull(r.state)).length;
-  return { rows, failed, merged, total: rows.length };
+  // Historical links can still say Checking after their watch ends.
+  const inProgress = rows.filter(
+    ({ state, link }) =>
+      state === 'building' ||
+      ((state === 'waiting' || state === 'confirming') &&
+        link &&
+        active.has(link.repo + '#' + link.number))
+  ).length;
+  return { rows, failed, inProgress, merged, total: rows.length };
 }
 export type PullSummary = ReturnType<typeof pullSummary>;

@@ -58,3 +58,40 @@ test('only visible family links count, once per repository and PR with matching 
     ['Merged', 'Failed', 'Waiting']
   );
 });
+
+test('progress counts builds and current checks once, excluding snapshots and idle reviews', () => {
+  const job = {
+    repo: 'sample/fruit',
+    number: 1,
+    sha: 'a',
+    branch: 'pear',
+    base: 'main',
+    merge: false,
+    until: Date.now() + 60000,
+    state: 'waiting' as const
+  };
+  const resources = {
+    servers: [],
+    plans: {
+      chat: [
+        { title: 'Pear', state: 'building' as const },
+        { title: 'Plum', state: 'queued' as const }
+      ]
+    },
+    links: { chat: [{ ...job, kind: 'published' as const, number: 2 }] }
+  };
+  for (const state of [
+    'waiting',
+    'confirming',
+    'created',
+    'green',
+    'merged',
+    'failed',
+    'stopped'
+  ] as const) {
+    const current = { ...job, state };
+    const summary = pullSummary('chat', ['child'], resources, { chat: current, child: current });
+    assert.equal(summary.inProgress, state === 'waiting' || state === 'confirming' ? 2 : 1);
+  }
+  assert.equal(pullSummary('chat', [], { ...resources, plans: {} }, {}).inProgress, 0);
+});
