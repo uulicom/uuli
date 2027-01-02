@@ -99,10 +99,12 @@
       : undefined
   );
   // Keep extra provider grants separate from the access mode. Only the footer submits this scope.
-  let all = $state(false);
+  let all = $state(untrack(() => !!batch.envelope?.autoForAll));
   const automatic = $derived(all ? fast : undefined);
   const scope = $derived(
-    value && (automatic?.scope ?? reviewedScope(value, required, platform.projectDesktop))
+    value &&
+      (automatic?.scope ??
+        reviewedScope(value, required, platform.projectDesktop, batch.previousEnvelope))
   );
   const missing = $derived(
     batch.tasks.some((t, i) =>

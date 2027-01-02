@@ -72,7 +72,9 @@ export function reviewEnvelope(
     scope.project?.baseBranch !== proposal.project?.baseBranch ||
     (!scope.project && scope.posture !== 'plan') ||
     (!auto && scope.posture === 'auto_worktree') ||
-    ((scope.autoForAll || scope.allowPackageInstalls || scope.allowDependencySetup) &&
+    scope.allowDependencySetup !== undefined ||
+    (scope.allowLocalPreviews && (!scope.project || scope.posture === 'plan')) ||
+    ((scope.autoForAll || scope.allowPackageInstalls !== undefined) &&
       scope.posture !== 'auto_worktree') ||
     Object.entries(scope.workerLogins ?? {}).some(
       ([cli, profileId]) => !allows(scope, { cli, profileId })

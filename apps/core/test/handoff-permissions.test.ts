@@ -126,6 +126,28 @@ test('a reviewed envelope only activates on the isolated checkout of its project
   assert.ok(!activeWorkerGrant(managed));
 });
 
+test('only relevant permission changes cancel ongoing Auto work', () => {
+  const grant = () => ({ ...scope(), autoCommands: true, autoPreviews: true });
+  const original = grant();
+  const stop = new AbortController();
+  const release = activateWorkerPermissions(managed, original, stop.signal, 'auto')!;
+  const command = workerCommandSignal(managed, 'node --version')!;
+  const preview = workerPreviewSignal(managed)!;
+  revokeWorkerPermissions(['unrelated']);
+  assert.ok(updateWorkerMode(managed.chat, 'auto', grant()));
+  assert.ok(!command.aborted && !preview.aborted);
+  const narrower = { ...scope('auto_worktree', false), autoCommands: true, autoPreviews: false };
+  assert.ok(updateWorkerMode(managed.chat, 'auto', narrower));
+  assert.ok(command.aborted && preview.aborted);
+  assert.ok(!workerPreviewSignal(managed));
+  const next = workerCommandSignal(managed, 'node --version')!;
+  revokeWorkerPermissions([managed.chat]);
+  assert.ok(next.aborted);
+  assert.ok(!updateWorkerMode(managed.chat, 'auto', narrower));
+  release();
+  assert.ok(!activateWorkerPermissions(managed, original, stop.signal, 'auto'));
+});
+
 test('changing posture cancels delegated work, keeps the same turn lifetime and cannot restore a revoked approval', () => {
   const stop = new AbortController();
   const grant = { ...scope(), autoCommands: true, autoPreviews: true };

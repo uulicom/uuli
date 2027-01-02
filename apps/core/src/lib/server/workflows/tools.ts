@@ -574,8 +574,12 @@ async function makeBatch(
     maxConcurrency: previous?.maxConcurrency ?? Math.max(1, Math.min(16, await workerLimit())),
     allowLocalPreviews: previous?.allowLocalPreviews ?? !!project
   };
-  // Only an explicit Auto for all approval should upgrade existing workers.
-  delete envelope.autoForAll;
+  if (posture !== 'auto_worktree') {
+    delete envelope.autoForAll;
+    delete envelope.allowPackageInstalls;
+  } else if (previous) {
+    envelope.allowPackageInstalls = previous.allowPackageInstalls ?? false;
+  }
   delete envelope.allowDependencySetup;
   if (envelope.workerLogins)
     envelope.workerLogins = Object.fromEntries(
@@ -838,7 +842,11 @@ export async function prepareTeam(
   line: string,
   proposal: Proposal,
   choice: ChatSelection,
-  inherited?: { turn: LiveTurn; session: NonNullable<WorkerPermissions['parentSession']> }
+  inherited?: {
+    turn: LiveTurn;
+    session: NonNullable<WorkerPermissions['parentSession']>;
+    downloads?: boolean;
+  }
 ) {
   const { parent, where, additions, runId, batch, change, shared } = proposal;
   const { db } = await memory();
@@ -869,6 +877,8 @@ export async function prepareTeam(
   const selected = envelopeSchema.parse(choice.envelope);
   selected.approvedProviders = selected.approvedProviders.filter((p) => !retired(p));
   const scope = reviewEnvelope(selected, batch.envelope, profiles, !!where.developer?.isolated);
+  // Only the live parent preset can confer legacy dependency setup.
+  if (inherited?.downloads) scope.allowDependencySetup = true;
   if (!reviewedTargets(batch, choice, roster.profiles, additions, scope, retired)) return;
   if (scope.project) {
     requireTeamProject();
@@ -945,7 +955,7 @@ export async function prepareTeam(
             (ceiling(scope) === 'plan' || !run.stages.find((s) => s.id === t.stage_id)?.mergeIds)
         );
         if (tightened.length) await changeModes(tx, run, tightened, ceiling(scope));
-        if (scope.autoForAll) {
+        if (scope.autoForAll && !old.autoForAll) {
           const eligible = tasks.filter((t) => {
             const stage = run.stages.find((s) => s.id === t.stage_id);
             return (
@@ -1180,12 +1190,16 @@ async function spawnOne(turn: LiveTurn, input: Spawn, where: Where) {
       session.preset.edits
     ) {
       const envelope: RunEnvelope = { ...batch.envelope, posture: 'auto_worktree' };
-      if (session.preset.downloads) envelope.allowDependencySetup = true;
+
       const launch = await prepareTeam(
         line,
         { ...proposal, where: JSON.parse(JSON.stringify(where)) },
         { selected: [0], worktrees: true, commands: false, autoSave: false, envelope },
-        { turn, session: { id: session.id, profile: session.preset.profile } }
+        {
+          turn,
+          session: { id: session.id, profile: session.preset.profile },
+          downloads: !!session.preset.downloads
+        }
       );
       if (!launch) throw deny();
       await launch();

@@ -78,6 +78,10 @@ test('a team can only approve its project, base, version, access level and liste
   assert.throws(() => review({}, false));
   assert.equal(teamMode(review({ posture: 'ask' }, false)), 'ask');
   for (const patch of [
+    { posture: 'ask', allowPackageInstalls: false },
+    { posture: 'plan', allowLocalPreviews: false, allowPackageInstalls: false },
+    { posture: 'plan', allowLocalPreviews: true },
+    { allowDependencySetup: true },
     { version: 2 },
     { project: undefined },
     { project: { path: 'other', baseBranch: 'main' } },
@@ -94,6 +98,16 @@ test('a team can only approve its project, base, version, access level and liste
   assert.doesNotThrow(() =>
     requireScope(review({ approvedProviders: [primary, other] }), { ...other, mode: 'ask' }, 1, 0)
   );
+});
+
+test('desktop amendments preserve install decisions without upgrading older approvals', () => {
+  for (const allowPackageInstalls of [true, false, undefined]) {
+    const scope = reviewedScope({ ...envelope, version: 2 }, [primary], true, {
+      ...envelope,
+      allowPackageInstalls
+    });
+    assert.equal(scope.allowPackageInstalls, allowPackageInstalls ?? false);
+  }
 });
 
 test('Plan cannot start a preview. Auto requires an isolated project and explicit preference', () => {

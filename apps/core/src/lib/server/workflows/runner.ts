@@ -1210,6 +1210,22 @@ export async function steer(tx: Tx, run: Run, task: Task, message: string, answe
   }
   await event(tx, run.id, 'worker_message', { afterTurn: task.status === 'running' }, task.id);
 }
+export function teamAccessExpired(
+  grant: NonNullable<Step['permissions']>,
+  parent: string,
+  peers: Pick<Task, 'status' | 'child_chat_id'>[]
+) {
+  return (
+    !workerPermissionsCurrent(grant, parent) ||
+    peers.some(
+      (t) =>
+        !!t.child_chat_id &&
+        !['completed', 'failed', 'cancelled'].includes(t.status) &&
+        !workerPermissionsCurrent(grant, t.child_chat_id)
+    )
+  );
+}
+
 // The runner waits for the parent to finish a team after its last worker settles.
 // A pending question in the parent chat must not prevent a fresh access review.
 export async function canRenewRunning(
@@ -1307,14 +1323,7 @@ export async function resume(
     const selected =
       switchTo && peers.find((t) => t.id === switchTo.task && t.status === 'paused_quota');
     if (switchTo && (!selected || reply)) return false;
-    const expired =
-      !workerPermissionsCurrent(first.permissions, run.parent_chat_id) ||
-      peers.some(
-        (t) =>
-          t.child_chat_id &&
-          !['failed', 'completed', 'cancelled'].includes(t.status) &&
-          !workerPermissionsCurrent(first.permissions!, t.child_chat_id)
-      );
+    const expired = teamAccessExpired(first.permissions, run.parent_chat_id, peers);
     if (
       run.status === 'running' &&
       !selected &&

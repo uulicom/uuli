@@ -84,7 +84,8 @@ export function baseLabel(base: string) {
 export function reviewedScope(
   scope: RunEnvelope,
   required: Profile[],
-  desktop = false
+  desktop = false,
+  previous?: RunEnvelope
 ): RunEnvelope {
   const approvedProviders: Profile[] = [];
   for (const p of [...required, ...scope.approvedProviders]) {
@@ -93,13 +94,22 @@ export function reviewedScope(
     }
   }
   // Only the desktop review can include setup. Never copy it from an old proposal.
-  const { softBudget, allowDependencySetup: _previous, allowPackageInstalls, ...rest } = scope;
+  const {
+    softBudget,
+    autoForAll: _all,
+    allowDependencySetup: _previous,
+    allowPackageInstalls,
+    ...rest
+  } = scope;
   return {
     ...rest,
     approvedProviders,
     ...(desktop &&
       scope.project &&
-      scope.posture === 'auto_worktree' && { allowPackageInstalls: allowPackageInstalls ?? true }),
+      scope.posture === 'auto_worktree' && {
+        allowPackageInstalls:
+          allowPackageInstalls ?? previous?.allowPackageInstalls ?? (!previous && !_previous)
+      }),
     allowLocalPreviews: !!scope.project && scope.posture !== 'plan' && scope.allowLocalPreviews,
     ...(softBudget?.maxMinutes != null || softBudget?.maxWorkers != null ? { softBudget } : {})
   };
@@ -118,9 +128,12 @@ export function autoForAll(
   const scope = reviewedScope(
     { ...value, posture: 'auto_worktree', autoForAll: true },
     required,
-    desktop
+    desktop,
+    batch.previousEnvelope
   );
-  const providers = batch.providers ?? [];
+  scope.autoForAll = true;
+  // Keeping an existing opt-in must not add newly connected logins.
+  const providers = batch.previousEnvelope?.autoForAll ? [] : (batch.providers ?? []);
   const groups = [...new Set(providers.map((p) => p.cli))].flatMap((cli) => {
     if (
       batch.tasks.some(

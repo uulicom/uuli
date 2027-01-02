@@ -10,6 +10,7 @@
 
   let { ticket, scope }: { ticket: Ticket; scope?: TeamAccess } = $props();
   let pending = $state<{ mode: Mode; ticket: Ticket }>();
+  let installs = $state(true);
   let busy = $state(false);
   const current = $derived(
     scope ? (scope.posture === 'auto_worktree' ? 'auto' : scope.posture) : ticket.mode
@@ -35,7 +36,10 @@
     if (busy || mode === selected) return;
     const change = { mode, ticket };
     if (mode === 'plan' || selected === 'auto') void apply(change);
-    else pending = change;
+    else {
+      installs = true;
+      pending = change;
+    }
   }
   async function apply({ ticket: t, mode }: { ticket: Ticket; mode: Mode }) {
     if (busy) return;
@@ -46,7 +50,9 @@
         runId: t.id,
         version: t.version,
         stageRole: 'all',
-        ...(mode === 'auto' && platform.projectDesktop && { allowPackageInstalls: true }),
+        ...(mode === 'auto' &&
+          scope?.posture !== 'auto_worktree' &&
+          platform.projectDesktop && { allowPackageInstalls: installs }),
         mode,
         restart: false
       });
@@ -90,14 +96,14 @@
     {#if pending.mode === 'auto'}
       <p>
         Teammates can create, change or delete files and run sandboxed commands in isolated copies.
-        Uuli saves local Git snapshots.
-        {#if platform.projectDesktop}
-          Auto includes installs and package scripts with access to approved registries. Other
-          downloads, publishing and external changes still need approval.
-        {:else}
-          Downloads, publishing and external changes still need approval.
-        {/if}
+        Uuli saves local Git snapshots. Publishing and external changes still need approval.
       </p>
+      {#if platform.projectDesktop && scope?.posture !== 'auto_worktree'}
+        <label>
+          <input type="checkbox" bind:checked={installs} />
+          Allow package installs and scripts with access to approved registries
+        </label>
+      {/if}
     {:else}
       <p>Teammates ask before editing files or running commands.</p>
     {/if}

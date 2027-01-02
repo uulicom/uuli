@@ -82,7 +82,12 @@ export type TeamPost = {
 };
 export type TeamAccess = Pick<
   import('../server/workflows/envelope.ts').RunEnvelope,
-  'posture' | 'allowLocalPreviews' | 'allowPackageInstalls' | 'maxConcurrency' | 'softBudget'
+  | 'posture'
+  | 'allowLocalPreviews'
+  | 'allowPackageInstalls'
+  | 'allowDependencySetup'
+  | 'maxConcurrency'
+  | 'softBudget'
 > & { project?: boolean; canElevate?: boolean };
 export type ParentActivity = {
   /** Turn start and current step start in milliseconds since the epoch. */
