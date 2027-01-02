@@ -57,6 +57,7 @@ const {
   coverage,
   daysWords,
   estimateWords,
+  feeDates,
   feeProblem,
   feeShare,
   gapLines,
@@ -142,6 +143,19 @@ const value = (over: Partial<Value> = {}, first: Day | null = '2026-01-01'): Val
     ...over
   };
 };
+
+test('subscription dates ignore incomplete years and recalculate December 9 on selection', () => {
+  const today = '2027-01-02';
+  for (const day of ['', '0002-12-09', '0020-12-09', '0202-12-09', '20260-12-09']) {
+    assert.equal(feeDates(day, today, 'month', today), null);
+    assert.equal(feeDates('2026-12-09', day, 'other', today), null);
+  }
+  assert.equal(feeDates('2027-12-09', today, 'month', today), null);
+  const from = '2026-12-09';
+  assert.deepEqual(feeDates(from, today, 'month', today), { from, to: '2027-01-08' });
+  assert.deepEqual(feeDates(from, today, 'year', today), { from, to: '2027-12-08' });
+  assert.deepEqual(feeDates(from, today, 'other', today), { from, to: today });
+});
 
 test('a month or a year ends the day before the next one starts', () => {
   for (const [start, every, end] of [
