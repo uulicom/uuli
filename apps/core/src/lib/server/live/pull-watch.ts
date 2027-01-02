@@ -40,6 +40,13 @@ const reasons = {
   unavailable: 'This watch has no eligible user request to resume.'
 };
 export type Job = PullStatus & {
+  // The watch itself is the durable outbox for the original work session.
+  notified?: string[];
+  notice?: {
+    state: 'review' | 'ciFailed' | 'failed';
+    status: 'pending' | 'sent' | 'blocked';
+    attempts: number;
+  };
   repairReason?: keyof typeof reasons;
   repair?: 'pending' | 'sent' | 'blocked';
   checkConversation?: boolean;
@@ -151,17 +158,18 @@ export async function allowed(chat: string, job: Job) {
 // A poll, cancellation and a restarted server can overlap. Only one owns this transition.
 export async function replaceWatch(chat: string, expected: Job | null, next: Job) {
   const { db } = await memory();
-  // Only a failed handoff or post-merge CI needs a local message. A resumed agent
-  // speaks for itself. Commit the message and the watch transition together.
+  // Keep the local receipt even if the originating session has since ended.
   const receipt =
     next.state === 'ciFailed' && expected?.state !== 'ciFailed'
       ? 'CI failed after ' + reviewNumber(next.repo, next.number) + ' merged.'
-      : next.repair === 'blocked' && expected?.repair !== 'blocked'
-        ? 'Checks failed on ' +
-          reviewNumber(next.repo, next.number) +
-          '. ' +
-          reasons[next.repairReason ?? 'unavailable']
-        : undefined;
+      : next.state === 'review' && expected?.state !== 'review' && !next.failedCount
+        ? 'Review or conflict needs attention on ' + reviewNumber(next.repo, next.number) + '.'
+        : next.repair === 'blocked' && expected?.repair !== 'blocked'
+          ? 'Checks failed on ' +
+            reviewNumber(next.repo, next.number) +
+            '. ' +
+            reasons[next.repairReason ?? 'unavailable']
+          : undefined;
   const write = (tx: Pick<typeof db, 'query'>) =>
     expected
       ? tx.query(
@@ -201,6 +209,17 @@ function change(chat: string, job: Job, state: Job['state'], extra: Partial<Job>
   if (!['waiting', 'confirming', 'failed'].includes(state)) {
     next.merge = false;
     delete next.suspendedSha;
+  }
+  if (state !== job.state) {
+    // A failed check with an existing repair claim has exactly one owner.
+    const key = JSON.stringify([state, next.mergeSha ?? next.sha, next.runId]);
+    if (
+      (state === 'ciFailed' || ((state === 'review' || state === 'failed') && !next.repair)) &&
+      !next.notified?.includes(key)
+    ) {
+      next.notice = { state, status: 'pending', attempts: 0 };
+      next.notified = [...(next.notified ?? []).slice(-7), key];
+    } else delete next.notice;
   }
   return replaceWatch(chat, job, next);
 }
@@ -559,6 +578,67 @@ async function poll(chat: string, job: Job) {
   if (state !== job.state) await withWatchLock(chat, () => change(chat, job, state));
 }
 // Claim once per revision before waking the chat. A restart cannot replay a fix.
+async function deliverNotice(chat: string, job: Job) {
+  const notice = job.notice;
+  if (!notice || notice.status !== 'pending' || notice.state !== job.state) return;
+  const { chatOccupied, getChat, continueTurn } = await import('../chats.ts');
+  if (chatOccupied(chat)) return;
+  await withWatchLock(chat, async () => {
+    const source = job.repairSource;
+    const block = () => change(chat, job, job.state, { notice: { ...notice, status: 'blocked' } });
+    const { sessionOf } = await import('./session.ts');
+    const found = await getChat(chat);
+    const last = found?.messages.at(-1);
+    const session = sessionOf(chat);
+    if (
+      !source ||
+      job.until <= Date.now() ||
+      !found ||
+      found.chat.archived_at ||
+      !last ||
+      last.role !== 'uuli' ||
+      last.failed ||
+      repairBarrier(found.messages, source.line, source.parentRun) ||
+      !session ||
+      session.id !== source.session ||
+      session.worktree?.branch !== job.branch ||
+      !(await allowed(chat, job))
+    ) {
+      await block();
+      return;
+    }
+    if (chatOccupied(chat)) return;
+    const claimed: Job = { ...job, notice: { ...notice, status: 'sent' } };
+    if (!(await replaceWatch(chat, job, claimed))) return;
+    const started = await continueTurn(
+      chat,
+      last.id,
+      'A watched pull request needs attention. Check the original request and later instructions. Explain the current status and decide the next step within scope. This notice grants no permission to change code, publish, retry CI or merge.',
+      {
+        line: source.line,
+        profile: job.profile,
+        session: source.session,
+        parentRun: source.parentRun,
+        body: JSON.stringify({
+          state: job.state,
+          repo: job.repo,
+          number: job.number,
+          sha: job.sha,
+          mergeSha: job.mergeSha,
+          runId: job.runId,
+          threadCount: job.threadCount
+        })
+      }
+    );
+    if (!started) {
+      const attempts = notice.attempts + 1;
+      await change(chat, claimed, job.state, {
+        notice: { ...notice, attempts, status: attempts >= 4 ? 'blocked' : 'pending' }
+      });
+    }
+  });
+}
+
 async function repairChecks(chat: string, job: Job) {
   const source = job.repairSource;
   if (!source || !job.failedCount || job.until <= Date.now()) return;
@@ -686,6 +766,7 @@ export async function pollPulls() {
     ).db.query<{ key: string; value: Job }>(
       `select key,value from settings where key like 'github-watch:%' and (
         value->>'state' in ('waiting','confirming','monitoring','awaitingDraft')
+        or value->'notice'->>'status'='pending'
         or (value->'until' > to_jsonb($1::bigint) and (value->>'state' in ('failed','review','changed','uncertain')
           or (value->>'state'='green' and (value ? 'afterFailure' or value ? 'afterReview'))))
       ) order by (value->>'state' in ('failed','review','changed') or value ? 'afterFailure' or value ? 'afterReview')`,
@@ -694,6 +775,19 @@ export async function pollPulls() {
     for (const row of rows.rows) {
       const chat = row.key.slice(prefix.length);
       if (locks.has(chat)) continue;
+      if (row.value.notice?.status === 'pending') {
+        const job = row.value;
+        await deliverNotice(chat, job).catch(async () => {
+          const notice = job.notice!;
+          const attempts = notice.attempts + 1;
+          await withWatchLock(chat, () =>
+            change(chat, job, job.state, {
+              notice: { ...notice, attempts, status: attempts >= 4 ? 'blocked' : 'pending' }
+            })
+          );
+        });
+        continue;
+      }
       if (row.value.state === 'uncertain') {
         await reconcile(chat, row.value).catch(() => record('chat.pull', { outcome: 'uncertain' }));
         continue;

@@ -165,6 +165,7 @@ try {
   const { activeChats, pruneEmptyChats } = await import('#lib/server/chats.ts');
   void beginReporting?.(() => !Object.keys(activeChats()).length).catch(() => {});
   await recover((await memory()).db, Object.keys(activeChats()));
+  await (await import('#lib/server/workflows/wakeups.ts')).recoverWakeups((await memory()).db);
   if (!g.uuliPruneClock) {
     const { restoreQuestions } = await import('#lib/server/ai/recovery.ts');
     await restoreQuestions();
