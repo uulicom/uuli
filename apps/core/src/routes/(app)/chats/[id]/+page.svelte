@@ -371,6 +371,14 @@
         if (link.hash) void goto(link.pathname + link.hash, { reset: false });
         return;
       }
+      if (multi && link.hasAttribute('data-member-chat')) {
+        const existing = slots.findIndex((t) => t && !t.concealed && t.current.id === id);
+        if (existing >= 0) {
+          focus = existing;
+          if (link.hash || route !== id) void goto(link.pathname + link.hash, { reset: false });
+          return;
+        }
+      }
       const pending = { tile, id };
       memberNavigation = pending;
       void goto(link.pathname + link.search + link.hash, { reset: false }).finally(() => {

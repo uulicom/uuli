@@ -26,7 +26,7 @@ import {
   starters
 } from '#lib/server/workflows/library.ts';
 import { workers } from '#lib/server/workflows/active.ts';
-import { workerSpec } from '#lib/server/workflows/spec.ts';
+import { publicModel, workerSpec } from '#lib/server/workflows/spec.ts';
 import type { SpecialistTarget } from '@uuli/contract';
 import { permitAsks } from '#lib/server/ai/permits.ts';
 import { type Step } from '#lib/server/workflows/store-types.ts';
@@ -293,6 +293,7 @@ export async function GET({ url }) {
         },
         envelope: publicScope((s as Step).envelope, allowAuto),
         spec: workerSpec(first?.id, first?.target),
+        modelSpec: first?.id === 'inline-integration' ? undefined : publicModel(first?.target),
         id: s.id,
         dependsOn: s.dependsOn,
         item: (s as Step).item,
@@ -439,6 +440,7 @@ t.id as task,t.child_chat_id as child,coalesce(t.started_at,t.created_at) as sta
               summary: signInFailure(target.cli).userMessage
             }),
             spec: workerSpec(step.agent, target),
+            modelSpec: step.agent === 'inline-integration' ? undefined : publicModel(target),
             specialist:
               step.specialist ??
               starterName(step.agent) ??

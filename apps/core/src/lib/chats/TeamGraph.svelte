@@ -6,7 +6,8 @@
   import { AI_NAME } from './progress.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import { formatDuration } from '#lib/ui/format.ts';
-  import { progressRows, type TeamRow } from './team-feed.ts';
+  import { prettyModelLabel } from './models.ts';
+  import { progressGroup, progressGroups, type TeamRow } from './team-feed.ts';
   import { pathLayers, pathOptions } from './workflow-paths.ts';
   let {
     rows,
@@ -22,24 +23,48 @@
     selected?: string;
   } = $props();
   const groups = $derived(
-    docked
-      ? progressRows(rows).map((row) => [row])
-      : rows[0]?.dependsOn
-        ? pathLayers(rows)
-        : rows.map((row) => [row])
+    docked ? progressGroups(rows) : rows[0]?.dependsOn ? pathLayers(rows) : rows.map((row) => [row])
   );
+  let showCompleted = $state(false);
   const byId = $derived(new Map(rows.map((row) => [row.id, row])));
 </script>
 
 <div role="group" aria-label="Workflow paths" class:docked>
   {#each groups as group (group[0].id)}
-    {@const branch = group.length > 1}
+    {@const branch = !docked && group.length > 1}
+    {@const label = progressGroup(group[0])}
+    {@const completed = docked && label === 'Completed'}
+    {@const visible = !completed || showCompleted || group.some((row) => row.id === selected)}
     <div
       class="layer relative"
       class:timed={docked || group[0].observedLevel !== undefined}
       class:branch
     >
-      {#if branch}
+      {#if completed}
+        <button
+          type="button"
+          class="flex w-full items-center gap-2 px-2 py-3 text-small font-semibold text-content-secondary hover:text-content-link"
+          aria-expanded={visible}
+          onclick={() => {
+            if (visible && group.some((row) => row.id === selected)) selected = '';
+            showCompleted = !visible;
+          }}
+        >
+          <Icon name="check" size={15} />Completed {group.length}<Icon
+            name="chevron-right"
+            size={15}
+            class={visible ? 'ms-auto rotate-90' : 'ms-auto'}
+          />
+        </button>
+      {:else if docked}
+        <h3
+          class="px-2 pt-3 pb-1 text-small font-semibold {group[0].needs
+            ? 'text-status-caution-label'
+            : ''}"
+        >
+          {label} <span class="ms-1 font-normal text-content-muted">{group.length}</span>
+        </h3>
+      {:else if branch}
         <div
           class="flex items-center gap-1.5 py-1.5 ps-1 text-caption font-medium text-content-secondary"
         >
@@ -47,9 +72,9 @@
           <span class="ms-auto me-2">{group.filter((s) => s.done).length} complete</span>
         </div>
       {/if}
-      {#each group as row (row.id)}
+      {#each visible ? group : [] as row (row.id)}
         {@const open = row.id === selected}
-        {@const link = !docked && row.href}
+        {@const link = row.href}
         {@const inputs = (row.dependsOn ?? [])
           .map((id) => byId.get(id))
           .filter((s) => s !== undefined)}
@@ -58,7 +83,7 @@
           class:marked={row.needs || row.live || open}
           class="node relative scroll-my-3 my-0.5 rounded-10 border {row.needs
             ? 'border-status-caution/30 bg-status-caution-surface'
-            : row.live
+            : row.live && !docked
               ? 'border-accent-line bg-accent-surface'
               : open
                 ? 'border-border-subtle bg-surface-card'
@@ -68,17 +93,29 @@
             class="flex items-center gap-0.5 rounded-10 hover:bg-accent-surface focus-within:bg-accent-surface transition-colors motion-reduce:transition-none"
           >
             {#snippet identity()}
-              <span class="relative shrink-0 flex rounded-full bg-surface-window">
-                {#if row.spec}<WorkerIdentity spec={row.spec} size={31} iconOnly />{:else}<AgentFace
-                    agent={row.agent}
+              {@const model = row.modelSpec}
+              {@const hint = model
+                ? AI_NAME[model.provider] +
+                  ' · ' +
+                  (model.model ? prettyModelLabel(model.model) : 'Default model')
+                : ''}
+              <span
+                class="shrink-0 flex rounded-full bg-surface-window provider"
+                class:relative={!docked || !row.spec}
+              >
+                {#if row.spec}<WorkerIdentity
+                    spec={row.spec}
                     size={31}
-                  />{/if}
-                {#if row.done}<span
+                    iconOnly
+                    compact={docked}
+                  />{:else}<AgentFace agent={row.agent} size={31} />{/if}
+                {#if docked && row.spec && hint}<span class="model-tip">{hint}</span>{/if}
+                {#if row.done && !(docked && row.spec)}<span
                     class="absolute -end-0.5 -bottom-0.5 rounded-full bg-status-success ring-2 ring-surface-window p-0.5 text-surface-page"
                   >
                     <Icon name="check" size={10} stroke={3} />
                   </span>
-                {:else if row.needs || row.live}<span
+                {:else if !docked && (row.needs || row.live)}<span
                     class="absolute -end-0.5 bottom-0 size-2.5 rounded-full ring-2 ring-surface-window {row.needs
                       ? 'bg-status-caution'
                       : 'bg-accent'}"
@@ -86,34 +123,28 @@
               </span>
               {#if docked}
                 <span class="min-w-0 flex-1 grid gap-1">
-                  <span class="flex items-center gap-1.5 text-small">
-                    <strong class="min-w-0 truncate">
+                  <span class="flex items-center gap-1 text-small min-w-0">
+                    <strong class="truncate">
                       {row.name}{row.count > 1 ? ' +' + (row.count - 1) : ''}
                     </strong>
-                    <span class={'ms-auto text-caption font-medium ' + row.tone}>{row.status}</span>
-                  </span>
-                  <span class="text-small text-content-secondary wrap-anywhere">
-                    <span class="tabular-nums">{row.number}.</span>
-                    {row.title}
-                  </span>
-                  <span class="flex flex-wrap gap-x-2 text-caption text-content-muted tabular-nums">
-                    {#if row.usage}
-                      <span class="inline-flex items-center gap-1">
-                        <Icon name="clock" size={13} />{formatDuration(row.usage.ms)}
-                      </span>
-                      <span
-                        title={row.usage.title}
-                        class="inline-flex flex-wrap items-center gap-1"
-                      >
-                        <Icon name="usage" size={13} />{row.usage.label}
-                        {#if row.usage.context}<span>{row.usage.context}</span>{/if}
+                    {#if row.responsibility && row.responsibility !== 'Agent'}
+                      <span class="truncate text-caption text-content-secondary">
+                        · {row.responsibility}
                       </span>
                     {/if}
-                    {#if row.step && row.step.attempt > 1}<span>Pass {row.step.attempt}</span>{/if}
-                    {#if inputs.length}<span>
-                        After {inputs.map((item) => item.number).join(', ')}
-                      </span>{/if}
+                    {#if model && !row.spec}
+                      <span class="provider inline-flex shrink-0">
+                        <WorkerIdentity spec={model} size={22} iconOnly compact />
+                        <span class="model-tip">{hint}</span>
+                      </span>
+                    {/if}
                   </span>
+                  <span class="text-small wrap-anywhere">{row.title}</span>
+                  {#if row.needs || label === 'Stopped' || row.stage.standIn}
+                    <span class={'text-caption ' + row.tone}>
+                      {row.stage.standIn ? 'Temporary · ' : ''}{row.status}
+                    </span>
+                  {/if}
                 </span>
               {:else}
                 <span class="min-w-0 flex-1">
@@ -145,9 +176,21 @@
             {#if link}
               <a
                 class="pressable group flex min-w-0 flex-1 items-center gap-2 rounded-10 px-2 py-2 text-start hover:text-content-link focus-visible:text-content-link"
+                data-member-chat
                 href={link}
-                aria-label={'Open chat · ' + row.number + ' ' + row.title + ' · ' + row.name}
-                title={'Open chat · ' + row.name + ' (' + row.number + ')'}
+                aria-label={'Open chat · ' +
+                  row.number +
+                  ' ' +
+                  row.title +
+                  ' · ' +
+                  row.name +
+                  (docked && row.modelSpec
+                    ? ' · ' +
+                      AI_NAME[row.modelSpec.provider] +
+                      ' · ' +
+                      (row.modelSpec.model || 'Default model')
+                    : '')}
+                title={docked ? undefined : 'Open chat · ' + row.name + ' (' + row.number + ')'}
               >
                 {@render identity()}
                 <Icon
@@ -185,6 +228,24 @@
           </div>
           {#if open}
             <div class="px-3 pb-3 pt-1 text-small text-content-secondary wrap-anywhere grid gap-2">
+              {#if docked}
+                <span class="text-caption">Step {row.number} · {row.status}</span>
+                <span class="flex flex-wrap gap-x-2 text-caption text-content-muted tabular-nums">
+                  {#if row.usage}
+                    <span class="inline-flex items-center gap-1">
+                      <Icon name="clock" size={13} />{formatDuration(row.usage.ms)}
+                    </span>
+                    <span title={row.usage.title} class="inline-flex flex-wrap items-center gap-1">
+                      <Icon name="usage" size={13} />{row.usage.label}
+                      {#if row.usage.context}<span>{row.usage.context}</span>{/if}
+                    </span>
+                  {/if}
+                  {#if row.step && row.step.attempt > 1}<span>Pass {row.step.attempt}</span>{/if}
+                  {#if inputs.length}<span>
+                      After {inputs.map((item) => item.number).join(', ')}
+                    </span>{/if}
+                </span>
+              {/if}
               {#if row.stage.standIn}<StandIn agent={row.stage.standIn} {folder} compact />{/if}
               {#if inputs.length}
                 <div>
@@ -198,6 +259,7 @@
                   {#each inputs as input}
                     {#if input.href}
                       <a
+                        data-member-chat
                         href={input.href}
                         class="block text-caption text-content-link hover:underline"
                       >
@@ -221,12 +283,6 @@
               <div
                 class="flex flex-wrap items-center gap-x-4 gap-y-1 text-content-link font-medium"
               >
-                {#if docked && row.href}<a
-                    class="inline-flex gap-1.5 items-center hover:underline"
-                    href={row.href}
-                  >
-                    <Icon name="chat" size={15} />Open chat
-                  </a>{/if}
                 {#if row.step && (row.step.status !== 'queued' || row.step.summary)}
                   <button
                     type="button"
@@ -246,7 +302,29 @@
 </div>
 
 <style>
-  .docked .layer {
+  .model-tip {
+    display: none;
+    position: absolute;
+    z-index: 5;
+    inset-block-end: calc(100% - 0.25rem);
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    inline-size: max-content;
+    max-inline-size: 95%;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+    padding: 0.375rem 0.625rem;
+    border-radius: 0.5rem;
+    color: var(--color-content-primary);
+    background: var(--color-surface-inset);
+    border: 1px solid var(--color-border-control);
+    font-size: var(--text-caption);
+  }
+  .provider:hover .model-tip,
+  :is(a, button):focus-visible .model-tip {
+    display: block;
+  }
+  .docked .layer + .layer {
     border-block-start: 1px solid var(--color-border-subtle);
     padding-block: 0.125rem;
   }

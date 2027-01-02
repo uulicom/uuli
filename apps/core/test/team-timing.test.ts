@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   teamRows,
-  progressRows,
+  progressGroups,
+  progressGroup,
   teamFeed,
   teamConversation,
   stepPosts
@@ -165,7 +166,12 @@ test('progress prioritizes decisions, counts every pass and leaves the map order
     ]
   } as unknown as Details;
   const rows = teamRows(details, { idx: 1, runstate: 'running' } as Ticket, new Set(), []);
-  const progress = progressRows(rows);
+  const groups = progressGroups(rows);
+  assert.deepEqual(
+    groups.map((group) => progressGroup(group[0])),
+    ['Needs you', 'Working', 'Up next', 'Completed']
+  );
+  const progress = groups.flat();
   assert.deepEqual(
     progress.map((row) => row.id),
     ['third', 'second', 'fourth', 'first']
@@ -241,4 +247,33 @@ test('a single active worker and its actions stay out of chat while requests rem
     ['history-read']
   );
   assert.equal(teamConversation(stepPosts(feed, 'b')).actions.length, 0);
+});
+
+test('a named specialist keeps the portrait and shows the current attempt’s model and handoff', () => {
+  const standIn = {
+    id: 'standin-test',
+    name: 'Pat',
+    specialty: 'Design',
+    icon: 'portrait:guest-1'
+  };
+  const details = {
+    stages: [
+      { id: 'layout', name: 'Layout', standIn, modelSpec: { provider: 'claude', model: 'first' } }
+    ],
+    steps: [1, 2].map((attempt) => ({
+      stage: 'layout',
+      task: 'pass-' + attempt,
+      child: 'same',
+      agent: standIn.id,
+      attempt,
+      status: 'completed',
+      modelSpec: { provider: 'codex', model: 'model-' + attempt }
+    }))
+  } as unknown as Details;
+  const [row] = teamRows(details, { idx: 0, runstate: 'completed' } as Ticket, new Set(), []);
+  assert.equal(row.spec, undefined);
+  assert.equal(row.agent.icon, standIn.icon);
+  assert.equal(row.responsibility, 'Design');
+  assert.equal(row.modelSpec?.model, 'model-2');
+  assert.match(row.href!, /^\/chats\/same#.*pass-2/);
 });
