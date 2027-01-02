@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '#lib/ui/Button.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
   import PageOptions from './PageOptions.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
@@ -30,6 +31,10 @@
   } = $props();
 
   let busy = $state(false);
+  // Keep draft qualifiers and other offers intact. Older cards store only the question.
+  const task = $derived(
+    !note.where && note.act === 'Done' ? /^Mark "(.+)" done\?$/s.exec(note.text)?.[1] : undefined
+  );
 
   async function act(what: 'move' | 'no', pages?: 'chat' | 'always') {
     if (busy) return;
@@ -68,9 +73,10 @@
   {busy}
   approval
   icon="list"
-  label={note.where ?? 'Tasks'}
-  title={note.text}
-  class="ms-auto w-full max-w-[92%] {spaced ? 'mt-2' : ''}"
+  label={task ? 'Tasks · Mark as done?' : (note.where ?? 'Tasks')}
+  title={task || note.text}
+  meta={task ? 'You can undo this in chat.' : undefined}
+  class="ms-auto w-full {task ? 'max-w-[min(92%,28rem)]' : 'max-w-[92%]'} {spaced ? 'mt-2' : ''}"
 >
   {#if note.where === 'A web page'}
     <PageOptions
@@ -82,16 +88,16 @@
         )}
     />
   {:else}
-    <div class="action-footer">
+    <div class="action-footer" class:completion={!!task}>
       <Button
         size="sm"
         variant="primary"
         type="button"
         disabled={busy}
-        aria-label="{note.act ?? 'Move'}: {note.text}"
+        aria-label={task ? `Mark done: ${task}` : `${note.act ?? 'Move'}: ${note.text}`}
         onclick={() => void act('move')}
       >
-        {note.act ?? 'Move'}
+        {#if task}<Icon name="check" size={16} />Mark done{:else}{note.act ?? 'Move'}{/if}
       </Button>
       <Button
         size="sm"
@@ -105,3 +111,11 @@
     </div>
   {/if}
 </ActionCard>
+
+<style>
+  .completion {
+    border-block-start: 1px solid var(--color-border-subtle);
+    padding-block-start: 0.75rem;
+    justify-content: flex-end;
+  }
+</style>
