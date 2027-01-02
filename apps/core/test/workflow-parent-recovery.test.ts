@@ -229,6 +229,62 @@ test('the desktop review restores the original Auto scope only for the same trus
   assert.deepEqual(await a.tasks(), a.rows);
 });
 
+test('durable batches deduplicate, survive restart, respect chat acceptance and bound retry', async (t) => {
+  const a = await team(t, ['running']);
+  const { saveWake, claimWakes, finishWakes, recoverWakes } =
+    await import('#lib/server/workflows/wake-store.ts');
+  const save = (id: string) => db.transaction((tx) => saveWake(tx, a.parent, a.id, id, 'body', id));
+  const id = crypto.randomUUID();
+  assert.equal(await save(id), id);
+  assert.equal(await save(id), undefined);
+  const claim = async () => {
+    const batch = await claimWakes(db, a.id, [id]);
+    assert.ok(batch?.rows);
+    return batch.nonce;
+  };
+  const nonce = await claim();
+  assert.equal(await claimWakes(db, a.id, [id]), undefined);
+  assert.ok((await recoverWakes(db)).some((r) => r.id === id));
+  assert.equal(await claim(), nonce);
+  await finishWakes(db, nonce, 'busy');
+  for (let i = 0; i < 4; i++) {
+    assert.equal(await claim(), nonce);
+    assert.equal(await finishWakes(db, nonce, 'retry'), i < 3);
+    if (i < 3) assert.ok((await claimWakes(db, a.id, [id]))?.delay);
+    await db.query('update wake_events set due=now() where id=$1', [id]);
+  }
+  assert.equal(
+    (await db.query('select status from wake_events where id=$1', [id])).rows[0].status,
+    'dead_letter'
+  );
+  const other = crypto.randomUUID();
+  await save(other);
+  const batch = await claimWakes(db, a.id, [other]);
+  await db.query(
+    "insert into chat_messages(id,chat_id,role,text,trail) values($1,$2,'you','update',$3)",
+    [crypto.randomUUID(), a.parent, JSON.stringify({ teamNonce: batch?.nonce })]
+  );
+  assert.ok(!(await recoverWakes(db)).some((r) => r.id === other));
+  assert.equal(await claimWakes(db, a.id, [other]), undefined);
+});
+
+test('dependency events wait for the join and honor usable failed snapshots', async (t) => {
+  const a = await team(t, ['completed', 'running', 'queued']);
+  const { dependencyUpdates } = await import('#lib/server/workflows/runner.ts');
+  const [first, second, last] = a.rows;
+  const stage = a.run.stages.find((s) => s.id === last.stage_id)!;
+  stage.dependsOn = [first.stage_id, second.stage_id];
+  const updates = () => dependencyUpdates(a.run, second, a.rows);
+  assert.deepEqual(updates(), []);
+  second.status = 'failed';
+  assert.deepEqual(updates()[0]?.blockedBy, [second.id]);
+  stage.fromWorkerId = second.id;
+  second.workspace.snapshot = { commit: 'abc' } as NonNullable<typeof second.workspace.snapshot>;
+  assert.equal(updates()[0]?.kind, 'dependency_ready');
+  second.status = 'cancelled';
+  assert.equal(updates()[0]?.kind, 'dependency_blocked');
+});
+
 const idle = async () => {
   for (let n = 0; n < 300 && !wakesIdle(); n++) await delay(10);
   assert.ok(wakesIdle());

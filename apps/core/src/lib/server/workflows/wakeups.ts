@@ -1,7 +1,8 @@
 import { activeBlocker } from '../../chats/review-findings.ts';
 import { WorkflowError } from './errors.ts';
 import { randomUUID } from 'node:crypto';
-import { memory, type Tx } from '@uuli/memory';
+import { saveWake, claimWakes, finishWakes, recoverWakes, reviewKey } from './wake-store.ts';
+import { memory, type Db, type Tx } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 import { say, waiting } from '../chats.ts';
 import { visibleRun } from './autonomy.ts';
@@ -16,8 +17,14 @@ type Notice = {
   timer?: NodeJS.Timeout;
   busy?: boolean;
 };
-type Packet = { parent: string; run: string; entries: string[]; finalReview?: boolean };
-const reviewKey = 'parent-final-review';
+type Packet = {
+  parent: string;
+  run: string;
+  entries: string[];
+  finalReview?: boolean;
+  delay?: number;
+};
+
 // Keep pending timers and accepted packets across SSR module reloads.
 // A queue made explicitly for a test still gets its own notices.
 const wakeKey = Symbol.for('uuli.workerWakeups');
@@ -82,21 +89,20 @@ export function createWakeQueue(
     notice.busy = true;
     const pending = new Map(notice.items);
     let sent = false;
+    let delay = 1500;
     try {
-      await send(
-        {
-          parent,
-          run,
-          entries: [...pending.values()],
-          ...(pending.has(reviewKey) && { finalReview: true })
-        },
-        notice.controller.signal,
-        () => {
-          sent = true;
-          for (const [id, value] of pending)
-            if (notice.items.get(id) === value) notice.items.delete(id);
-        }
-      );
+      const packet: Packet = {
+        parent,
+        run,
+        entries: [...pending.values()],
+        ...(pending.has(reviewKey) && { finalReview: true })
+      };
+      await send(packet, notice.controller.signal, () => {
+        sent = true;
+        for (const [id, value] of pending)
+          if (notice.items.get(id) === value) notice.items.delete(id);
+      });
+      delay = packet.delay ?? delay;
     } catch {
       // An archived parent or revoked scope must never retry a send.
       cancelWake(run);
@@ -110,7 +116,7 @@ export function createWakeQueue(
               notice.timer = undefined;
               void deliver(notice);
             },
-            sent ? 0 : 1500
+            sent ? 0 : delay
           );
         }
       }
@@ -143,17 +149,65 @@ export async function needsFinalReview(tx: Tx, run: string, parent: string, retr
   return false;
 }
 
-export const {
-  enqueueNotice,
-  clearQuestion,
-  cancelWake,
-  cancelParentWakes,
-  parentIdle,
-  wakesIdle
-} = createWakeQueue(
+// Serialize short writes so clearing an input cannot overtake its insertion.
+let writes = Promise.resolve();
+function persist(action: (db: Db) => Promise<unknown>) {
+  writes = writes
+    .then(async () => {
+      await action((await memory()).db);
+    })
+    .catch(() => console.error('uuli: wake queue write failed'));
+  return writes;
+}
+export function enqueueNotice(
+  parent: string,
+  run: string,
+  slot: string,
+  body: string,
+  delay = 1500
+) {
+  const id = randomUUID();
+  queue.enqueueNotice(parent, run, slot, id, delay);
+  return persist((db) => db.transaction((tx) => saveWake(tx, parent, run, slot, body, id)));
+}
+export function scheduleWake(parent: string, run: string, slot: string, id: string) {
+  queue.enqueueNotice(parent, run, slot, id);
+}
+export async function recoverWakeups(db: Db) {
+  for (const row of await recoverWakes(db)) scheduleWake(row.chat_id, row.run_id, row.slot, row.id);
+}
+export function clearQuestion(run: string, id: string) {
+  queue.clearQuestion(run, id);
+  return persist((db) =>
+    db.query(
+      "update wake_events set status='cancelled',body='' where run_id=$1 and slot=$2 and status='pending'",
+      [run, id]
+    )
+  );
+}
+export function cancelWake(run: string, abort = false) {
+  queue.cancelWake(run, abort);
+  return persist((db) =>
+    db.query(
+      "update wake_events set status='cancelled',body='' where run_id=$1 and status in ('pending','delivering')",
+      [run]
+    )
+  );
+}
+export function cancelParentWakes(chats: readonly string[]) {
+  queue.cancelParentWakes(chats);
+  return persist((db) =>
+    db.query(
+      "update wake_events set status='cancelled',body='' where chat_id=any($1::text[]) and status in ('pending','delivering')",
+      [chats]
+    )
+  );
+}
+const queue = createWakeQueue(
   (parent) => waiting(parent).thinking,
   async (packet, signal, accepted) => {
     const { parent, run } = packet;
+    await writes;
     const mem = await memory();
     const access = await mem.getSetting<AccessChoice>('access');
     const row = (
@@ -163,7 +217,7 @@ export const {
       )
     ).rows[0];
     if (!row || !(await visibleRun(mem.db, row)) || signal.aborted) {
-      cancelWake(run);
+      if (!signal.aborted) await cancelWake(run);
       return;
     }
     async function interruptIfSettled() {
@@ -192,17 +246,34 @@ export const {
       await interruptIfSettled();
       return;
     }
+    if (signal.aborted) return;
+    const batch = await claimWakes(mem.db, run, packet.entries);
+    if (!batch) {
+      accepted();
+      return;
+    }
+    if (!batch.rows) {
+      packet.delay = batch.delay;
+      return;
+    }
+    const { nonce, rows } = batch;
+    if (signal.aborted) {
+      await finishWakes(mem.db, nonce, 'cancelled');
+      return;
+    }
+    packet.entries = rows.map((r) => r.body);
     if (
       packet.finalReview &&
       !(await mem.db.transaction((tx) => needsFinalReview(tx, run, parent, false)))
     ) {
+      await finishWakes(mem.db, nonce, 'cancelled');
       accepted();
       return;
     }
     let sent: string | undefined;
     try {
       const result = await say(parent, 'Review team updates and coordinate the next action.', {
-        team: { run, nonce: randomUUID() },
+        team: { run, nonce },
         internalPrompt: true,
         signal,
         onAccepted(line) {
@@ -210,9 +281,14 @@ export const {
           packets.set(line, packet);
         }
       });
-      if (!sent) return;
+      if (!sent) {
+        if (await finishWakes(mem.db, nonce, waiting(parent).thinking ? 'busy' : 'retry')) return;
+        await interruptIfSettled();
+        return;
+      }
       if (result === null || result?.reply.failed || result?.reply.trail?.stopped)
         throw new WorkflowError('provider_failed');
+      await finishWakes(mem.db, nonce, 'delivered');
       accepted();
       const trail = result.reply.trail;
       if (
@@ -227,8 +303,16 @@ export const {
         needsFinalReview(tx, run, parent, !!packet.finalReview)
       );
       if (remind && !signal.aborted && notices.get(run)?.items.size === 0)
-        enqueueNotice(parent, run, reviewKey, 'All assignments have settled.');
+        await enqueueNotice(parent, run, reviewKey, 'All assignments have settled.');
     } catch {
+      if (
+        await finishWakes(
+          mem.db,
+          nonce,
+          signal.aborted ? 'cancelled' : sent ? 'dead_letter' : 'retry'
+        )
+      )
+        return;
       await interruptIfSettled();
     } finally {
       if (sent) packets.delete(sent);
@@ -236,6 +320,7 @@ export const {
   },
   notices
 );
+export const { parentIdle, wakesIdle } = queue;
 export function workerProgress(task: Task, waiting = task.status === 'waiting_user') {
   // Follow-ups can retain a prior receipt until the next attempt settles.
   const settled = ['completed', 'failed', 'waiting_user', 'paused_quota'].includes(task.status);
@@ -304,7 +389,13 @@ export function workerNotice(run: Run, task: Task) {
   return JSON.stringify({
     runId: run.id,
     workerId: task.id,
+    kind:
+      stage?.role === 'review' || stage?.role === 'verify' ? 'review_completed' : 'worker_settled',
+    role: stage?.role,
+    outcome: r?.outcome,
+    findingsCount: r?.findings?.length ?? 0,
     ...workerProgress(task),
+    restart: task.workspace.recovery,
     who: stage?.workers[0].standIn?.name ?? stage?.workers[0].label ?? task.agent_id,
     label: stage?.name,
     status: task.status,

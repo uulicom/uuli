@@ -42,7 +42,7 @@
   ]);
   const automatic = $derived(all ? fast : undefined);
   const scope = $derived(
-    automatic?.scope ?? reviewedScope(value, required, platform.projectDesktop)
+    automatic?.scope ?? reviewedScope(value, required, platform.projectDesktop, previous)
   );
   function setMode(posture: RunEnvelope['posture']) {
     all = false;

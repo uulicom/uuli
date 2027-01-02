@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
-useThrowawayHome('workflow-recovery', { scan: true });
+const root = useThrowawayHome('workflow-recovery', { scan: true });
 const { team, access, mem, db, provider, plan } = await import('./worker-fixture.ts');
-const { recover, settle, resume, cancelRun } = await import('#lib/server/workflows/runner.ts');
+const { blockedDependencies, recover, settle, resume, cancelRun } =
+  await import('#lib/server/workflows/runner.ts');
 const { receipt } = await import('#lib/server/workflows/receipt.ts');
 const { revokeWorkerPermissions } = await import('#lib/server/live/worker-grants.ts');
 await mem.setSetting('access', access);
@@ -29,7 +32,10 @@ test('restart interrupts only orphaned work, preserves completed results and nev
   assert.equal(interrupted.status, 'interrupted');
   assert.equal(interrupted.current_stage_index, 1);
   assert.equal(interrupted.version, orphan.run.version + 1);
-  assert.deepEqual((await orphan.tasks())[1].workspace, branch);
+  assert.deepEqual((await orphan.tasks())[1].workspace, {
+    ...branch,
+    recovery: { wasQueued: false }
+  });
   await settle(db, orphan.rows[1], receipt('Late'), 'completed');
   assert.equal((await orphan.tasks())[1].receipt, null);
   assert.equal(await resume(orphan.id, orphan.run.version, 'Stale'), false);
@@ -198,4 +204,109 @@ test('explicit quota resume permits only this attempt through local backoff', as
     false
   );
   assert.ok(workerLimited(access.agent));
+});
+
+test('restart clears only orphaned file reviews and records interruption once', async (t) => {
+  const a = await team(t, ['waiting_user']);
+  await db.query("update workflow_runs set status='needs_user' where id=$1", [a.id]);
+  await db.query(
+    'update workflow_tasks set workspace=workspace||\'{"fileReview":true}\'::jsonb where run_id=$1',
+    [a.id]
+  );
+  await recover(db, [a.rows[0].child_chat_id!]);
+  assert.equal((await a.current()).version, a.run.version);
+  await recover(db, []);
+  await recover(db, []);
+  assert.equal((await a.current()).status, 'interrupted');
+  assert.equal('fileReview' in (await a.tasks())[0].workspace, false);
+  const events = await db.query<{ kind: string }>(
+    "select kind from workflow_events where run_id=$1 and payload->>'reason'='restart' order by kind",
+    [a.id]
+  );
+  assert.deepEqual(
+    events.rows.map((e) => e.kind),
+    ['run_interrupted', 'worker_interrupted']
+  );
+});
+
+test('quota recovery invalidates stale actions and preserves an unstarted assignment', async (t) => {
+  const a = await team(t, ['paused_quota', 'queued', 'running']);
+  await db.query(
+    "update workflow_runs set status='paused_quota',current_stage_index=0 where id=$1",
+    [a.id]
+  );
+  await db.query('update workflow_tasks set child_chat_id=null where id=$1', [a.rows[1].id]);
+  await recover(db, []);
+  const paused = await a.current();
+  assert.equal(paused.version, a.run.version + 1);
+  assert.equal(await resume(a.id, a.run.version, 'stale'), false);
+  assert.ok(await resume(a.id, paused.version, 'Retry quota'));
+  const rows = await a.tasks();
+  assert.deepEqual(
+    rows.map((r) => r.status),
+    ['queued', 'queued', 'queued']
+  );
+  assert.equal(rows[1].stage_attempt, 1);
+  assert.equal(rows[1].brief, a.rows[1].brief);
+  assert.equal(rows[1].workspace.recovery, undefined);
+  assert.equal(rows[2].brief, a.rows[2].brief);
+});
+
+test('a revoked sibling needs explicit renewal before any task can restart', async (t) => {
+  const a = await team(t, ['running', 'running']);
+  const { saveWake, recoverWakes } = await import('#lib/server/workflows/wake-store.ts');
+  const pending = await db.transaction((tx) =>
+    saveWake(tx, a.parent, a.id, a.rows[1].id, 'Progress before restart')
+  );
+  assert.ok(pending);
+  revokeWorkerPermissions([a.rows[1].child_chat_id!]);
+  await recover(db, []);
+  const { version } = await a.current();
+  assert.equal(
+    (await recoverWakes(db)).some((w) => w.id === pending),
+    false
+  );
+  assert.equal(await resume(a.id, version, ''), false);
+  assert.deepEqual(
+    (await a.tasks()).map((r) => r.status),
+    ['interrupted', 'interrupted']
+  );
+  const renew = () => resume(a.id, version, '', undefined, undefined, true);
+  assert.equal((await Promise.all([renew(), renew()])).filter(Boolean).length, 1);
+  assert.deepEqual(
+    (await a.tasks()).map((r) => [r.status, r.stage_attempt]),
+    a.rows.map((r) => ['queued', r.stage_attempt + 1])
+  );
+});
+
+test('blocked dependencies distinguish reusable shared work and cancellation', async (t) => {
+  const a = await team(t, ['failed', 'cancelled', 'queued']);
+  const [failed, cancelled, queued] = a.rows;
+  const stage = a.run.stages[2];
+  stage.dependsOn = [failed.id, cancelled.id];
+  const blocked = () => blockedDependencies(a.run, a.rows);
+  assert.deepEqual(blocked(), [{ workerId: queued.id, blockedBy: stage.dependsOn }]);
+  stage.sharedWithWorkerId = failed.id;
+  failed.workspace.checkout = '/saved';
+  assert.deepEqual(blocked(), [{ workerId: queued.id, blockedBy: [cancelled.id] }]);
+});
+
+test('restart closes orphan sessions without revoking siblings or restoring revoked access', async (t) => {
+  const { startSession, sessionOf } = await import('#lib/server/live/session.ts');
+  const { workerPermissionsCurrent } = await import('#lib/server/live/worker-grants.ts');
+  const a = await team(t, ['running', 'running']);
+  const grant = a.run.stages[0].permissions!;
+  const [first, second] = a.rows.map((row) => row.child_chat_id!);
+  for (const child of [first, second]) {
+    const folder = join(realpathSync(root), 'home', child);
+    mkdirSync(join(folder, '.git'), { recursive: true });
+    assert.ok(startSession(child, folder, access).ok);
+  }
+  revokeWorkerPermissions([second]);
+  assert.equal(workerPermissionsCurrent(grant, first), true);
+  await recover(db, []);
+  assert.equal(sessionOf(first), null);
+  assert.equal(sessionOf(second), null);
+  assert.equal(workerPermissionsCurrent(grant, first), true);
+  assert.equal(workerPermissionsCurrent(grant, second), false);
 });

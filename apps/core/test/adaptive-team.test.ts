@@ -48,6 +48,46 @@ test('approved access binds the project, base, posture, profile and budget indep
   });
 });
 
+test('reselecting Auto retains approved, denied and legacy install limits until downgrade', async (t) => {
+  for (const flags of [
+    { allowPackageInstalls: true },
+    { allowPackageInstalls: false },
+    { allowDependencySetup: true as const }
+  ]) {
+    const a = await team(t, ['queued'], undefined, { ...scope, ...flags, autoForAll: true });
+    const change = async (mode: string) => {
+      await setRunMode({ runId: a.id, version: (await a.current()).version, mode });
+      return (await a.current()).stages[0].envelope!;
+    };
+    const same = await change('auto');
+    assert.equal(same.allowPackageInstalls, flags.allowPackageInstalls);
+    assert.equal(same.allowDependencySetup, flags.allowDependencySetup);
+    const lower = await change('ask');
+    assert.equal(lower.allowPackageInstalls, undefined);
+    assert.equal(lower.allowDependencySetup, undefined);
+    assert.equal(lower.autoForAll, undefined);
+  }
+});
+
+test('mode changes cannot renew revoked children or refresh removed providers', async (t) => {
+  const { revokeWorkerPermissions } = await import('#lib/server/live/worker-grants.ts');
+  const { applyLiveModes } = await import('#lib/server/workflows/modes.ts');
+  const { teamAccessExpired } = await import('#lib/server/workflows/runner.ts');
+  const a = await team(t, ['running', 'queued'], undefined, scope);
+  const child = a.rows[1].child_chat_id!;
+  revokeWorkerPermissions([child]);
+  await setRunMode({ runId: a.id, version: a.run.version, mode: 'auto' });
+  const run = await a.current();
+  assert.ok(teamAccessExpired(run.stages[0].permissions!, a.parent, a.rows));
+  assert.throws(() => checkWorker(run, a.rows[1]), { code: 'permission_denied' });
+  const task = (await a.tasks())[0];
+  workers.set(task.child_chat_id!, { task, run: a.run, controller: new AbortController() });
+  run.stages[0].envelope!.approvedProviders = [];
+  applyLiveModes(run);
+  assert.equal(task.target.mode, 'plan');
+  assert.throws(() => checkWorker(run, task), { code: 'permission_denied' });
+});
+
 test('a versioned access change reaches active and queued workers, never already completed work', async (t) => {
   const a = await team(t, ['running', 'queued', 'completed'], undefined, scope);
   const controller = new AbortController();
@@ -114,6 +154,18 @@ test('Auto for all requires an unambiguous login for each additional provider an
   }));
   const batch = { tasks: [], providers, provider: 'Claude' };
   assert.equal(autoForAll(value, [provider], batch, {}).groups[0].id, undefined);
+  const prior = { ...scope, autoForAll: true as const, allowPackageInstalls: false };
+  const kept = autoForAll(
+    prior,
+    [provider],
+    { ...batch, previousEnvelope: prior, providers: providers.slice(0, 1) },
+    {},
+    undefined,
+    true
+  );
+  assert.deepEqual(kept.scope.approvedProviders, [provider]);
+  assert.equal(kept.scope.autoForAll, true);
+  assert.equal(kept.scope.allowPackageInstalls, false);
   const missing = autoForAll(
     value,
     [provider],

@@ -32,14 +32,35 @@ const resume = async (id: string, version: number, renewAccess?: unknown) => {
 };
 
 test('an expired project approval exposes display labels, the saved mode and limits only', async (t) => {
-  const project = { path: '/Users/example/Private/Orchard', baseBranch: 'main@' + 'a'.repeat(40) };
-  const run = await team(t, ['interrupted'], undefined, {
-    ...plan,
-    posture: 'auto_worktree',
-    allowLocalPreviews: true,
-    project,
-    softBudget: { maxMinutes: 90, maxWorkers: 12 }
+  const { projectFixture } = await import('./preset-fixture.ts');
+  const { developerIdentity, folderKey } = await import('#lib/server/folder-defaults.ts');
+  const path = projectFixture('Orchard');
+  const folder = crypto.randomUUID();
+  await db.query("insert into chat_folders(id,name) values ($1,'Orchard')", [folder]);
+  await mem.setSetting('access', { ...access, liveWrites: true });
+  t.after(async () => {
+    await mem.setSetting('access', access);
   });
+  const settings = {
+    project: '~/Orchard',
+    isolated: true,
+    developer: { scope: 'folder', identity: developerIdentity(folder, path), connections: [] }
+  };
+  await mem.setSetting(folderKey(folder), settings);
+  const project = { path, baseBranch: 'main@' + 'a'.repeat(40) };
+  const run = await team(
+    t,
+    ['interrupted'],
+    undefined,
+    {
+      ...plan,
+      posture: 'auto_worktree',
+      allowLocalPreviews: true,
+      project,
+      softBudget: { maxMinutes: 90, maxWorkers: 12 }
+    },
+    folder
+  );
   const task = run.rows[0].id;
   await db.query("update workflow_runs set status='interrupted' where id=$1", [run.id]);
   assert.equal((await details(task)).renewal, undefined);
@@ -53,6 +74,9 @@ test('an expired project approval exposes display labels, the saved mode and lim
   assert.equal(scope?.allowLocalPreviews, true);
   assert.deepEqual(scope?.softBudget, { maxMinutes: 90, maxWorkers: 12 });
   const display = JSON.stringify({ renewal, scope });
+  assert(!display.includes(path));
+  await mem.setSetting(folderKey(folder), { ...settings, developer: undefined });
+  assert.equal((await details(task)).renewal, undefined);
   assert(!display.includes('/Users/'));
   assert(!display.includes(provider.profileId));
   await db.query('update chats set title_private=true where id=$1', [run.parent]);

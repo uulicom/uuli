@@ -791,6 +791,18 @@ alter table workflow_runs add column if not exists build_wave integer;
 create index if not exists workflow_waves on workflow_runs(initiative_id, build_wave)
   where initiative_id is not null;
 create index if not exists workflow_parent on workflow_runs(parent_chat_id);
+create table if not exists wake_events (
+  id text primary key,
+  run_id text not null references workflow_runs(id) on delete cascade,
+  chat_id text not null references chats(id) on delete cascade,
+  slot text not null, body text not null,
+  status text not null default 'pending', nonce text,
+  attempts integer not null default 0,
+  due timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+create index if not exists wake_pending on wake_events(run_id,due)
+  where status in ('pending','delivering');
 create table if not exists workflow_tasks (
   id text primary key, run_id text not null references workflow_runs(id) on delete cascade,
   stage_id text not null, agent_id text, child_chat_id text references chats(id) on delete set null,

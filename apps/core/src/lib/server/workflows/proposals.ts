@@ -127,14 +127,19 @@ const statusNotes: Record<string, string> = {
 };
 
 export async function proposalNotes(db: Tx, parent: string) {
-  const { rows } = await db.query<{ status: string }>(
-    `select p.status from workflow_proposals p
+  const { rows } = await db.query<{ status: string; existing: string | null }>(
+    `select p.status,r.id as existing from workflow_proposals p
+    left join workflow_runs r on r.id=p.proposal->>'runId' and r.parent_chat_id=$1
     join chat_messages m on m.id=p.source where m.chat_id=$1
     order by p.created_at desc limit 10`,
     [parent]
   );
-  return rows.flatMap(({ status }) =>
-    Object.hasOwn(statusNotes, status) ? [statusNotes[status]] : []
+  return rows.flatMap(({ status, existing }) =>
+    status === 'interrupted' && existing
+      ? ['Launch interrupted. Check existing run ' + existing + ' before proposing more work.']
+      : Object.hasOwn(statusNotes, status)
+        ? [statusNotes[status]]
+        : []
   );
 }
 

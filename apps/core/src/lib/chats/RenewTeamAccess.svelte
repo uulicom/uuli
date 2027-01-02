@@ -56,6 +56,9 @@
       <h4 class="font-semibold text-body">{mode}</h4>
       <p class="text-small text-content-secondary">
         <TeamPermissionText posture={scope.posture} setup={scope.allowPackageInstalls} />
+        {#if scope.allowDependencySetup}
+          The previous dependency setup approval also allows project dependency downloads.
+        {/if}
       </p>
     </div>
     <dl class="text-small">

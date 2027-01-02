@@ -958,6 +958,7 @@ test('Team parent repairs keep their run across a reviewed correction and respec
         ]
       }),
       continueTurn: async (...args: unknown[]) => {
+        if (!(await (args[4] as () => Promise<boolean>)())) return false;
         wakes.push(args[3]);
         return true;
       }
@@ -1029,6 +1030,8 @@ test('failed checks wake only the originating idle chat once with vetted log con
   let line = 'orchard-request';
   let followup = '';
   let interrupt = false;
+  let crashAfterAcceptance = false;
+  let beforeAcceptance: typeof job | undefined;
   const wakes: unknown[][] = [];
   const chats = await import('../src/lib/server/chats.ts');
   t.mock.module('../src/lib/server/chats.ts', {
@@ -1050,11 +1053,14 @@ test('failed checks wake only the originating idle chat once with vetted log con
       }),
       continueTurn: async (...args: unknown[]) => {
         if (interrupt) {
+          beforeAcceptance = (await load(chat)) ?? undefined;
           interrupt = false;
           busy = true;
           return false;
         }
+        if (!(await (args[4] as () => Promise<boolean>)())) return false;
         wakes.push(args);
+        if (crashAfterAcceptance) throw new Error('lost dispatch acknowledgement');
         return true;
       }
     }
@@ -1100,12 +1106,30 @@ test('failed checks wake only the originating idle chat once with vetted log con
   await pollPulls();
   assert.equal((await load(chat))?.repair, 'pending');
   assert.equal((await load(chat))?.repairSource?.attempts, 0);
+  // Restore the durable state taken inside continueTurn, before it returned.
+  assert.equal(beforeAcceptance?.repair, 'pending');
+  await save(chat, beforeAcceptance!);
   busy = false;
   followup = 'I don’t know if I missed it. Can one teammate have multiple assignments?';
   await pollPulls();
   assert.equal((await load(chat))?.repair, 'sent');
   assert.equal(wakes[1]?.[1], 'later-answer');
   assert.deepEqual(wakes[1]?.[3], wakes[0]?.[3]);
+  assert.equal((await load(chat))?.accepting, undefined);
+  await watch();
+  crashAfterAcceptance = true;
+  await pollPulls();
+  assert.ok((await load(chat))?.accepting);
+  crashAfterAcceptance = false;
+  await pollPulls();
+  await pollPulls();
+  assert.equal((await load(chat))?.accepting, undefined);
+  assert.equal((await load(chat))?.repair, 'sent');
+  assert.equal(wakes.length, 3);
+  assert.equal(
+    (await chats.getChat(chat))?.messages.filter((m) => m.text.includes('before resuming')).length,
+    1
+  );
   await watch();
   followup = 'Please stop working on this PR.';
   await pollPulls();
@@ -1116,10 +1140,43 @@ test('failed checks wake only the originating idle chat once with vetted log con
   await pollPulls();
   assert.equal((await load(chat))?.repair, 'blocked');
   line = 'orchard-request';
+  const sessions = await import('../src/lib/server/live/session.ts');
+  t.mock.module('../src/lib/server/live/session.ts', {
+    namedExports: { ...sessions, sessionOf: (id: string) => (id === chat ? session : undefined) }
+  });
+  for (const state of ['review', 'ciFailed'] as const) {
+    const count: number = wakes.length;
+    await save(chat, {
+      ...job,
+      merge: false,
+      state,
+      notice: { state, status: 'pending', attempts: 0 },
+      repairSource: { line, session: session.id, attempts: 0 }
+    });
+    interrupt = true;
+    await pollPulls();
+    const snapshot: typeof job | undefined = beforeAcceptance;
+    assert.ok(snapshot);
+    assert.deepEqual(snapshot.notice, { state, status: 'pending', attempts: 0 });
+    assert.equal(snapshot.accepting, undefined);
+    assert.equal(wakes.length, count);
+    await save(chat, snapshot);
+    busy = false;
+    crashAfterAcceptance = true;
+    await pollPulls();
+    assert.ok((await load(chat))?.accepting);
+    assert.equal(wakes.length, count + 1);
+    crashAfterAcceptance = false;
+    await pollPulls();
+    assert.equal((await load(chat))?.notice?.status, 'sent');
+    assert.equal((await load(chat))?.accepting, undefined);
+    await pollPulls();
+    assert.equal(wakes.length, count + 1);
+  }
   await watch();
   session = { ...session, id: 'changed' };
   await pollPulls();
   assert.equal((await load(chat))?.repair, 'blocked');
-  assert.equal(wakes.length, 2);
+  assert.equal(wakes.length, 5);
   reviewed = {};
 });

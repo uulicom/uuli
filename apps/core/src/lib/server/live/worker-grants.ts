@@ -266,8 +266,12 @@ export function updateWorkerMode(
       return false;
     // Loading the same permissions from a newer run snapshot does not change
     // the grant. Steering another worker must not abort a running check.
-    if (mode !== slot.mode || !isDeepStrictEqual(p, slot.reviewed))
+    if (mode !== slot.mode || !isDeepStrictEqual(p, { ...slot.reviewed, revision: p.revision }))
       install(slot.session, p, mode, slot.lifetime, slot.end);
+    else if (slot.reviewed.revision !== p.revision) {
+      slot.reviewed = p;
+      slot.permissions = slot.auto && p.autoEdits ? { ...p, autoSave: true } : p;
+    }
     return true;
   }
   return false;

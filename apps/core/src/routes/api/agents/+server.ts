@@ -1,6 +1,5 @@
 import { basename } from 'node:path';
 import { baseLabel, profileName } from '#lib/permits/run-access.ts';
-import { workerPermissionsCurrent } from '#lib/server/live/worker-grants.ts';
 import { liveUsage } from '#lib/server/ai/live-usage.ts';
 import { usageColumns } from '#lib/server/workflows/telemetry.ts';
 import { guidanceFor } from '#lib/server/workflows/receipt.ts';
@@ -47,6 +46,9 @@ import {
   workerCapacity,
   workerLimit,
   canRenewRunning,
+  renewalAllowed,
+  teamAccessExpired,
+  tasksFor,
   resume,
   cancelRun,
   stopRun,
@@ -91,6 +93,7 @@ function publicScope(scope: Step['envelope'], allowAuto: boolean) {
     posture,
     allowLocalPreviews,
     allowPackageInstalls: scope.allowPackageInstalls,
+    allowDependencySetup: scope.allowDependencySetup,
     maxConcurrency,
     softBudget,
     project: !!project,
@@ -239,7 +242,16 @@ export async function GET({ url }) {
       firstStage?.envelope &&
       firstStage.permissions &&
       firstStage.permissions.parent === row.parent_chat_id &&
-      !workerPermissionsCurrent(firstStage.permissions, row.parent_chat_id) &&
+      teamAccessExpired(
+        firstStage.permissions,
+        row.parent_chat_id,
+        await tasksFor(db, row.run_id)
+      ) &&
+      (await renewalAllowed(db, {
+        parent_chat_id: row.parent_chat_id,
+        folder_id: source.folder_id,
+        stages: source.stages as Step[]
+      })) &&
       (['interrupted', 'paused_quota', 'needs_user'].includes(source.status) ||
         (source.status === 'running' && (await canRenewRunning(db, row.run_id))))
     ) {

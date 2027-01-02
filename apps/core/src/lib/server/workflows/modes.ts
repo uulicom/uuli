@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { workers } from './active.ts';
 import { visibleRun } from './autonomy.ts';
 import { event, locked, type Run, type Task } from './store-types.ts';
-import { modes, requireScope, ceiling, type Mode } from './envelope.ts';
+import { allows, modes, requireScope, ceiling, type Mode } from './envelope.ts';
 import { WorkflowError } from './errors.ts';
 import {
   updateWorkerMode,
@@ -67,7 +67,10 @@ export function applyLiveModes(run: Run) {
     const scope = run.stages[0].envelope;
     const requested = step.workers[0].target.mode as Mode;
     const mode =
-      !scope || step.resultsOnly || modes.indexOf(requested) > modes.indexOf(ceiling(scope))
+      !scope ||
+      !allows(scope, w.task.target) ||
+      step.resultsOnly ||
+      modes.indexOf(requested) > modes.indexOf(ceiling(scope))
         ? 'plan'
         : requested;
     w.task.target.mode = mode;
@@ -134,13 +137,27 @@ export async function setRunMode(
         // Validate the same durable developer choice as the launch card. Never create one here.
         if (!(await canElevate(tx, run.folder_id, scope.project?.path))) error(409);
       }
+      if (mode !== 'auto') {
+        delete scope.autoForAll;
+        delete scope.allowDependencySetup;
+        delete scope.allowPackageInstalls;
+        if (mode === 'plan') scope.allowLocalPreviews = false;
+      } else if (
+        scope.posture !== 'auto_worktree' ||
+        (!current && parsed.data.allowPackageInstalls !== undefined)
+      ) {
+        delete scope.allowDependencySetup;
+        scope.allowPackageInstalls = !current && parsed.data.allowPackageInstalls === true;
+      }
       scope.posture = mode === 'auto' ? 'auto_worktree' : mode;
-      if (mode !== 'auto') delete scope.autoForAll;
-      delete scope.allowDependencySetup;
-      if (mode !== 'auto') delete scope.allowPackageInstalls;
-      else scope.allowPackageInstalls = !current && parsed.data.allowPackageInstalls === true;
       scope.version++;
       const grant = envelopePermissions(run.parent_chat_id, p.folders, scope);
+      // A mode change is not a renewal. Keep child revocations and inherited limits.
+      grant.revision = p.revision;
+      grant.generation = p.generation;
+      if (p.parentSession) grant.parentSession = p.parentSession;
+      if (scope.allowPackageInstalls && !grant.autoCommands) error(409);
+      if (!workerPermissionsCurrent(grant, run.parent_chat_id)) error(409);
       for (const stage of run.stages) stage.permissions = grant;
     }
     await changeModes(tx, run, tasks, mode);

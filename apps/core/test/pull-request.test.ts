@@ -221,6 +221,9 @@ test('a persisted watch merges once, respects stop and never follows a new head 
   await pollPulls();
   await pollPulls();
   assert.equal((await load(id))?.state, 'review');
+  assert.equal((await load(id))?.notice?.status, 'pending');
+  await pollPulls();
+  assert.equal((await load(id))?.notice?.status, 'blocked');
   assert.equal(merges, 0);
   await start();
   await pollPulls();
@@ -246,6 +249,7 @@ test('monitoring uses the merged revision and cannot grant another merge', async
   await pollPulls();
   await pollPulls();
   assert.equal((await load(id))?.state, 'ciFailed');
+  assert.equal((await load(id))?.notice?.state, 'ciFailed');
   assert.deepEqual(
     (await getChat(id))?.messages.map((m) => [m.role, m.text]),
     [['uuli', 'CI failed after PR #7 merged.']]
