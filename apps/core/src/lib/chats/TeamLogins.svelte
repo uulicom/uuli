@@ -118,7 +118,8 @@
                 size="sm"
                 value={pick?.effort ?? ''}
                 disabled={!pick?.effort && (!model || !defaultEfforts(model).length)}
-                onchange={(level) => configure(group.cli, login, model?.id ?? '', level)}
+                onchange={(level) =>
+                  configure(group.cli, login, pick?.model || model?.id || '', level)}
                 options={[
                   { value: '', label: 'Default' },
                   ...withPin(

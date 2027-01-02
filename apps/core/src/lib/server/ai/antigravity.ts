@@ -9,11 +9,15 @@ import {
   type Catalog
 } from './model-catalog.ts';
 import { modelLabel, modelId } from '../../chats/models.ts';
-import { callEnv, ownProfileDir } from '../agent-env.ts';
-import { defaultProfileDir } from '@uuli/funnel';
-import { readHome, NO_HOME } from '../homes.ts';
+import { callEnv } from '../agent-env.ts';
+import {
+  AGY_NATIVE_NOTICE,
+  agyProfileRunner,
+  alternateAgyProfile,
+  profileHome
+} from './agy-home.ts';
 import { providerTemp, releaseProviderTemp } from './provider-temp.ts';
-import { symlinkSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { AgentChoice, ToolUse } from '@uuli/contract';
 import { isSandboxed, pathList, run } from '@uuli/platform';
@@ -222,22 +226,6 @@ export function useAgyModelLister(lister: ModelLister | null) {
   modelsCache.clear();
 }
 
-// agy resolves its login relative to HOME. Provide only the selected alternate
-// profile in a private home, shared by discovery and the actual turn.
-function profileHome(agent: AgentChoice, root: string): Record<string, string> {
-  const dir = agent.profileDir;
-  if (!dir || dir === defaultProfileDir(readHome() ?? NO_HOME, 'agy')) return {};
-  if (!ownProfileDir(dir)) throw Error('Invalid Antigravity profile.');
-  const home = join(root, 'profile');
-  mkdirSync(join(home, '.gemini'), { recursive: true, mode: 0o700 });
-  symlinkSync(dir, join(home, '.gemini', 'antigravity-cli'), 'dir');
-  return {
-    HOME: home,
-    USERPROFILE: home,
-    XDG_CONFIG_HOME: join(home, '.config'),
-    XDG_CACHE_HOME: join(home, '.cache')
-  };
-}
 async function readModels(agent: AgentChoice) {
   if (testLister) return testLister(agent);
   if (isSandboxed()) return;
@@ -486,20 +474,10 @@ async function supportsAcp(t: AgyTurn, runCli: CliRunner) {
  * `--sandbox --no-server --disable-slash-commands`, session-only `--settings` and a private
  * `.agents/mcp_config.json` when Uuli turn tools are on. Never mutates `~/.gemini/antigravity-cli/settings.json`.
  */
-export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
-  const dir = t.agent.profileDir;
-  if (!dir || dir === defaultProfileDir(readHome() ?? NO_HOME, 'agy')) return runAgy(t, runCli);
-  const root = providerTemp();
-  try {
-    const env = profileHome(t.agent, root);
-    return await runAgy(t, (request) => runCli({ ...request, env: { ...request.env, ...env } }));
-  } finally {
-    releaseProviderTemp(root);
-  }
-}
-
-async function runAgy(t: AgyTurn, runCli: CliRunner) {
+export async function agyTurn(t: AgyTurn, runner: CliRunner) {
   const { cwd, agent, signal, live, native } = t;
+  if (native && alternateAgyProfile(agent)) throw Error(AGY_NATIVE_NOTICE);
+  const runCli = agyProfileRunner(agent, runner);
   const settingsPath = join(cwd, 'agy-settings.json');
   // Only a verified native Auto session may bypass provider prompts. In
   // print mode agy otherwise refuses even Uuli's own guarded MCP calls.

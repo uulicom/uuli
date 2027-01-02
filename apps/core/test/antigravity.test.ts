@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
@@ -18,7 +25,7 @@ const { agyAccount, defaultProfileDir, profileLabelFor } = await import('@uuli/f
 const { findProfiles } = await import('../../../packages/funnel/src/agents-detect.ts');
 const { callAi } = await import('../src/lib/server/ai/call.ts');
 const { openGate } = await import('../src/lib/server/gate/index.ts');
-const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+const { applyNativeEnvironment, useCliRunner } = await import('../src/lib/server/ai/run.ts');
 type CliRun = import('../src/lib/server/ai/run.ts').CliRun;
 const { providerDrivers } = await import('../src/lib/server/ai/provider-driver.ts');
 const {
@@ -453,6 +460,15 @@ describe('Antigravity stream parsing and tool accounting', () => {
         );
         assert.ok(captured);
         const ran = captured as CliRun;
+        const env = { HOME: callDir, SHELL: '' };
+        applyNativeEnvironment(ran, env);
+        assert.equal(env.HOME, realpathSync(home));
+        assert.equal(env.SHELL, '/bin/zsh');
+        const agent = { ...AGY_AGENT, profileDir: agyProfile + '-other' };
+        assert.throws(
+          () => applyNativeEnvironment({ ...ran, agent }, env),
+          /default Antigravity login/
+        );
         assert.equal(ran.args[ran.args.indexOf('--mode') + 1], mode === 'auto' ? 'auto' : 'plan');
         assert.equal(ran.args.includes('--dangerously-skip-permissions'), mode === 'auto');
         if (mode !== 'auto') {
