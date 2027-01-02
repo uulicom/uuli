@@ -54,6 +54,18 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   // A press goes to the page. The popup stays away until the pointer leaves and comes back.
   let pressed = false;
+  let pinned = false;
+
+  function pin() {
+    clearTimeout(timer);
+    pinned = true;
+  }
+  function pointerDown(e: PointerEvent) {
+    if (!open || !(e.target instanceof Element)) return;
+    if (!root?.contains(e.target)) hide();
+    // Keep the popup through focus changes, even when pressing the selected option.
+    else if (e.target.closest('[role="radio"]')) pin();
+  }
 
   const limits = $derived(last.limits && limitRows(last.limits, now));
   const tokens = $derived(last.report?.period === period ? tokenRows(last.report) : undefined);
@@ -79,6 +91,7 @@
   }
   function hide(delay = 0) {
     clearTimeout(timer);
+    pinned = false;
     if (delay) timer = setTimeout(() => (open = false), delay);
     else open = false;
   }
@@ -90,7 +103,7 @@
   function leave() {
     pressed = false;
     // Keyboard focus inside keeps it open.
-    if (root?.querySelector(':focus-visible')) clearTimeout(timer);
+    if (pinned || root?.querySelector(':focus-visible')) clearTimeout(timer);
     else hide(200);
   }
   function focusIn(e: FocusEvent) {
@@ -99,7 +112,8 @@
   function focusOut(e: FocusEvent) {
     const next = e.relatedTarget;
     if (next instanceof Node && root?.contains(next)) return;
-    if (!root?.matches(':hover')) hide();
+    if (pinned && !next) return;
+    if (pinned || !root?.matches(':hover')) hide();
   }
   function click(e: MouseEvent) {
     const link = e.target instanceof Element && e.target.closest('a');
@@ -112,6 +126,9 @@
     if (!open || e.key !== 'Escape') return;
     e.preventDefault();
     e.stopPropagation();
+    dismiss();
+  }
+  function dismiss() {
     const back = focusInside();
     hide();
     if (!back) return;
@@ -122,10 +139,12 @@
   }
 
   function pickTab(next: UsageTab) {
+    pin();
     tab = next;
     savePreference(TAB_KEY, next);
   }
   function pickPeriod(next: UsagePeriod) {
+    pin();
     period = next;
     savePreference(PERIOD_KEY, next);
   }
@@ -173,6 +192,7 @@
 </script>
 
 <svelte:window
+  onpointerdowncapture={pointerDown}
   onkeydowncapture={key}
   onstorage={(e) => {
     if (e.key === PERIOD_KEY) period = savedPeriod();
@@ -219,10 +239,191 @@
         {id}
         role="dialog"
         aria-label="Usage at a glance"
-        class:wide={tab === 'tokens'}
         class="popup border-border-control bg-surface-card text-content-primary shadow-3 text-small flex flex-col gap-3 rounded-14 border p-3.5"
       >
-        <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="border-border-subtle flex items-center justify-between border-b pb-2">
+          <a href="/usage?tab={tab}" class="pressable text-accent-label rounded-6 font-medium">
+            View full usage
+          </a>
+          <button
+            type="button"
+            aria-label="Close usage"
+            onclick={dismiss}
+            class="pressable text-content-secondary hover:bg-surface-inset grid size-7 place-items-center rounded-8"
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+
+        <div class="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
+          {#if tab === 'limits'}
+            {#if limits?.rows.length}
+              <ul class="scroll grid min-h-0 gap-3 overflow-y-auto tabular-nums">
+                {#each limits.rows as row (row.id)}
+                  <li class="provider grid items-start gap-x-3">
+                    <span class="flex min-w-0 items-start gap-2 font-medium">
+                      {#if Object.hasOwn(marks, row.cli)}<span
+                          aria-hidden="true"
+                          class="mt-px flex"
+                        >
+                          <ProviderMark id={row.cli as ProviderMarkId} size={15} />
+                        </span>{/if}
+                      <span class="grid min-w-0">
+                        <span class="truncate" title={row.name}>{row.name}</span>
+                        {#if row.signIn}<span
+                            class="text-caption text-content-muted truncate font-normal"
+                            title={row.signIn}
+                          >
+                            {row.signIn}
+                          </span>{/if}
+                        {#if row.limited}<span
+                            class="bg-status-caution-surface text-status-caution-label text-caption justify-self-start rounded-full px-2"
+                          >
+                            Limited
+                          </span>{/if}
+                      </span>
+                    </span>
+                    <ul class="grid gap-1">
+                      {#each row.windows as w (w.label)}
+                        <li
+                          class="window grid items-center gap-x-2 {w.left !== null && w.left <= LOW
+                            ? 'text-status-caution-label'
+                            : 'text-content-primary'}"
+                        >
+                          <span class="text-caption text-content-secondary">{w.label}</span>
+                          {#if w.left === null}
+                            <span
+                              class="border-border-control h-1.5 rounded-full border border-dashed"
+                              aria-hidden="true"
+                            ></span>
+                            <span class="expired text-caption text-content-secondary text-end">
+                              Expired
+                            </span>
+                          {:else}
+                            <span
+                              class="bg-surface-inset h-1.5 overflow-hidden rounded-full"
+                              aria-hidden="true"
+                            >
+                              <span
+                                class="block h-full rounded-full {w.left <= LOW
+                                  ? 'bg-status-caution'
+                                  : 'bg-accent'}"
+                                style:inline-size={w.left + '%'}
+                              ></span>
+                            </span>
+                            <span class="text-end font-semibold">
+                              {w.left}%<span class="sr-only"> left</span>
+                            </span>
+                            <span class="text-caption text-content-secondary text-end">
+                              {#if w.resetsAt}<span class="sr-only">Resets in </span>{countdown(
+                                  w.resetsAt,
+                                  now
+                                )}{:else}<span aria-hidden="true">–</span><span class="sr-only">
+                                  Reset time not reported
+                                </span>{/if}
+                            </span>
+                          {/if}
+                        </li>
+                      {/each}
+                      {#if !row.windows.length}
+                        <li class="text-caption text-content-secondary">No reading to show.</li>
+                        <!-- The bars have room, so say why this AI is still last. -->
+                      {:else if row.limited && row.room !== 0}
+                        <li class="text-caption text-content-secondary">
+                          Stopped by a limit not shown in these readings.
+                        </li>
+                      {/if}
+                    </ul>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+            {#if limits?.waiting.length}
+              <p class="text-caption text-content-secondary">
+                Waiting for a new reading: {limits.waiting
+                  .map((row) => row.name + (row.signIn ? ' (' + row.signIn + ')' : ''))
+                  .join(', ')}
+              </p>
+            {:else if limits && !limits.rows.length}
+              <p class="text-content-secondary">
+                None of your AIs has reported its limits lately. They appear here after your next
+                request.
+              </p>
+            {/if}
+          {:else if tokens?.all}
+            <div class="scroll min-h-0 overflow-auto">
+              <table class="w-full border-separate border-spacing-0 tabular-nums">
+                <thead class="text-caption text-content-secondary">
+                  <tr>
+                    <th scope="col" class="text-start font-medium">Provider</th>
+                    {#each ['Total', 'Input', 'Output', 'Cache read', 'Cache write'] as name}
+                      <th scope="col" class="figure text-end font-medium">{name}</th>
+                    {/each}
+                  </tr>
+                </thead>
+                <tbody class="text-content-secondary">
+                  {#each tokens.rows as row (row.name)}
+                    {@const mark = acpMark(row.name)}
+                    <tr>
+                      <th
+                        scope="row"
+                        class="text-content-primary py-1.5 text-start align-top font-medium"
+                      >
+                        <span class="flex items-start gap-1.5">
+                          <!-- The name follows, so the icon is not read out. -->
+                          <span aria-hidden="true" class="mt-px flex shrink-0">
+                            {#if mark}<ProviderMark id={mark} size={15} />
+                            {:else}<Icon name="plug" size={15} />{/if}
+                          </span>
+                          <span>{row.name}{@render coverage(row)}</span>
+                        </span>
+                      </th>
+                      {@render count(row.total, row.requests, 'font-semibold text-content-primary')}
+                      {@render count(row.input, row.requests)}
+                      {@render count(row.output, row.requests)}
+                      {@render count(row.cacheRead, row.requests)}
+                      {@render count(row.cacheWrite, row.requests)}
+                    </tr>
+                  {/each}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th scope="row" class="py-1.5 text-start font-semibold whitespace-nowrap">
+                      All{@render coverage(tokens.all)}
+                    </th>
+                    {@render count(
+                      tokens.all.total,
+                      tokens.all.requests,
+                      'font-semibold text-accent-label'
+                    )}
+                    {#each [tokens.all.input, tokens.all.output, tokens.all.cacheRead, tokens.all.cacheWrite] as c}
+                      {@render count(c, tokens.all.requests, 'font-semibold text-content-primary')}
+                    {/each}
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+            <p class="text-caption text-content-muted">
+              Input includes cached tokens.{#if incomplete}{' '}Each figure covers only the requests
+                that reported it.{/if}
+            </p>
+          {:else if tokens}
+            <p class="text-content-secondary">No AI requests in this period.</p>
+          {/if}
+
+          {#if failed}
+            <p role="alert" class="text-content-secondary">
+              Couldn’t load usage. Uuli will try again in a minute.
+            </p>
+          {:else if tab === 'limits' ? !limits : !tokens}
+            <p role="status" class="text-content-secondary">Loading usage…</p>
+          {/if}
+        </div>
+
+        <!-- On narrow windows the period wraps above the view switch. -->
+        <div
+          class="border-border-subtle flex shrink-0 flex-wrap-reverse items-center justify-between gap-2 border-t pt-2.5"
+        >
           <Segmented
             label="Usage view"
             options={[
@@ -239,185 +440,19 @@
             />
           {/if}
         </div>
-
-        {#if tab === 'limits'}
-          {#if limits?.rows.length}
-            <ul class="scroll grid min-h-0 gap-3 overflow-y-auto tabular-nums">
-              {#each limits.rows as row (row.id)}
-                <li class="provider grid items-start gap-x-3">
-                  <span class="flex min-w-0 items-start gap-2 font-medium">
-                    {#if Object.hasOwn(marks, row.cli)}<span aria-hidden="true" class="mt-px flex">
-                        <ProviderMark id={row.cli as ProviderMarkId} size={15} />
-                      </span>{/if}
-                    <span class="grid min-w-0">
-                      <span class="truncate" title={row.name}>{row.name}</span>
-                      {#if row.signIn}<span
-                          class="text-caption text-content-muted truncate font-normal"
-                          title={row.signIn}
-                        >
-                          {row.signIn}
-                        </span>{/if}
-                      {#if row.limited}<span
-                          class="bg-status-caution-surface text-status-caution-label text-caption justify-self-start rounded-full px-2"
-                        >
-                          Limited
-                        </span>{/if}
-                    </span>
-                  </span>
-                  <ul class="grid gap-1">
-                    {#each row.windows as w (w.label)}
-                      <li
-                        class="window grid items-center gap-x-2 {w.left !== null && w.left <= LOW
-                          ? 'text-status-caution-label'
-                          : 'text-content-primary'}"
-                      >
-                        <span class="text-caption text-content-secondary">{w.label}</span>
-                        {#if w.left === null}
-                          <span
-                            class="border-border-control h-1.5 rounded-full border border-dashed"
-                            aria-hidden="true"
-                          ></span>
-                          <span class="expired text-caption text-content-secondary text-end">
-                            Expired
-                          </span>
-                        {:else}
-                          <span
-                            class="bg-surface-inset h-1.5 overflow-hidden rounded-full"
-                            aria-hidden="true"
-                          >
-                            <span
-                              class="block h-full rounded-full {w.left <= LOW
-                                ? 'bg-status-caution'
-                                : 'bg-accent'}"
-                              style:inline-size={w.left + '%'}
-                            ></span>
-                          </span>
-                          <span class="text-end font-semibold">
-                            {w.left}%<span class="sr-only"> left</span>
-                          </span>
-                          <span class="text-caption text-content-secondary text-end">
-                            {#if w.resetsAt}<span class="sr-only">Resets in </span>{countdown(
-                                w.resetsAt,
-                                now
-                              )}{:else}<span aria-hidden="true">–</span><span class="sr-only">
-                                Reset time not reported
-                              </span>{/if}
-                          </span>
-                        {/if}
-                      </li>
-                    {/each}
-                    {#if !row.windows.length}
-                      <li class="text-caption text-content-secondary">No reading to show.</li>
-                      <!-- The bars have room, so say why this AI is still last. -->
-                    {:else if row.limited && row.room !== 0}
-                      <li class="text-caption text-content-secondary">
-                        Stopped by a limit not shown in these readings.
-                      </li>
-                    {/if}
-                  </ul>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-          {#if limits?.waiting.length}
-            <p class="text-caption text-content-secondary">
-              Waiting for a new reading: {limits.waiting
-                .map((row) => row.name + (row.signIn ? ' (' + row.signIn + ')' : ''))
-                .join(', ')}
-            </p>
-          {:else if limits && !limits.rows.length}
-            <p class="text-content-secondary">
-              None of your AIs has reported its limits lately. They appear here after your next
-              request.
-            </p>
-          {/if}
-        {:else if tokens?.all}
-          <div class="scroll min-h-0 overflow-auto">
-            <table class="w-full border-separate border-spacing-0 tabular-nums">
-              <thead class="text-caption text-content-secondary">
-                <tr>
-                  <th scope="col" class="text-start font-medium">Provider</th>
-                  {#each ['Total', 'Input', 'Output', 'Cache read', 'Cache write'] as name}
-                    <th scope="col" class="figure text-end font-medium">{name}</th>
-                  {/each}
-                </tr>
-              </thead>
-              <tbody class="text-content-secondary">
-                {#each tokens.rows as row (row.name)}
-                  {@const mark = acpMark(row.name)}
-                  <tr>
-                    <th
-                      scope="row"
-                      class="text-content-primary py-1.5 text-start align-top font-medium"
-                    >
-                      <span class="flex items-start gap-1.5">
-                        <!-- The name follows, so the icon is not read out. -->
-                        <span aria-hidden="true" class="mt-px flex shrink-0">
-                          {#if mark}<ProviderMark id={mark} size={15} />
-                          {:else}<Icon name="plug" size={15} />{/if}
-                        </span>
-                        <span>{row.name}{@render coverage(row)}</span>
-                      </span>
-                    </th>
-                    {@render count(row.total, row.requests, 'font-semibold text-content-primary')}
-                    {@render count(row.input, row.requests)}
-                    {@render count(row.output, row.requests)}
-                    {@render count(row.cacheRead, row.requests)}
-                    {@render count(row.cacheWrite, row.requests)}
-                  </tr>
-                {/each}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <th scope="row" class="py-1.5 text-start font-semibold whitespace-nowrap">
-                    All{@render coverage(tokens.all)}
-                  </th>
-                  {@render count(
-                    tokens.all.total,
-                    tokens.all.requests,
-                    'font-semibold text-accent-label'
-                  )}
-                  {#each [tokens.all.input, tokens.all.output, tokens.all.cacheRead, tokens.all.cacheWrite] as c}
-                    {@render count(c, tokens.all.requests, 'font-semibold text-content-primary')}
-                  {/each}
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-          <p class="text-caption text-content-muted">
-            Input includes cached tokens.{#if incomplete}{' '}Each figure covers only the requests
-              that reported it.{/if}
-          </p>
-        {:else if tokens}
-          <p class="text-content-secondary">No AI requests in this period.</p>
-        {/if}
-
-        {#if failed}
-          <p role="alert" class="text-content-secondary">
-            Couldn’t load usage. Uuli will try again in a minute.
-          </p>
-        {:else if tab === 'limits' ? !limits : !tokens}
-          <p role="status" class="text-content-secondary">Loading usage…</p>
-        {/if}
-
-        <div class="border-border-subtle border-t pt-2.5">
-          <a href="/usage?tab={tab}" class="pressable text-accent-label rounded-6 font-medium">
-            View full usage
-          </a>
-        </div>
       </div>
     </div>
   {/if}
 </div>
 
 <style>
-  .popup {
-    inline-size: min(27rem, 100vw - 5rem);
-    max-block-size: min(32rem, 100dvh - 5rem);
+  /* Selecting a label must not move the neighbouring buttons. */
+  .popup :global([role='radio']) {
+    font-weight: 600;
   }
-  /* Five columns of figures need more room than the bars do. */
-  .wide {
+  .popup {
     inline-size: min(29rem, 100vw - 5rem);
+    max-block-size: min(32rem, 100dvh - 5rem);
   }
   .figure {
     padding-inline-start: 0.875rem;
@@ -441,12 +476,7 @@
   .scroll {
     overscroll-behavior: contain;
   }
-  /* Too short for a list that scrolls on its own: the whole popup scrolls. */
   @media (max-height: 480px) {
-    .popup {
-      overflow-y: auto;
-      overscroll-behavior: contain;
-    }
     .scroll {
       flex-shrink: 0;
     }
