@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { messageSpelling } from '#lib/settings/spelling.svelte.ts';
   import { onDestroy } from 'svelte';
   import type { AgentDefinition } from '@uuli/contract';
   import { unfinished } from '#lib/unfinished.svelte.ts';
@@ -86,6 +87,7 @@
 >
   <Attachments toolbar {composer} {box} disabled={busy}>
     <textarea
+      {...messageSpelling()}
       class="mb-1 w-full resize-none bg-transparent px-1.5 py-1 text-reading focus:outline-none"
       aria-label={'Message ' + agent.name}
       placeholder={mic

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { watchSpelling } from '#lib/settings/spelling.svelte.ts';
   import { activityDay } from '#lib/activity-day.ts';
   import { send } from '#lib/api.ts';
   import '@fontsource-variable/plus-jakarta-sans';
@@ -158,6 +159,7 @@
   });
 
   onMount(watchAppearance);
+  onMount(watchSpelling);
 
   onMount(() => {
     const openChat = (e: Event) => {

@@ -476,6 +476,22 @@ export const aiEvents = {
       'review'
     ])
   }),
+  'chat.worktreeSwitch': z.strictObject({
+    trigger: z.enum(['ui', 'auto', 'checkout-pr', 'tool']),
+    outcome: z.enum(['switched', 'pending', 'blocked', 'declined', 'failed']),
+    reason: z
+      .enum([
+        'team_active',
+        'preview_active',
+        'busy',
+        'unsaved_changes',
+        'watch_active',
+        'checkout_unverified',
+        'session_changed',
+        'access'
+      ])
+      .optional()
+  }),
   'chat.worktree': z.strictObject({
     outcome: z.enum(['created', 'resumed', 'failed', 'trashed', 'deleted', 'cleanupFailed'])
   }),

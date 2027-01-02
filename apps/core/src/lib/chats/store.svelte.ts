@@ -319,6 +319,7 @@ export async function startChat(
         title?: string;
         forkLine?: string;
         offer?: import('./progress.ts').ChatOfferRef;
+        reviewed?: import('./models.ts').ModeScope;
       },
   choice?: import('./models.ts').ChatChoice | null,
   projectId?: string
@@ -355,7 +356,8 @@ export async function startChat(
       choice,
       typeof from === 'object' ? from.folder : undefined,
       typeof from === 'object' ? from.forkLine : undefined,
-      typeof from === 'object' ? from.offer : undefined
+      typeof from === 'object' ? from.offer : undefined,
+      typeof from === 'object' ? from.reviewed : undefined
     );
   }, toast);
   if (!made) return null;

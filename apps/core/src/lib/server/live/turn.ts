@@ -227,7 +227,12 @@ export interface LiveTurn {
    */
   made?: string[];
   chatAction?: ChatAction;
-  closeAfterReply?: () => Promise<import('./lines.ts').LiveRead>;
+  afterReply?: {
+    run: () => Promise<import('./lines.ts').LiveRead>;
+    success: string;
+    failure: string;
+  };
+  rebindCheckpoint?: () => Promise<void>;
   closed: boolean;
   /**
    * Hears each tool answer's lines as they leave, before the AI reads them, so tier 1 of the chat
@@ -414,6 +419,31 @@ export function writeTurn(
     files: new Set(),
     lines: 0
   };
+}
+
+export function canSwitchTurn(turn: LiveTurn) {
+  return (
+    !turn.closed &&
+    !turn.signal.aborted &&
+    !turn.afterReply &&
+    !turn.teamWorker &&
+    !turn.coordinating &&
+    !turn.teamRun &&
+    !turn.guest &&
+    !turn.projectPreview &&
+    !turn.handoffProposal &&
+    turn.mode !== 'plan' &&
+    !turn.write?.files?.size &&
+    !turn.write?.set
+  );
+}
+
+export async function rebindTurnSession(turn: LiveTurn, session: Session, access: AccessChoice) {
+  const work = turn.write!;
+  work.session = forMode(session, turn.mode, idOf(turn.agent));
+  work.roots = writeRoots(access, session.folder).filter((root) => root.session);
+  turn.project = session.folder;
+  await turn.rebindCheckpoint?.();
 }
 
 /** The open turn this bearer token belongs to, or null. */

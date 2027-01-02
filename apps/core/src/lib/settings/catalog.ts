@@ -112,6 +112,13 @@ export const settings = [
   ),
   entry(
     'overview',
+    'spelling',
+    'Spelling',
+    'Check spelling while typing or correct spelling automatically in messages.',
+    'autocorrect spellcheck keyboard typos grammar'
+  ),
+  entry(
+    'overview',
     'learn-uuli',
     'Show Learn Uuli on Home',
     'Show or hide lessons without losing your progress.',
@@ -871,6 +878,7 @@ export function availableSetting(
   if (id === 'project-credentials' || id === 'developer-tools') return macDesktop;
   if (id === 'acp') return macDesktop || os === 'linux' || os === 'win32';
   if (id === 'floating-hud' || id === 'open-at-login') return os === 'linux' || os === 'win32';
+  if (id === 'spelling') return os === 'darwin';
   if (id === 'on-close') return os === 'linux';
   if (id === 'debug') return dev;
 

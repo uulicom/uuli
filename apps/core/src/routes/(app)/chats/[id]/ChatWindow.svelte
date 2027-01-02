@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fromAction } from 'svelte/attachments';
 
+  import { messageSpelling } from '#lib/settings/spelling.svelte.ts';
   import RestoreChat from '#lib/chats/RestoreChat.svelte';
   import CommandDrawer from './CommandDrawer.svelte';
   import ChatProject from '#lib/chats/ChatProject.svelte';
@@ -3108,6 +3109,10 @@
             {#snippet header()}
               {#if localProject && (platform.macDesktop || platform.projectCommands)}<PullBar
                   chat={id}
+                  branch={work.chat === id && work.view?.session?.isolated
+                    ? work.view.session.branch
+                    : undefined}
+                  requestNewWorktree={() => workBar?.requestNewWorktree()}
                 />{/if}
               {#if quickChanges}{@render pieceActions()}{/if}
             {/snippet}
@@ -4540,6 +4545,7 @@
               linked={!!projectId || hasWorkspace}
             >
               <textarea
+                {...messageSpelling()}
                 bind:this={box}
                 bind:clientWidth={boxWidth}
                 bind:value={composer.text}

@@ -55,6 +55,14 @@ export type PullStatus = {
   state: PullState;
   until: number;
 };
+export const settledPull = (state: PullState) =>
+  state === 'merged' ||
+  state === 'ciPassed' ||
+  state === 'draftReady' ||
+  state === 'noCI' ||
+  state === 'ciSkipped' ||
+  state === 'ciStopped' ||
+  state === 'closed';
 export const watching = (state: PullState) =>
   state === 'waiting' ||
   state === 'confirming' ||

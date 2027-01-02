@@ -69,6 +69,7 @@ export interface WorkSet {
 export type EndChoiceId = 'keep' | 'trash' | 'permanent';
 
 export interface WorkSession {
+  freshBase?: 'main' | 'local' | 'head';
   base?: string;
   absolutePath?: string;
   native?: string;
@@ -115,6 +116,7 @@ export type WorkOffer = {
   shown: string;
   isolated: boolean;
   resume: string | null;
+  resumeSettled?: boolean;
   resumeUnavailable?: string;
 };
 export interface WorkView {

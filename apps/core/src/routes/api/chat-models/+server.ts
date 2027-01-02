@@ -2,13 +2,21 @@ import { error, json } from '@sveltejs/kit';
 import { catalog, refreshProfile } from '#lib/server/chat-models.ts';
 import { revokePages } from '#lib/server/live/page-access.ts';
 import { supportsAuto } from '#lib/chats/models.ts';
-import { folderOffer, modeScope } from '#lib/server/live/mode.ts';
+import { memory } from '@uuli/memory';
+import { resolvedFolder } from '#lib/server/folder-defaults.ts';
+import { folderModeScope, folderOffer, modeScope } from '#lib/server/live/mode.ts';
 import { saveChatChoice } from '#lib/server/chat-model-change.ts';
 
 export async function GET({ url }) {
   const chat = url.searchParams.get('chat') || undefined;
-  if (chat && url.searchParams.has('scope'))
-    return json(await modeScope(chat), { headers: { 'cache-control': 'no-store' } });
+  if (url.searchParams.has('scope')) {
+    const headers = { 'cache-control': 'no-store' };
+    if (chat) return json(await modeScope(chat), { headers });
+    const folder = url.searchParams.get('folder');
+    if (!folder?.trim()) error(404);
+    const { db } = await memory();
+    return json(await folderModeScope(db, await resolvedFolder(db, folder)), { headers });
+  }
   const result = await catalog(chat);
   const profile = result.profiles.find((p) => p.id === (result.choice?.profile ?? result.primary));
   const offer =

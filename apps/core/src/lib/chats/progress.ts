@@ -19,6 +19,11 @@ export const AI_NAME = {
   ollama: 'Ollama'
 } as const satisfies Record<AgentCli, string>;
 
+export function profileName({ cli, label }: { cli: AgentCli; label: string }, showDefault = true) {
+  if (cli === 'acp') return activityName(cli, label);
+  return AI_NAME[cli] + (showDefault || label !== 'Default' ? ' · ' + label : '');
+}
+
 /** Use the name saved with this turn, never the next turn's profile. */
 export function activityName(cli: AgentCli, acpName?: string) {
   return cli === 'acp' && acpName ? acpName : AI_NAME[cli];

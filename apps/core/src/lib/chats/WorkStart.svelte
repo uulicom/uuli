@@ -30,17 +30,21 @@
   } = $props();
   let checkout = $state<string>(
     untrack(() =>
-      continuing && offer.purpose !== 'checkout-pr'
-        ? offer.resume
-          ? 'resume'
-          : 'head'
-        : offer.isolated || offer.purpose
-          ? offer.resume && compatibleCheckout(offer.purpose, 'resume')
+      offer.resumeSettled
+        ? offer.preferredBranch === 'main' && offer.tips?.local
+          ? 'local'
+          : offer.base
+        : continuing && offer.purpose !== 'checkout-pr'
+          ? offer.resume
             ? 'resume'
-            : !offer.purpose && offer.preferredBranch === 'main' && offer.tips?.local
-              ? 'local'
-              : offer.base
-          : 'current'
+            : 'head'
+          : offer.isolated || offer.purpose
+            ? offer.resume && compatibleCheckout(offer.purpose, 'resume')
+              ? 'resume'
+              : !offer.purpose && offer.preferredBranch === 'main' && offer.tips?.local
+                ? 'local'
+                : offer.base
+            : 'current'
     )
   );
   let autoSave = $state(untrack(() => faster(offer.mode)));
@@ -91,6 +95,7 @@
   onMount(() => {
     if (
       !continuing &&
+      !offer.resumeSettled &&
       offer.isolated &&
       offer.preferredBranch &&
       !offer.purpose &&

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import FeeDay from './FeeDay.svelte';
+  import { addDays, type Day } from '@uuli/contract';
   import { tick } from 'svelte';
   import ProviderMark from '#lib/chats/ProviderMark.svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -14,6 +16,8 @@
     compare,
     daysWords,
     estimateWords,
+    earliestFeeDay,
+    feeDates,
     feeProblem,
     feeShare,
     gapLines,
@@ -101,9 +105,13 @@
     await tick();
     add?.querySelector('button')?.focus();
   }
-  // Monthly and yearly work out the last day. An empty or half-typed first day has none yet.
-  function fit() {
-    if (draft?.from && billed !== 'other') draft.to = lastDay(draft.from, billed);
+  function fit(from: Day, to: Day) {
+    if (!draft || !report) return;
+    const dates = feeDates(from, to, billed, report.today);
+    if (dates) {
+      Object.assign(draft, dates);
+      problem = null;
+    }
   }
 
   async function keep(change: () => Promise<string | undefined>) {
@@ -184,31 +192,39 @@
               () => billed,
               (next: Billed) => {
                 billed = next;
-                fit();
+                if (draft) fit(draft.from, draft.to);
               }
             }
           />
         </div>
-        <label class="text-small grid content-start gap-1.5 font-medium">
-          First day
-          <input
-            bind:value={draft.from}
-            oninput={fit}
-            class="field text-small h-8 w-full px-2.5 font-normal"
-            type="date"
-            disabled={busy}
-          />
-        </label>
+        <FeeDay
+          label="First day"
+          value={draft.from}
+          minimum={earliestFeeDay(report.today)}
+          maximum={report.today}
+          {busy}
+          onpick={(from) => {
+            if (!draft) return;
+            const to =
+              draft.to < from
+                ? from
+                : draft.to > addDays(from, 365)
+                  ? addDays(from, 365)
+                  : draft.to;
+            fit(from, to);
+          }}
+        />
         {#if billed === 'other'}
-          <label class="text-small grid content-start gap-1.5 font-medium">
-            Last day
-            <input
-              bind:value={draft.to}
-              class="field text-small h-8 w-full px-2.5 font-normal"
-              type="date"
-              disabled={busy}
-            />
-          </label>
+          <FeeDay
+            label="Last day"
+            value={draft.to}
+            minimum={draft.from}
+            maximum={addDays(draft.from, 365)}
+            {busy}
+            onpick={(to) => {
+              if (draft) fit(draft.from, to);
+            }}
+          />
         {/if}
       </div>
       {#if draft.from && draft.to && draft.from <= draft.to}

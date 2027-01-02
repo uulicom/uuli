@@ -50,6 +50,19 @@ export async function startCheckpoint() {
     failed();
   }
 }
+// A tool may arrive on a separate MCP request, outside the provider's async context.
+export function checkpointRebinder(chat: string) {
+  const attempt = attempts.getStore();
+  if (attempt?.chat !== chat) return;
+  return () =>
+    attempts.run(attempt, async () => {
+      const old = attempt.start;
+      delete attempt.start;
+      if (old && !old.space.git) await removeCopy(old.before.tree).catch(failed);
+      await startCheckpoint();
+    });
+}
+
 async function finish(attempt: Attempt, signal?: AbortSignal) {
   if (!attempt.start) return;
   const { space, before } = attempt.start;

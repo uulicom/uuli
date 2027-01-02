@@ -1,6 +1,6 @@
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { selectionKey, switching } from '../hosts/selection.ts';
-import { memory } from '@uuli/memory';
+import { memory, type Tx } from '@uuli/memory';
 import type { ChatChoice, ModeScope } from '../../chats/models.ts';
 import { logApproval } from '../approval-history.ts';
 import { chatChoiceKey, checkedChoice, idOf } from '../chat-models.ts';
@@ -11,13 +11,53 @@ import {
   developerFolder,
   isolationKey,
   connectorKey,
-  resolvedFolder
+  resolvedFolder,
+  workDefault,
+  developerIdentityMatches
 } from '../folder-defaults.ts';
 import { memberCheckoutIntent, previewIntent, previewOnlyRequest } from './preview-intent.ts';
 import { installsOn } from './installs.ts';
 import { startSession, clearOffers, offersOf, sessionOf, setPreset, forMode } from './session.ts';
-import { beginWork, linked, preferredBase, type Worktree } from './worktree.ts';
+import { settledPull } from '../../chats/pull-status.ts';
+import {
+  beginWork,
+  linked,
+  preferredBase,
+  pristine,
+  switchWorktree,
+  type Worktree
+} from './worktree.ts';
 import { addable } from './write-scope.ts';
+
+// The review and the insert use the same resolved defaults. During creation,
+// read settings through the transaction that will copy them to the chat.
+export async function folderModeScope(
+  db: Tx,
+  { id, defaults }: Awaited<ReturnType<typeof resolvedFolder>>
+): Promise<ModeScope> {
+  const { rows } = await db.query<{ access: AccessChoice | null; isolated: boolean | null }>(
+    `select (select value from settings where key='access') as access,
+            (select value from settings where key=$1) as isolated`,
+    [workDefault]
+  );
+  const { access, isolated } = rows[0];
+  const downloads = installsOn(access);
+  const project = defaults.project;
+  if (!project || !access?.liveReads || !access.liveWrites || access.privateMode)
+    return { downloads };
+  const root = addable(project, access);
+  if (!root.ok || root.shown !== project) return { downloads };
+  if ((defaults.isolated ?? isolated) === true)
+    return root.kind === 'code' ? { project, downloads } : { downloads };
+  if (
+    defaults.isolated === false &&
+    defaults.developer?.scope === 'folder' &&
+    developerIdentityMatches(defaults.developer.identity, id, root.path, undefined, true) &&
+    (await import('./mac-command.ts')).macCommandsAvailable()
+  )
+    return { project, downloads, direct: true };
+  return { downloads };
+}
 
 export async function modeScope(chat: string): Promise<ModeScope> {
   const mem = await memory();
@@ -229,6 +269,32 @@ export function requestsDevelopment(text: string) {
       /^get (?:that|it|this) (?:pulled|up and running)\b/.test(request))
   );
 }
+
+// A question about the old PR or a request to share it belongs on its checkout.
+function requestsChanges(text: string) {
+  if (
+    text.length > 1500 ||
+    /[\n`"“”]|\b(?:don't|don’t|not|never|instead|unless|if|explain|plan|same branch|this branch|this worktree|email|calendar|reminder|meeting|summary|pull request|pr #?\d+)\b/i.test(
+      text
+    )
+  )
+    return false;
+  const request = text
+    .trim()
+    .toLowerCase()
+    .replace(
+      /^(?:(?:now|next|please|can you|could you|would you|go ahead and|we need to)[, ]+){0,3}/,
+      ''
+    );
+  return (
+    /^(?:fix|implement|refactor|start (?:a )?new (?:task|feature|pr|worktree))\b/.test(request) ||
+    (/^(?:add|build|create|change|update|remove|write|make)\b/.test(request) &&
+      /\b(?:code|tests?|feature|bug|app|page|button|api|component|file|project|docs|ui|support|endpoint|server|client|cli|build|worktree)\b/.test(
+        request
+      ))
+  );
+}
+
 // Developer Mode starts an approved project before the provider selects its tools.
 export async function prepareAutoProject(
   chat: string,
@@ -238,16 +304,65 @@ export async function prepareAutoProject(
   signal: AbortSignal,
   reviewMode?: 'plan' | 'ask'
 ) {
-  if (signal.aborted || sessionOf(chat) || offersOf(chat).length) return;
+  const current = sessionOf(chat);
+  if (signal.aborted || (current && reviewMode) || offersOf(chat).length) return;
   if (previewOnlyRequest(question)) return;
   if (reviewMode) approved = (await modeScope(chat)).project;
   if (!approved) return;
   const access = await (await memory()).getSetting<AccessChoice>('access');
   const root = addable(approved, access);
   if (!root.ok || root.shown !== approved) return;
+  const checkout = !!(previewIntent(question)?.pr || memberCheckoutIntent(question)?.pr);
+  const mem = await memory();
+  const previous = current?.worktree ?? (await mem.getSetting<Worktree>(treeKey(chat)));
+  if (!reviewMode && previous && linked(previous)) {
+    if (
+      previous.source !== root.path ||
+      (current && !current.worktree) ||
+      (!checkout && !requestsChanges(question) && (current || !requestsDevelopment(question)))
+    )
+      return;
+    const profile = idOf(agent);
+    const valid = async () => {
+      const choice = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
+      const active = sessionOf(chat);
+      return (
+        choice?.mode === 'auto' &&
+        choice.autoProject === approved &&
+        choice.profile === profile &&
+        (!active || (active.preset?.mode === 'auto' && active.preset.profile === profile)) &&
+        (await mem.getSetting(projectKey(chat))) === approved &&
+        (await isolateByDefault(chat)) &&
+        !offersOf(chat).length
+      );
+    };
+    if (!(await valid())) return;
+    const watch = await (await import('./pull-watch.ts')).load(chat);
+    const completed = watch && settledPull(watch.state) && watch.branch === previous.branch;
+    if (!completed && (!checkout || (await pristine(previous)))) return;
+    const result = await switchWorktree({
+      chat,
+      previous,
+      expectedSessionId: current?.id ?? null,
+      trigger: 'auto',
+      setup: !checkout,
+      signal,
+      valid
+    });
+    if (!result.ok) return;
+    await logApproval(chat, 'work-session', 'allowed', 'session', agent);
+    if (result.session.preset?.edits)
+      await logApproval(chat, 'file-saving', 'allowed', 'session', agent);
+    if (result.session.preset?.commands)
+      await logApproval(chat, 'commands', 'allowed', 'session', agent);
+    if (result.session.preset?.downloads)
+      await logApproval(chat, 'downloads', 'allowed', 'session', agent);
+    return { ...result.session, previousBranch: previous.branch };
+  }
   if (
-    !requestsDevelopment(question) &&
-    !(await developerFolder(chat, idOf(agent), root.path))?.saved
+    current ||
+    (!requestsDevelopment(question) &&
+      !(await developerFolder(chat, idOf(agent), root.path))?.saved)
   )
     return;
   return startAuto(
@@ -257,7 +372,7 @@ export async function prepareAutoProject(
     approved,
     signal,
     true,
-    !reviewMode && !(previewIntent(question)?.pr || memberCheckoutIntent(question)?.pr),
+    !reviewMode && !checkout,
     reviewMode
   );
 }

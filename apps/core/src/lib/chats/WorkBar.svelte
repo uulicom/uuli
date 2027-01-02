@@ -70,6 +70,9 @@
   export function showDetails() {
     current?.showDetails();
   }
+  export function requestNewWorktree() {
+    current?.requestNewWorktree();
+  }
   export function endSession() {
     return current?.endSession();
   }
@@ -85,6 +88,7 @@
     const o = starter();
     return o &&
       o.resume &&
+      !o.resumeSettled &&
       o.isolated &&
       o.mode === 'auto' &&
       !o.purpose &&
@@ -217,7 +221,7 @@
     />
   {/key}
 {:else if view?.offers.length}
-  {#each view.offers as o (JSON.stringify( [chat, o.path, o.mode, o.purpose, o.resume, continuing === chat] ))}
+  {#each view.offers as o (JSON.stringify( [chat, o.path, o.mode, o.purpose, o.resume, o.resumeSettled, continuing === chat] ))}
     <WorkStart
       canContinue={!!continueAnswer && o.answerId === continueAnswer}
       offer={o}
@@ -250,7 +254,7 @@
       </div>
     </div>
   {:else if starting === chat}
-    {#key JSON.stringify( [chat, view.project.path, view.project.mode, view.project.purpose, view.project.resume, continuing === chat] )}
+    {#key JSON.stringify( [chat, view.project.path, view.project.mode, view.project.purpose, view.project.resume, view.project.resumeSettled, continuing === chat] )}
       <div bind:this={review} tabindex="-1" role="group" aria-label="Review work session">
         <WorkStart
           offer={view.project}
@@ -264,7 +268,7 @@
   {:else if !headerStart}
     {const offer = $derived(view.project)}
     <div class="mx-auto mb-1 w-full max-w-[44rem] [&:not(:has(>*))]:hidden">
-      {#if offer.resume && offer.isolated && offer.mode === 'auto' && !offer.purpose && !offer.requestId}
+      {#if offer.resume && !offer.resumeSettled && offer.isolated && offer.mode === 'auto' && !offer.purpose && !offer.requestId}
         <Button
           variant="quiet"
           size="sm"
@@ -293,12 +297,13 @@
         >
           <Icon name="folder" size={14} />
           {offer.resume &&
+          !offer.resumeSettled &&
           offer.isolated &&
           offer.mode === 'auto' &&
           !offer.purpose &&
           !offer.requestId
             ? 'Options'
-            : view.project.isolated && view.project.resume
+            : view.project.isolated && view.project.resume && !offer.resumeSettled
               ? 'Resume working copy'
               : 'Start work session'} · {view.project.shown.split('/').at(-1)}
         </Button>

@@ -20,6 +20,7 @@
 </script>
 
 <script lang="ts">
+  import { messageSpelling } from '#lib/settings/spelling.svelte.ts';
   import { interruptionNotice } from './workflow-ui.ts';
   import { AI_NAME } from './progress.ts';
   import TextActions from './TextActions.svelte';
@@ -1719,6 +1720,7 @@
               disabled={draft.sending}
             />
             <textarea
+              {...messageSpelling()}
               bind:this={composer}
               rows={docked ? 1 : 2}
               class="block w-full text-reading resize-none bg-transparent focus:outline-none max-h-40 [field-sizing:content] min-h-12"

@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { developerChoice } from '#lib/server/live/mode.ts';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { faster, type ChatChoice } from '#lib/chats/models.ts';
@@ -31,24 +32,39 @@ export async function GET(event?: { url: URL }) {
   return json({ chats: await withChatMarks(await shownChats(await listChats())) });
 }
 
+const folderReview = z.strictObject({
+  session: z.string().optional(),
+  project: z.string().optional(),
+  direct: z.boolean().optional(),
+  downloads: z.boolean()
+});
+
 /**
- * A new chat: { title?, context?, choice?, folder? }. The first line is sent separately, so the page can show it at once.
+ * A new chat: { title?, context?, choice?, folder?, reviewed? }. The first line is sent separately, so the page can show it at once.
  */
 export async function POST({ request }) {
   const body = (await request.json().catch(() => ({}))) as {
     title?: string;
     context?: string;
     choice?: unknown;
+    reviewed?: unknown;
     folder?: string;
   };
   if (body.folder !== undefined && (typeof body.folder !== 'string' || !body.folder.trim()))
     error(400, 'Choose a folder.');
   let choice = body.choice != null ? await checkedChoice(body.choice) : null;
-  const chat = await createChat(body, !choice);
+  const reviewed = folderReview.optional().safeParse(body.reviewed);
+  if (!reviewed.success) error(400, 'Check the chat mode.');
+  const review =
+    reviewed.data && body.folder && choice?.mode === 'auto'
+      ? { choice, scope: reviewed.data }
+      : undefined;
+  if (reviewed.data && !review) error(409, 'Review the chat mode again.');
+  const chat = await createChat(body, !choice, review);
   if (choice && body.folder && !choice.mode) {
     choice = (await developerChoice(chat.id, choice))?.choice ?? choice;
   }
-  if (choice) await (await memory()).setSetting(chatChoiceKey(chat.id), choice);
+  if (choice && !review) await (await memory()).setSetting(chatChoiceKey(chat.id), choice);
   const applied =
     choice ??
     (body.folder ? await (await memory()).getSetting<ChatChoice>(chatChoiceKey(chat.id)) : null);
