@@ -13,7 +13,7 @@ import {
   removeImages,
   stageImage
 } from './chat-media.ts';
-import { continuationPrompt } from './chat-continuation.ts';
+import { continuationPrompt, repairBarrier } from './chat-continuation.ts';
 import { summarize } from './compact.ts';
 import { carried, contextLines } from '../chats/context.ts';
 import { restoredSources } from './inline-creations.ts';
@@ -1333,7 +1333,9 @@ export async function continueTurn(
     const last = found?.messages.at(-1);
     const source = found?.messages
       .slice(0, -1)
-      .findLast((m) => m.role === 'you' && !m.trail?.internalPrompt);
+      .findLast(
+        (m) => m.role === 'you' && !m.trail?.internalPrompt && (!repair || m.id === repair.line)
+      );
     if (
       !found ||
       found.chat.archived_at ||
@@ -1343,7 +1345,7 @@ export async function continueTurn(
       last.trail?.stopped ||
       !source ||
       (repair &&
-        (source.id !== repair.line ||
+        (repairBarrier(found.messages, repair.line) ||
           !target ||
           idOf(target.agent) !== repair.profile ||
           target.mode === 'plan' ||

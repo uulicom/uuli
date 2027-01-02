@@ -31,9 +31,9 @@
       request.sha === job.sha
     );
   }
-  async function chooseComments() {
+  async function chooseFeedback(kind: ReviewPick['kind']) {
     if (!job) return;
-    const target = { number: job.number, sha: job.sha, kind: 'comments' as const };
+    const target = { number: job.number, sha: job.sha, kind };
     request = { ...target, chat };
     selected = [];
     rows = [];
@@ -61,7 +61,13 @@
     busy = true;
     try {
       if (
-        !(await send(id, 'Address the selected comments.', false, [], { ...target, ids: selected }))
+        !(await send(
+          id,
+          target.kind === 'checks' ? 'Fix the failing checks.' : 'Address the selected comments.',
+          false,
+          [],
+          { ...target, ids: selected }
+        ))
       )
         throw Error();
       dialog.close();
@@ -135,11 +141,20 @@
       </a>
     {/if}
     <!-- A review can gain comments after the watch ends. Keep the on-demand picker available. -->
+    {#if canFix && job.repairBlocked && job.failedCount}
+      <button
+        class="text-accent-label hover:underline"
+        disabled={chats.thinking[chat] || busy}
+        onclick={() => void chooseFeedback('checks')}
+      >
+        Resume investigation
+      </button>
+    {/if}
     {#if canFix}
       <button
         class="text-accent-label hover:underline"
         disabled={chats.thinking[chat] || busy}
-        onclick={() => void chooseComments()}
+        onclick={() => void chooseFeedback('comments')}
       >
         Address review comments{job.threadCount ? ' (' + job.threadCount + ')' : ''}
       </button>
@@ -158,7 +173,9 @@
   aria-labelledby={titleId}
   class="bg-surface-card text-content-primary text-body border-border-control m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-16 border p-5 text-start shadow-3 backdrop:bg-surface-window/70"
 >
-  <h2 id={titleId} class="font-semibold">Choose review comments</h2>
+  <h2 id={titleId} class="font-semibold">
+    {request?.kind === 'checks' ? 'Review failed check log' : 'Choose review comments'}
+  </h2>
   <p class="text-content-secondary text-small my-2">
     Your AI will see the selected text and work in this session. Check for private details before
     sharing.
