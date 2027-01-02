@@ -518,6 +518,16 @@ export async function publish(
                     ? ' Check the GitHub CLI login in Folder settings > CLI access.'
                     : ' Check your ' + host + ' CLI login.')
               );
+            const previousRepair =
+              source &&
+              saved?.repairSource?.line === source.line &&
+              saved.number === number &&
+              saved.repo === repo
+                ? saved.repairSource
+                : undefined;
+            const parentRun =
+              turn.teamRun ??
+              (previousRepair?.session === session.id ? previousRepair.parentRun : undefined);
             installed = await replaceWatch(chat, expected, {
               repo,
               number,
@@ -531,14 +541,9 @@ export async function publish(
                 step !== 'create' && {
                   repairSource: {
                     line: source.line,
-                    ...(turn.teamRun && { parentRun: turn.teamRun }),
+                    ...(parentRun && { parentRun }),
                     session: session.id,
-                    attempts:
-                      saved?.repairSource?.line === source.line &&
-                      saved.number === number &&
-                      saved.repo === repo
-                        ? saved.repairSource.attempts
-                        : 0
+                    attempts: previousRepair?.attempts ?? 0
                   },
                   ...(saved?.sha === sha &&
                     saved.repairSource?.line === source.line && { repair: saved.repair })

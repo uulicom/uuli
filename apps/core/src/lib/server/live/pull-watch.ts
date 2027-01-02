@@ -18,7 +18,7 @@ import { worktreeDesktop } from '../homes.ts';
 import { macCommandsAvailable } from './mac-command.ts';
 import { failedChecks, matchesReview, nextState, installer, pushResult } from './pull-policy.ts';
 import * as github from './github.ts';
-import { watching, type PullStatus } from '../../chats/pull-status.ts';
+import { watching, suspendedWatch, type PullStatus } from '../../chats/pull-status.ts';
 import type { ChatChoice } from '../../chats/models.ts';
 
 export function guestReviews() {
@@ -42,6 +42,7 @@ const reasons = {
 export type Job = PullStatus & {
   repairReason?: keyof typeof reasons;
   repair?: 'pending' | 'sent' | 'blocked';
+  checkConversation?: boolean;
   repairSource?: { line: string; session: string; attempts: number; parentRun?: string };
   request?: { line: string; session: string };
   reviewedBase?: string;
@@ -283,7 +284,7 @@ export async function stopWatch(chat: string, number: number, sha: string, expec
   return withWatchLock(chat, async () => {
     const job = await load(chat);
     if (!job || job.number !== number || job.sha !== sha) return false;
-    if (!watching(job.state)) {
+    if (!watching(job.state) && !suspendedWatch(job)) {
       if (expected !== job.state) return false;
       const { rows } = await (
         await memory()
@@ -293,7 +294,7 @@ export async function stopWatch(chat: string, number: number, sha: string, expec
       ]);
       return rows.length === 1;
     }
-    if (!watching(expected as Job['state'])) return false;
+    if (expected !== job.state && !watching(expected as Job['state'])) return false;
     if (
       !(await change(chat, job, job.mergeSha ? 'ciStopped' : 'stopped', {
         afterFailure: undefined,
@@ -419,6 +420,10 @@ async function refreshOutcome(chat: string, job: Job) {
         merge: false,
         afterFailure: !terminal && afterFailure ? true : undefined,
         afterReview: !terminal && !afterFailure ? true : undefined,
+        ...(job.repair === 'pending' &&
+          ((result !== 'failed' && result !== 'review') || !failedChecks(view)) && {
+            repair: undefined
+          }),
         retryAt: terminal ? undefined : retryAt,
         failedCount: terminal || advanced ? undefined : failedChecks(view),
         threadCount: terminal || advanced ? undefined : job.threadCount,
@@ -445,7 +450,8 @@ async function poll(chat: string, job: Job) {
       let details: Partial<Job> = {
         merge: authorized,
         suspendedSha: undefined,
-        ...(job.errors && { errors: undefined, retryAt: undefined })
+        errors: undefined,
+        retryAt: undefined
       };
       const next = await githubCall(
         chat,
@@ -492,7 +498,7 @@ async function poll(chat: string, job: Job) {
                   return;
                 }
                 if (decision !== 'merge') return false;
-                if (job.repairSource && job.repair) {
+                if (job.repairSource && (job.repair || job.checkConversation)) {
                   const { getChat, chatOccupied } = await import('../chats.ts');
                   const found = await getChat(chat);
                   if (
@@ -520,8 +526,11 @@ async function poll(chat: string, job: Job) {
             return;
           }
         }
-        if (next !== 'failed' && next !== 'review' && job.repair === 'pending')
+        if (next !== 'failed' && next !== 'review' && job.repair === 'pending') {
           details.repair = undefined;
+          details.checkConversation = true;
+        }
+        if (next === 'failed' && suspendedWatch(job)) details.retryAt = Date.now() + 300_000;
         if (next === 'review' || next === 'changed') details.merge = false;
         if ((next === 'failed' || next === 'review') && details.failedCount) {
           details.merge = false;
@@ -554,7 +563,7 @@ async function repairChecks(chat: string, job: Job) {
   const source = job.repairSource;
   if (!source || !job.failedCount || job.until <= Date.now()) return;
   const { chatOccupied, getChat, continueTurn } = await import('../chats.ts');
-  if (chatOccupied(chat)) return;
+  if (chatOccupied(chat)) return 'busy' as const;
   const block = (repairReason: keyof typeof reasons) =>
     withWatchLock(chat, () =>
       change(chat, job, job.state, {
@@ -627,24 +636,44 @@ async function repairChecks(chat: string, job: Job) {
 }
 // A lost response may be reconciled with a read, never another merge call.
 async function reconcile(chat: string, job: Job) {
-  if (kindOf(job.repo) !== 'github' || job.until <= Date.now() || !(await allowed(chat, job)))
-    return;
-  const adapter = forge(job.repo);
-  const view = await githubCall(
-    chat,
-    0,
-    async () => ((await adapter.authStatus()) === job.account ? adapter.getChecks(job) : undefined),
-    job.repo
-  );
-  const sha = view?.mergeCommit?.oid;
+  const now = Date.now();
   if (
-    view &&
-    matchesReview(job, view) &&
-    view.state === 'MERGED' &&
-    sha &&
-    /^[a-f0-9]{40}$/.test(sha)
-  ) {
-    await withWatchLock(chat, () => afterMerge(chat, job, sha));
+    kindOf(job.repo) !== 'github' ||
+    job.until <= now ||
+    (job.retryAt ?? 0) > now ||
+    (job.errors ?? 0) >= 4
+  )
+    return;
+  try {
+    if (!(await allowed(chat, job))) throw Error('Access unavailable');
+    const adapter = forge(job.repo);
+    const view = await githubCall(
+      chat,
+      0,
+      async () =>
+        (await adapter.authStatus()) === job.account ? adapter.getChecks(job) : undefined,
+      job.repo
+    );
+    if (!view) throw Error('Account unavailable');
+    const sha = view.mergeCommit?.oid;
+    if (matchesReview(job, view) && view.state === 'MERGED' && sha && /^[a-f0-9]{40}$/.test(sha)) {
+      return withWatchLock(chat, () => afterMerge(chat, job, sha));
+    }
+    // Keep the uncertain claim even if the branch moved. Never adopt another head.
+    return withWatchLock(chat, () =>
+      change(chat, job, 'uncertain', {
+        errors: undefined,
+        retryAt: now + 300_000
+      })
+    );
+  } catch {
+    const errors = (job.errors ?? 0) + 1;
+    return withWatchLock(chat, () =>
+      change(chat, job, 'uncertain', {
+        errors,
+        retryAt: errors < 4 ? now + 60_000 * errors : undefined
+      })
+    );
   }
 }
 let busy = false;
@@ -671,11 +700,11 @@ export async function pollPulls() {
       }
       if (
         row.value.repair === 'pending' &&
-        (row.value.state === 'failed' || row.value.state === 'review')
+        (row.value.state === 'failed' || row.value.state === 'review') &&
+        (await repairChecks(chat, row.value)) !== 'busy'
       )
-        await repairChecks(chat, row.value);
-      else if (row.value.state === 'failed' && row.value.suspendedSha === row.value.sha)
-        await poll(chat, row.value);
+        continue;
+      if (suspendedWatch(row.value)) await poll(chat, row.value);
       else if (
         ['failed', 'review', 'changed'].includes(row.value.state) ||
         row.value.afterFailure ||

@@ -60,6 +60,8 @@ export const watching = (state: PullState) =>
   state === 'confirming' ||
   state === 'monitoring' ||
   state === 'awaitingDraft';
+export const suspendedWatch = (job: PullStatus) =>
+  job.state === 'failed' && job.suspendedSha === job.sha;
 export function pullProgress(job: PullStatus) {
   const wantsMerge = job.step === 'merge' || job.step === 'ci';
   if (job.state === 'uncertain')

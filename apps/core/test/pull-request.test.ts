@@ -473,6 +473,21 @@ test('explicit CI authorization survives a failed check and merges once on the e
   const suspended = (await load(id))!;
   assert.equal(suspended.suspendedSha, sha);
   assert.match(pullProgress(suspended), /suspended/);
+  const { suspendedWatch } = await import('../src/lib/chats/pull-status.ts');
+  assert.ok(suspendedWatch(suspended));
+  await pollPulls();
+  const delayed = (await load(id))!;
+  assert.ok(delayed.retryAt! > Date.now());
+  assert.ok(await stopWatch(id, 7, sha, 'failed'));
+  assert.equal((await load(id))?.state, 'stopped');
+  assert.equal((await load(id))?.suspendedSha, undefined);
+  const audit = await (
+    await memory()
+  ).db.query("select decision from approval_history where chat_id=$1 and category='pull-request'", [
+    id
+  ]);
+  assert.deepEqual(audit.rows, [{ decision: 'revoked' }]);
+  await save(id, suspended);
   current = { ...view, headRefOid: 'b'.repeat(40) };
   await pollPulls();
   assert.equal((await load(id))?.suspendedSha, undefined);
@@ -537,7 +552,18 @@ test('restart reconciles an uncertain merge by reading the same PR without retry
   });
   current = view;
   await pollPulls();
+  const open = (await load(id))!;
+  assert.equal(open.state, 'uncertain');
+  assert.ok(open.retryAt! > Date.now());
+  current = { ...view, state: 'MERGED', mergeCommit: { oid: merged } };
+  await pollPulls();
+  assert.deepEqual(await load(id), open);
+  await save(id, { ...open, retryAt: 0 });
+  current = { ...current, headRefOid: 'f'.repeat(40) };
+  await pollPulls();
   assert.equal((await load(id))?.state, 'uncertain');
+  assert.equal((await load(id))?.sha, sha);
+  await save(id, { ...open, retryAt: 0 });
   current = { ...view, state: 'MERGED', mergeCommit: { oid: merged } };
   await pollPulls();
   assert.equal((await load(id))?.mergeSha, merged);

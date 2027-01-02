@@ -6,7 +6,7 @@
   import { send, chats } from './store.svelte.ts';
 
   import { pulls, stopPull } from './pulls.svelte.ts';
-  import { watching } from './pull-status.ts';
+  import { watching, suspendedWatch } from './pull-status.ts';
   let { chat }: { chat: string } = $props();
   const titleId = $props.id();
   import { send as post } from '../api.ts';
@@ -141,7 +141,7 @@
       class="ms-auto rounded-6 px-1.5 py-1 hover:bg-surface-card-hover"
       onclick={() => void stopPull(chat, job)}
     >
-      {watching(job.state) ? 'Stop watching' : 'Dismiss'}
+      {watching(job.state) || suspendedWatch(job) ? 'Stop watching' : 'Dismiss'}
     </button>
   </div>
 {/if}
