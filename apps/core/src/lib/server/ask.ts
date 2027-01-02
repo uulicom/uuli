@@ -1198,11 +1198,13 @@ async function addBuildInstructions(input: AskInput, g: Gathered) {
     !input.context?.startsWith(IDEA_CONTEXT) &&
     !g.live?.makeIdea &&
     !sessionOf(input.chat);
+  let draftGuidance = false;
   if (ordinary && input.chat && currentTarget()?.mode !== 'plan') {
     const linked = !!(await (await memory()).getSetting<string>(projectKey(input.chat)));
-    if (!linked)
+    draftGuidance = !linked;
+    if (draftGuidance)
       (g.assignment ??= []).push(
-        'For a small standalone interactive page, poll, printable design or SVG requested in chat, show one complete self-contained fenced html or svg block with a short <title> stable across revisions. Use no external resources. For interactive pages with progress to remember, use const state=window.Uuli?.store({}) and stable string keys per item. When revising, preserve keys and value formats even if you rename items or the page. Give new items new keys. Never ask for saved progress. state.get(key) reads JSON values, state.set(key,value) writes, state.remove(key) deletes and state.subscribe(key,callback) delivers current and later values. Keep a working in-memory fallback outside My Artifacts. Never add this API to code samples, project files or websites. Keep the implementation concise, with reusable styles and simple native controls. Skip unrequested features and lengthy explanations. Respect requests for specific files, code, teams or formats.'
+        'For a small standalone interactive page, poll, printable design or SVG requested in chat, return one self-contained fenced html (<html>…</html>) or svg document even for revisions. Keep its short <title> stable. Use no external resources. For interactive pages with progress to remember, use const state=window.Uuli?.store({}) and stable string keys per item. When revising, preserve keys and value formats even if you rename items or the page. Give new items new keys. Never ask for saved progress. state.get(key) reads JSON values, state.set(key,value) writes, state.remove(key) deletes and state.subscribe(key,callback) delivers current and later values. Keep a working in-memory fallback outside My Artifacts. Never add this API to code samples, project files or websites. Keep the implementation concise, with reusable styles and simple native controls. Skip unrequested features and lengthy explanations. Respect requests for specific files, code, teams or formats.'
       );
     if (canStartChats && g.live?.writes && g.live.files)
       (g.assignment ??= []).push(
@@ -1211,6 +1213,10 @@ async function addBuildInstructions(input: AskInput, g: Gathered) {
           : 'For a new build with no linked project, include a short projectName in spawn_worker for the user to review the destination. Ask if the destination is ambiguous.'
       );
   }
+  if (ordinary && !draftGuidance && /\b(?:interactive|html) preview\b/i.test(input.question ?? ''))
+    (g.assignment ??= []).push(
+      'For in-chat HTML previews, fence a full self-contained <html>…</html> document even for revisions.'
+    );
   return canStartChats;
 }
 

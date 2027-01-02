@@ -200,13 +200,44 @@ const indentOf = (line: string) => (/^\s*/.exec(line)?.[0] ?? '').replace(/\t/g,
 export function renderMarkdown(md: string): string {
   return render(md);
 }
-type Part = { html: string } | { drawing: string } | { page: string; code: string };
+type Part =
+  { html: string; fragment?: string } | { drawing: string } | { page: string; code: string };
 export function answerParts(md: string, highlight = true): Part[] {
   const parts: Part[] = [];
   const html = render(md, parts, highlight);
   if (html) parts.push({ html });
   return parts;
 }
+// Before fragment previews, consecutive prose and snippets occupied one slot.
+// Saved creations use that slot count in their IDs and restore links.
+export function displayParts(md: string) {
+  let index = -1;
+  let prose = false;
+  return answerParts(md).map((part) => {
+    if (!prose || !('html' in part)) index++;
+    prose = 'html' in part;
+    return { part, index };
+  });
+}
+
+function fragmentPage(source: string) {
+  const wrapper = '<!doctype html><html><head><meta charset="utf-8"></head><body>';
+  const end = '</body></html>';
+  if (source.length + wrapper.length + end.length > 2 * 1024 * 1024) return;
+  // Require a UI container and styling or interaction. Leave small code samples alone.
+  const script = source.search(/<script\b/i);
+  if (script >= 0 && !/<\/script>\s*$/i.test(source)) return;
+  const markup = script < 0 ? source : source.slice(0, script);
+  if (
+    !/^\s*<(div|main|section|article|form|figure|style)(?:\s|>)/i.test(markup) ||
+    /<\/?(?:html|head|body)\b|<!doctype/i.test(source) ||
+    (script < 0 && !/<style\b|\s(?:style|on\w+)\s*=/i.test(markup)) ||
+    !/<\/(?:div|main|section|article|form|figure)>\s*$/i.test(markup)
+  )
+    return;
+  return wrapper + source + end;
+}
+
 type LiveBlock = { html: string } | { header: string; rows: string[] };
 type LiveRender = { blocks: LiveBlock[]; inline: typeof renderInline; complete: boolean };
 
@@ -320,7 +351,21 @@ function render(md: string, parts?: Part[], highlight = true, live?: LiveRender)
             return highlight ? codeBlock(source, language) : '';
           }
         });
-      } else out.push(codeBlock(source, highlight ? language : ''));
+      } else {
+        const fragment =
+          parts &&
+          highlight &&
+          !inItem &&
+          lines[i]?.trim() === fence[2] &&
+          /^(?:html|htm|text\/html)$/.test(language)
+            ? fragmentPage(source)
+            : undefined;
+        const html = codeBlock(source, highlight ? language : '');
+        if (parts && fragment) {
+          if (out.length) parts.push({ html: out.splice(0).join('') });
+          parts.push({ html, fragment });
+        } else out.push(html);
+      }
       continue;
     }
     // A table: a row of cells, then its rule (|---|---|), then rows.
