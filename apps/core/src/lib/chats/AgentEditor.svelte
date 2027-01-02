@@ -609,22 +609,31 @@
           options={profiles.map((p) => ({ value: p.id, label: AI_NAME[p.cli] + ' · ' + p.label }))}
         />
         <div class="grid grid-cols-2 gap-2">
-          <Dropdown
-            label="Model"
-            value={model}
-            onchange={(v) => {
-              model = v;
-              effort = '';
-            }}
-            options={[
-              { value: '', label: 'Default model' },
-              ...withPin(
-                (profile?.models ?? []).map((m) => ({ value: m.id, label: m.label ?? m.id })),
-                model,
-                profile?.discovery === 'offline'
-              )
-            ]}
-          />
+          {#snippet modelField()}
+            <Dropdown
+              label="Model"
+              value={model}
+              onchange={(v) => {
+                model = v;
+                effort = '';
+              }}
+              options={[
+                { value: '', label: 'Default model' },
+                ...withPin(
+                  (profile?.models ?? []).map((m) => ({ value: m.id, label: m.label ?? m.id })),
+                  model,
+                  profile?.discovery === 'offline'
+                )
+              ]}
+            />
+          {/snippet}
+          {#if profile}
+            {#key profile.id}<RefreshModels {profile} disabled={!!busy}>
+                {@render modelField()}
+              </RefreshModels>{/key}
+          {:else}
+            {@render modelField()}
+          {/if}
           <Dropdown
             label="Effort"
             bind:value={effort}
@@ -641,7 +650,6 @@
           />
         </div>
         <div class="flex items-center justify-between gap-2 text-small">
-          {#if profile}<RefreshModels {profile} disabled={!!busy} />{/if}
           Preferred mode <Dropdown label="Preferred mode" bind:value={mode} options={modes} />
         </div>
         {#if !valid}
