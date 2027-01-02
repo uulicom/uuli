@@ -1644,7 +1644,7 @@
               draggable={canArrange}
               class="folder-row group/row {activeFolder === f.id
                 ? 'text-content-primary'
-                : 'text-content-secondary'} hover:text-content-primary hover:bg-surface-card relative flex h-8.5 items-center rounded-8"
+                : 'text-content-secondary'} hover:text-content-primary hover:bg-accent-surface relative flex h-8.5 items-center rounded-8"
             >
               <label class={PICK}>
                 <input
@@ -1987,7 +1987,13 @@
   }
 
   @media (hover: hover) {
-    :is(.folder-row, .chat-row):not(:hover, :focus-within)
+    .folder-row:has(> :global([data-state='open'])) {
+      background-color: var(--color-accent-surface);
+    }
+    .folder-row:has(> :global([data-state='open'])) > :global(.hide-until-hover) {
+      opacity: 1;
+    }
+    :is(.folder-row, .chat-row):not(:hover, :focus-within, :has(> :global([data-state='open'])))
       > :global(.hide-until-hover:not([data-state='open'])) {
       position: absolute;
       pointer-events: none;
