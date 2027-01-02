@@ -91,6 +91,12 @@ test('Auto only skips review on an explicit matching request', () => {
   );
   assert.ok(directRequest('Open a pull request', false));
   for (const q of [
+    'Open a PR and merge after all checks pass',
+    'Create the PR then merge it if CI passes'
+  ])
+    assert.ok(directRequest(q, true));
+
+  for (const q of [
     'Open a PR',
     'Do not open a PR',
     'Explain how to cut a PR',
@@ -451,7 +457,132 @@ test('failed checks refresh read-only across chats without adopting a new head',
   current = view;
 });
 
-test('a green rerun never revives a failed merge and a late refresh cannot restore a dismissed PR', async () => {
+test('explicit CI authorization survives a failed check and merges once on the exact head', async () => {
+  const { id } = await createChat({});
+  const start = {
+    ...job,
+    step: 'ci' as const,
+    profile: idOf({ cli: 'codex' }),
+    until: Date.now() + 60000
+  };
+  const { pullProgress } = await import('../src/lib/chats/pull-status.ts');
+  const count = merges;
+  current = { ...view, statusCheckRollup: [{ conclusion: 'FAILURE' }] };
+  await save(id, start);
+  await pollPulls();
+  const suspended = (await load(id))!;
+  assert.equal(suspended.suspendedSha, sha);
+  assert.match(pullProgress(suspended), /suspended/);
+  const { suspendedWatch } = await import('../src/lib/chats/pull-status.ts');
+  assert.ok(suspendedWatch(suspended));
+  await pollPulls();
+  const delayed = (await load(id))!;
+  assert.ok(delayed.retryAt! > Date.now());
+  assert.ok(await stopWatch(id, 7, sha, 'failed'));
+  assert.equal((await load(id))?.state, 'stopped');
+  assert.equal((await load(id))?.suspendedSha, undefined);
+  const audit = await (
+    await memory()
+  ).db.query("select decision from approval_history where chat_id=$1 and category='pull-request'", [
+    id
+  ]);
+  assert.deepEqual(audit.rows, [{ decision: 'revoked' }]);
+  await save(id, suspended);
+  current = { ...view, headRefOid: 'b'.repeat(40) };
+  await pollPulls();
+  assert.equal((await load(id))?.suspendedSha, undefined);
+  assert.equal(merges, count);
+  await save(id, suspended);
+  current = view;
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'confirming');
+  await Promise.all([pollPulls(), pollPulls()]);
+  assert.equal(merges, count + 1);
+  assert.equal((await load(id))?.mergeSha, merged);
+  assert.equal((await load(id))?.state, 'monitoring');
+  assert.ok(await stopWatch(id, 7, sha, 'monitoring'));
+  assert.match(pullProgress({ ...start, state: 'changed' }), /approve/);
+  assert.match(pullProgress({ ...start, state: 'ciPassed' }), /Complete/);
+});
+
+test('a transient read retries without a merge and red final verification keeps the approved stage', async () => {
+  const { id } = await createChat({});
+  const count = merges;
+  current = view;
+  await save(id, {
+    ...job,
+    step: 'merge',
+    profile: idOf({ cli: 'codex' }),
+    until: Date.now() + 60000
+  });
+  beforeView = async () => {
+    beforeView = undefined;
+    throw Error('read timeout');
+  };
+  await pollPulls();
+  const retry = (await load(id))!;
+  assert.equal(retry.errors, 1);
+  assert.ok(retry.retryAt);
+  await save(id, { ...retry, retryAt: 0 });
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'confirming');
+  let reads = 0;
+  beforeView = async () => {
+    if (++reads === 2) current = { ...view, statusCheckRollup: [{ conclusion: 'FAILURE' }] };
+  };
+  await pollPulls();
+  beforeView = undefined;
+  await pollPulls();
+  assert.equal((await load(id))?.suspendedSha, sha);
+  assert.equal(merges, count);
+  assert.ok(await stopWatch(id, 7, sha, 'failed'));
+  current = view;
+});
+
+test('restart reconciles an uncertain merge by reading the same PR without retrying', async () => {
+  const { id } = await createChat({});
+  const count = merges;
+  await save(id, {
+    ...job,
+    state: 'uncertain',
+    merge: false,
+    step: 'ci',
+    profile: idOf({ cli: 'codex' }),
+    until: Date.now() + 60000
+  });
+  current = view;
+  await pollPulls();
+  const open = (await load(id))!;
+  assert.equal(open.state, 'uncertain');
+  assert.ok(open.retryAt! > Date.now());
+  current = { ...view, state: 'MERGED', mergeCommit: { oid: merged } };
+  await pollPulls();
+  assert.deepEqual(await load(id), open);
+  await save(id, { ...open, retryAt: 0 });
+  current = { ...current, headRefOid: 'f'.repeat(40) };
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'uncertain');
+  assert.equal((await load(id))?.sha, sha);
+  await save(id, { ...open, retryAt: 0 });
+  current = { ...view, state: 'MERGED', mergeCommit: { oid: merged } };
+  await pollPulls();
+  assert.equal((await load(id))?.mergeSha, merged);
+  assert.equal(merges, count);
+  assert.ok(await stopWatch(id, 7, sha, 'monitoring'));
+  current = view;
+});
+
+test('parent repairs cannot cross into another Team run', async () => {
+  const { repairBarrier } = await import('../src/lib/server/chat-continuation.ts');
+  const messages = [
+    { id: 'request', role: 'you', text: 'Open a PR', trail: { teamRun: 'orchard' } }
+  ];
+  assert.equal(repairBarrier(messages, 'request'), 'team');
+  assert.equal(repairBarrier(messages, 'request', 'orchard'), undefined);
+  assert.equal(repairBarrier(messages, 'request', 'other'), 'team');
+});
+
+test('legacy failures without an explicit stage stay read-only and a late refresh cannot restore a dismissed PR', async () => {
   const { id } = await createChat({});
   const failed: Job = {
     ...job,
