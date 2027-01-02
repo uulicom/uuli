@@ -12,6 +12,7 @@ import {
   layers,
   runBadge,
   runProgress,
+  interruptedReviews,
   runActivityLink,
   runLink,
   type SidebarRun
@@ -300,4 +301,22 @@ test('one incoming card per attempt retains resumed prompts and independent hand
   assert.deepEqual(worker.recipient, art);
   assert.equal(worker.spec, undefined);
   assert.equal(groupHandoffs([{ ...line('hidden'), blocked: true }]).spec, undefined);
+});
+
+test('parent reviews target each interrupted run and clear as teams resume', () => {
+  const a = { id: 'a/b', title: 'Harvest', folder: 'orchard', runstate: 'interrupted' } as const;
+  const b = { ...a, id: 'b', title: 'Plant' };
+  const reviews = interruptedReviews([a, { ...a, id: 'c', runstate: 'running' }, b]);
+  assert.deepEqual(
+    reviews.map((r) => r.title),
+    ['Harvest', 'Plant']
+  );
+  assert.equal(reviews[0].href, '/agents?folder=orchard&tab=activity&run=a%2Fb&review=1');
+  assert.deepEqual(
+    interruptedReviews([
+      { ...a, runstate: 'running' },
+      { ...b, runstate: 'completed' }
+    ]),
+    []
+  );
 });

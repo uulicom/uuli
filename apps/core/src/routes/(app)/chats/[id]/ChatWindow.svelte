@@ -38,7 +38,13 @@
   import StageHandoff from '#lib/chats/StageHandoff.svelte';
   import StageStrip from '#lib/chats/StageStrip.svelte';
   import WorkResults from '#lib/chats/WorkResults.svelte';
-  import { groupHandoffs, handoffId, runActivityLink } from '#lib/chats/sidebar-runs.ts';
+  import {
+    groupHandoffs,
+    handoffId,
+    interruptedReviews,
+    runActivityLink
+  } from '#lib/chats/sidebar-runs.ts';
+  import { interruptionNotice, reviewLabel } from '#lib/chats/workflow-ui.ts';
   import RunAlerts from '#lib/chats/RunAlerts.svelte';
   import {
     refreshRuns,
@@ -532,6 +538,7 @@
       ? delegatedRuns.length
       : 0
   );
+  const interruptedTeams = $derived(teamCount ? interruptedReviews(delegatedRuns) : []);
   let teamButton = $state<HTMLButtonElement>();
 
   $effect.pre(() => {
@@ -2905,7 +2912,9 @@
           {:else}
             {#if teamCount}
               {@const needs = delegatedRuns.some((r) =>
-                ['needs_user', 'waiting_gate', 'waiting_alignment'].includes(r.runstate)
+                ['needs_user', 'waiting_gate', 'waiting_alignment', 'interrupted'].includes(
+                  r.runstate
+                )
               )}
               {@const running = delegatedRuns.filter((r) => r.runstate === 'running').length}
               <button
@@ -4299,6 +4308,24 @@
             </p>{/if}
         </div>
       </div>
+      {#if interruptedTeams.length}
+        <div
+          class="mx-auto grid w-full max-w-[44rem] gap-2 px-4 py-2 text-small max-h-40 overflow-y-auto"
+          role="status"
+        >
+          {#each interruptedTeams as run (run.id)}
+            <div class="rounded-12 bg-status-caution-surface p-3 flex flex-wrap items-center gap-2">
+              <div class="min-w-0 flex-1 basis-64 wrap-anywhere">
+                <p class="font-semibold">{run.title}</p>
+                <p>{interruptionNotice}</p>
+              </div>
+              <a class="font-semibold text-content-link hover:underline" href={run.href}>
+                {reviewLabel(run.runstate)}<span class="sr-only"> for {run.title}</span>
+              </a>
+            </div>
+          {/each}
+        </div>
+      {/if}
       <div
         class="chat-composer max-h-[min(50vh,70%)] overflow-y-auto px-6 pt-1 pb-3 md:px-11 [scrollbar-gutter:stable_both-edges]"
       >
