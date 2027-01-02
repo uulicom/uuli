@@ -17,6 +17,7 @@ const files: Record<string, string> = {
     import {platform} from '#lib/platform.svelte.ts'
     export {permits} from '#lib/permits/permits.svelte.ts'
     import {loadChats} from '#lib/chats/store.svelte.ts'
+    export {moveChats} from '#lib/chats/folders.svelte.ts'
     import {page} from '$app/state'
     export function switchChat(id){
        page.shallow=null;page.params={id}
@@ -43,7 +44,8 @@ const files: Record<string, string> = {
     export const beforeNavigate=()=>{}
     export const goto=async path=>{
       document.body.dataset.destination=path
-      if(path==='/chats/worker'||path==='/chats/chat'){
+      if(path==='/chats/worker'||path==='/chats/chat'||path==='/chats/herbs'){
+        document.body.dataset.focusChat=path.split('/')[2]
         page.shallow=null
         page.params={id:path.split('/')[2]}
         page.url=new URL(path,location.href)
@@ -147,9 +149,13 @@ try {
       const archived = { ...row, id: 'past', title: 'Old plan', archived_at: row.updated_at };
       const madeFolders: { id: string; name: string; parent_id: string | null }[] = [];
       const madeChats: (typeof row)[] = [];
+      let receipts = false;
+      const attempts = new Map<string, number>();
+      const delivered = new Set<string>();
       let manyFolders = false;
       let refuseChat = false;
       let twoChats = false;
+      let movedAuto = false;
       let privateHerbs = false;
       let reviewing = false;
       const commitFiles = [
@@ -254,6 +260,12 @@ try {
           madeFolders.push(folder);
           return json({ folder });
         }
+        if (key === '/api/chats/bulk' && req.postDataJSON().action === 'move') {
+          const { folder, apply } = req.postDataJSON();
+          row.folder_id = folder;
+          movedAuto = apply?.choice?.mode === 'auto';
+          return json({ ok: true, chats: 1 });
+        }
         if (key === '/api/chats' && req.method() === 'POST') {
           if (refuseChat) return route.fulfill({ status: 400, json: { message: 'Try again.' } });
           const chat = {
@@ -265,6 +277,9 @@ try {
           madeChats.push(chat);
           return json({ chat });
         }
+        // Coordination polls the same path as the transcript with PATCH.
+        if (req.method() === 'PATCH' && /^\/api\/chats\/[^/]+$/.test(key))
+          return route.fulfill({ status: 404, json: {} });
         const made = madeChats.find((chat) => key === '/api/chats/' + chat.id);
         if (made) return json({ chat: made, messages: [] });
         if (key === '/api/chats')
@@ -337,6 +352,20 @@ try {
                 : [])
             ]
           });
+        if (receipts && key.startsWith('/api/chats/chat/media/screen-')) {
+          if (req.method() === 'POST') {
+            const count = (attempts.get(key) ?? 0) + 1;
+            attempts.set(key, count);
+            if (key.endsWith('-0') && count === 1) return route.abort();
+            if (key.endsWith('-1') && count <= 4) return route.fulfill({ status: 503 });
+            if (req.headers()['x-uuli-image'] === 'rendered') delivered.add(key);
+            return route.fulfill({ status: 204 });
+          }
+          return route.fulfill({
+            contentType: 'image/png',
+            path: root + 'static/agent-portraits.png'
+          });
+        }
         if (key === '/api/chats/chat/media/upload-q-0')
           return route.fulfill({
             contentType: 'image/png',
@@ -366,6 +395,18 @@ try {
               {
                 id: 'a',
                 role: 'uuli',
+                trail: receipts
+                  ? {
+                      steps: [],
+                      images: Array.from({ length: 7 }, (_, i) => ({
+                        id: 'screen-' + i,
+                        mime: 'image/png',
+                        delivery: delivered.has('/api/chats/chat/media/screen-' + i)
+                          ? 'rendered'
+                          : 'pending'
+                      }))
+                    }
+                  : undefined,
                 text: liveApp
                   ? '[Open Garden](http://localhost:3201/plants)'
                   : twoChats && key.endsWith('/herbs')
@@ -438,7 +479,7 @@ try {
               saved: {}
             })),
             primary: 'codex',
-            choice: twoChats ? { profile: 'codex', mode: 'auto' } : null
+            choice: twoChats || movedAuto ? { profile: 'codex', mode: 'auto' } : null
           });
         if (key === '/api/chats/chat/diffs') {
           if (req.method() !== 'GET') writes++;
@@ -464,7 +505,14 @@ try {
               removed: 1,
               unstaged: true
             })),
-            turns: [{ turnId: 'abc', added: files.length, removed: files.length }],
+            turns: [
+              {
+                turnId: 'abc',
+                filesChanged: files.length,
+                added: files.length,
+                removed: files.length
+              }
+            ],
             total: files.length,
             added: files.length,
             removed: files.length
@@ -557,6 +605,26 @@ try {
           await page.screenshot({ path: shots + '/' + os + '-' + scale + '-' + name + '.png' });
       }
       try {
+        if (mac) {
+          receipts = true;
+          await load();
+          const notice = page.getByText(/couldn’t send the display status/);
+          await notice.waitFor({ timeout: 15000 });
+          await notice.scrollIntoViewIfNeeded();
+          await capture('receipt-retry');
+          assert.equal(delivered.size, 6);
+          assert.equal(attempts.get('/api/chats/chat/media/screen-0'), 2);
+          await Promise.all([
+            page.waitForResponse((r) => r.url().endsWith('/screen-1') && r.status() === 204),
+            load()
+          ]);
+          assert.equal(delivered.size, 7);
+          assert.equal(await notice.count(), 0);
+          assert.deepEqual(errors, []);
+          console.log('Seven image receipts passed');
+          receipts = false;
+        }
+        if (process.env.WORKBENCH_RECEIPTS_ONLY) continue;
         for (const path of ['projects', 'projects?id=garden']) {
           await load(path);
           const detail = path.includes('?');
@@ -564,7 +632,7 @@ try {
             .getByRole('heading', { name: detail ? 'Garden' : 'Projects', exact: true })
             .waitFor();
           const sidebar = page.getByRole('group', { name: 'Chats', exact: true });
-          await sidebar.getByRole('button', { name: 'Runs', exact: true }).waitFor();
+          await sidebar.getByRole('button', { name: 'Focus', exact: true }).waitFor();
           const folder = sidebar.getByRole('button', { name: /^Plants\b/ });
           await folder.waitFor();
           if ((await folder.getAttribute('aria-expanded')) === 'false') await folder.click();
@@ -578,6 +646,25 @@ try {
           );
         }
         if (mac) {
+          // Applying only the mode must update the open composer without a project or reload.
+          project = false;
+          row.folder_id = '';
+          await load();
+          const composer = page.locator('.chat-composer');
+          await composer.getByText(/Codex/).first().waitFor();
+          const auto = composer.getByText('🚀 Auto', { exact: true });
+          assert.equal(await auto.count(), 0);
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            await (
+              await import(entry)
+            ).moveChats(['chat'], 'plants', {
+              choice: { profile: 'codex', mode: 'auto' }
+            });
+          });
+          await auto.waitFor();
+          movedAuto = false;
+          project = true;
           twoChats = true;
           reviewing = true;
           await page.setViewportSize({ width: 1920, height: 1080 });
@@ -617,6 +704,79 @@ try {
           await search.press('Escape');
           await choose.waitFor();
           const list = page.locator('#sidebar');
+          // Focus must leave the selected chat, its draft and all six positions intact.
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            (await import(entry)).permits.asks = ['herbs', 'chat'].map((chat) => ({
+              id: 'review-' + chat,
+              code: 'fixture',
+              chat,
+              where: 'A chat',
+              server: 'Uuli',
+              tool: 'local',
+              fields: [],
+              once: true,
+              created: Date.now()
+            }));
+          });
+          await list.getByRole('button', { name: /^Focus/ }).click();
+          const plantsGroup = list.getByRole('heading', { name: 'Plants', exact: true });
+          await plantsGroup.waitFor();
+          assert.equal(await plantsGroup.locator('..').getByRole('link').count(), 2);
+          const savedGrid = await page.evaluate(() => localStorage.getItem('uuli.multi-chat.v1'));
+          await list.locator('a[href="/chats/herbs"]:visible').first().click();
+          await page.waitForFunction(() => document.body.dataset.focusChat === 'herbs');
+          assert.equal(await slots.count(), 0);
+          await page.getByRole('button', { name: 'Allow once', exact: true }).waitFor();
+          await page.waitForFunction(async () => {
+            const entry = '/entry.js';
+            return (await import(entry)).permits.shownIn === 'herbs';
+          });
+          await page
+            .locator('a[href="/chats/herbs"]')
+            .filter({ hasText: 'Open chat' })
+            .first()
+            .waitFor({ state: 'hidden' });
+          await page.getByRole('button', { name: 'Terminal', exact: true }).waitFor();
+          assert.equal(await page.getByRole('button', { name: /View · / }).count(), 0);
+          await capture('focus-expanded');
+          // The fixture has no SvelteKit router for ordinary single-chat links.
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            const { switchChat } = await import(entry);
+            window.addEventListener(
+              'click',
+              (event) => {
+                if (
+                  !event.defaultPrevented &&
+                  event.target instanceof Element &&
+                  event.target.closest('a[href="/chats/chat"]')
+                ) {
+                  event.preventDefault();
+                  switchChat('chat');
+                }
+              },
+              { once: true }
+            );
+          });
+          await list.locator('a[href="/chats/chat"]:visible').first().click();
+          await page.getByRole('button', { name: 'Multi Chat', exact: true }).waitFor();
+          await list.locator('a[aria-current=page][href="/chats/chat"]').first().waitFor();
+          assert.equal(await slots.count(), 0);
+          assert.equal(
+            await page.evaluate(() => localStorage.getItem('uuli.multi-chat.v1')),
+            savedGrid
+          );
+          assert.equal(await button('Restore grid').count(), 0);
+          await button('Multi Chat').click();
+          assert.equal(await slots.count(), 6);
+          assert.equal(await input.inputValue(), 'Check the basil');
+          await capture('focus-restored');
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            (await import(entry)).permits.asks = [];
+          });
+          await list.getByRole('button', { name: 'Chats', exact: true }).click();
           const plants = list.getByRole('button', { name: /^Plants\b/ });
           if ((await plants.getAttribute('aria-expanded')) === 'false') await plants.click();
           const drawerTarget = slots.nth(4);
@@ -1495,7 +1655,10 @@ try {
           await button('Close workbench').click();
           await app.waitFor({ state: 'hidden' });
           await button('Chat options').click();
-          await button('Servers').click();
+          await page
+            .getByRole('dialog', { name: 'Chat options' })
+            .getByRole('button', { name: 'Servers', exact: true })
+            .click();
           await button('Open Garden on port 3201').click();
           await app.getByRole('img', { name: 'Live' }).waitFor();
           assert.equal(await external.getAttribute('href'), 'http://127.0.0.1:3201/');
@@ -1565,6 +1728,9 @@ try {
         assert.equal(await page.getByRole('region', { name: 'Workbench', exact: true }).count(), 0);
         if (mac) {
           // Parent teams use the workbench even in chats without a checkout.
+          await page.route('**/codex-mark.svg', (r) =>
+            r.fulfill({ path: root + 'static/codex-mark.svg' })
+          );
           await page.route('**/agent-portraits.png', (r) =>
             r.fulfill({ path: root + 'static/agent-portraits.png' })
           );
@@ -1635,7 +1801,9 @@ try {
                   stages: garden.stages.map((s, i) => ({
                     id: 's' + i,
                     name: s.name,
-                    agentId: s.agent
+                    agentId: s.agent,
+                    role: i ? 'review' : 'pm',
+                    modelSpec: { provider: 'codex', model: 'gpt-5.4', mode: 'plan' }
                   })),
                   steps: garden.stages.map((s, i) => ({
                     ...s.attempts[0],
@@ -1787,6 +1955,24 @@ try {
           );
           assert.equal(await thread.getAttribute('data-current'), '');
           await capture('watch-team');
+          const openProgress = async (pane: typeof panel) => {
+            await pane.getByRole('radio', { name: 'Progress', exact: true }).click();
+            const completed = pane.getByRole('button', { name: 'Completed 1' });
+            await completed.waitFor();
+            if ((await completed.getAttribute('aria-expanded')) === 'false')
+              await completed.click();
+            return pane
+              .locator('aside.expanded a[data-member-chat]')
+              .filter({ hasText: 'Choose a schedule' });
+          };
+          await (await openProgress(teamCard)).click();
+          await teamCard.locator('[data-member-window]').waitFor();
+          assert.equal(
+            await thread.getByRole('textbox', { name: 'Message Uuli', exact: true }).inputValue(),
+            'Keep my draft'
+          );
+          await teamCard.getByRole('link', { name: 'Back to parent chat' }).click();
+          await teamCard.locator('[data-member-window]').waitFor({ state: 'hidden' });
           for (const card of [laterTeam, teamCard])
             await card.getByRole('button', { name: 'Remove from grid' }).click();
           await watch(companion.title).click();
@@ -1862,6 +2048,14 @@ try {
             assert.equal(await parentBox.inputValue(), 'Keep this parent draft.');
             assert.equal(await teamBox.inputValue(), note);
           }
+          const progressLink = await openProgress(panel);
+          await progressLink.locator('.provider').last().hover();
+          await progressLink.getByText('Codex · GPT-5.4', { exact: true }).waitFor();
+          await capture('team-progress-model');
+          await progressLink.click();
+          await member.getByText('The soil is damp today.', { exact: true }).waitFor();
+          await backToParent.click();
+          assert.equal(await parentBox.inputValue(), 'Keep this parent draft.');
           await parentBox.fill('');
           await panel.getByRole('radio', { name: 'Diff', exact: true }).click();
           const diff = panel.getByRole('region', { name: 'Team diff' });
@@ -2017,6 +2211,43 @@ try {
             .getByRole('button', { name: 'Team', exact: true })
             .click();
           await middle.getByRole('radio', { name: 'Map', exact: true }).click();
+          // A focused chat can show both inspectors while its grid copy stays on Map.
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            (await import(entry)).permits.asks = [
+              {
+                id: 'review-team',
+                code: 'fixture',
+                chat: 'chat',
+                where: 'A chat',
+                server: 'Uuli',
+                tool: 'local',
+                fields: [],
+                once: true,
+                created: Date.now()
+              }
+            ];
+          });
+          const focusList = page.locator('#sidebar');
+          await focusList.getByRole('button', { name: /^Focus/ }).click();
+          await focusList.locator('a[href="/chats/chat"]:visible').first().click();
+          await page.evaluate(async () => {
+            const entry = '/entry.js';
+            (await import(entry)).permits.asks = [];
+          });
+          await teams.waitFor();
+          if ((await teams.getAttribute('aria-expanded')) !== 'true') await teams.click();
+          await panel.waitFor();
+          if (!(await changes.isVisible())) await split.click();
+          await changes.waitFor();
+          await parentBox.waitFor();
+          await panel.waitFor();
+          await changes.getByText(/Checking changes/).waitFor({ state: 'hidden' });
+          await capture('focus-team-changes');
+          await button('Multi Chat').click();
+          await middle.getByRole('radio', { name: 'Map', checked: true }).waitFor();
+          await capture('focus-grid-map');
+          await focusList.getByRole('button', { name: 'Chats', exact: true }).click();
           await button('Exit Multi Chat').click();
           await button('Multi Chat').waitFor();
           await switchChat('herbs');
@@ -2093,36 +2324,38 @@ try {
             })
           );
           await page.route('**/api/chats/chat', (r) =>
-            r.fulfill({
-              json: {
-                chat: worker,
-                messages: [
-                  {
-                    id: 'q',
-                    role: 'you',
-                    text: '',
-                    trail: {
-                      handoff: {
-                        direction: 'incoming',
-                        runId: 'design',
-                        taskId: 'cards',
-                        stageId: 'plan',
-                        stageName: 'Design reminder cards',
-                        attempt: 1,
-                        toAgent: art,
-                        goal: 'Choose a layout that works in bright sunlight.'
-                      }
-                    }
-                  },
-                  {
-                    id: 'a',
-                    role: 'uuli',
-                    text: 'I recommend a high-contrast card for every plant.'
-                  },
-                  { id: 'follow-up', role: 'you', text: 'Show me a sample card.' }
-                ]
-              }
-            })
+            r.request().method() === 'PATCH'
+              ? r.fallback()
+              : r.fulfill({
+                  json: {
+                    chat: worker,
+                    messages: [
+                      {
+                        id: 'q',
+                        role: 'you',
+                        text: '',
+                        trail: {
+                          handoff: {
+                            direction: 'incoming',
+                            runId: 'design',
+                            taskId: 'cards',
+                            stageId: 'plan',
+                            stageName: 'Design reminder cards',
+                            attempt: 1,
+                            toAgent: art,
+                            goal: 'Choose a layout that works in bright sunlight.'
+                          }
+                        }
+                      },
+                      {
+                        id: 'a',
+                        role: 'uuli',
+                        text: 'I recommend a high-contrast card for every plant.'
+                      },
+                      { id: 'follow-up', role: 'you', text: 'Show me a sample card.' }
+                    ]
+                  }
+                })
           );
           await load();
           const heading = page.locator('.chat-header h1');

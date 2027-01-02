@@ -141,6 +141,7 @@ export type Details = {
     };
     item?: { title: string; brief: string; index: number; count: number };
     spec?: import('../permits/types.ts').WorkerSpec;
+    modelSpec?: import('../permits/types.ts').WorkerSpec;
   })[];
   folder?: string;
   version: number;
@@ -159,6 +160,7 @@ export type Details = {
     files?: number;
     specialist?: string;
     spec?: import('../permits/types.ts').WorkerSpec;
+    modelSpec?: import('../permits/types.ts').WorkerSpec;
     agent: string;
     attempt: number;
     tokens: number;

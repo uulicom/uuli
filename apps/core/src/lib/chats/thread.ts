@@ -162,6 +162,7 @@ export type ThreadLine = Line & {
   post?: {
     line: string;
     update: string;
+    answer?: string;
     provider: ChatUpdate['provider'];
     acpName?: string;
     at: number;
@@ -215,10 +216,16 @@ export function followUpReceipts(lines: Line[], live: FollowUp[] = []) {
 // Display posts between the messages they belong to. Keep them out of the prompt history,
 // queued messages, retry and correction logic, which all work on the original lines.
 export function threadLines(lines: Line[], live?: ChatUpdate[], started?: number): ThreadLine[] {
+  // Posts live on prompts, but edited copies belong to the answer for that turn.
+  const answers = new Map<string, string>();
+  for (const line of lines) {
+    if (line.role !== 'uuli' || line.failed) continue;
+    for (const id of line.trail?.postIds ?? []) answers.set(id, line.id);
+  }
   const out: ThreadLine[] = [];
   const seen = new Set<string>();
   let turnStart = 0;
-  function add(post: ChatUpdate, owner: string, index: number, start?: number) {
+  function add(post: ChatUpdate, owner: string, index: number, start?: number, answer?: string) {
     const update = post.id ?? 'legacy-' + index;
     const id = 'post-' + (post.id ?? owner + ':' + index);
     if (seen.has(id)) return;
@@ -230,6 +237,7 @@ export function threadLines(lines: Line[], live?: ChatUpdate[], started?: number
       text: post.text,
       post: {
         line: owner,
+        answer: answer ?? answers.get(update),
         update,
         provider: post.provider,
         ...(post.acpName ? { acpName: post.acpName } : {}),
@@ -253,7 +261,9 @@ export function threadLines(lines: Line[], live?: ChatUpdate[], started?: number
   }
   for (const line of lines) {
     const trail = line.trail;
-    trail?.updates?.forEach((post, i) => add(post, line.id, i, sentTime(line) - trail.ms));
+    trail?.updates?.forEach((post, i) =>
+      add(post, line.id, i, sentTime(line) - trail.ms, line.failed ? undefined : line.id)
+    );
     out.push(line);
     if (line.role === 'uuli') turnStart = out.length;
     trail?.posts?.forEach((post, i) => add(post, line.id, i));

@@ -123,6 +123,8 @@ test('parallel deletions and Trash unregister only their own copies in a shared 
     }
     const rows = await reviewChatTrees(chats, () => false);
     assert.equal(rows.length, 2);
+    let previousRegistration: string | undefined;
+    let overlap = false;
     const results = await Promise.all(
       rows.map(async (row) => {
         assert.ok('token' in row && row.dirty);
@@ -134,6 +136,8 @@ test('parallel deletions and Trash unregister only their own copies in a shared 
           token,
           () => false,
           async ([folder]) => {
+            if (previousRegistration && existsSync(previousRegistration)) overlap = true;
+            previousRegistration = join(path, '.git', 'worktrees', registrationName(row.name));
             const moved = join(home, row.name);
             renameSync(folder, moved);
             return [moved];
@@ -142,6 +146,7 @@ test('parallel deletions and Trash unregister only their own copies in a shared 
       })
     );
     const [after] = await reviewChatTrees([sibling], () => false);
+    assert.equal(overlap, false, 'Trash started before Git finished unregistering the last copy');
     assert.deepEqual(after, before);
     for (const [i, row] of rows.entries()) {
       const result = results[i];

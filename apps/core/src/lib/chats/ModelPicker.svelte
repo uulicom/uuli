@@ -31,6 +31,7 @@
     prettyModelLabel as pretty,
     supportsAuto,
     defaultEfforts,
+    forkChoice,
     modelOf,
     reasoningOf,
     type ChatModels,
@@ -274,6 +275,9 @@
     }
   }
   let revoking = $state(false);
+  export function choiceForFork() {
+    return active && !saving ? forkChoice(active, choice) : undefined;
+  }
   export function chatProfiles() {
     return { profiles: data?.profiles ?? [], active: active?.id, override: choice?.override };
   }
@@ -373,7 +377,7 @@
         <AiPillPopover profile={active} {agent} {model} {disabled}>
           {@render fields(data)}
         </AiPillPopover>
-        {#if active && promoteMode && canPickMode(active)}
+        {#if active && (promoteMode || choice?.mode === 'auto') && canPickMode(active)}
           {@render mode(active, true)}
         {/if}
       </div>

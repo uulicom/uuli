@@ -22,7 +22,8 @@
 <script lang="ts">
   import { AI_NAME } from './progress.ts';
   import TextActions from './TextActions.svelte';
-  import { addQuote } from './passages.ts';
+  import PassagePills from './PassagePills.svelte';
+  import { withPassages } from './passages.ts';
   import { renderMarkdown } from '#lib/ui/markdown.ts';
   import Segmented from '#lib/ui/Segmented.svelte';
   import ToolbarMenu from './ToolbarMenu.svelte';
@@ -228,6 +229,13 @@
   );
   let showLive = $state(false);
   let drawer = $state<HTMLElement>();
+  const teammates = $derived(
+    new Set(
+      stages.flatMap(({ stage }) =>
+        stage.agentIds?.length ? stage.agentIds : stage.agentId ? [stage.agentId] : []
+      )
+    ).size
+  );
   const done = $derived(stages.filter((r) => r.done).length);
   const running = $derived(stages.filter((r) => r.live).length);
   const lead = $derived(hidden ? undefined : ticket.parentAgent);
@@ -530,7 +538,8 @@
   });
   const maxText = 16_000;
   const canSend = $derived(!!details && !problem && !stalePair && !reconnecting && !draft.sending);
-  const ready = $derived(canSend && draft.text.length <= maxText && !!draft.text.trim());
+  const draftMessage = $derived(withPassages(draft.text, draft.passages));
+  const ready = $derived(canSend && draftMessage.length <= maxText && !!draftMessage.trim());
   async function draftRetry(message: string) {
     if (draft.sending || !composer) return;
     if (!draft.text.includes(message)) {
@@ -546,10 +555,12 @@
   }
   async function postMessage(explanation?: string) {
     if (!canSend) return;
-    const text = (explanation ?? draft.text).trim();
+    const text = (explanation ?? draftMessage).trim();
     if (!text) return;
     if (text.length > maxText) {
-      draft.failure = 'Select a shorter passage to explain.';
+      draft.failure = explanation
+        ? 'Select a shorter passage to explain.'
+        : 'Shorten your message or remove a passage.';
       return;
     }
     draft.failure = '';
@@ -567,7 +578,10 @@
       draft.accepted = accepted;
       filter = '';
       draft.attempt = undefined;
-      if (!explanation) draft.text = '';
+      if (!explanation) {
+        draft.text = '';
+        draft.passages = [];
+      }
       follow = true;
     } catch (error) {
       draft.failure =
@@ -1652,17 +1666,17 @@
       {#if feed && !hidden && details && !diffing}
         <TextActions
           root={feed}
-          quote={(words) => {
-            draft.text = addQuote(draft.text, words);
+          quote={(words, comment = '') => {
+            draft.passages = [...(draft.passages ?? []), { text: words, comment }];
+            composer?.focus();
             draft.failure = '';
-            void focusDraft();
           }}
           explain={postMessage}
           disabled={!canSend}
           sending={draft.sending}
         />
       {/if}
-      {#if !hidden && (details || draft.text)}
+      {#if !hidden && (details || draftMessage)}
         <div class="inset reply pt-3 pb-5">
           <form
             class="rounded-14 border border-border-control p-3 shadow-1 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-surface"
@@ -1672,6 +1686,12 @@
               void postMessage();
             }}
           >
+            <PassagePills
+              items={draft.passages ?? []}
+              change={(items) => (draft.passages = items)}
+              done={() => composer?.focus()}
+              disabled={draft.sending}
+            />
             <textarea
               bind:this={composer}
               rows={docked ? 1 : 2}
@@ -1723,7 +1743,7 @@
                 {/if}
               </Button>
             </div>
-            {#if draft.text.length > maxText}
+            {#if draftMessage.length > maxText}
               <p role="alert" class="mt-2 text-small text-status-caution-label">
                 Shorten your message to 16,000 characters.
               </p>
@@ -1741,12 +1761,29 @@
     >
       <div class="sticky top-0 z-10 bg-surface-window py-4">
         <div class="flex items-baseline gap-3 justify-between">
-          <h2 class="font-display text-heading font-semibold">Team progress</h2>
-          {#if stages.length}<span class="text-caption tabular-nums text-content-secondary">
-              {progressLabel}
-            </span>{/if}
+          {#if docked}
+            <h2 aria-label="Team progress" class="text-small font-medium">
+              {done} of {stages.length} assignments complete
+            </h2>
+            {#if teammates}<span class="text-caption text-content-secondary">
+                {teammates}
+                {teammates === 1 ? 'teammate' : 'teammates'}
+              </span>{/if}
+          {:else}
+            <h2 class="font-display text-heading font-semibold">Team progress</h2>
+            {#if stages.length}<span class="text-caption tabular-nums text-content-secondary">
+                {progressLabel}
+              </span>{/if}
+          {/if}
         </div>
-        {@render segments()}
+        {#if docked}
+          <div class="mt-2 h-1 rounded-full bg-surface-inset">
+            <div
+              class="h-full rounded-full bg-accent"
+              style:inline-size={(100 * done) / (stages.length || 1) + '%'}
+            ></div>
+          </div>
+        {:else}{@render segments()}{/if}
         {#if details}<div class="lead mt-3">{@render coordinator()}</div>{/if}
       </div>
       {#if details}

@@ -95,6 +95,7 @@ export function sessionComposer(
     },
     edit: draft.edit,
     clear: draft.clear,
+    setPassages: draft.setPassages,
     submit: draft.submit
   };
 }

@@ -69,6 +69,7 @@ test('a follow-up stays between updates during a restart and after reloading', a
   const order = [first.text, earlier.text, follow.text, later.text];
   assert.equal(sentTime(follow), 3000);
   const render = () => threadLines([first, follow], live).map((l) => l.text);
+  assert.equal(threadLines([first, follow], live)[1].post?.answer, undefined);
   assert.deepEqual(render(), order);
   const trail = { steps: [], summary: '', ms: 5000 };
   first.trail = { ...trail, posts: [earlier] };
@@ -81,6 +82,7 @@ test('a follow-up stays between updates during a restart and after reloading', a
     created_at: new Date(6000).toISOString(),
     trail: { ...trail, postIds: ['a', 'b'] }
   };
+  assert.equal(threadLines([first, follow, answer])[1].post?.answer, answer.id);
   assert.deepEqual(
     threadLines([first, follow, answer]).map((l) => l.text),
     [...order, answer.text]
@@ -91,6 +93,7 @@ test('a follow-up stays between updates during a restart and after reloading', a
     ...trail,
     updates: live.map(({ provider, at, text }) => ({ provider, at, text }))
   };
+  assert.equal(threadLines([first, follow, answer])[1].post?.answer, answer.id);
   assert.deepEqual(
     threadLines([first, follow, answer]).map((l) => l.text),
     [...order, answer.text]

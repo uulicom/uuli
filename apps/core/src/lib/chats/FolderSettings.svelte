@@ -12,6 +12,7 @@
   import CliAccess from './CliAccess.svelte';
   import DevelopmentSettings from './DevelopmentSettings.svelte';
   import { asSetup, launchFiles, setupProblem, type Setup } from './development.ts';
+  import Toggle from '#lib/ui/Toggle.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import DeveloperReview from './DeveloperReview.svelte';
@@ -58,6 +59,14 @@
     busy?: boolean;
     close: () => void;
   } = $props();
+  let archivePreference = $state<{
+    enabled: boolean;
+    global: boolean;
+    permanent: boolean;
+    globalPermanent: boolean;
+  }>();
+  let archiveFailed = $state(false);
+  let archiveEnabled = $state(false);
   let visited = $state(false);
   $effect(() => {
     if (tab === 'Development environment') visited = true;
@@ -165,7 +174,9 @@
     ]);
   let before = $state(untrack(fingerprint));
   $effect(() => {
-    dirty = fingerprint() !== before;
+    dirty =
+      fingerprint() !== before ||
+      (!!archivePreference && archiveEnabled !== archivePreference.enabled);
   });
   const section = 'grid min-w-0 gap-3 rounded-14 border border-border-subtle bg-surface-card p-5';
   let failure = $state('');
@@ -184,6 +195,23 @@
     'bg-surface-window text-content-primary flex items-center gap-3 rounded-8 px-3 py-2 text-small';
   onMount(() => {
     void refreshProjects();
+    if (!ids)
+      void send<{
+        enabled: boolean;
+        global: boolean;
+        permanent: boolean;
+        globalPermanent: boolean;
+      }>('/api/chats/bulk', 'POST', {
+        action: 'archive-preference',
+        ids: [],
+        scope: 'folder',
+        folder: folder.id
+      })
+        .then((result) => {
+          archivePreference = result;
+          archiveEnabled = result.enabled;
+        })
+        .catch(() => (archiveFailed = true));
     if (!ids)
       void get<{ agents: typeof specialists; workflows: typeof workflows }>(
         '/api/agents?library&folder=' + encodeURIComponent(folder.id)
@@ -230,6 +258,7 @@
 
   function resetDefaults() {
     resetting = false;
+    archiveEnabled = false;
     inherit = true;
     approveFresh = false;
     trusted = undefined;
@@ -445,6 +474,17 @@
             ? { developer: developerApproval(saved, approveFresh, approvedConnections) }
             : {})
         });
+        if (archivePreference && archiveEnabled !== archivePreference.enabled) {
+          await send('/api/chats/bulk', 'POST', {
+            action: 'archive-shortcut',
+            ids: [],
+            scope: 'folder',
+            folder: folder.id,
+            enabled: archiveEnabled
+          });
+          archivePreference.enabled = archiveEnabled;
+          archivePreference.permanent = false;
+        }
         if (intent === 'inline') {
           // Keep the form mounted. Later saves must reuse the server's grant and
           // setup identity, never replay the one-time Developer Mode approval.
@@ -1062,6 +1102,41 @@
           {/snippet}
           {#if tab !== 'General' && tab !== 'CLI access'}{@render developerPanel()}{/if}
           {#if tab === 'General'}
+            {#if !ids}
+              <section class="mt-5 flex items-start gap-4 border-t border-border-subtle pt-4">
+                <div class="flex-1">
+                  <h2 class="text-base font-semibold text-content-primary">
+                    Skip archive review in this folder
+                  </h2>
+                  <p class="text-small text-content-secondary mt-1">
+                    {#if archiveFailed}Couldn’t load archive settings. Reopen Folder Settings to try
+                      again.
+                    {:else if archivePreference?.globalPermanent}<span
+                        class="text-status-danger-label"
+                      >
+                        Global permanently deletes worktree files without confirmation. Turn it off
+                        in Settings → Manage worktrees.
+                      </span>
+                    {:else if archivePreference?.global}Global is on. Turn it off in Settings →
+                      Manage worktrees to use folder preferences.
+                    {:else if archivePreference?.permanent && archiveEnabled}<span
+                        class="text-status-danger-label"
+                      >
+                        Archiving permanently deletes worktree files, including ignored files and
+                        uncommitted edits, without confirmation.
+                      </span>
+                    {:else}Stop work and move worktree files to {platform.words.trash}, including
+                      uncommitted edits and ignored files. Subfolders have their own settings.{/if}
+                  </p>
+                </div>
+                <Toggle
+                  label="Skip archive review in this folder"
+                  checked={archivePreference?.global || archiveEnabled}
+                  disabled={busy || !archivePreference || archivePreference.global}
+                  onchange={(value) => (archiveEnabled = value)}
+                />
+              </section>
+            {/if}
             <div class="mt-5">
               <button
                 type="button"

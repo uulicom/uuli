@@ -5,7 +5,17 @@
   import { formatShare } from '#lib/ui/format.ts';
   import UsageBreakdown from './UsageBreakdown.svelte';
   import UsageChart from './UsageChart.svelte';
-  import { ALL, change, coverageNote, type Counts, type Lens, type UsageReport } from './report.ts';
+  import {
+    ALL,
+    change,
+    coverageNote,
+    earlierNote,
+    listed,
+    viewRow,
+    type Counts,
+    type Lens,
+    type UsageReport
+  } from './report.ts';
 
   /** The Tokens tab: the total, the chart, who used it, and the largest requests. */
   let {
@@ -18,9 +28,12 @@
   const totals = $derived(view.totals);
   // Keep the selected provider available when a shorter period has no requests.
   const choices = $derived(
-    report.views.filter((v, i) => !i || v.totals.requests || v.name === provider)
+    report.views.filter((v, i) => !i || listed(report, v.totals, v.previous) || v.name === provider)
   );
+  // No requests carry this agent's name now, but some carry none.
+  const unnamed = $derived(!totals.requests && viewRow(report, view).tokens === null);
   const delta = $derived(change(report, view));
+  const earlier = $derived(earlierNote(report, view));
   const note = $derived(coverageNote(report));
 
   const fmt = (n: number) => n.toLocaleString();
@@ -54,7 +67,13 @@
       <div>
         <h2 class="text-small text-content-secondary">Reported tokens</h2>
         <p class="text-display font-display font-bold">
-          {totals.reported ? fmt(totals.tokens) : totals.requests ? 'No counts' : '0'}
+          {totals.reported
+            ? fmt(totals.tokens)
+            : totals.requests
+              ? 'No counts'
+              : unnamed
+                ? 'Not known'
+                : '0'}
         </p>
         {#if delta}
           <p class="text-small text-content-secondary flex items-center gap-1">
@@ -65,6 +84,7 @@
             {/if}
             {delta.text}
           </p>
+          {#if earlier}<p class="text-caption text-content-muted">{earlier}</p>{/if}
         {/if}
       </div>
       <div class="flex flex-wrap items-start gap-x-7 gap-y-3">
@@ -95,13 +115,15 @@
       <UsageChart {report} {view} />
     {:else}
       <p class="text-body text-content-secondary py-10 text-center">
-        {!totals.requests
-          ? report.period === 'custom'
-            ? 'No AI requests are saved for these days.'
-            : 'No AI requests in this period. Usage will appear here after your next request.'
-          : totals.reported
-            ? 'Your AI reported zero tokens in this period.'
-            : 'No token counts were saved for these requests.'}
+        {unnamed
+          ? 'Some AI requests have no agent recorded, so they may be this one’s.'
+          : !totals.requests
+            ? report.period === 'custom'
+              ? 'No AI requests are saved for these days.'
+              : 'No AI requests in this period. Usage will appear here after your next request.'
+            : totals.reported
+              ? 'Your AI reported zero tokens in this period.'
+              : 'No token counts were saved for these requests.'}
       </p>
     {/if}
     {#if note}
@@ -133,7 +155,7 @@
     {/if}
   </section>
 
-  {#if totals.requests}
+  {#if listed(report, totals, view.previous)}
     <UsageBreakdown {report} {view} bind:lens onprovider={(name) => (provider = name)} />
   {/if}
   {#if view.largest.length}

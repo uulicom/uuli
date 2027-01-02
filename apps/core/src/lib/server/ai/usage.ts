@@ -226,14 +226,15 @@ function total(groups: Counts[]) {
 const modelKey = (r: Pick<UsageRow, 'who' | 'model'>) => JSON.stringify([r.who, r.model]);
 const byTokens = (a: Counts, b: Counts) => b.tokens - a.tokens || b.requests - a.requests;
 
-// One entry for each provider and model used in this period. A null model was not recorded.
+// One entry for each provider and model used in this period or the one before, so both periods add
+// up to their totals. A null model was not recorded.
 function byModel(rows: Group[], before: Group[]) {
-  return [...Map.groupBy(rows, modelKey)]
-    .map(([key, lines]) => ({
+  return [...Map.groupBy([...rows, ...before], modelKey).values()]
+    .map((lines) => ({
       provider: lines[0].who,
       model: lines[0].model,
-      ...total(lines),
-      previous: total(before.filter((r) => modelKey(r) === key))
+      ...total(lines.filter((r) => r.current)),
+      previous: total(lines.filter((r) => !r.current))
     }))
     .sort(byTokens);
 }
@@ -276,6 +277,9 @@ function summarize(rows: UsageRow[], starts: number[], current: Group[], before:
       if (largest.length > 5) largest.pop();
     }
   }
+  // A feature used only in the earlier period stays listed, with no requests now.
+  for (const { purpose } of before)
+    if (!activities.has(features[purpose])) activities.set(features[purpose], counts());
   return {
     totals,
     previous: total(before),
@@ -463,6 +467,8 @@ export async function tokenSummary(span: Span, now = new Date()) {
     coverage,
     totals: total(current),
     previous: total(before),
-    models: byModel(current, before).slice(0, 3)
+    models: byModel(current, before)
+      .filter((m) => m.requests)
+      .slice(0, 3)
   };
 }

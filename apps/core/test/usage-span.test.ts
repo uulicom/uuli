@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 import { addDays, dayOf, HOUR_MS, startOfDay, type Day } from '@uuli/contract';
+import type { Span } from '#lib/usage/span.ts';
 import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('usage-span', { closeMemory: true });
@@ -12,7 +13,8 @@ const { bucketStarts, keptSince, previousRange, spanEnd, tokenReport, tokenSumma
   await import('#lib/server/ai/usage.ts');
 const { GET } = await import('../src/routes/api/usage/+server.ts');
 const { GET: SUMMARY } = await import('../src/routes/api/usage/summary/+server.ts');
-const { change, coverageNote, hourly, knownFrom, spanOf } = await import('#lib/usage/report.ts');
+const { change, coverageNote, earlierNote, earlierWhen, hourly, knownFrom, spanOf } =
+  await import('#lib/usage/report.ts');
 const { KEEP_DAYS, oldestDay, PAGE_PERIODS, PERIODS, rangeProblem, spanKey, spanQuery, spanWords } =
   await import('#lib/usage/span.ts');
 const { followPeriod, PERIOD_KEY, savedPeriod, savedSpan, savePeriod, saveSpan, SPAN_KEY } =
@@ -126,6 +128,117 @@ test('a span that reaches today stops now, and so does the one it is compared wi
     const midnight = new Date(2026, 10, 2);
     assert.equal(bucketStarts(range('2026-11-02', '2026-11-02'), midnight).length, 1);
   });
+});
+
+test('the earlier period is named by its real days, and by its time when it stops partway', () => {
+  inZone('America/New_York', () => {
+    const when = (span: Span, now: Date) => {
+      const comparison = { ...previousRange(span, now), complete: true };
+      const period = typeof span === 'string' ? span : 'custom';
+      return earlierWhen({ period, comparison }, now);
+    };
+    const now = new Date(2026, 10, 2, 9, 30);
+    // 24 elapsed hours cross the hour that repeats on 1 Nov, so the clock reads an hour later.
+    assert.equal(when('24h', now), '31 Oct, 10:30 AM to 1 Nov, 9:30 AM');
+    assert.equal(when('7d', now), '20 Oct to 9:30 AM on 26 Oct');
+    assert.equal(when(range('2026-11-02', '2026-11-02'), now), '1 Nov until 9:30 AM');
+    // Whole days, one of them 25 hours long and one 23.
+    assert.equal(when(range('2026-11-01', '2026-11-01'), now), '31 Oct');
+    assert.equal(when(range('2026-03-09', '2026-03-10'), now), '7 Mar to 8 Mar');
+    // At midnight nothing of today has passed, and nothing of the day before is compared.
+    const midnight = new Date(2026, 10, 2);
+    assert.equal(when(range('2026-11-02', '2026-11-02'), midnight), '1 Nov until 12 AM');
+  });
+});
+
+test('across a clock change each request counts in one period, by calendar day', () => {
+  inZone('America/New_York', () => {
+    for (const [day, hoursNow, hoursBefore] of [
+      ['2026-03-08', 23, 24],
+      ['2026-03-09', 24, 23],
+      ['2026-11-01', 25, 24],
+      ['2026-11-02', 24, 25]
+    ] as const) {
+      const now = new Date(2026, 11, 1);
+      const span = range(day, day);
+      const before = previousRange(span, now);
+      assert.equal(hours(spanEnd(span, now) - bucketStarts(span, now)[0]), hoursNow);
+      assert.equal(hours(before.until - before.from), hoursBefore);
+      assert.equal(before.until, bucketStarts(span, now)[0]);
+    }
+    // 2:30 AM does not exist on 8 Mar. The earlier part day still ends inside that day.
+    const skipped = previousRange(range('2026-03-09', '2026-03-09'), new Date(2026, 2, 9, 2, 30));
+    assert.deepEqual(
+      [dayOf(skipped.until), hours(skipped.until - skipped.from)],
+      ['2026-03-08', 2.5]
+    );
+  });
+});
+
+test('the page shows the earlier total, its partial count and a true zero from the ledger', async () => {
+  const now = new Date();
+  const today = dayOf(now);
+  const span = { from: addDays(today, -3), to: addDays(today, -2) };
+  const first = +startOfDay(span.from);
+  await write(first, 150);
+  // The last moment of the earlier period counts there, and its first moment too.
+  await write(first - 1, 60);
+  await write(first - 2, null);
+  await write(+startOfDay(addDays(today, -5)), 40);
+  const note = async () => {
+    const report = await tokenReport(span, now);
+    return [change(report, report.views[0])?.text, earlierNote(report, report.views[0])];
+  };
+  const [text, earlier] = await note();
+  assert.equal(text, 'Counted tokens up 50% from the previous 2 days');
+  assert.match(earlier!, /^100 tokens then \(.+ to .+\), 2 of 3 requests counted$/);
+  // The row at the first moment is the oldest. Without it the period is not known in full.
+  await mem.db.query('delete from egress where tokens = 40');
+  assert.deepEqual(await note(), [
+    'Not enough history to compare with the previous 2 days',
+    undefined
+  ]);
+  // A request from before the earlier period, and none inside it: a true zero.
+  await mem.db.query('delete from egress where at < $1', [new Date(first).toISOString()]);
+  await write(+startOfDay(addDays(today, -6)), 7);
+  const [zero, none] = await note();
+  assert.equal(zero, 'Up from 0 in the previous 2 days');
+  assert.match(none!, /^No requests then \(/);
+});
+
+test('a feature, model and provider used only in the earlier period stay in the report', async () => {
+  const now = new Date();
+  const today = dayOf(now);
+  const span = { from: addDays(today, -3), to: addDays(today, -2) };
+  const first = +startOfDay(span.from);
+  await write(first, 150);
+  await write(first - 1, 60);
+  await write(first - 2, null);
+  await mem.db.query(
+    `update egress set to_ai = 'codex', model = 'gone', purpose = 'sort' where at < $1`,
+    [new Date(first).toISOString()]
+  );
+  await write(+startOfDay(addDays(today, -6)), 7);
+  const report = await tokenReport(span, now);
+  const [all] = report.views;
+  const earlier = { tokens: 60, requests: 2, reported: 1 };
+  for (const [name, list] of [
+    ['gone', all.models.map((m) => ({ ...m, name: m.model }))],
+    ['Sorting messages', all.features],
+    ['Codex', report.views.slice(1).map((v) => ({ ...v.totals, ...v }))]
+  ] as const) {
+    const row = list.find((x) => x.name === name)!;
+    assert.deepEqual([row.requests, row.tokens], [0, 0], name);
+    assert.partialDeepStrictEqual(row.previous, earlier, name);
+  }
+  // The request before the earlier period counts in neither.
+  assert.partialDeepStrictEqual(all.previous, earlier);
+  assert.equal(all.totals.tokens, 150);
+  const summary = await tokenSummary(span, now);
+  assert.deepEqual(
+    summary.models.map((m) => m.model),
+    ['model-a']
+  );
 });
 
 test('only real days inside the kept 90 can be chosen', () => {

@@ -108,6 +108,10 @@ mock.module('../src/lib/server/live/github.ts', {
       calls.push('push ' + head + ' ' + ref);
       if (losePushReply) throw Error('Lost response');
     },
+    mergePull: async () => {
+      calls.push('merge');
+      return { sha: 'e'.repeat(40) };
+    },
     openPull: async () => {
       calls.push('open');
       return 42;
@@ -401,6 +405,21 @@ async function waitingReview() {
   return { ...f, job, publishAgain };
 }
 
+for (const errors of [0, 1]) {
+  test(`PR status reports ${errors ? 'a read retry' : 'merge progress'} during a polling delay`, async () => {
+    const { pullStatus } = await import('../src/lib/server/live/pull-request.ts');
+    const { visiblePulls } = await import('../src/lib/server/live/pull-watch.ts');
+    const { pullProgress } = await import('../src/lib/chats/pull-status.ts');
+    const { chat, job } = await waitingReview();
+    await save(chat, { ...job, errors, retryAt: Date.now() + 60_000 });
+    const expected = errors ? 'Could not read status. Retrying shortly.' : 'Merge when green.';
+    assert.equal(pullProgress((await visiblePulls())[chat]), expected);
+    const status = (await pullStatus(chat)).notes[0];
+    assert.ok(status.endsWith(expected), status);
+    assert.ok(await stopWatch(chat, job.number, job.sha, job.state));
+  });
+}
+
 async function publicationCard() {
   for (let i = 0; i < 100 && !permitAsks().length; i++) await new Promise((r) => setTimeout(r, 10));
   const card = permitAsks()[0];
@@ -415,6 +434,26 @@ async function replacementCard() {
   assert.ok(card.fields.some((f) => f.value.includes('Earlier merge permission ends')));
   return card;
 }
+
+test('a worker cannot publish or replace a suspended watch with another PR', async () => {
+  const { turn, job, chat, update } = await waitingReview();
+  const suspended = { ...job, state: 'failed' as const, merge: false, suspendedSha: job.sha };
+  await save(chat, suspended);
+  assert.match((await update(8)).notes[0], /another chat/);
+  assert.match(
+    (
+      await publish(
+        { ...turn, teamWorker: {} as NonNullable<LiveTurn['teamWorker']> },
+        'Map labels',
+        'merge'
+      )
+    ).notes[0],
+    /parent chat/
+  );
+  assert.deepEqual(await load(chat), suspended);
+  assert.deepEqual(calls, []);
+  assert.ok(await stopWatch(chat, 42, job.sha, 'failed'));
+});
 
 test('a new revision replaces only the waiting watch and requires a fresh merge choice even in Auto', async () => {
   const { job, chat, commit, publishAgain } = await waitingReview();
@@ -610,7 +649,10 @@ test('decline, remote drift and a rejected push preserve the watch. Stop works w
     );
     assert.equal((await pending).actionOutcome, undefined, scenario);
     assert.deepEqual(calls, []);
-    assert.deepEqual(await load(chat), scenario === 'stop' ? { ...job, state: 'stopped' } : job);
+    assert.deepEqual(
+      await load(chat),
+      scenario === 'stop' ? { ...job, state: 'stopped', merge: false } : job
+    );
     assert.ok(!steps().find((s) => s.id === fix)?.published);
     reviewed = {};
     login = '7';
@@ -878,11 +920,101 @@ test('an Auto continuation keeps the original PR, scope and deadline only for th
   assert.equal(leases.length, 2);
 });
 
+test('Team parent repairs keep their run across a reviewed correction and respect busy and cancelled chats', async (t) => {
+  const { turn, chat, commit } = await fixture();
+  delete turn.write!.directPush;
+  const line = 'orchard-request';
+  const teamRun = 'orchard-run';
+  turn.questionSource = { line };
+  turn.teamRun = teamRun;
+  turn.write!.typed = 'Open a PR and merge when green';
+  let busy = false;
+  let cancelled = false;
+  const wakes: unknown[] = [];
+  const chats = await import('../src/lib/server/chats.ts');
+  t.mock.module('../src/lib/server/chats.ts', {
+    namedExports: {
+      ...chats,
+      chatOccupied: () => busy,
+      getChat: async () => ({
+        chat: {},
+        messages: [
+          { id: line, role: 'you', trail: { teamRun } },
+          { id: 'answer', role: 'uuli', trail: { stopped: cancelled } }
+        ]
+      }),
+      continueTurn: async (...args: unknown[]) => {
+        wakes.push(args[3]);
+        return true;
+      }
+    }
+  });
+  const approve = async () => {
+    const pending = publish(turn, 'Map labels', 'merge');
+    const card = await publicationCard();
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'merge'));
+    assert.equal((await pending).actionOutcome, 'changed');
+  };
+  await approve();
+  reviewed = { statusCheckRollup: [{ conclusion: 'FAILURE' }] };
+  await pollPulls();
+  await pollPulls();
+  assert.equal((await load(chat))?.repair, 'sent');
+  turn.teamRun = undefined;
+  turn.write!.typed = '';
+  commit(sha, 'c'.repeat(40));
+  await approve();
+  assert.deepEqual((await load(chat))?.repairSource, {
+    line,
+    session: session.id,
+    attempts: 1,
+    parentRun: teamRun
+  });
+  await pollPulls();
+  const pending = (await load(chat))!;
+  assert.equal(pending.repair, 'pending');
+  await pollPulls();
+  const sent = (await load(chat))!;
+  assert.equal(sent.repairSource?.attempts, 2);
+  assert.equal(wakes.length, 2);
+  for (const wake of wakes) assert.equal((wake as { parentRun: string }).parentRun, teamRun);
+  reviewed = {
+    isDraft: false,
+    mergeStateStatus: 'CLEAN',
+    reviewDecision: '',
+    statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }]
+  };
+  cancelled = true;
+  await pollPulls();
+  await pollPulls();
+  assert.equal((await load(chat))?.state, 'review');
+  cancelled = false;
+  busy = true;
+  await save(chat, pending);
+  await pollPulls();
+  assert.equal((await load(chat))?.state, 'confirming');
+  await pollPulls();
+  assert.equal((await load(chat))?.state, 'waiting');
+  await save(chat, sent);
+  await pollPulls();
+  await pollPulls();
+  assert.equal((await load(chat))?.state, 'waiting');
+  assert.ok(!calls.includes('merge'));
+  busy = false;
+  await pollPulls();
+  await pollPulls();
+  assert.equal((await load(chat))?.state, 'merged');
+  assert.equal(calls.filter((x) => x === 'merge').length, 1);
+  reviewed = {};
+});
+
 test('failed checks wake only the originating idle chat once with vetted log context', async (t) => {
   const { chat } = await managedReview(branch);
   const job = (await load(chat))!;
   let busy = true;
   let line = 'orchard-request';
+  let followup = '';
+  let interrupt = false;
   const wakes: unknown[][] = [];
   const chats = await import('../src/lib/server/chats.ts');
   t.mock.module('../src/lib/server/chats.ts', {
@@ -893,10 +1025,21 @@ test('failed checks wake only the originating idle chat once with vetted log con
         chat: {},
         messages: [
           { role: 'you', id: line },
-          { role: 'uuli', id: 'reply' }
+          { role: 'uuli', id: 'reply' },
+          ...(followup
+            ? [
+                { role: 'you', id: 'later', text: followup },
+                { role: 'uuli', id: 'later-answer' }
+              ]
+            : [])
         ]
       }),
       continueTurn: async (...args: unknown[]) => {
+        if (interrupt) {
+          interrupt = false;
+          busy = true;
+          return false;
+        }
         wakes.push(args);
         return true;
       }
@@ -939,6 +1082,22 @@ test('failed checks wake only the originating idle chat once with vetted log con
   );
   assert.equal((await load(chat))?.repair, 'blocked');
   await watch();
+  interrupt = true;
+  await pollPulls();
+  assert.equal((await load(chat))?.repair, 'pending');
+  assert.equal((await load(chat))?.repairSource?.attempts, 0);
+  busy = false;
+  followup = 'I don’t know if I missed it. Can one teammate have multiple assignments?';
+  await pollPulls();
+  assert.equal((await load(chat))?.repair, 'sent');
+  assert.equal(wakes[1]?.[1], 'later-answer');
+  assert.deepEqual(wakes[1]?.[3], wakes[0]?.[3]);
+  await watch();
+  followup = 'Please stop working on this PR.';
+  await pollPulls();
+  assert.equal((await load(chat))?.repairReason, 'cancelled');
+  followup = '';
+  await watch();
   line = 'newer';
   await pollPulls();
   assert.equal((await load(chat))?.repair, 'blocked');
@@ -947,6 +1106,6 @@ test('failed checks wake only the originating idle chat once with vetted log con
   session = { ...session, id: 'changed' };
   await pollPulls();
   assert.equal((await load(chat))?.repair, 'blocked');
-  assert.equal(wakes.length, 1);
+  assert.equal(wakes.length, 2);
   reviewed = {};
 });

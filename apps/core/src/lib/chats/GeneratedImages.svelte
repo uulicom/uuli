@@ -14,30 +14,55 @@
   }: { chat: string; images: GeneratedImage[]; attached?: boolean } = $props();
   const tabs = getPreviewTabs();
   const positions = new SvelteMap<string, number>();
-  async function report(url: string, status: 'rendered' | 'failed') {
-    await fetch(url, {
-      method: 'POST',
-      headers: { 'x-uuli-image': status },
-      keepalive: true
-    }).catch(() => {});
-  }
-  async function rendered(node: HTMLImageElement, url: string) {
-    try {
-      await node.decode();
-    } catch {
-      return;
+  import { retryImage } from './image-recovery.ts';
+  const unconfirmed = new SvelteSet<string>();
+  function monitor(node: HTMLImageElement, params: { image: GeneratedImage; url: string }) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const { image, url } = params;
+    const fail = () => missing.add(image.id);
+    if (!image.delivery) {
+      node.addEventListener('error', fail, { signal });
+      if (node.complete && !node.naturalWidth) fail();
+    } else {
+      let tries = 0;
+      void retryImage(async () => {
+        if (tries++) node.src = url + '?retry=' + tries;
+        await node.decode();
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        );
+        return node.isConnected && !!node.naturalWidth && !!node.clientWidth && !!node.clientHeight;
+      }, signal).then(async (ok) => {
+        if (signal.aborted) return;
+
+        if (image.delivery === 'rendered') {
+          if (!ok) fail();
+          return;
+        }
+        const confirmed = await retryImage(
+          async () =>
+            (
+              await fetch(url, {
+                method: 'POST',
+                headers: { 'x-uuli-image': ok ? 'rendered' : 'failed' },
+                keepalive: true,
+                signal: AbortSignal.timeout(5000)
+              })
+            ).ok,
+          signal
+        );
+        if (signal.aborted) return;
+        if (!confirmed) unconfirmed.add(image.id);
+        else unconfirmed.delete(image.id);
+        if (!ok) fail();
+      });
     }
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-    );
-    if (
-      node.isConnected &&
-      node.naturalWidth &&
-      node.clientWidth &&
-      node.clientHeight &&
-      node.getAttribute('src') === url
-    )
-      await report(url, 'rendered');
+    return {
+      destroy() {
+        controller.abort();
+      }
+    };
   }
   const missing = new SvelteSet<string>();
   import PreviewMedia from './PreviewMedia.svelte';
@@ -168,14 +193,7 @@
                 src={url}
                 alt={label}
                 loading={image.delivery ? 'eager' : 'lazy'}
-                onload={(event) => {
-                  if (image.delivery && event.currentTarget instanceof HTMLImageElement)
-                    void rendered(event.currentTarget, url);
-                }}
-                onerror={() => {
-                  missing.add(image.id);
-                  if (image.delivery) void report(url, 'failed');
-                }}
+                use:monitor={{ image, url }}
               />
             </button>
           </div>
@@ -199,6 +217,11 @@
               </button>
             </div>
           {/if}
+        {/if}
+        {#if unconfirmed.has(image.id)}
+          <p role="status" class="text-caption text-content-secondary">
+            Uuli couldn’t send the display status. Reopen this chat to retry.
+          </p>
         {/if}
       </div>
     {/each}

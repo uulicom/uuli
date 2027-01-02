@@ -9,9 +9,18 @@ export function quotePassage(text: string) {
     .join('\n');
 }
 
-export function addQuote(current: string, words: string) {
-  const gap = current && !current.endsWith('\n\n') ? (current.endsWith('\n') ? '\n' : '\n\n') : '';
-  return current + gap + quotePassage(words) + '\n\n';
+export type ChatPassage = { text: string; comment: string };
+
+export function withPassages(body: string, items: ChatPassage[] = []) {
+  if (!items.length) return body;
+  return [
+    ...items.map(({ text, comment }) =>
+      [quotePassage(text), comment.trim()].filter(Boolean).join('\n\n')
+    ),
+    body
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 export function explainPassage(text: string) {

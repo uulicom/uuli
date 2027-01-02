@@ -1,3 +1,4 @@
+import { holdVisualApproval, visualApproval } from '../image-review.ts';
 import { approvalRequest, awaitingApproval } from './approval-wait.ts';
 import { toolSignal } from './debug-log.ts';
 import { workers } from '../workflows/active.ts';
@@ -599,6 +600,11 @@ export async function askQuestions(
 ): Promise<string[][] | null> {
   if (!call.chat || !call.once || !call.cancelQuestion || call.closed || signal.aborted)
     return null;
+  const questionText = JSON.stringify(questions);
+  if (visualApproval(questionText)) {
+    if (await holdVisualApproval(call.chat, questionText)) return null;
+    if (call.closed || signal.aborted) return null;
+  }
   const view: PermitAsk = {
     id: randomBytes(12).toString('base64url'),
     code: randomBytes(18).toString('base64url'),

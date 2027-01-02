@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { reviewURL, reviewNumber, kindOf, forgeName } from './forge.ts';
+  import PullSummary from './PullSummary.svelte';
   import { getContext } from 'svelte';
   import { reviewKey, type OpenChanges } from './diff-review.ts';
   const openReview = getContext<OpenChanges | undefined>(reviewKey);
   import { send, chats } from './store.svelte.ts';
-  import Icon from '../ui/Icon.svelte';
+
   import { pulls, stopPull } from './pulls.svelte.ts';
-  import { pullLabels, watching } from './pull-status.ts';
+  import { watching, suspendedWatch } from './pull-status.ts';
   let { chat }: { chat: string } = $props();
   const titleId = $props.id();
   import { send as post } from '../api.ts';
@@ -31,9 +31,9 @@
       request.sha === job.sha
     );
   }
-  async function chooseComments() {
+  async function chooseFeedback(kind: ReviewPick['kind']) {
     if (!job) return;
-    const target = { number: job.number, sha: job.sha, kind: 'comments' as const };
+    const target = { number: job.number, sha: job.sha, kind };
     request = { ...target, chat };
     selected = [];
     rows = [];
@@ -61,7 +61,13 @@
     busy = true;
     try {
       if (
-        !(await send(id, 'Address the selected comments.', false, [], { ...target, ids: selected }))
+        !(await send(
+          id,
+          target.kind === 'checks' ? 'Fix the failing checks.' : 'Address the selected comments.',
+          false,
+          [],
+          { ...target, ids: selected }
+        ))
       )
         throw Error();
       dialog.close();
@@ -83,29 +89,7 @@
     class="text-small text-content-secondary mx-auto flex flex-wrap items-center gap-2 max-w-[44rem] rounded-10 bg-surface-card px-3 py-2"
     role="status"
   >
-    <a
-      href={reviewURL(job.repo, job.number)}
-      target="_blank"
-      rel="noreferrer"
-      title={job.repo + ' · ' + job.sha.slice(0, 8)}
-      class="text-accent-label font-medium inline-flex gap-1 items-center hover:underline"
-    >
-      {reviewNumber(job.repo, job.number)}<Icon name="external" size={13} />
-    </a>
-    <span>
-      {pullLabels[job.state]
-        .replace('GitHub', forgeName[kindOf(job.repo)])
-        .replace('PR open', kindOf(job.repo) === 'gitlab' ? 'MR open' : 'PR open')}
-    </span>
-    {#if watching(job.state)}<span class="text-caption text-content-muted">
-        {job.state === 'monitoring' || job.state === 'awaitingDraft'
-          ? 'GitHub Actions'
-          : job.step === 'ci'
-            ? 'Merge when green and follow CI'
-            : job.merge
-              ? 'Merge when green'
-              : 'Watch only'} · {job.base}
-      </span>{/if}
+    <PullSummary {job} />
     {#if openReview}
       <button
         class="text-accent-label hover:underline"
@@ -135,11 +119,20 @@
       </a>
     {/if}
     <!-- A review can gain comments after the watch ends. Keep the on-demand picker available. -->
+    {#if canFix && job.repairBlocked && job.failedCount}
+      <button
+        class="text-accent-label hover:underline"
+        disabled={chats.thinking[chat] || busy}
+        onclick={() => void chooseFeedback('checks')}
+      >
+        Resume investigation
+      </button>
+    {/if}
     {#if canFix}
       <button
         class="text-accent-label hover:underline"
         disabled={chats.thinking[chat] || busy}
-        onclick={() => void chooseComments()}
+        onclick={() => void chooseFeedback('comments')}
       >
         Address review comments{job.threadCount ? ' (' + job.threadCount + ')' : ''}
       </button>
@@ -148,7 +141,7 @@
       class="ms-auto rounded-6 px-1.5 py-1 hover:bg-surface-card-hover"
       onclick={() => void stopPull(chat, job)}
     >
-      {watching(job.state) ? 'Stop watching' : 'Dismiss'}
+      {watching(job.state) || suspendedWatch(job) ? 'Stop watching' : 'Dismiss'}
     </button>
   </div>
 {/if}
@@ -158,7 +151,9 @@
   aria-labelledby={titleId}
   class="bg-surface-card text-content-primary text-body border-border-control m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-16 border p-5 text-start shadow-3 backdrop:bg-surface-window/70"
 >
-  <h2 id={titleId} class="font-semibold">Choose review comments</h2>
+  <h2 id={titleId} class="font-semibold">
+    {request?.kind === 'checks' ? 'Review failed check log' : 'Choose review comments'}
+  </h2>
   <p class="text-content-secondary text-small my-2">
     Your AI will see the selected text and work in this session. Check for private details before
     sharing.

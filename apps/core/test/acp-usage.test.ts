@@ -10,8 +10,19 @@ const { memory } = await import('@uuli/memory');
 const { ACP_PROFILE, acpAgentOf } = await import('#lib/server/ai/acp/attribution.ts');
 const { recorded } = await import('#lib/server/ai/ledger.ts');
 const { tokenReport, tokenSummary } = await import('#lib/server/ai/usage.ts');
-const { ALL, breakdown, chartColors, providerStyle, stacks, UNKNOWN_ACP } =
-  await import('#lib/usage/report.ts');
+const {
+  ALL,
+  breakdown,
+  change,
+  chartColors,
+  earlierNote,
+  goneNote,
+  providerStyle,
+  rowChange,
+  stacks,
+  UNKNOWN_ACP,
+  viewRow
+} = await import('#lib/usage/report.ts');
 const { ONCE } = await import('../../../packages/memory/src/once.ts');
 const { tokenRows } = await import('#lib/usage/glance.ts');
 const { AI_NAME } = await import('#lib/chats/progress.ts');
@@ -290,6 +301,133 @@ test('the ledger keeps a closed kind, and a report never holds a path, argument 
   const report = JSON.stringify(await tokenReport('24h', later()));
   for (const secret of ['private-path', 'private-argument', 'invented-login', GARDEN])
     assert.equal(report.includes(secret), false, secret);
+});
+
+// Each agent's tokens now and in the 24 hours before, with a request from before both.
+type Use = [profile: string | null, now: number, before: number, sent?: Sent];
+async function compared(uses: Use[]) {
+  await mem.db.query('delete from egress');
+  const at = (row: string, hours: number) =>
+    mem.db.query('update egress set at=now()-make_interval(hours => $2) where id=$1', [row, hours]);
+  await at(await send(null, { to: 'ollama' }), 72);
+  for (const [profile, now, before, sent] of uses) {
+    if (now) await send(profile, { ...sent, tokens: now });
+    if (before) await at(await send(profile, { ...sent, tokens: before }), 30);
+  }
+  const report = await tokenReport('24h', later());
+  const rows = (lens: 'Providers' | 'Models' | 'Features', view = ALL) =>
+    Object.fromEntries(
+      breakdown(
+        report,
+        report.views.find((v) => v.name === view)!,
+        lens
+      ).rows.map((row) => [
+        lens === 'Models' ? row.provider + ' ' + row.name : row.name,
+        [rowChange(report, row).short, row.tokens, goneNote(row)]
+      ])
+    );
+  const hero = (name: string) => {
+    const view = report.views.find((v) => v.name === name)!;
+    return [
+      change(report, view)?.text,
+      earlierNote(report, view)?.replace(/ \(.*/, ''),
+      viewRow(report, view).tokens
+    ];
+  };
+  return { rows, hero };
+}
+const NO_AGENT =
+  'Some requests have no agent recorded, so it can’t compare with the previous 24 hours';
+
+test('an agent is not new or gone when requests with no known agent may be its own', async () => {
+  await connect(KIRO, 'Kiro', 'kiro-cli');
+  await connect(GARDEN, 'Garden helper');
+  const claude: Use = [null, 30, 20, { to: 'claude' }];
+  const sure = ['+50%', 30, undefined];
+
+  // The agent was not recorded before, so the one named now may not be new.
+  const fresh = await compared([[KIRO, 500, 0], [null, 0, 400], claude]);
+  for (const lens of ['Providers', 'Models'] as const) {
+    const m = lens === 'Models' ? ' m' : '';
+    assert.deepEqual(fresh.rows(lens), {
+      ['Kiro' + m]: ['–', 500, undefined],
+      [UNKNOWN_ACP + m]: ['–', 0, 'No requests now · 400 tokens before'],
+      ['Claude' + m]: sure
+    });
+  }
+  // The same when only that agent is open.
+  assert.deepEqual(fresh.rows('Models', 'Kiro'), { 'Kiro m': ['–', 500, undefined] });
+  assert.deepEqual(fresh.rows('Features', 'Kiro'), { Chats: ['–', 500, undefined] });
+  assert.deepEqual(fresh.hero('Kiro'), [NO_AGENT, undefined, 500]);
+  // All providers holds every request, so its change is exact.
+  assert.deepEqual(fresh.rows('Features'), { Chats: ['+26%', 530, undefined] });
+
+  // The agent is not recorded now, so one named before may not be gone.
+  const gone = await compared([[GARDEN, 0, 500], [null, 400, 0], claude]);
+  for (const lens of ['Providers', 'Models'] as const) {
+    const m = lens === 'Models' ? ' m' : '';
+    assert.deepEqual(gone.rows(lens), {
+      ['Garden helper' + m]: ['–', null, 'Not known now · 500 tokens before'],
+      [UNKNOWN_ACP + m]: ['–', 400, undefined],
+      ['Claude' + m]: sure
+    });
+  }
+  assert.deepEqual(gone.rows('Features', 'Garden helper'), {
+    Chats: ['–', null, 'Not known now · 500 tokens before']
+  });
+  assert.deepEqual(gone.hero('Garden helper'), [NO_AGENT, '500 tokens then', null]);
+
+  // They can only widen this one.
+  const more = await compared([
+    [KIRO, 150, 100],
+    [null, 10, 0]
+  ]);
+  assert.equal(more.hero('Kiro')[0], 'Up at least 50% from the previous 24 hours');
+  const less = await compared([
+    [KIRO, 50, 100],
+    [null, 0, 10]
+  ]);
+  assert.deepEqual(less.hero('Kiro').slice(0, 2), [
+    'Down at least 50% from the previous 24 hours',
+    'At least 100 tokens then'
+  ]);
+});
+
+test('requests with no known agent leave its other models and every known agent exact', async () => {
+  await connect(KIRO, 'Kiro', 'kiro-cli');
+  await connect(GARDEN, 'Garden helper');
+  // A different model cannot be the same requests.
+  const models = await compared([
+    [KIRO, 500, 0, { model: 'one' }],
+    [null, 0, 400, { model: 'two' }]
+  ]);
+  assert.equal(models.rows('Models')['Kiro one'][0], 'New');
+  assert.equal(models.rows('Providers').Kiro[0], '–');
+  // With every agent known, new, gone and sized changes are all exact.
+  const known = await compared([
+    [KIRO, 500, 0],
+    [GARDEN, 0, 400]
+  ]);
+  assert.deepEqual(known.rows('Providers'), {
+    Kiro: ['New', 500, undefined],
+    'Garden helper': ['−100%', 0, 'No requests now · 400 tokens before']
+  });
+});
+
+test('two agents with one name each keep their own earlier period', async () => {
+  await connect(GARDEN, 'Garden helper', 'retired-preset');
+  await connect(CLAUDE, 'Garden helper');
+  const { rows } = await compared([
+    [GARDEN, 0, 200],
+    [CLAUDE, 150, 100]
+  ]);
+  const [retired, active] = ['Garden helper · 33333333', 'Garden helper · 44444444'];
+  const drop = ['−100%', 0, 'No requests now · 200 tokens before'];
+  assert.deepEqual(rows('Providers'), { [retired]: drop, [active]: ['+50%', 150, undefined] });
+  assert.deepEqual(rows('Models'), {
+    [retired + ' m']: drop,
+    [active + ' m']: ['+50%', 150, undefined]
+  });
 });
 
 // Lightness, green to red and blue to yellow, where a distance matches what the eye sees (OKLab).

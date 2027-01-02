@@ -13,7 +13,7 @@ export function githubRepo(url: string) {
 export function directRequest(text: string, merge: boolean) {
   const words = text.trim().replace(/\s+/g, ' ').replace(/[.!]$/, '');
   const m =
-    /^(?:please |go ahead and )?(?:(?:commit(?: the)?(?: changes)? and )?(?:open|create|cut|make)(?: me)? (?:a |the )?|put (?:this|it|the (?:[\w-]+ ){0,6}(?:fix|changes)) (?:in|into) a )(?:pr|pull request)(?:,? (?:and )?(?:then )?(merge)(?: it)? (?:once|when) (?:it (?:goes|is) |it's |checks (?:are )?)?(?:green|pass))?$/i.exec(
+    /^(?:please |go ahead and )?(?:(?:commit(?: the)?(?: changes)? and )?(?:open|create|cut|make)(?: me)? (?:a |the )?|put (?:this|it|the (?:[\w-]+ ){0,6}(?:fix|changes)) (?:in|into) a )(?:pr|pull request)(?:,? (?:and )?(?:then )?(merge)(?: it| the (?:pr|pull request))? (?:once|when|after|if) (?:it (?:goes|is) |it's |(?:all )?(?:the )?(?:ci |required )?checks (?:are )?|ci (?:is )?)?(?:green|pass|passes|succeeds))?$/i.exec(
       words
     );
   return !!m && !!m[1] === merge;

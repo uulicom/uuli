@@ -227,3 +227,55 @@ test('moving an archived parent restores its own workers without moving a foreig
     assert.equal(row.folder_id, row.id === unrelated ? null : destination);
   }
 });
+
+test('archive shortcut is off by default, reversible and scoped to Archive', async () => {
+  const id = (await createChat({})).id;
+  async function save(enabled: unknown, folder?: string, extra: object = {}) {
+    const request = new Request('http://localhost/api/chats/bulk', {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'archive-shortcut',
+        ...extra,
+        ids: [],
+        enabled,
+        scope: folder ? 'folder' : 'global',
+        folder
+      })
+    });
+    return POST({ request } as Parameters<typeof POST>[0]);
+  }
+  await assert.rejects(save('true'), { status: 400 });
+  assert.equal((await review([id], true)).shortcut, undefined);
+  const folder = (await createFolder(randomUUID()))!.id;
+  const other = (await createFolder(randomUUID()))!.id;
+  const a = (await createChat({ folder })).id;
+  const b = (await createChat({ folder: other })).id;
+  assert.equal((await review([a], true)).archiveFolder, folder);
+  await save(true, folder);
+  assert.equal((await review([a], true)).shortcut, true);
+  assert.equal((await review([b], true)).shortcut, undefined);
+  assert.equal((await review([a, b], true)).shortcut, undefined);
+  assert.equal((await review([a, id], true)).shortcut, undefined);
+  await save(true, other);
+  assert.equal((await review([a, b], true)).shortcut, true);
+  await assert.rejects(save(true, folder, { mode: 'permanent' }), { status: 400 });
+  const approved = { mode: 'permanent', confirmedPermanent: true };
+  await save(true, folder, approved);
+  assert.equal((await review([a], true)).permanent, true);
+  assert.equal((await review([a, b], true)).shortcut, undefined);
+  assert.equal((await review([a], false)).shortcut, undefined);
+  await save(true, undefined, approved);
+  assert.equal((await review([a, b, id], true)).permanent, true);
+  await save(false);
+  await save(true, folder);
+  assert.equal((await review([a], true)).permanent, undefined);
+  await save(false, other);
+  await save(true);
+  assert.equal((await review([a, b, id], true)).shortcut, true);
+  assert.equal((await review([id], true)).shortcut, true);
+  assert.equal((await review([id], false)).shortcut, undefined);
+  await save(false);
+  assert.equal((await review([a], true)).shortcut, true);
+  assert.equal((await review([b], true)).shortcut, undefined);
+  assert.equal((await review([id], true)).shortcut, undefined);
+});

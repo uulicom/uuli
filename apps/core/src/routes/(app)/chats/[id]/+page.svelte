@@ -195,7 +195,11 @@
   });
   // The drawer only fills an explicitly selected empty slot. Command K also
   // targets occupied panes, even if the result is open elsewhere in the grid.
-  function openChat(id: string, target: 'empty' | 'selected') {
+  function openChat(id: string, target: 'empty' | 'selected' | 'single') {
+    if (target === 'single') {
+      void toggleLayout(id);
+      return true;
+    }
     if (target === 'empty' && destination < 0) return false;
     const tile = slots[selected];
     if (tile?.current.id === id) return true;
@@ -253,7 +257,10 @@
     replace(next);
     focus = pos;
   }
-  async function toggle() {
+  function toggle() {
+    return toggleLayout();
+  }
+  async function toggleLayout(singleId?: string) {
     recordGrid(multi ? 'exit' : 'enter');
     const composer = root?.querySelector<HTMLElement>('[data-current] .chat-composer');
     const before = composer?.getBoundingClientRect();
@@ -267,16 +274,17 @@
       multi = true;
     } else {
       const chosen = active ? slots[focus] : slots.find((t) => t && !t.concealed);
+      const id = singleId ?? chosen?.current.id ?? route;
+      const drafts = mounted(slots).find((tile) => tile.id === id)?.drafts ?? teamDrafts.get(id);
       parked = { slots, focus, zoomed };
       cleared = undefined;
       // Single chat gets its own inspector. Never let navigation change a parked tile.
-      if (chosen) replace([new Tile(chosen.current.id, chosen.current.drafts)]);
-      else if (route) replace([new Tile(route, teamDrafts.get(route))]);
+      if (id) replace([new Tile(id, drafts)]);
       focus = 0;
       zoomed = false;
       multi = false;
-      if (chosen && (page.shallow || chosen.current.id !== page.params.id))
-        void goto('/chats/' + encodeURIComponent(chosen.current.id), {
+      if (id && (page.shallow || id !== page.params.id))
+        void goto('/chats/' + encodeURIComponent(id), {
           replace: true,
           reset: false
         });
@@ -362,6 +370,14 @@
       if (id === tile.current.id) {
         if (link.hash) void goto(link.pathname + link.hash, { reset: false });
         return;
+      }
+      if (multi && link.hasAttribute('data-member-chat')) {
+        const existing = slots.findIndex((t) => t && !t.concealed && t.current.id === id);
+        if (existing >= 0) {
+          focus = existing;
+          if (link.hash || route !== id) void goto(link.pathname + link.hash, { reset: false });
+          return;
+        }
       }
       const pending = { tile, id };
       memberNavigation = pending;

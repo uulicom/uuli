@@ -799,7 +799,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
   };
   register(
     'spawn_worker',
-    'Only for team delegation. Use start_chats for standalone chats. Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. For a temporary specialist give name and role. Omit provider to use the parent login for that specialist. For any replacement, set replacesWorkerId to the failed or stopped assignment ID so queued reviews follow its replacement. Keep agentId to retain a saved role across providers. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result (reset the same assignment only when looping or below 20% context), sharedWithWorkerId for an idle checkout. Use worktree {revision: {kind: "branch", ref: full local ref, sha: full commit}} or {revision: {kind: "commit", sha}}. For a verified GitHub resolve or fetch result use revision {kind: "pull", number, sha} or {kind: "remote", branch, sha}. The object must be local. Set refreshWorkerId with revision or fromWorkerId to supersede an idle worker in a fresh copy and preserve its edits. Nothing fetches or updates automatically. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
+    'Only for team delegation. Use start_chats for standalone chats. Assign a self-contained task to one named agent, a provider, or a temporary specialist. Give each assignment a short deliverable label. Reuse saved agentId by function. For direct provider requests omit name and role. Only for a missing specialty give a name and short role, reusing both throughout the run. Omit provider to use the parent login for that specialist. For any replacement, set replacesWorkerId to the failed or stopped assignment ID so queued reviews follow its replacement. Keep agentId to retain a saved role across providers. Set afterWorkerIds to the workers whose results this assignment uses, even if finished. Call in parallel for independent work. Use worktree none for research, fromWorkerId to fork a result (reset the same assignment only when looping or below 20% context), sharedWithWorkerId for an idle checkout. Use worktree {revision: {kind: "branch", ref: full local ref, sha: full commit}} or {revision: {kind: "commit", sha}}. For a verified GitHub resolve or fetch result use revision {kind: "pull", number, sha} or {kind: "remote", branch, sha}. The object must be local. Set refreshWorkerId with revision or fromWorkerId to supersede an idle worker in a fresh copy and preserve its edits. Nothing fetches or updates automatically. On awaiting_approval, propose remaining assignments and end this turn immediately so Uuli can show the card. Never sleep or poll.',
     spawn
   );
   register(
@@ -809,7 +809,7 @@ function registerHandoff(server: McpServer, turn: LiveTurn) {
   );
   register(
     'check_workers',
-    'Read current workers, contextLeftPct (null if unknown), consecutiveFailures, approved access, references, questions and errors for this chat. Set resultFor to one worker ID for its full result, checks, changed files and findings. Use evidence artifacts for live files and saved image IDs, file with a relative path or saved PNG ID for inspection, diff with one relative path and optional sinceCommit from worker commits, history for messages and tools, logs for command and preview output, preview with port and optional show, compare with compareWith worker ID and optional path. Use images with paths (relative files or saved image IDs, up to 32) to stage batches inline without copying. Check delivery for per-image render receipts on later turns. Staging does not confirm display. Pin attempt for revisions. Use the returned offset for more. Do not poll.',
+    'Read current workers, contextLeftPct (null if unknown), consecutiveFailures, approved access, references, questions and errors for this chat. Set resultFor to one worker ID for its full result, checks, changed files and findings. Use evidence artifacts for live files and saved image IDs, file with a relative path or saved PNG ID for inspection, diff with one relative path and optional sinceCommit from worker commits, history for messages and tools, logs for command and preview output, preview with port and optional show, compare with compareWith worker ID and optional path. Use images with paths (relative files or saved image IDs, up to 32) to stage batches inline without copying. For delivery set resultFor and pass all staged imageIds for the review in paths. Check delivery.ready and per-image receipts. Staging does not confirm display. Pin attempt for revisions. Use the returned offset for more. Do not poll.',
     check
   );
   if (!turn.teamWorker && !turn.guest && turn.chat && !workflowWorkers.has(turn.chat))
@@ -1785,7 +1785,7 @@ function buildServer(
     registerNote(
       server,
       turn,
-      () => list.own.text,
+      () => turn.noteWords ?? list.own.text,
       (read) => answer(turn, 'note', read)
     );
   // The control lines as tools (docs/decisions/2026-12-09_what-the-ai-does-it-does-with-a-tool.md).

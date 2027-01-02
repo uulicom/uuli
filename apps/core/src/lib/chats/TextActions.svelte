@@ -19,7 +19,7 @@
     chat?: string;
     sending?: boolean;
     root: HTMLElement;
-    quote: (words: string) => void;
+    quote: (words: string, comment?: string) => void;
     explain: (prompt: string) => void;
     disabled: boolean;
   } = $props();
@@ -28,13 +28,27 @@
   let toolbar = $state<HTMLElement>();
   let editor: HTMLDialogElement;
   let field: HTMLTextAreaElement;
+  let comment = $state('');
   let words = $state('');
-  let editing = $state('');
+  let editing = $state<{ line: string }>();
+  const saveInChat = $derived(chat && editing?.line);
   let error = $state('');
   let busy = $state(false);
   let copied = $state(false);
   let pos = $state({ x: 0, y: 0 });
   const passage = $derived(target?.choices[selected]?.text ?? '');
+
+  // Keep the source visible when typing moves the browser selection into the input.
+  $effect(() => {
+    if (!target || target.trigger || typeof Highlight === 'undefined' || !CSS.highlights) return;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return;
+    const mark = new Highlight(selection.getRangeAt(0).cloneRange());
+    CSS.highlights.set('chat-passage', mark);
+    return () => {
+      if (CSS.highlights.get('chat-passage') === mark) CSS.highlights.delete('chat-passage');
+    };
+  });
 
   function dismiss(restore = false) {
     const handle = target?.trigger;
@@ -43,6 +57,7 @@
   }
   export async function open(value: Target) {
     if (editing) return;
+    comment = '';
     target = value;
     selected = 0;
     await tick();
@@ -50,12 +65,20 @@
     const rect = value.rect;
     const { width, height } = toolbar.getBoundingClientRect();
     const left = value.trigger ? rect.left : rect.left + (rect.width - width) / 2;
-    const above = rect.top - height - 8;
-    const top = above >= 8 ? above : rect.bottom + 8;
+    const above = rect.top - height - 12;
+    const top =
+      above >= 8
+        ? above
+        : Math.max(8, Math.min(rect.bottom + 12, window.innerHeight - height - 12));
     pos = {
       x: Math.max(8, Math.min(left, window.innerWidth - width - 8)),
-      y: Math.max(8, Math.min(top, window.innerHeight - height - 8))
+      y: Math.max(8, Math.min(top, window.innerHeight - height - 12))
     };
+    toolbar.classList.toggle('below', above < 8);
+    toolbar.style.setProperty(
+      '--pointer',
+      Math.max(14, Math.min(width - 24, rect.left + Math.min(rect.width / 2, 48) - pos.x)) + 'px'
+    );
     if (value.trigger) toolbar.querySelector('button')?.focus({ preventScroll: true });
   }
   onMount(() => {
@@ -71,7 +94,7 @@
       dismiss();
     }
     function selection() {
-      if (down || editing || target?.trigger) return;
+      if (down || editing || target?.trigger || toolbar?.contains(document.activeElement)) return;
       const chosen = selectedPassage(root, window.getSelection());
       if (chosen) void open(chosen);
       else if (!toolbar?.contains(document.activeElement)) dismiss();
@@ -85,7 +108,7 @@
       dismiss();
     }
     function key(e: KeyboardEvent) {
-      if (!target) return;
+      if (!target || e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         dismiss(true);
@@ -97,6 +120,7 @@
         toolbar.querySelector('button')?.focus({ preventScroll: true });
       }
       if (
+        !(e.target instanceof HTMLInputElement) &&
         !(e.target instanceof HTMLSelectElement) &&
         ['ArrowLeft', 'ArrowRight'].includes(e.key) &&
         toolbar.contains(document.activeElement)
@@ -153,10 +177,10 @@
     dismiss(action === 'copy' || action === 'edit');
     window.getSelection()?.removeAllRanges();
     if (action === 'copy') void copy(text, clipboardHtml?.());
-    else if (action === 'quote') quote(text);
+    else if (action === 'quote') quote(text, comment);
     else if (action === 'explain') explain(explainPassage(text));
     else {
-      editing = line;
+      editing = { line };
       words = text;
       error = '';
       copied = false;
@@ -166,7 +190,7 @@
   }
   async function save() {
     if (!editing || busy || !words.trim() || words.length > DRAFT_CHARS) return;
-    if (!chat) {
+    if (!chat || !editing.line) {
       if (sending) return;
       quote(words);
       editor.close();
@@ -179,7 +203,7 @@
       const res = await fetch('/api/chats/' + id, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ saveExcerpt: { line: editing, text: words } })
+        body: JSON.stringify({ saveExcerpt: { line: editing.line, text: words } })
       });
       if (!res.ok) {
         error =
@@ -207,7 +231,7 @@
     bind:this={toolbar}
     role="group"
     aria-label="Text actions"
-    class="fixed z-[75] flex flex-wrap items-center gap-0.5 rounded-12 border border-border-control bg-surface-card p-1 text-small text-content-primary shadow-xl"
+    class="actions fixed z-[75] flex flex-wrap items-center gap-0.5 rounded-12 border border-border-control bg-surface-card p-1 pb-2.5 text-small text-content-primary shadow-xl"
     style:inset-inline-start={pos.x + 'px'}
     style:inset-block-start={pos.y + 'px'}
   >
@@ -225,8 +249,12 @@
       </div>
     {/if}
     <button onclick={() => use('copy')}><Icon name="copy" size={15} />Copy</button>
-    <button disabled={sending} onclick={() => use('quote')}>
-      <Icon name="quote" size={15} />Quote
+    <button
+      class="bg-accent-surface text-accent-label"
+      disabled={sending}
+      onclick={() => use('quote')}
+    >
+      <Icon name="quote" size={15} />Add to chat
     </button>
     <button
       {disabled}
@@ -236,6 +264,32 @@
       <Icon name="info" size={15} />Explain
     </button>
     <button onclick={() => use('edit')}><Icon name="pencil" size={15} />Edit</button>
+    <div
+      class="flex basis-full items-center rounded-10 bg-surface-inset ps-3 mt-1 focus-within:ring-1 focus-within:ring-accent-line"
+    >
+      <input
+        class="min-w-0 flex-1 bg-transparent outline-none placeholder:text-content-muted"
+        placeholder="Add an optional comment…"
+        aria-label="Optional comment"
+        disabled={sending}
+        bind:value={comment}
+        onkeydown={(event) => {
+          if (event.key === 'Enter' && !event.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            use('quote');
+          }
+        }}
+      />
+      <button
+        aria-label="Add passage to chat"
+        class="text-accent-label"
+        disabled={sending}
+        onclick={() => use('quote')}
+      >
+        ↵
+      </button>
+    </div>
   </div>
 {/if}
 <dialog
@@ -246,15 +300,17 @@
     if (busy) e.preventDefault();
   }}
   onclose={() => {
-    editing = '';
+    editing = undefined;
     words = '';
   }}
 >
   <h2 class="font-semibold">Edit a copy</h2>
   <p class="text-small text-content-muted mt-1 mb-3">
-    The original stays unchanged. {chat
+    The original stays unchanged. {saveInChat
       ? 'Saved copies become part of this chat’s context.'
-      : 'Add the edited quote to your team draft before sending.'}
+      : chat
+        ? 'Add the edited quote to your draft before sending.'
+        : 'Add the edited quote to your team draft before sending.'}
   </p>
   <textarea
     bind:this={field}
@@ -282,12 +338,37 @@
       disabled={!words.trim() || words.length > DRAFT_CHARS || busy || sending}
       onclick={save}
     >
-      {busy ? 'Saving…' : chat ? 'Save to chat' : 'Add to chat'}
+      {busy ? 'Saving…' : saveInChat ? 'Save to chat' : 'Add to chat'}
     </Button>
   </div>
 </dialog>
 
 <style>
+  :global([data-answer-line]::highlight(chat-passage)),
+  :global([data-answer-line] ::highlight(chat-passage)) {
+    background-color: var(--color-accent-surface);
+    color: var(--color-accent-label);
+  }
+  .actions {
+    inline-size: 23rem;
+    justify-content: space-between;
+  }
+  .actions::after {
+    content: '';
+    position: absolute;
+    inset-inline-start: var(--pointer);
+    inset-block-end: -7px;
+    inline-size: 12px;
+    block-size: 12px;
+    background: inherit;
+    border-inline-end: inherit;
+    border-block-end: inherit;
+    transform: rotate(45deg);
+  }
+  .actions:global(.below)::after {
+    inset-block-start: -7px;
+    transform: rotate(225deg);
+  }
   [role='group'] {
     max-inline-size: calc(100vw - 16px);
   }

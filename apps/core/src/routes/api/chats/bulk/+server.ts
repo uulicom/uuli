@@ -1,13 +1,44 @@
+import { record } from '#lib/server/diagnostics.ts';
 import { error, json } from '@sveltejs/kit';
 import { chatFamily } from '#lib/server/workflows/cascade.ts';
 import { memory } from '@uuli/memory';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { workers as activeWorkers } from '#lib/server/workflows/active.ts';
-import { BULK_MAX, familyStopToken, stopForTreeReview } from '#lib/server/chat-folders.ts';
+import {
+  archiveFolderKey,
+  BULK_MAX,
+  familyStopToken,
+  stopForTreeReview
+} from '#lib/server/chat-folders.ts';
 import { reviewChatTrees, cleanChatTree } from '#lib/server/live/worktree.ts';
 import { finishWorkRequest, workRequest } from '#lib/server/live/work-wait.ts';
 import { waiting } from '#lib/server/chats.ts';
 import { archiveChats, deleteChats, moveChats, unarchiveChats } from '#lib/server/chat-folders.ts';
+
+const archiveKey = 'archive-trash-worktrees';
+async function archiveShortcut(key = archiveKey) {
+  const value = await (await memory()).getSetting<unknown>(key);
+  return { shortcut: value === true || value === 'permanent', permanent: value === 'permanent' };
+}
+
+async function archiveScope(ids: string[]) {
+  const global = await archiveShortcut();
+  if (global.shortcut) return global;
+  const { rows } = await (
+    await memory()
+  ).db.query<{ folder_id: string | null; value: unknown }>(
+    `select distinct c.folder_id,s.value from chats c
+      left join settings s on s.key=$2::text || c.folder_id
+      where c.id=any($1::text[])`,
+    [ids, archiveFolderKey('')]
+  );
+  const archiveFolder = rows.length === 1 ? (rows[0].folder_id ?? undefined) : undefined;
+  const permanent =
+    rows.length > 0 && rows.every((row) => row.folder_id && row.value === 'permanent');
+  if (permanent) return { archiveFolder, shortcut: true, permanent: true };
+  const shortcut = rows.length > 0 && rows.every((row) => row.folder_id && row.value === true);
+  return { archiveFolder, shortcut: shortcut || undefined };
+}
 
 /**
  * One action on many chats: { action, ids, folder?, folders? }.
@@ -19,6 +50,9 @@ export async function POST({ request }) {
   const body = (await request.json().catch(() => ({}))) as {
     action?: string;
     days?: unknown;
+    enabled?: unknown;
+    confirmedPermanent?: unknown;
+    scope?: unknown;
     mode?: unknown;
     operation?: unknown;
     token?: unknown;
@@ -32,6 +66,48 @@ export async function POST({ request }) {
   };
   if (!Array.isArray(body.ids)) error(400, 'ids expected');
   switch (body.action) {
+    case 'archive-preference':
+    case 'archive-shortcut': {
+      if (body.ids.length) error(400);
+      const mem = await memory();
+      let key = archiveKey;
+      if (body.scope === 'folder' && typeof body.folder === 'string') {
+        if (
+          !(await mem.db.query('select id from chat_folders where id=$1', [body.folder])).rows
+            .length
+        )
+          error(404);
+        key = archiveFolderKey(body.folder);
+      } else if (body.scope !== 'global' || body.folder !== undefined) error(400);
+      if (body.action === 'archive-preference') {
+        const local = await archiveShortcut(key),
+          global = await archiveShortcut();
+        return json({
+          enabled: local.shortcut,
+          permanent: local.permanent,
+          global: global.shortcut,
+          globalPermanent: global.permanent
+        });
+      }
+      if (typeof body.enabled !== 'boolean') error(400);
+      const permanent = body.mode === 'permanent';
+      if (
+        permanent
+          ? !body.enabled || body.confirmedPermanent !== true
+          : body.mode !== undefined || body.confirmedPermanent !== undefined
+      )
+        error(400);
+      try {
+        await mem.setSetting(key, permanent ? 'permanent' : body.enabled);
+        record('chat.archiveShortcut', {
+          outcome: permanent ? 'permanent' : body.enabled ? 'enabled' : 'disabled'
+        });
+        return json({ ok: true });
+      } catch {
+        record('chat.archiveShortcut', { outcome: 'failed' });
+        error(500);
+      }
+    }
     case 'retention': {
       const { retentionOptions, retentionKey } = await import('#lib/server/live/worktree-tools.ts');
       if (typeof body.days !== 'number' || !retentionOptions.includes(body.days)) error(400);
@@ -59,7 +135,11 @@ export async function POST({ request }) {
       const { worktreeList, worktreeDetails, retentionDays } =
         await import('#lib/server/live/worktree-tools.ts');
       if (typeof body.name !== 'string')
-        return json({ rows: await worktreeList(), days: await retentionDays() });
+        return json({
+          rows: await worktreeList(),
+          ...(await archiveShortcut()),
+          days: await retentionDays()
+        });
       if (body.ids.length > 1 || (body.ids.length && typeof body.ids[0] !== 'string')) error(400);
       return json(await worktreeDetails(body.name, body.ids[0], body.open === true));
     }
@@ -99,9 +179,13 @@ export async function POST({ request }) {
             ? await stopForTreeReview(roots, body.stop, operation)
             : await chatFamily(db, roots, body.operation === 'Archive' ? 'archive' : 'delete');
         const trees = await reviewChatTrees(ids, busy);
+        const scope = operation === 'Archive' ? await archiveScope(ids) : undefined;
         const running =
-          !stop && trees.length ? await familyStopToken(db, ids, operation) : undefined;
+          !stop && (trees.length || scope?.shortcut)
+            ? await familyStopToken(db, ids, operation)
+            : undefined;
         return json({
+          ...scope,
           stop: running?.token,
           activity: running?.activity,
           trees,

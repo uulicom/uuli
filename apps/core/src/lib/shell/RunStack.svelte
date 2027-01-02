@@ -19,6 +19,7 @@
 
   let {
     run,
+    fromFocus = false,
     title,
     oncontextmenu,
     selected,
@@ -26,6 +27,7 @@
     now
   }: {
     run: SidebarRun;
+    fromFocus?: boolean;
     title: string;
     oncontextmenu?: (e: MouseEvent) => void;
     selected: boolean;
@@ -38,6 +40,7 @@
   const handoff = $derived(
     run.orchestrated && run.runstate === 'running' && counts.done === counts.total
   );
+  const focusId = $derived(handoff ? run.parent : run.child || run.parent);
   const progress = $derived(!handoff && counts.total > 1 ? counts : undefined);
   const lead = $derived(run.parentAgent?.name ?? 'Uuli');
   const duration = $derived(elapsed((run.finished ?? now) - run.started));
@@ -64,9 +67,14 @@
     class="@container grid grid-cols-1 min-w-0 flex-1 gap-0.5 px-1.5 py-1.5 rounded-8"
     draggable={grid.active ? true : undefined}
     ondragstart={(e) => dragChat(e, run.child || run.parent, title)}
-    href={handoff ? runActivityLink(run) : runLink(run)}
+    href={fromFocus
+      ? '/chats/' + encodeURIComponent(focusId)
+      : handoff
+        ? runActivityLink(run)
+        : runLink(run)}
     onclick={(e) => {
-      if (!handoff && run.child) openInSlot(e, run.child);
+      if (fromFocus) openInSlot(e, focusId, true);
+      else if (!handoff && run.child) openInSlot(e, run.child);
     }}
     {oncontextmenu}
     aria-current={selected ? 'page' : undefined}

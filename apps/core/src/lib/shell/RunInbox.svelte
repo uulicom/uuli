@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { openInSlot } from '#lib/chats/multi.svelte.ts';
   import { onMount } from 'svelte';
   import { alerts } from '#lib/settings/alerts.ts';
   import { chats } from '#lib/chats/store.svelte.ts';
@@ -50,7 +51,11 @@
     {#if decisions.length}
       <h3 class="text-caption font-medium text-content-secondary">Needs your decision</h3>
       {#each decisions as chat (chat.id)}
-        <a class="row rounded-8 py-1 px-2 truncate" href={'/chats/' + chat.id}>
+        <a
+          class="row rounded-8 py-1 px-2 truncate"
+          onclick={(e) => openInSlot(e, chat.id, true)}
+          href={'/chats/' + chat.id}
+        >
           {chat.sidebarTitle || chat.title || 'Open chat'}
         </a>
       {/each}
@@ -64,6 +69,7 @@
         {@const chat = chats.list.find((c) => c.id === reply.chatId)}
         <a
           class="row flex gap-2 items-center rounded-8 py-1 px-2 min-w-0"
+          onclick={(e) => openInSlot(e, reply.chatId, true)}
           href={'/chats/' + reply.chatId}
         >
           <span class="truncate">{chat?.sidebarTitle || chat?.title || 'Open chat'}</span>
